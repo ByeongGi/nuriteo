@@ -92,6 +92,9 @@ export function ProjectMonacoEditor({ editorSettings = DEFAULT_EDITOR_SETTINGS, 
   const editorRef = useRef<Parameters<OnMount>[0] | null>(null);
   const mountedMonacoRef = useRef<Parameters<OnMount>[1] | null>(null);
   const hostRef = useRef<HTMLDivElement>(null);
+  const latestValueRef = useRef(value);
+  const unacknowledgedValuesRef = useRef<string[]>([]);
+  const appliesExternalValueRef = useRef(false);
   const synchronizesWorkspace = workspaceFiles !== undefined;
   const [isCompact, setIsCompact] = useState(false);
   const [theme, setTheme] = useState(() => resolveProjectMonacoTheme(themePreference));
@@ -166,8 +169,45 @@ export function ProjectMonacoEditor({ editorSettings = DEFAULT_EDITOR_SETTINGS, 
     editorRef.current?.updateOptions(editorOptions(editorSettings, isCompact));
   }, [editorSettings, isCompact]);
 
+  useEffect(() => {
+    unacknowledgedValuesRef.current = [];
+  }, [path, projectKey]);
+
+  // React can return an earlier keystroke's value after the model already holds later ones.
+  // Applying it would erase them, so only values this editor did not emit replace the content.
+  useEffect(() => {
+    latestValueRef.current = value;
+    const caughtUp = editorRef.current?.getModel()?.getValue() === value;
+    const acknowledged = unacknowledgedValuesRef.current.indexOf(value);
+    if (!caughtUp && acknowledged >= 0) {
+      unacknowledgedValuesRef.current.splice(0, acknowledged + 1);
+      return;
+    }
+    unacknowledgedValuesRef.current = [];
+    applyExternalValue(editorRef.current, value);
+  }, [path, projectKey, value]);
+
+  function applyExternalValue(editor: Parameters<OnMount>[0] | null, nextValue: string) {
+    const model = editor?.getModel();
+    if (!editor || !model || model.getValue() === nextValue) return;
+    appliesExternalValueRef.current = true;
+    try {
+      model.pushEditOperations(editor.getSelections(), [{ range: model.getFullModelRange(), text: nextValue }], () => null);
+      model.pushStackElement();
+    } finally {
+      appliesExternalValueRef.current = false;
+    }
+  }
+
+  function emitChange(nextValue: string) {
+    if (appliesExternalValueRef.current) return;
+    unacknowledgedValuesRef.current.push(nextValue);
+    onChange(nextValue);
+  }
+
   const onMount: OnMount = (editor, mountedMonaco) => {
     editorRef.current = editor;
+    applyExternalValue(editor, latestValueRef.current);
     mountedMonacoRef.current = mountedMonaco;
     mountedMonaco.editor.setTheme(theme);
     editor.focus();
@@ -179,7 +219,8 @@ export function ProjectMonacoEditor({ editorSettings = DEFAULT_EDITOR_SETTINGS, 
         height="100%"
         language={editorLanguageForPath(path)}
         loading={<div className="grid h-full place-items-center bg-surface text-sm text-muted-foreground" role="status">코드 편집기를 준비하는 중…</div>}
-        onChange={(nextValue) => onChange(nextValue ?? "")}
+        defaultValue={value}
+        onChange={(nextValue) => emitChange(nextValue ?? "")}
         onValidate={(markers) => onDiagnosticsChange?.(markers.map((marker) => ({
           column: marker.startColumn,
           line: marker.startLineNumber,
@@ -196,7 +237,6 @@ export function ProjectMonacoEditor({ editorSettings = DEFAULT_EDITOR_SETTINGS, 
         path={monacoModelPath(projectKey, path)}
         saveViewState
         theme={theme}
-        value={value}
       />
     </div>
   );
