@@ -50,7 +50,7 @@ export function TeamMemberManager({ canInviteMembers, canManage, currentUserId, 
       {error === undefined ? null : <Feedback tone="error">{error}</Feedback>}
       {showAddForm && (
         <Panel title="멤버 추가">
-          <form aria-busy={isPending} className="grid items-end gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(9rem,.4fr)_auto]" onSubmit={add}>
+          <form aria-busy={isPending} className="grid items-start gap-3 sm:[&>[data-slot=button]]:mt-[1.5625rem] sm:grid-cols-[minmax(0,1fr)_minmax(9rem,.4fr)_auto]" onSubmit={add}>
             <SelectField disabled={isPending} label="워크스페이스 멤버" name="userId" options={availableMembers.map((member) => ({ value: member.userId, label: names.get(member.userId) ?? member.displayName }))} placeholder="멤버 선택" required />
             <SelectField defaultValue="member" disabled={isPending} label="팀 역할" name="role" options={TEAM_ROLE_OPTIONS} />
             <Button disabled={isPending} type="submit" variant="primary">멤버 추가</Button>

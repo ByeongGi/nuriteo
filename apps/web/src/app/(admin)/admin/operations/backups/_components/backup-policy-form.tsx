@@ -9,6 +9,7 @@ import { SelectField, TextField } from "#src/components/ui/field.tsx";
 import { NumberField } from "#src/components/ui/number-field.tsx";
 import { Panel } from "#src/components/ui/panel.tsx";
 import { SegmentedControl } from "#src/components/ui/segmented-control.tsx";
+import { UnsavedChangesGuard } from "#src/components/unsaved-changes-guard.tsx";
 
 const TIMEZONE_OPTIONS = [
   { value: "Asia/Seoul", label: "대한민국 표준시 (Asia/Seoul)" },
@@ -26,7 +27,7 @@ const DRILL_OPTIONS = [
 ] as const;
 
 export function BackupPolicyForm({ initial }: { readonly initial: AdminBackupConsole }) {
-  const { draft, feedback, mutation, savePolicy, setDraft } = useBackupConsole(initial, { items: initial.operations, nextCursor: null });
+  const { draft, feedback, isEdited, mutation, savePolicy, setDraft } = useBackupConsole(initial, { items: initial.operations, nextCursor: null });
   const change = (values: Partial<AdminBackupPolicyUpdate>) => setDraft({ ...draft, ...values });
 
   return (
@@ -80,9 +81,10 @@ export function BackupPolicyForm({ initial }: { readonly initial: AdminBackupCon
       </Panel>
 
       {feedback ? <ConsoleFeedback error={feedback.error}>{feedback.text}</ConsoleFeedback> : null}
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+      <UnsavedChangesGuard when={isEdited} />
+      <div className="sticky bottom-0 -mx-1 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-border bg-background px-1 py-4">
         <Button type="submit" variant="primary" disabled={mutation.isPending}>{mutation.isPending ? "저장하는 중…" : "백업 설정 저장"}</Button>
-        <span className="text-sm text-muted-foreground">최근 관리자 재인증이 필요합니다.</span>
+        <span className="text-sm text-muted-foreground">{isEdited ? "저장하지 않은 변경이 있습니다. " : ""}최근 관리자 재인증이 필요합니다.</span>
       </div>
     </form>
   );

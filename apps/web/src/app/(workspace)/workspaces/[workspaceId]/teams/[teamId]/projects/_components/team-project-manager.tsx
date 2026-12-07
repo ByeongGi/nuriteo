@@ -42,7 +42,7 @@ export function TeamProjectManager({ canManage, grants, organizationId, projects
       {error === undefined ? null : <Feedback tone="error">{error}</Feedback>}
       {canManage && availableProjects.length > 0 ? (
         <Panel title="프로젝트 연결">
-          <form aria-busy={isPending} className="grid items-end gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(8rem,.35fr)_auto]" onSubmit={add}>
+          <form aria-busy={isPending} className="grid items-start gap-3 sm:[&>[data-slot=button]]:mt-[1.5625rem] sm:grid-cols-[minmax(0,1fr)_minmax(8rem,.35fr)_auto]" onSubmit={add}>
             <SelectField disabled={isPending} label="프로젝트" name="projectId" options={availableProjects.map((project) => ({ value: project.id, label: `${project.name} · ${project.slug}` }))} placeholder="프로젝트 선택" required />
             <SelectField defaultValue="read" disabled={isPending} label="프로젝트 권한" name="role" options={PROJECT_ROLE_OPTIONS} />
             <Button disabled={isPending} type="submit" variant="primary">프로젝트 연결</Button>

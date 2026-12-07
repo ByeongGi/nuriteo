@@ -99,7 +99,7 @@ function testAccessibleStateContract(): void {
   assert.match(shell, /<AccountMenu displayName=\{displayName\} email=\{email\}/u);
   assert.match(shell, /<WorkspaceSwitcher current=\{workspace\} workspaces=\{workspaces\} \/>/u);
   assert.match(shell, /area !== "admin" && isInstanceAdmin/u, "only instance administrators may see the admin entry");
-  assert.match(shell, /<CollapsibleTrigger className=\{styles\.mobileTrigger\(\)\}>메뉴<\/CollapsibleTrigger>/u, "narrow screens need a named menu button");
+  assert.match(shell, /<DialogTrigger [^\n]+>메뉴<\/DialogTrigger>/u, "narrow screens need a named menu button");
   assert.match(navigation, /<nav aria-label=\{label\}/u);
   assert.match(navigation, /aria-current=\{item === current \? "page" : undefined\}/u);
   assert.match(workspaceNavigation, /label="워크스페이스 메뉴"/u);
@@ -107,9 +107,9 @@ function testAccessibleStateContract(): void {
   assert.doesNotMatch(workspaceNavigation, /[?&]workspace=/u);
   assert.match(workspaceLayout, /item\.storageScopeId === workspaceId/u);
   assert.match(workspaceLayout, /if \(workspace === undefined\) redirect\("\/workspaces"\)/u, "a workspace outside the session must not render");
-  assert.match(switcher, /aria-label=\{`워크스페이스 전환, 현재/u);
+  assert.match(switcher, /aria-label=\{`\$\{name\} \$\{kind\}, 워크스페이스 전환`\}/u);
   assert.match(switcher, /href=\{`\/workspaces\/\$\{encodeURIComponent\(workspace\.storageScopeId\)\}`\}/u);
-  assert.match(accountMenu, /aria-label=\{`\$\{displayName\} 계정 메뉴`\}/u);
+  assert.match(accountMenu, /aria-label=\{`\$\{displayName\} \$\{email\}, 계정 메뉴`\}/u);
   assert.match(accountMenu, /useLogoutButton\(\)/u);
   assert.match(accountMenu, /onClick=\{\(\) => void logout\(\)\}/u);
   assert.match(accountMenu, /\{error \? <p [^>]*role="alert">\{error\}/u);

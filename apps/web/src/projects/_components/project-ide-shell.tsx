@@ -32,7 +32,7 @@ import { StudioPreviewConsole, StudioPreviewConsoleActions, StudioPreviewPanel, 
 import { StudioNotices, StudioWorkspaceRecovery, bindStudioServerSave } from "@/projects/studio/_components/studio-server-save.tsx";
 import { StudioTerminalDock, bindStudioTerminal } from "@/projects/studio/_components/studio-terminal-session.tsx";
 import { StudioWorkspaceStart, bindStudioWorkspace } from "@/projects/studio/_components/studio-workspace-session.tsx";
-import { useUnsavedChangesGuard } from "#src/lib/use-unsaved-changes-guard.ts";
+import { UnsavedChangesGuard } from "#src/components/unsaved-changes-guard.tsx";
 import { useProjectContentSearch, useProjectFileSearch } from "@/projects/_hooks/use-project-file-search.ts";
 import { useProjectTerminalSessions } from "@/projects/_hooks/use-project-terminal-sessions.ts";
 import type { RuntimeAdapter, RuntimeRecoveryActionKind, RuntimeViewState, RuntimeWorkspaceState } from "#src/runtime/runtime-adapter.ts";
@@ -194,7 +194,6 @@ export function ProjectIdeShell({ assetRevision, onProjectCommit, onProjectReloa
   const hasUnsavedEditorChange = activeBufferDirty || editorDrafts.dirtyPaths.size > 0;
   const selectedFileName = selectedPath?.split("/").at(-1);
   const editorLineCount = editorContent.length === 0 ? 1 : editorContent.split("\n").length;
-  useUnsavedChangesGuard(hasUnpublishedChanges || hasUnsavedEditorChange);
 
   useEffect(() => {
     if (!hasWorkspace) return;
@@ -506,6 +505,10 @@ export function ProjectIdeShell({ assetRevision, onProjectCommit, onProjectReloa
           <StudioStatusBar session={session} />
         </>
       ) : <StudioWorkspaceStart session={session} />}
+      <UnsavedChangesGuard
+        description="서버에 저장하지 않은 내용은 이 탭에만 있습니다. 나가면 사라집니다."
+        when={hasUnpublishedChanges || hasUnsavedEditorChange}
+      />
       <ConfirmationDialog
         confirmLabel={deletesDirectory ? "폴더 삭제" : "파일 삭제"}
         description={`로컬 초안에서 삭제할 경로: ${pendingDeletePath ?? selectedPath ?? "선택한 파일"}. 서버 저장본은 다음에 서버에 저장할 때 바뀝니다.`}

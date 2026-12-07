@@ -1,7 +1,7 @@
 import { tv } from "tailwind-variants";
 
 export const studioIconButtonStyles = tv({
-  base: "size-8 min-h-8 shrink-0 rounded-sm text-muted-foreground hover:text-foreground aria-pressed:bg-selected aria-pressed:text-primary focus-visible:ring-offset-0 max-[48rem]:size-10 max-[48rem]:min-h-10"
+  base: "size-8 min-h-8 shrink-0 rounded-sm text-muted-foreground hover:text-foreground aria-pressed:bg-selected aria-pressed:text-accent-foreground focus-visible:ring-offset-0 max-[48rem]:size-10 max-[48rem]:min-h-10"
 });
 
 export const studioBarStyles = tv({
@@ -18,8 +18,8 @@ export const ideStyles = tv({
     runState: "flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground",
     headerActions: "ml-auto flex min-w-0 shrink-0 items-center gap-1 max-[48rem]:w-full max-[48rem]:flex-wrap max-[48rem]:justify-end",
     saveState: "flex min-h-8 shrink-0 cursor-pointer whitespace-nowrap items-center gap-1.5 rounded-sm border-0 bg-transparent px-2 text-xs font-medium hover:bg-hover max-[48rem]:mr-auto max-[48rem]:min-h-10",
-    panelToggle: "min-h-8 gap-1.5 px-2 text-xs text-muted-foreground aria-pressed:bg-selected aria-pressed:text-primary max-[48rem]:min-h-10",
-    saveButton: "ml-1 min-h-8 gap-2 px-3 text-xs [&_kbd]:font-sans [&_kbd]:opacity-80 max-[48rem]:min-h-10",
+    panelToggle: "min-h-8 gap-1.5 px-2 text-xs text-muted-foreground aria-pressed:bg-selected aria-pressed:text-accent-foreground max-[48rem]:min-h-10",
+    saveButton: "ml-1 min-h-8 gap-2 px-3 text-xs [&_kbd]:font-sans max-[48rem]:min-h-10",
     menuTrigger: "grid size-8 shrink-0 cursor-pointer place-items-center rounded-sm border-0 bg-transparent p-0 text-muted-foreground hover:bg-hover hover:text-foreground data-[popup-open]:bg-hover max-[48rem]:size-10",
     quickOpen: "absolute left-1/2 top-12 z-50 grid w-[min(38rem,calc(100%-2rem))] -translate-x-1/2 grid-rows-[auto_minmax(0,1fr)] overflow-hidden rounded-lg border border-border bg-raised shadow-overlay",
     quickOpenInput: "rounded-none border-0 border-b border-border bg-transparent font-mono shadow-none focus:ring-0",
@@ -37,7 +37,7 @@ export const ideStyles = tv({
     sidebarInput: "min-h-8 px-2 font-mono text-xs",
     searchArea: "grid shrink-0 gap-1.5 px-2 pb-2",
     searchRow: "grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-1",
-    searchOption: "size-8 min-h-8 rounded-sm p-0 font-mono text-xs text-muted-foreground aria-pressed:bg-selected aria-pressed:text-primary",
+    searchOption: "size-8 min-h-8 rounded-sm p-0 font-mono text-xs text-muted-foreground aria-pressed:bg-selected aria-pressed:text-accent-foreground",
     searchCount: "m-0 text-xs text-muted-foreground",
     fileList: "min-h-0 flex-1 overflow-auto px-1.5 pb-3",
     searchResults: "m-0 grid list-none gap-px p-0",

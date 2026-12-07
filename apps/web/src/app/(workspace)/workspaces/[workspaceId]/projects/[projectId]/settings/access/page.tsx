@@ -10,7 +10,7 @@ import { EmptyState } from "#src/components/ui/empty-state.tsx";
 import { Panel } from "#src/components/ui/panel.tsx";
 import { SectionHeader } from "#src/components/ui/section-header.tsx";
 
-export const metadata: Metadata = { title: "프로젝트 접근 권한" };
+export const metadata: Metadata = { title: "접근 권한" };
 
 export default async function AccessSettingsPage({ params }: { readonly params: Promise<{ projectId: string; workspaceId: string }> }) {
   const { projectId, workspaceId } = await params;

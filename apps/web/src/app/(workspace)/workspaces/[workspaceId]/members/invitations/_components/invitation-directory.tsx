@@ -24,7 +24,7 @@ const INVITATION_STATUS: Record<OrganizationInvitation["status"], { readonly lab
   superseded: { label: "새 초대로 바뀜", tone: "neutral" }
 };
 
-const dateFormatter = new Intl.DateTimeFormat("ko-KR", { dateStyle: "medium", timeStyle: "short" });
+const dateFormatter = new Intl.DateTimeFormat("ko-KR", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Seoul" });
 
 export function InvitationDirectory({ invitations, members, organizationId, workspaceId }: Readonly<{
   invitations: readonly OrganizationInvitation[];

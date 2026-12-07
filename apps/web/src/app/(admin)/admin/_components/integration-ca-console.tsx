@@ -17,7 +17,7 @@ export function IntegrationCaDisclosure({ integrationId, type }: { readonly inte
   return (
     <section aria-label="사설 인증서">
       <CollapsibleRoot onOpenChange={(open) => { if (open && certificates.items === undefined) void certificates.load(); }}>
-        <CollapsibleTrigger>사설 인증서 (선택)<CollapsibleIndicator>⌄</CollapsibleIndicator></CollapsibleTrigger>
+        <CollapsibleTrigger>사설 인증서 (선택)<CollapsibleIndicator /></CollapsibleTrigger>
         <CollapsiblePanel>
           <CollapsibleContent className="grid gap-5 py-4">
             <p className="m-0">서버가 회사 내부 인증 기관(CA)의 인증서를 쓸 때만 등록하세요. 공인 인증서를 쓰면 필요하지 않습니다.</p>

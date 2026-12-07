@@ -12,7 +12,7 @@ import { SectionHeader } from "@/components/ui/section-header.tsx";
 import { Feedback } from "@/projects/_components/feedback.tsx";
 import { PROJECT_TEMPLATE_NAMES } from "@/projects/_utils/project-templates.ts";
 
-const dateFormatter = new Intl.DateTimeFormat("ko-KR", { dateStyle: "medium", timeStyle: "short" });
+const dateFormatter = new Intl.DateTimeFormat("ko-KR", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Seoul" });
 
 export function ProjectGeneralSettings({ initialEtag, initialProject, workspace }: Readonly<{
   initialEtag: string;

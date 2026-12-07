@@ -6,7 +6,7 @@ import { AccessTokenConsole } from "@/app/(authenticated)/account/tokens/_compon
 import { loadProjectContext } from "@/app/(workspace)/workspaces/[workspaceId]/projects/[projectId]/_utils/project-context.ts";
 import { SectionHeader } from "#src/components/ui/section-header.tsx";
 
-export const metadata: Metadata = { title: "프로젝트 토큰" };
+export const metadata: Metadata = { title: "토큰" };
 
 export default async function ProjectTokensPage({ params }: { readonly params: Promise<{ projectId: string; workspaceId: string }> }) {
   const { projectId, workspaceId } = await params;

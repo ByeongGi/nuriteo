@@ -4,7 +4,7 @@ import { loadProjectContext } from "@/app/(workspace)/workspaces/[workspaceId]/p
 import { ProjectLifecycle } from "@/app/(workspace)/workspaces/[workspaceId]/projects/[projectId]/settings/danger/_components/project-lifecycle.tsx";
 import { SectionHeader } from "#src/components/ui/section-header.tsx";
 
-export const metadata: Metadata = { title: "프로젝트 보관과 삭제" };
+export const metadata: Metadata = { title: "보관과 삭제" };
 
 export default async function DangerSettingsPage({ params }: { readonly params: Promise<{ projectId: string; workspaceId: string }> }) {
   const { projectId, workspaceId } = await params;

@@ -6,7 +6,7 @@ import { SectionHeader } from "#src/components/ui/section-header.tsx";
 import { Panel } from "#src/components/ui/panel.tsx";
 import { PROJECT_TEMPLATE_NAMES } from "#src/projects/_utils/project-templates.ts";
 
-export const metadata: Metadata = { title: "프로젝트 실행 환경" };
+export const metadata: Metadata = { title: "실행 환경" };
 
 export default async function RuntimeSettingsPage({ params }: { readonly params: Promise<{ projectId: string; workspaceId: string }> }) {
   const { projectId, workspaceId } = await params;

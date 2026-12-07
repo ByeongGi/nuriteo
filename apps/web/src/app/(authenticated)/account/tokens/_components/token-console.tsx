@@ -191,5 +191,5 @@ function describeExpiry({ expiresAt, revokedAt }: AccessToken): string {
 }
 
 function formatDate(value: string) {
-  return new Intl.DateTimeFormat("ko-KR", { dateStyle: "long" }).format(new Date(value));
+  return new Intl.DateTimeFormat("ko-KR", { dateStyle: "long", timeZone: "Asia/Seoul" }).format(new Date(value));
 }

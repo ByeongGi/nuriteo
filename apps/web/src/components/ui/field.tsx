@@ -3,94 +3,12 @@
 import { Field } from "@base-ui/react/field";
 import { Select } from "@base-ui/react/select";
 import { useId } from "react";
-import type {
-  ReactNode,
-  TextareaHTMLAttributes
-} from "react";
+import type { ReactNode, TextareaHTMLAttributes } from "react";
 import { tv } from "tailwind-variants";
-import type { VariantProps } from "tailwind-variants";
 
-const fieldVariants = tv({
-  slots: {
-    root: "grid min-w-0 gap-1",
-    label: "text-sm font-medium text-foreground",
-    control:
-      "w-full min-w-0 min-h-10 rounded-md border border-strong-border bg-background px-2 font-[inherit] text-foreground outline-none transition-[border-color,box-shadow,background-color] duration-fast enabled:hover:border-focus focus-visible:border-focus focus-visible:shadow-[0_0_0_3px_color-mix(in_srgb,var(--n-color-border-focus)_18%,transparent)] disabled:cursor-not-allowed disabled:opacity-65",
-    description: "m-0 text-xs font-normal leading-relaxed text-subtle-foreground",
-    error: "m-0 text-xs font-medium leading-relaxed text-danger"
-  },
-  variants: {
-    density: {
-      compact: { control: "min-h-9" },
-      default: {}
-    },
-    layout: {
-      inline: {
-        root: "grid-cols-[minmax(8rem,0.32fr)_minmax(0,1fr)] items-center gap-x-4 max-[36rem]:grid-cols-1",
-        description: "col-start-2 max-[36rem]:col-start-auto",
-        error: "col-start-2 max-[36rem]:col-start-auto"
-      },
-      stacked: {}
-    }
-  },
-  defaultVariants: {
-    density: "default",
-    layout: "stacked"
-  }
-});
-
-type SharedFieldProps = VariantProps<typeof fieldVariants> & {
-  readonly className?: string;
-  readonly description?: ReactNode;
-  readonly error?: ReactNode;
-  readonly label: ReactNode;
-  readonly labelHidden?: boolean;
-};
-
-type TextFieldProps = Omit<Field.Control.Props, "className"> & SharedFieldProps & {
-  readonly controlClassName?: string;
-};
-
-function FieldMessages({ description, descriptionClassName, error, errorClassName }: Pick<SharedFieldProps, "description" | "error"> & {
-  readonly descriptionClassName: string;
-  readonly errorClassName: string;
-}) {
-  return (
-    <>
-      {description ? <Field.Description className={descriptionClassName}>{description}</Field.Description> : null}
-      {error ? <Field.Error className={errorClassName} match>{error}</Field.Error> : null}
-    </>
-  );
-}
-
-function TextField({
-  className,
-  controlClassName,
-  density,
-  description,
-  disabled,
-  error,
-  label,
-  labelHidden = false,
-  layout,
-  name,
-  ...controlProps
-}: TextFieldProps) {
-  const styles = fieldVariants({ density, layout });
-  return (
-    <Field.Root
-      data-slot="field"
-      className={styles.root({ className })}
-      disabled={disabled}
-      invalid={Boolean(error)}
-      name={name}
-    >
-      <Field.Label className={styles.label({ className: labelHidden ? "sr-only" : undefined })}>{label}</Field.Label>
-      <Field.Control className={styles.control({ className: controlClassName })} disabled={disabled} {...controlProps} />
-      <FieldMessages description={description} descriptionClassName={styles.description()} error={error} errorClassName={styles.error()} />
-    </Field.Root>
-  );
-}
+import { FieldMessages, fieldVariants } from "#src/components/ui/text-field.tsx";
+import type { SharedFieldProps } from "#src/components/ui/text-field.tsx";
+import { useConstraintMessage } from "#src/components/ui/use-constraint-message.ts";
 
 interface SelectOption {
   readonly disabled?: boolean;
@@ -155,14 +73,17 @@ function SelectField({
   const id = providedId ?? generatedId;
   const fieldStyles = fieldVariants({ density, layout });
   const selectStyles = selectFieldStyles();
+  const constraint = useConstraintMessage(value, "항목을 선택하세요.");
+  const message = error || constraint.message;
 
   return (
     <Field.Root
       data-slot="field"
       className={fieldStyles.root({ className })}
       disabled={disabled}
-      invalid={Boolean(error)}
+      invalid={Boolean(message)}
       name={name}
+      {...constraint.handlers}
     >
       <Field.Label
         className={fieldStyles.label({ className: labelHidden ? "sr-only" : undefined })}
@@ -183,6 +104,7 @@ function SelectField({
         required={required}
         value={value === "" ? null : value}
         onValueChange={(nextValue) => {
+          constraint.clear();
           if (nextValue !== null) onValueChange?.(nextValue);
         }}
       >
@@ -214,7 +136,7 @@ function SelectField({
           </Select.Positioner>
         </Select.Portal>
       </Select.Root>
-      <FieldMessages description={description} descriptionClassName={fieldStyles.description()} error={error} errorClassName={fieldStyles.error()} />
+      <FieldMessages description={description} descriptionClassName={fieldStyles.description()} error={message} errorClassName={fieldStyles.error()} />
     </Field.Root>
   );
 }
@@ -251,21 +173,26 @@ function TextareaField({
   const generatedId = useId();
   const id = providedId ?? generatedId;
   const styles = fieldVariants({ density, layout });
+  const constraint = useConstraintMessage(textareaProps.value);
+  const message = error || constraint.message;
 
   return (
     <Field.Root
       data-slot="field"
       className={styles.root({ className })}
       disabled={textareaProps.disabled}
-      invalid={Boolean(error)}
+      invalid={Boolean(message)}
       name={textareaProps.name}
+      {...constraint.handlers}
     >
       <Field.Label className={styles.label({ className: labelHidden ? "sr-only" : undefined })} htmlFor={id}>{label}</Field.Label>
       <textarea className={styles.control({ className: "min-h-28 resize-y py-2" })} id={id} {...textareaProps} />
-      <FieldMessages description={description} descriptionClassName={styles.description()} error={error} errorClassName={styles.error()} />
+      <FieldMessages description={description} descriptionClassName={styles.description()} error={message} errorClassName={styles.error()} />
     </Field.Root>
   );
 }
 
-export { SelectField, TextareaField, TextField, fieldVariants, selectFieldStyles };
-export type { SelectFieldProps, SelectOption, TextareaFieldProps, TextFieldProps };
+export { fieldVariants, TextField } from "#src/components/ui/text-field.tsx";
+export { SelectField, TextareaField, selectFieldStyles };
+export type { SelectFieldProps, SelectOption, TextareaFieldProps };
+export type { TextFieldProps } from "#src/components/ui/text-field.tsx";

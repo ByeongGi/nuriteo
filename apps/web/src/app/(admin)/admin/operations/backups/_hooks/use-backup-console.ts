@@ -100,6 +100,7 @@ export function useBackupConsole(initial: BackupState, initialOperations: AdminB
   return {
     draft,
     feedback,
+    isEdited: JSON.stringify(draft) !== JSON.stringify(state.policy),
     mutation,
     nextOperationPage,
     operationPage,

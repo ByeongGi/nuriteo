@@ -131,7 +131,7 @@ function ConnectionSettings({ connection, isPending, isUsedByRemote, name, onDis
     <CollapsibleRoot className="rounded-none border-0">
       <CollapsibleTrigger className="px-0">
         <span className="flex flex-wrap items-center gap-2">{name}{isUsedByRemote ? <Badge size="sm" tone="success" variant="status">이 프로젝트에서 사용 중</Badge> : null}</span>
-        <span className="flex items-center gap-2 text-xs font-normal text-muted-foreground">토큰 관리<CollapsibleIndicator>⌄</CollapsibleIndicator></span>
+        <span className="flex items-center gap-2 text-xs font-normal text-muted-foreground">토큰 관리<CollapsibleIndicator /></span>
       </CollapsibleTrigger>
       <CollapsiblePanel>
         <CollapsibleContent className="grid gap-4 border-0 px-0.5">

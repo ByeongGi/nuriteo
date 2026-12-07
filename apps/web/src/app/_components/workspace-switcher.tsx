@@ -33,7 +33,7 @@ export function WorkspaceSwitcher({ current, workspaces }: Readonly<{
 
   return (
     <MenuRoot>
-      <MenuTrigger aria-label={`워크스페이스 전환, 현재 ${current?.displayLabel ?? "선택 안 함"}`} className={styles.trigger()}>
+      <MenuTrigger aria-label={`${name} ${kind}, 워크스페이스 전환`} className={styles.trigger()}>
         <span aria-hidden="true" className={styles.mark()}>
           {current === undefined ? <AppIcon name="home" /> : Array.from(current.displayLabel.trim())[0]?.toUpperCase()}
         </span>

@@ -64,7 +64,7 @@ assert.equal(savedClosed.previewPath, undefined);
 
 const shell = readStudioShellSources();
 const tree = fs.readFileSync(new URL("../../src/projects/_components/project-file-tree.tsx", import.meta.url), "utf8");
-assert.match(shell, /useUnsavedChangesGuard\(hasUnpublishedChanges \|\| hasUnsavedEditorChange\)/u);
+assert.match(shell, /<UnsavedChangesGuard[^>]+when=\{hasUnpublishedChanges \|\| hasUnsavedEditorChange\}/u);
 assert.match(shell, /is-preview/u);
 assert.match(shell, /onDoubleClick=\{\(\) => selectFile\(path, workspace, "pin"\)\}/u);
 assert.match(tree, /onDoubleClick=\{\(\) => onPin\(node\.file\.path\)\}/u);

@@ -94,8 +94,8 @@ function testAccessibleCredentialBoundary(): void {
   assert.match(signInPage, /isExplicitlySignedOut\(error\)/u);
   assert.match(signInPage, /if \(reauthentication\)/u);
   assert.match(signInPage, /redirect\(returnTo\)/u);
-  assert.match(form, /<label[^>]*htmlFor="email"[^>]*>이메일<\/label>/u);
-  assert.match(form, /<label[^>]*htmlFor="password"[^>]*>비밀번호<\/label>/u);
+  assert.match(form, /<TextField[^>]+id="email"[^>]+label="이메일"/u);
+  assert.match(form, /<TextField[\s\S]+?id="password"\s+label="비밀번호"/u);
   assert.match(form, /autoComplete="username"/u);
   assert.match(form, /autoComplete="current-password"/u);
   assert.match(form, /<form[^>]*method="post"/u);

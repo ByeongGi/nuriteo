@@ -16,6 +16,7 @@ import { PageHeader } from "@/components/ui/page-header.tsx";
 import { Page } from "@/components/ui/page.tsx";
 import { Panel } from "@/components/ui/panel.tsx";
 import { SearchField } from "@/components/ui/search-field.tsx";
+import { RelativeTime } from "@/components/relative-time.tsx";
 import { Feedback } from "@/projects/_components/feedback.tsx";
 import { projectDetailHref, projectHref, projectStudioHref } from "@/projects/_utils/project-links.ts";
 
@@ -32,8 +33,6 @@ const STATE_FILTERS = [
   { label: "보관됨", state: "archived" },
   { label: "전체", state: "all" }
 ] as const;
-
-const dateFormatter = new Intl.DateTimeFormat("ko-KR", { dateStyle: "medium" });
 
 interface ProjectListProps {
   readonly canCreate: boolean;
@@ -109,7 +108,7 @@ function ProjectRow({ project, scope, state }: Readonly<{ project: Project; scop
       end={isActive ? <Link aria-label={`${project.name} 프로젝트 설정`} className={buttonVariants({ variant: "ghost" })} href={settingsHref}>설정</Link> : undefined}
       link={{ href: isActive ? projectStudioHref(scope, project.id) : settingsHref }}
       mark={Array.from(project.name.trim())[0]?.toUpperCase()}
-      meta={`${project.slug} · ${dateFormatter.format(new Date(project.updatedAt))} 변경`}
+      meta={<>{project.slug} · <RelativeTime value={project.updatedAt} /> 변경</>}
       name={project.name}
     />
   );

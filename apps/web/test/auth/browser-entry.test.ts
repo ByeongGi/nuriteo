@@ -162,6 +162,9 @@ try {
     await page.getByRole("link", { name: "로그인하고 시작하기" }).click();
     await page.getByRole("heading", { name: "로그인" }).waitFor();
     assert.equal(new URL(page.url()).pathname, "/sign-in");
+    await page.locator("button[type=submit]").click();
+    assert.equal(await page.getByText("이 항목을 입력하세요.").count(), 2, "missing values must be explained in Korean beside each field");
+    assert.equal(await page.locator("#email").evaluate((element) => element === document.activeElement), true, "focus must move to the first field to fix");
 
     await page.getByLabel("이메일").fill("unknown@example.test");
     await page.getByLabel("비밀번호").fill("not-a-real-password");

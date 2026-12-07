@@ -13,6 +13,7 @@ import { Button } from "#src/components/ui/button.tsx";
 import { SelectField } from "#src/components/ui/field.tsx";
 import { Input } from "#src/components/ui/input.tsx";
 import { SegmentedControl } from "#src/components/ui/segmented-control.tsx";
+import { UnsavedChangesGuard } from "#src/components/unsaved-changes-guard.tsx";
 
 const editorStyles = tv({
   slots: {
@@ -76,6 +77,7 @@ export function SettingEditor({ descriptor, initial, onRestartRequired }: {
         </div>
       </div>
 
+      <UnsavedChangesGuard when={edited} />
       {impact ? <ImpactPreview impact={impact.value} /> : null}
       {feedback ? (
         <ConsoleFeedback error={feedback.tone === "error"} action={feedback.reconcile && <Button type="button" onClick={refresh}>최신 상태 불러오기</Button>}>{feedback.message}</ConsoleFeedback>

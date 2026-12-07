@@ -93,7 +93,7 @@ function SettingEntry({ onRestartRequired, setting }: { readonly onRestartRequir
       <Rows>
         <Row title={descriptor.label} description={descriptor.description}>
           {value}
-          <Button aria-label={`${descriptor.label} 변경`} render={<Link href="/admin/authentication/mfa" />}>정책 화면에서 변경</Button>
+          <Button aria-label={`${descriptor.label} 정책 화면에서 변경`} render={<Link href="/admin/authentication/mfa" />}>정책 화면에서 변경</Button>
         </Row>
       </Rows>
     );

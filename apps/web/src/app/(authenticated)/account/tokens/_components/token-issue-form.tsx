@@ -94,7 +94,7 @@ export function TokenIssueForm({ feedback, pending, onCancel, onSubmit }: Readon
           <CollapsibleRoot className={styles.advanced()} open={advancedOpen} onOpenChange={setAdvancedOpen}>
             <CollapsibleTrigger className={styles.advancedTrigger()}>
               <span>세부 권한</span>
-              <span className={styles.advancedSummary()}>{scopes.length}개 선택 <CollapsibleIndicator>⌄</CollapsibleIndicator></span>
+              <span className={styles.advancedSummary()}>{scopes.length}개 선택 <CollapsibleIndicator /></span>
             </CollapsibleTrigger>
             <CollapsiblePanel>
               <CollapsibleContent className={styles.advancedContent()}>

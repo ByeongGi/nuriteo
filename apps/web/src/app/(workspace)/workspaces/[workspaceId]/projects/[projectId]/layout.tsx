@@ -1,23 +1,32 @@
-import { getProject } from "@/services/projects/api.ts";
-import { getCurrentWorkspaces } from "@/services/workspaces/api.ts";
-
+import type { Metadata } from "next";
 import Link from "next/link";
-import { redirect } from "next/navigation";
 import type { ReactNode } from "react";
 
 import { buttonVariants } from "#src/components/ui/button.styles.ts";
 import { PageHeader } from "#src/components/ui/page-header.tsx";
 import { PageTabs } from "#src/components/ui/page-tabs.tsx";
 import { Page } from "#src/components/ui/page.tsx";
-import { createServerApiClient } from "#src/lib/api/server-client.ts";
+import { loadProjectContext } from "@/app/(workspace)/workspaces/[workspaceId]/projects/[projectId]/_utils/project-context.ts";
 
-export default async function ProjectLayout({ children, params }: Readonly<{ children: ReactNode; params: Promise<{ workspaceId: string; projectId: string }> }>) {
+interface ProjectLayoutProps {
+  readonly children: ReactNode;
+  readonly params: Promise<{ workspaceId: string; projectId: string }>;
+}
+
+export async function generateMetadata({ params }: ProjectLayoutProps): Promise<Metadata> {
   const { projectId, workspaceId } = await params;
-  const client = await createServerApiClient();
-  const workspaces = (await getCurrentWorkspaces(client)).data.workspaces;
-  const workspace = workspaces.find((item) => item.storageScopeId === workspaceId);
-  if (workspace === undefined) redirect("/workspaces");
-  const project = (await getProject(client, { owner: { ownerType: workspace.ownerType, ownerId: workspace.ownerId }, projectId })).data;
+  try {
+    const { name } = (await loadProjectContext(workspaceId, projectId)).project.data;
+    return { title: { default: name, template: `%s · ${name} · NURITEO` } };
+  } catch {
+    // The layout below meets the same failure and shows the not-found or error screen, which still needs a title.
+    return { title: { absolute: "프로젝트를 열 수 없음 · NURITEO" } };
+  }
+}
+
+export default async function ProjectLayout({ children, params }: ProjectLayoutProps) {
+  const { projectId, workspaceId } = await params;
+  const { project: { data: project }, workspace } = await loadProjectContext(workspaceId, projectId);
   const workspaceHref = `/workspaces/${encodeURIComponent(workspaceId)}`;
   const base = `${workspaceHref}/projects/${encodeURIComponent(projectId)}`;
   return (

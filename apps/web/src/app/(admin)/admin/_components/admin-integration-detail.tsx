@@ -103,7 +103,7 @@ export function IntegrationFacts({ items }: { readonly items: readonly Integrati
 export function IntegrationTechnicalDetails({ items }: { readonly items: readonly IntegrationFact[] }) {
   return (
     <CollapsibleRoot>
-      <CollapsibleTrigger>기술 정보<CollapsibleIndicator>⌄</CollapsibleIndicator></CollapsibleTrigger>
+      <CollapsibleTrigger>기술 정보<CollapsibleIndicator /></CollapsibleTrigger>
       <CollapsiblePanel><CollapsibleContent><IntegrationFacts items={items} /></CollapsibleContent></CollapsiblePanel>
     </CollapsibleRoot>
   );
@@ -111,5 +111,5 @@ export function IntegrationTechnicalDetails({ items }: { readonly items: readonl
 
 export function formatIntegrationDate(value: string | null): string {
   if (value === null) return "확인 기록 없음";
-  return new Intl.DateTimeFormat("ko-KR", { dateStyle: "medium", timeStyle: "short" }).format(new Date(value));
+  return new Intl.DateTimeFormat("ko-KR", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Seoul" }).format(new Date(value));
 }

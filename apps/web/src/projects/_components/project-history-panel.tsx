@@ -67,7 +67,7 @@ export function ProjectHistoryPanel({ hasLocalDraft, onProjectCommit, onReloadPr
 
       {!archived && (
         <Panel description="중요한 변경 전에 서버에 저장된 현재 상태를 이름 붙여 남겨 두세요." title="새 버전">
-          <form aria-busy={isMutating} className="grid items-end gap-3 sm:grid-cols-[minmax(0,1fr)_auto]" onSubmit={createVersion}>
+          <form aria-busy={isMutating} className="grid items-start gap-3 sm:[&>[data-slot=button]]:mt-[1.5625rem] sm:grid-cols-[minmax(0,1fr)_auto]" onSubmit={createVersion}>
             <TextField autoComplete="off" disabled={isMutating || projectEtag === undefined} label="버전 이름" maxLength={200} name="versionName" placeholder="출시 전 점검" required />
             <Button disabled={isMutating || projectEtag === undefined} type="submit">{createLabel}</Button>
           </form>

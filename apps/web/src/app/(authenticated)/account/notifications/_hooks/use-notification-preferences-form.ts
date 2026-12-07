@@ -15,6 +15,7 @@ import type { FormEvent } from "react";
 export function useNotificationPreferencesForm(initialPreferences: NotificationPreferences) {
   const mutation = useExclusiveMutation();
   const [preferences, setPreferences] = useState(initialPreferences);
+  const [isEdited, setIsEdited] = useState(false);
   const [feedback, setFeedback] = useState<{ readonly error: boolean; readonly text: string }>();
 
   async function save(event: FormEvent<HTMLFormElement>) {
@@ -42,6 +43,7 @@ export function useNotificationPreferencesForm(initialPreferences: NotificationP
           { csrfToken: readCsrfCredential() }
         );
         setPreferences(result.data);
+        setIsEdited(false);
         setFeedback({ error: false, text: "알림 설정을 저장했습니다." });
       } catch (error) {
         setFeedback(preferenceFailure(error));
@@ -51,7 +53,12 @@ export function useNotificationPreferencesForm(initialPreferences: NotificationP
 
   return {
     feedback,
+    isEdited,
     isPending: mutation.isPending,
+    markEdited: () => {
+      setIsEdited(true);
+      setFeedback(undefined);
+    },
     preferences,
     save
   };

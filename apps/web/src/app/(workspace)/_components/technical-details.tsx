@@ -4,7 +4,7 @@ import { CollapsibleContent, CollapsibleIndicator, CollapsiblePanel, Collapsible
 export function TechnicalDetails({ items }: Readonly<{ items: readonly { readonly label: string; readonly value: string }[] }>) {
   return (
     <CollapsibleRoot>
-      <CollapsibleTrigger>기술 정보<CollapsibleIndicator>⌄</CollapsibleIndicator></CollapsibleTrigger>
+      <CollapsibleTrigger>기술 정보<CollapsibleIndicator /></CollapsibleTrigger>
       <CollapsiblePanel>
         <CollapsibleContent>
           <dl className="m-0 grid gap-3">

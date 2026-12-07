@@ -36,7 +36,7 @@ function testStandaloneAndDependencyContract(): void {
   assert.match(buttonStyles, /const buttonVariants = tv\(/u);
   assert.doesNotMatch(buttonStyles, /["']use client["']/u);
   assert.match(read("src/components/ui/badge.tsx"), /const badgeVariants = tv\(/u);
-  const fieldSource = read("src/components/ui/field.tsx");
+  const fieldSource = read("src/components/ui/field.tsx") + read("src/components/ui/text-field.tsx");
   assert.match(fieldSource, /@base-ui\/react\/field/u);
   assert.match(fieldSource, /@base-ui\/react\/select/u);
   assert.match(fieldSource, /const fieldVariants = tv\(/u);

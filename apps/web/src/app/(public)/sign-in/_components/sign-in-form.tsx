@@ -9,7 +9,7 @@ import { signInHref } from "@/app/(public)/sign-in/_utils/return-to.ts";
 import { ProductEntryShell } from "@/app/_components/product-entry-shell.tsx";
 import { SystemStateMessage } from "@/app/_components/system-state-message.tsx";
 import { Button } from "@/components/ui/button.tsx";
-import { Input } from "@/components/ui/input.tsx";
+import { TextField } from "@/components/ui/text-field.tsx";
 
 interface SignInFormProps {
   readonly activated?: boolean;
@@ -63,36 +63,31 @@ export function SignInForm({
       ) : null}
 
       <form className={styles.form()} method="post" onSubmit={handleSubmit} aria-busy={isPending}>
-        <div className={styles.field()}>
-          <label className={styles.label()} htmlFor="email">이메일</label>
-          <Input
-            id="email"
-            name="email"
-            type="email"
-            size="lg"
-            autoComplete="username"
-            inputMode="email"
-            maxLength={320}
-            required
-            disabled={isPending}
-          />
-        </div>
-
-        <div className={styles.field()}>
-          <label className={styles.label()} htmlFor="password">비밀번호</label>
-          <Input
-            ref={passwordInput}
-            id="password"
-            name="password"
-            type="password"
-            size="lg"
-            autoComplete="current-password"
-            required
-            disabled={isPending}
-            aria-describedby={error ? "sign-in-error" : undefined}
-            aria-invalid={error ? true : undefined}
-          />
-        </div>
+        <TextField
+          autoComplete="username"
+          controlClassName={styles.control()}
+          disabled={isPending}
+          id="email"
+          inputMode="email"
+          label="이메일"
+          maxLength={320}
+          name="email"
+          required
+          type="email"
+        />
+        <TextField
+          ref={passwordInput}
+          aria-describedby={error ? "sign-in-error" : undefined}
+          aria-invalid={error ? true : undefined}
+          autoComplete="current-password"
+          controlClassName={styles.control()}
+          disabled={isPending}
+          id="password"
+          label="비밀번호"
+          name="password"
+          required
+          type="password"
+        />
 
         {error ? (
           <SystemStateMessage id="sign-in-error" tone="danger">

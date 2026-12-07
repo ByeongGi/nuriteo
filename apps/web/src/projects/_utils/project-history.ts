@@ -12,7 +12,8 @@ export const VERSION_PAGE_SIZE = 20;
 
 const timestampFormatter = new Intl.DateTimeFormat("ko-KR", {
   dateStyle: "medium",
-  timeStyle: "short"
+  timeStyle: "short",
+  timeZone: "Asia/Seoul"
 });
 
 export function historyLoadedStatus(versionCount: number, recoveryCount: number): string {

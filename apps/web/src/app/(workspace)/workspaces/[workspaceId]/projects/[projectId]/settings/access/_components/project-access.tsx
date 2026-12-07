@@ -59,7 +59,7 @@ export function ProjectAccess({ workspaceId, ...input }: ProjectAccessInput & { 
       <ProjectFailure error={error} needsReconciliation={needsReconciliation} onReconcile={reconcile} />
       {candidates.length > 0 && (
         <Panel description={PROJECT_ROLE_HELP} title="멤버에게 권한 주기">
-          <form aria-busy={isPending} className="grid items-end gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(8rem,.35fr)_auto]" onSubmit={addRole}>
+          <form aria-busy={isPending} className="grid items-start gap-3 sm:[&>[data-slot=button]]:mt-[1.5625rem] sm:grid-cols-[minmax(0,1fr)_minmax(8rem,.35fr)_auto]" onSubmit={addRole}>
             <SelectField
               disabled={isPending || !hasAvailableMembers}
               label="워크스페이스 멤버"

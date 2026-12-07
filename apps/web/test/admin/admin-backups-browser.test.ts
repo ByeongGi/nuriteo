@@ -91,6 +91,9 @@ try {
     await page.goto(`${origin}/admin/operations/backups/policy`, { waitUntil: "networkidle" });
     await page.getByRole("combobox", { name: "백업 기준 시간대" }).click();
     await page.getByRole("option", { name: "대한민국 표준시 (Asia/Seoul)" }).click();
+    await page.getByRole("link", { name: "직접 실행" }).click();
+    await page.getByRole("alertdialog", { name: "저장하지 않고 나갈까요?" }).getByRole("button", { name: "계속 편집" }).click();
+    assert.equal(new URL(page.url()).pathname, "/admin/operations/backups/policy", "unsaved changes must not be lost to a link");
     await page.getByRole("button", { name: "백업 설정 저장" }).click();
     await page.getByRole("status").filter({ hasText: "감사 로그" }).waitFor();
     assert.equal(mutations[0]?.etag, '"backup-policy-v1"');

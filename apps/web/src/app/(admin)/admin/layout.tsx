@@ -1,6 +1,7 @@
 import { getMfaStatus } from "@/services/mfa/api.ts";
 import { listNotifications } from "@/services/notifications/api.ts";
 import { getCurrentUser } from "@/services/session/api.ts";
+import { getCurrentWorkspaces } from "@/services/workspaces/api.ts";
 
 import { cookies, headers } from "next/headers";
 import { redirect, unstable_rethrow } from "next/navigation";
@@ -30,10 +31,11 @@ export default function AdminLayout({ children }: Readonly<{ children: ReactNode
 async function AdminSessionBoundary({ children }: Readonly<{ children: ReactNode }>) {
   try {
     const client = await createServerApiClient();
-    const [current, mfa, notifications] = await Promise.all([
+    const [current, mfa, notifications, workspaces] = await Promise.all([
       getCurrentUser(client),
       getMfaStatus(client),
-      listNotifications(client, { limit: 1 }).catch(() => undefined)
+      listNotifications(client, { limit: 1 }).catch(() => undefined),
+      getCurrentWorkspaces(client).catch(() => undefined)
     ]);
 
     if (mfa.data.restricted) redirect("/mfa");
@@ -55,7 +57,7 @@ async function AdminSessionBoundary({ children }: Readonly<{ children: ReactNode
         navigation={<AdminNavigation />}
         themeMode={themeMode}
         unreadCount={notifications?.data.unreadCount ?? 0}
-        workspaces={[]}
+        workspaces={workspaces?.data.workspaces ?? []}
       >
         {children}
       </AppShell>

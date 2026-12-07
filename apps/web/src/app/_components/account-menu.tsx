@@ -32,7 +32,7 @@ export function AccountMenu({ displayName, email, themeMode }: Readonly<{
 
   return (
     <MenuRoot>
-      <MenuTrigger aria-label={`${displayName} 계정 메뉴`} className={styles.trigger()}>
+      <MenuTrigger aria-label={`${displayName} ${email}, 계정 메뉴`} className={styles.trigger()}>
         <span aria-hidden="true" className={styles.avatar()}>{Array.from(displayName.trim())[0]?.toUpperCase() ?? "N"}</span>
         <span className={styles.copy()}>
           <span className={styles.name()}>{displayName}</span>

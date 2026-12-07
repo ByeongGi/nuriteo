@@ -10,7 +10,7 @@ import { Button } from "#src/components/ui/button.tsx";
 const confirmationDialogStyles = tv({
   slots: {
     backdrop:
-      "fixed inset-0 z-[100] bg-[color-mix(in_srgb,var(--n-color-bg-canvas)_64%,transparent)] backdrop-blur-sm transition-opacity duration-fast data-[ending-style]:opacity-0 data-[starting-style]:opacity-0 motion-reduce:transition-none",
+      "fixed inset-0 z-[100] bg-black/45 transition-opacity duration-fast data-[ending-style]:opacity-0 data-[starting-style]:opacity-0 motion-reduce:transition-none",
     viewport: "fixed inset-0 z-[100] grid place-items-center overflow-y-auto p-5",
     popup:
       "grid w-full max-w-[30rem] grid-cols-[auto_minmax(0,1fr)] gap-4 rounded-xl border border-border bg-raised p-6 text-foreground shadow-overlay outline-none transition-[opacity,transform] duration-fast data-[ending-style]:scale-[0.98] data-[ending-style]:opacity-0 data-[starting-style]:scale-[0.98] data-[starting-style]:opacity-0 motion-reduce:transition-none",

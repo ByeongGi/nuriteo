@@ -7,7 +7,7 @@ import { resolveComponentClassName } from "#src/components/ui/component-class-na
 
 const drawerStyles = tv({
   slots: {
-    backdrop: "fixed inset-0 z-[100] bg-[color-mix(in_srgb,var(--n-color-bg-canvas)_64%,transparent)] backdrop-blur-sm transition-opacity duration-fast data-[ending-style]:opacity-0 data-[starting-style]:opacity-0 motion-reduce:transition-none",
+    backdrop: "fixed inset-0 z-[100] bg-black/45 transition-opacity duration-fast data-[ending-style]:opacity-0 data-[starting-style]:opacity-0 motion-reduce:transition-none",
     viewport: "fixed inset-0 z-[100] flex items-end justify-center",
     popup: "max-h-[90dvh] w-full max-w-2xl rounded-t-2xl border border-b-0 border-border bg-raised text-foreground shadow-overlay outline-none transition-transform duration-normal data-[ending-style]:translate-y-full data-[starting-style]:translate-y-full motion-reduce:transition-none",
     handle: "mx-auto mt-3 h-1 w-10 rounded-full bg-strong-border",

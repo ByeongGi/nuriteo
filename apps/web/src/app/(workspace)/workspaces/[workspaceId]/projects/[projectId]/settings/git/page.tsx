@@ -5,7 +5,7 @@ import { PageForm } from "#src/components/ui/page.tsx";
 import { SectionHeader } from "#src/components/ui/section-header.tsx";
 import { ProjectGitPanel } from "@/projects/_components/project-git-panel.tsx";
 
-export const metadata: Metadata = { title: "프로젝트 Git" };
+export const metadata: Metadata = { title: "Git" };
 
 export default async function GitSettingsPage({ params }: { readonly params: Promise<{ projectId: string; workspaceId: string }> }) {
   const { projectId, workspaceId } = await params;

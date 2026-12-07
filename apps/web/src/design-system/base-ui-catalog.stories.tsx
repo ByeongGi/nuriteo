@@ -106,7 +106,7 @@ function CatalogPreview() {
             </AccordionItem>
           </AccordionRoot>
           <CollapsibleRoot>
-            <CollapsibleTrigger>고급 설정 <CollapsibleIndicator>⌄</CollapsibleIndicator></CollapsibleTrigger>
+            <CollapsibleTrigger>고급 설정 <CollapsibleIndicator /></CollapsibleTrigger>
             <CollapsiblePanel><CollapsibleContent>필요한 경우에만 노출하는 보조 설정입니다.</CollapsibleContent></CollapsiblePanel>
           </CollapsibleRoot>
         </section>

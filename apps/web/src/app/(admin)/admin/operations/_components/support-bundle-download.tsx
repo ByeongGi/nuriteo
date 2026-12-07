@@ -39,7 +39,7 @@ export function SupportBundleDownload({ preview }: { readonly preview: AdminSupp
     >
       {state === "failed" ? <ConsoleFeedback error>진단 파일을 만들지 못했습니다. 잠시 뒤 다시 시도하세요.</ConsoleFeedback> : null}
       <CollapsibleRoot className="rounded-none border-0 bg-transparent">
-        <CollapsibleTrigger className="w-fit justify-start px-0 font-medium hover:bg-transparent hover:underline">파일에 들어가는 정보 보기<CollapsibleIndicator>⌄</CollapsibleIndicator></CollapsibleTrigger>
+        <CollapsibleTrigger className="w-fit justify-start px-0 font-medium hover:bg-transparent hover:underline">파일에 들어가는 정보 보기<CollapsibleIndicator /></CollapsibleTrigger>
         <CollapsiblePanel>
           <CollapsibleContent className="grid gap-x-6 gap-y-4 border-t-0 px-0 pb-0 md:grid-cols-2">
             <ItemList items={preview.includes} title="들어가는 정보" />

@@ -128,7 +128,7 @@ export function RecordRow({ actions, children, details }: Readonly<{ actions?: R
         <div className={css.recordLine()}>
           <CollapsibleTrigger className={css.recordTrigger()}>
             {children}
-            <CollapsibleIndicator>⌄</CollapsibleIndicator>
+            <CollapsibleIndicator />
           </CollapsibleTrigger>
           {actions ? <div className={css.recordActions()}>{actions}</div> : null}
         </div>
@@ -143,7 +143,7 @@ export function RecordRow({ actions, children, details }: Readonly<{ actions?: R
 export function Disclosure({ children, title }: Readonly<{ children: ReactNode; title: string }>) {
   return (
     <CollapsibleRoot className="rounded-xl">
-      <CollapsibleTrigger className="min-h-12 rounded-xl px-5 max-[48rem]:px-4">{title}<CollapsibleIndicator>⌄</CollapsibleIndicator></CollapsibleTrigger>
+      <CollapsibleTrigger className="min-h-12 rounded-xl px-5 max-[48rem]:px-4">{title}<CollapsibleIndicator /></CollapsibleTrigger>
       <CollapsiblePanel><CollapsibleContent className="grid gap-4 px-5 py-4 max-[48rem]:px-4">{children}</CollapsibleContent></CollapsiblePanel>
     </CollapsibleRoot>
   );

@@ -195,5 +195,5 @@ function IssuedInvitation({ onStartAnother, url }: { readonly onStartAnother: ()
 }
 
 function formatExpiry(value: string): string {
-  return new Intl.DateTimeFormat("ko-KR", { dateStyle: "medium", timeStyle: "short" }).format(new Date(value));
+  return new Intl.DateTimeFormat("ko-KR", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Seoul" }).format(new Date(value));
 }

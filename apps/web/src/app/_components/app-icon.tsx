@@ -7,6 +7,7 @@ export type AppIconName =
   | "backup"
   | "check"
   | "chevrons"
+  | "close"
   | "email"
   | "exit"
   | "git"
@@ -14,6 +15,7 @@ export type AppIconName =
   | "invitation"
   | "maintenance"
   | "members"
+  | "menu"
   | "mfa"
   | "notification"
   | "oidc"
@@ -22,6 +24,7 @@ export type AppIconName =
   | "projects"
   | "recovery"
   | "registry"
+  | "search"
   | "settings"
   | "smtp"
   | "teams"
@@ -52,6 +55,9 @@ const ICON_PATHS: Record<AppIconName, ReactNode> = {
   backup: <><path d="M3 5.5h10v8H3zM4.5 2.5h7v3h-7z" /><path d="M6 9h4M8 7v4" /></>,
   audit: <><path d="M4 2.5h8v11H4zM6.5 5.5h3M6.5 8h3M6.5 10.5h2" /></>,
   updates: <><path d="M13 5V2.5l-2 2A5 5 0 1 0 12.5 11" /></>,
+  search: <><circle cx="7" cy="7" r="4.25" /><path d="m10.25 10.25 3.25 3.25" /></>,
+  close: <path d="m4 4 8 8M12 4l-8 8" />,
+  menu: <path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11" />,
   settings: <><circle cx="8" cy="8" r="2" /><path d="M8 2.5v1.25M8 12.25v1.25M13.5 8h-1.25M3.75 8H2.5M11.9 4.1l-.9.9M5 11l-.9.9M11.9 11.9 11 11M5 5l-.9-.9" /></>
 };
 

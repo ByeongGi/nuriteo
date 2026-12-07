@@ -11,6 +11,7 @@ import { PageForm } from "@/components/ui/page.tsx";
 import { Panel } from "@/components/ui/panel.tsx";
 import { SectionHeader } from "@/components/ui/section-header.tsx";
 import { SwitchField } from "@/components/ui/switch.tsx";
+import { UnsavedChangesGuard } from "@/components/unsaved-changes-guard.tsx";
 
 const notificationPreferencesStyles = tv({
   slots: {
@@ -33,7 +34,7 @@ const optionalEmails = [
 export function NotificationPreferencesForm({ initialPreferences }: Readonly<{
   initialPreferences: NotificationPreferences;
 }>) {
-  const { feedback, isPending, preferences, save } = useNotificationPreferencesForm(initialPreferences);
+  const { feedback, isEdited, isPending, markEdited, preferences, save } = useNotificationPreferencesForm(initialPreferences);
   const styles = notificationPreferencesStyles();
 
   return (
@@ -55,11 +56,12 @@ export function NotificationPreferencesForm({ initialPreferences }: Readonly<{
               </div>
               {optionalEmails.map((email) => (
                 <div className={styles.row()} key={email.name}>
-                  <SwitchField name={email.name} label={email.label} description={email.description} defaultChecked={initialPreferences[email.name]} />
+                  <SwitchField name={email.name} label={email.label} description={email.description} defaultChecked={initialPreferences[email.name]} onCheckedChange={markEdited} />
                 </div>
               ))}
             </div>
           </Panel>
+          <UnsavedChangesGuard when={isEdited} />
           <SystemStateFeedback feedback={feedback} />
           <div><Button type="submit" variant="primary" disabled={isPending}>{isPending ? "저장 중…" : "알림 설정 저장"}</Button></div>
         </form>

@@ -517,7 +517,7 @@ function testProjectSourceContracts() {
   assert.match(legacyStudioPage, /redirect\(/u);
   assert.doesNotMatch(legacyStudioPage, /<ProjectStudioScreen|createServerApiClient/u);
   assert.match(workspaceProjectStudioPage, /<ProjectStudioScreen/u);
-  assert.match(workspaceProjectStudioPage, /getProject/u);
+  assert.match(workspaceProjectStudioPage, /await loadProjectContext\(workspaceId, projectId\)/u);
   assert.match(studioScreen, /key=\{`\$\{props\.workspaceScope\}:\$\{project\.id\}:\$\{project\.state\}(?::\$\{openCount\})?`\}/u);
   assert.match(ideShell, /command\.length > MAX_TERMINAL_COMMAND_CHARS/u);
   assert.match(ideShell, /aria-label="프로젝트 파일"/u);

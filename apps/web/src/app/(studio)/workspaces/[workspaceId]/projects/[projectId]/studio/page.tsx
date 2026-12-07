@@ -1,16 +1,11 @@
-import { getProject } from "@/services/projects/api.ts";
-import { getCurrentWorkspaces } from "@/services/workspaces/api.ts";
-
 import type { Metadata } from "next";
 import { redirect, unstable_rethrow } from "next/navigation";
 
 import { EntryUnavailable } from "#src/app/_components/entry-unavailable.tsx";
 import { ProjectStudioScreen } from "@/app/(studio)/projects/[projectId]/studio/_components/project-studio-screen.tsx";
 import { isExplicitlySignedOut, safeRequestReference } from "#src/lib/api/presentation-error.ts";
-import { createServerApiClient } from "#src/lib/api/server-client.ts";
+import { loadProjectContext } from "@/app/(workspace)/workspaces/[workspaceId]/projects/[projectId]/_utils/project-context.ts";
 import { previewOriginConfiguration } from "#src/lib/preview/config.ts";
-
-export const metadata: Metadata = { title: "Studio" };
 
 const CONTENT_HASH = /^[0-9a-f]{64}$/u;
 
@@ -18,26 +13,27 @@ interface Props {
   readonly params: Promise<{ projectId: string; workspaceId: string }>;
 }
 
+export async function generateMetadata({ params }: Props): Promise<Metadata> {
+  const { projectId, workspaceId } = await params;
+  try {
+    return { title: `${(await loadProjectContext(workspaceId, projectId)).project.data.name} Studio` };
+  } catch {
+    return { title: "Studio" };
+  }
+}
+
 export default async function WorkspaceProjectStudioPage({ params }: Props) {
   const { projectId, workspaceId } = await params;
 
   try {
-    const client = await createServerApiClient();
-    const workspaces = (await getCurrentWorkspaces(client)).data.workspaces;
-    const workspace = workspaces.find((item) => item.storageScopeId === workspaceId);
-    if (workspace === undefined) redirect("/workspaces");
-
-    const projectResult = await getProject(client, {
-      owner: { ownerType: workspace.ownerType, ownerId: workspace.ownerId },
-      projectId
-    });
+    const { project, workspace } = await loadProjectContext(workspaceId, projectId);
 
     return (
       <ProjectStudioScreen
         {...runtimeAssetRevisionProps()}
         previewConfiguration={previewOriginConfiguration()}
-        project={projectResult.data}
-        projectEtag={projectResult.etag}
+        project={project.data}
+        projectEtag={project.etag}
         workspaceLabel={workspace.displayLabel}
         workspaceScope={workspace.storageScopeId}
       />

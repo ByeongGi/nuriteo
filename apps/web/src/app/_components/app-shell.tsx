@@ -3,14 +3,17 @@
 import type { Workspace } from "@nuriteo/api-client";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useState } from "react";
 import type { ReactNode } from "react";
 import { tv } from "tailwind-variants";
 
 import { AccountMenu } from "#src/app/_components/account-menu.tsx";
 import { AppIcon } from "#src/app/_components/app-icon.tsx";
 import { appNavigationStyles } from "#src/app/_components/app-navigation.tsx";
+import { CommandPalette, CommandPaletteTrigger } from "#src/app/_components/command-palette.tsx";
 import { WorkspaceSwitcher } from "#src/app/_components/workspace-switcher.tsx";
-import { CollapsibleContent, CollapsiblePanel, CollapsibleRoot, CollapsibleTrigger } from "#src/components/ui/collapsible.tsx";
+import { buttonVariants } from "#src/components/ui/button.styles.ts";
+import { DialogClose, DialogPopup, DialogPortal, DialogRoot, DialogTitle, DialogTrigger } from "#src/components/ui/dialog.tsx";
 import { LoadingShell } from "#src/components/ui/loading-shell.tsx";
 import { Page } from "#src/components/ui/page.tsx";
 import type { ThemeMode } from "#src/lib/theme.ts";
@@ -27,9 +30,9 @@ const appShellStyles = tv({
     content: "min-w-0 bg-background",
     maintenance: "flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-warning/30 bg-warning-subtle px-8 py-3 text-sm text-warning max-[48rem]:px-4",
     mobileHeader: "sticky top-0 z-[var(--n-z-sticky)] hidden min-h-14 items-center justify-between border-b border-border bg-sidebar px-4 max-[48rem]:flex",
-    mobileMenu: "rounded-none border-0 bg-transparent",
-    mobileTrigger: "min-h-11 w-auto border border-border bg-surface px-4",
-    mobilePanel: "fixed inset-x-0 top-14 flex h-[calc(100dvh-3.5rem)] flex-col gap-4 overflow-y-auto border-0 bg-sidebar p-4",
+    mobileTrigger: "min-h-11 gap-2",
+    mobileBar: "-mx-4 -mt-4 flex min-h-14 shrink-0 items-center justify-between border-b border-border px-4",
+    mobilePanel: "fixed inset-0 z-[var(--n-z-dialog)] flex h-dvh max-w-none flex-col gap-4 overflow-y-auto rounded-none border-0 bg-sidebar p-4 min-[48.0625rem]:hidden",
     placeholder: "block animate-pulse rounded-md bg-active motion-reduce:animate-none"
   }
 });
@@ -51,23 +54,38 @@ interface AppShellProps {
 export function AppShell(props: AppShellProps) {
   const styles = appShellStyles();
   const pathname = usePathname();
+  const [menuPath, setMenuPath] = useState<string>();
+  const [isPaletteOpen, setIsPaletteOpen] = useState(false);
+
+  function openPalette() {
+    setMenuPath(undefined);
+    setIsPaletteOpen(true);
+  }
 
   return (
     <div className={styles.root()} data-slot="app-shell">
       <aside className={styles.sidebar()}>
         <ShellBrand area={props.area} />
-        <ShellMenu {...props} />
+        <ShellMenu {...props} onOpenPalette={openPalette} />
       </aside>
 
       <header className={styles.mobileHeader()}>
         <ShellBrand area={props.area} />
-        <CollapsibleRoot className={styles.mobileMenu()} key={pathname}>
-          <CollapsibleTrigger className={styles.mobileTrigger()}>메뉴</CollapsibleTrigger>
-          <CollapsiblePanel>
-            <CollapsibleContent className={styles.mobilePanel()}><ShellMenu {...props} /></CollapsibleContent>
-          </CollapsiblePanel>
-        </CollapsibleRoot>
+        <DialogRoot open={menuPath === pathname} onOpenChange={(open) => setMenuPath(open ? pathname : undefined)}>
+          <DialogTrigger className={buttonVariants({ className: styles.mobileTrigger() })}><AppIcon name="menu" />메뉴</DialogTrigger>
+          <DialogPortal>
+            <DialogPopup className={styles.mobilePanel()}>
+              <DialogTitle className="sr-only">메뉴</DialogTitle>
+              <div className={styles.mobileBar()}>
+                <ShellBrand area={props.area} />
+                <DialogClose className={buttonVariants({ className: styles.mobileTrigger() })}><AppIcon name="close" />닫기</DialogClose>
+              </div>
+              <ShellMenu {...props} onOpenPalette={openPalette} />
+            </DialogPopup>
+          </DialogPortal>
+        </DialogRoot>
       </header>
+      <CommandPalette isInstanceAdmin={props.isInstanceAdmin} open={isPaletteOpen} workspace={props.workspace} workspaces={props.workspaces} onOpenChange={setIsPaletteOpen} />
 
       <div className={styles.content()}>
         {props.maintenanceReadOnly ? (
@@ -85,15 +103,16 @@ export function AppShell(props: AppShellProps) {
 function ShellBrand({ area }: Readonly<{ area: AppShellProps["area"] }>) {
   const styles = appShellStyles();
   return (
-    <Link aria-label={area === "admin" ? "NURITEO 관리자 홈" : "NURITEO 홈"} className={styles.brand()} href={area === "admin" ? "/admin/operations" : "/workspaces"}>
+    <Link className={styles.brand()} href={area === "admin" ? "/admin/operations" : "/workspaces"}>
       <span aria-hidden="true" className={styles.brandMark()}>N</span>
       <span>NURITEO</span>
       {area === "admin" ? <span className={styles.brandArea()}>관리자</span> : null}
+      <span className="sr-only">홈</span>
     </Link>
   );
 }
 
-function ShellMenu({ area, displayName, email, isInstanceAdmin, navigation, themeMode, unreadCount, workspace, workspaces }: AppShellProps) {
+function ShellMenu({ area, displayName, email, isInstanceAdmin, navigation, onOpenPalette, themeMode, unreadCount, workspace, workspaces }: AppShellProps & { readonly onOpenPalette: () => void }) {
   const styles = appShellStyles();
   const links = appNavigationStyles();
   const pathname = usePathname();
@@ -102,6 +121,7 @@ function ShellMenu({ area, displayName, email, isInstanceAdmin, navigation, them
   return (
     <>
       {area === "admin" ? null : <WorkspaceSwitcher current={workspace} workspaces={workspaces} />}
+      <CommandPaletteTrigger onOpen={onOpenPalette} />
       <div className={styles.navigation()}>{navigation}</div>
       <div className={styles.footer()}>
         <Link aria-current={pathname === "/notifications" ? "page" : undefined} className={links.link()} href="/notifications">

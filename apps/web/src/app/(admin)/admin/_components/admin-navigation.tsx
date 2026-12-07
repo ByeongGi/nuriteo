@@ -3,7 +3,7 @@
 import { AppNavigation } from "#src/app/_components/app-navigation.tsx";
 import type { AppNavigationSection } from "#src/app/_components/app-navigation.tsx";
 
-const sections: readonly AppNavigationSection[] = [
+export const adminNavigationSections: readonly AppNavigationSection[] = [
   {
     label: "운영",
     items: [
@@ -41,5 +41,5 @@ const sections: readonly AppNavigationSection[] = [
 ];
 
 export function AdminNavigation() {
-  return <AppNavigation label="시스템 관리" sections={sections} />;
+  return <AppNavigation label="시스템 관리" sections={adminNavigationSections} />;
 }

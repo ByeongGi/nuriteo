@@ -125,7 +125,7 @@ function ResetView({ closeReset, feedback, mutation, reset, search, selectTarget
       <PageHeader title="접근 복구" description="인증 앱과 복구 코드를 모두 잃은 사용자의 2단계 인증을 초기화합니다." />
       <PageForm>
         <Panel>
-          <form className="flex items-end gap-3 max-[40rem]:grid" onSubmit={search} role="search" aria-busy={busy}>
+          <form className="flex items-start gap-3 max-[40rem]:grid min-[40.0625rem]:[&>[data-slot=button]]:mt-[1.5625rem]" onSubmit={search} role="search" aria-busy={busy}>
             <TextField className="flex-1" label="이메일 또는 표시 이름으로 찾기" name="query" required minLength={2} maxLength={200} autoComplete="off" />
             <Button type="submit" variant="primary" disabled={busy}>사용자 검색</Button>
           </form>
