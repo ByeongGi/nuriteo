@@ -1,38 +1,31 @@
 "use client";
 
 import Link from "next/link";
-import { tv } from "tailwind-variants";
 
-import { Button } from "#src/components/ui/button.tsx";
 import { SystemState } from "#src/app/_components/system-state.tsx";
+import { buttonVariants } from "#src/components/ui/button.styles.ts";
+import { Button } from "#src/components/ui/button.tsx";
 
 interface ErrorViewProps {
-  homeHref?: string | undefined;
-  homeLabel?: string | undefined;
-  onRetry: () => void;
-  reference?: string | undefined;
+  readonly homeHref?: string | undefined;
+  readonly homeLabel?: string | undefined;
+  readonly onRetry: () => void;
+  readonly reference?: string | undefined;
 }
 
-export function ErrorView({ homeHref = "/", homeLabel = "홈으로 돌아가기", onRetry, reference }: ErrorViewProps) {
-  const styles = errorViewStyles();
+export function ErrorView({ homeHref = "/", homeLabel = "홈으로 가기", onRetry, reference }: ErrorViewProps) {
   return (
     <SystemState
       actions={(
         <>
-          <Button className={styles.action()} variant="primary" onClick={onRetry}>
-            다시 시도
-          </Button>
-          <Button className={styles.action()} render={<Link href={homeHref} />}>
-            {homeLabel}
-          </Button>
+          <Button variant="primary" onClick={onRetry}>다시 시도</Button>
+          <Link className={buttonVariants({ className: "no-underline", variant: "ghost" })} href={homeHref}>{homeLabel}</Link>
         </>
       )}
-      description="작업 내용은 변경되지 않았습니다. 페이지를 다시 시도하거나 홈으로 돌아가세요."
-      kind="service-unavailable"
+      alert
+      description="일시적인 문제일 수 있습니다. 이미 저장한 작업은 그대로 있지만, 저장하지 않은 입력은 다시 작성해야 할 수 있습니다."
       reference={reference}
-      title="이 페이지를 안전하게 불러오지 못했습니다"
+      title="화면을 불러오지 못했습니다"
     />
   );
 }
-
-const errorViewStyles = tv({ slots: { action: "max-[24rem]:w-full" } });

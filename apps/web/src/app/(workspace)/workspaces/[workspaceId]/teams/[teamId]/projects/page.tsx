@@ -13,10 +13,10 @@ export default async function TeamProjectsPage({ params }: { readonly params: Pr
   const href = `/workspaces/${encodeURIComponent(workspaceId)}/teams/${encodeURIComponent(teamId)}/projects`;
   try {
     const context = await loadTeamContext(workspaceId, teamId);
-    return <TeamProjectManager canManage={context.canManageProjects} grants={context.projectRoles} organizationId={context.organization.id} organizationName={context.organization.displayName} projects={context.projects} team={context.team} workspaceId={workspaceId} />;
+    return <TeamProjectManager canManage={context.canManageProjects} grants={context.projectRoles} organizationId={context.organization.id} projects={context.projects} team={context.team} workspaceId={workspaceId} />;
   } catch (error) {
     unstable_rethrow(error);
     if (isExplicitlySignedOut(error)) redirect("/sign-in");
-    return <EntryUnavailable title="프로젝트 접근을 불러올 수 없습니다" description="팀의 프로젝트 역할을 안전하게 불러오지 못했습니다." reference={safeRequestReference(error)} retryHref={href} />;
+    return <EntryUnavailable embedded title="프로젝트 접근을 불러올 수 없습니다" description="잠시 후 다시 시도하세요." reference={safeRequestReference(error)} retryHref={href} />;
   }
 }

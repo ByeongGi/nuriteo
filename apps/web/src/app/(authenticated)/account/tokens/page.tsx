@@ -7,7 +7,7 @@ import { EntryUnavailable } from "#src/app/_components/entry-unavailable.tsx";
 import { safeRequestReference } from "#src/lib/api/presentation-error.ts";
 import { createServerApiClient } from "#src/lib/api/server-client.ts";
 
-export const metadata: Metadata = { title: "개인 액세스 토큰" };
+export const metadata: Metadata = { title: "개인 토큰" };
 
 export default async function AccountTokensPage() {
   const target = { kind: "personal" as const };
@@ -17,8 +17,9 @@ export default async function AccountTokensPage() {
   } catch (error) {
     return (
       <EntryUnavailable
-        title="개인 액세스 토큰을 일시적으로 사용할 수 없습니다"
-        description="자격 증명은 발급·변경·노출되지 않았습니다. 다시 시도하기 전에 계정 상태를 확인하세요."
+        embedded
+        title="토큰을 불러오지 못했습니다"
+        description="만들어 둔 토큰은 그대로 작동합니다. 잠시 후 다시 시도하세요."
         reference={safeRequestReference(error)}
         retryHref="/account/tokens"
       />

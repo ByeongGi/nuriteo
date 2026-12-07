@@ -55,7 +55,11 @@ async function rotatedSessionContract(): Promise<void> {
 }
 
 function sourceContracts(): void {
-  const security = read("src/app/(public)/mfa/_components/security.tsx");
+  const security = [
+    read("src/app/(public)/mfa/_components/security.tsx"),
+    read("src/app/(public)/mfa/_components/mfa-recovery-codes.tsx"),
+    read("src/app/(public)/mfa/_components/mfa-code-form.tsx")
+  ].join("\n");
   const policy = [
     read("src/app/(admin)/admin/_components/mfa-policy-editor.tsx"),
     read("src/app/(admin)/admin/_hooks/use-mfa-policy-editor.ts")
@@ -66,7 +70,7 @@ function sourceContracts(): void {
   const layout = read("src/app/(authenticated)/layout.tsx");
   const qr = read("src/lib/qr-matrix.ts");
   assert.match(security, /한 번만 표시됩니다/u);
-  assert.match(security, /계속하려면 코드를 복사하세요/u);
+  assert.match(security, /disabled=\{!saved\} onClick=\{onFinish\}/u);
   assert.match(security, /중요한 변경에는 다시 인증/u);
   assert.match(security, /로그아웃 또는 계정 전환/u);
   assert.match(policy, /활성 로컬 관리자/u);

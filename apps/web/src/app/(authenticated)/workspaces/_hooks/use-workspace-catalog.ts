@@ -2,11 +2,11 @@
 
 import { useDeferredValue, useMemo, useState } from "react";
 
+import { SEARCHABLE_LIST_SIZE } from "@/app/(workspace)/_utils/searchable-list.ts";
+
 import type { Workspace } from "@nuriteo/api-client";
 
 type WorkspaceFilter = "all" | Workspace["ownerType"];
-
-const WORKSPACE_FILTER_THRESHOLD = 8;
 
 export function useWorkspaceCatalog(workspaces: readonly Workspace[]) {
   const [filter, setFilter] = useState<WorkspaceFilter>("all");
@@ -39,6 +39,6 @@ export function useWorkspaceCatalog(workspaces: readonly Workspace[]) {
     query,
     setFilter,
     setQuery,
-    showFilters: workspaces.length >= WORKSPACE_FILTER_THRESHOLD
+    showFilters: workspaces.length >= SEARCHABLE_LIST_SIZE
   };
 }

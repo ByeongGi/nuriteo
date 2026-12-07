@@ -19,6 +19,7 @@ const serverEntry = path.join(standaloneWeb, "server.js");
 const adminId = "0199ee6c-c777-7000-8000-000000009001";
 const inviteeId = "0199ee6c-c777-7000-8000-000000009101";
 const organizationId = "0199ee6c-c777-7000-8000-000000009201";
+const sharedScopeId = "0199ee6c-c777-7000-8000-000000009202";
 const activationId = "0199ee6c-c777-7000-8000-000000009301";
 const activationToken = `nrt_inv_${"a".repeat(43)}`;
 const csrfToken = `nrt_csrf_${"c".repeat(43)}`;
@@ -153,6 +154,9 @@ const core = http.createServer(async (request, response) => {
   if (request.method === "GET" && requestPath === `/api/v1/organizations/${organizationId}`) {
     response.setHeader("etag", '"org-v1"');
     return sendJson(response, organization());
+  }
+  if (request.method === "GET" && requestPath.startsWith(`/api/v1/workspaces/organizations/${organizationId}/projects?`)) {
+    return sendJson(response, { items: [], nextCursor: null });
   }
   if (request.method === "GET" && requestPath === `/api/v1/organizations/${organizationId}/members`) {
     return sendJson(response, { items: visibleMemberPage() });
@@ -337,14 +341,15 @@ try {
     await inviteePage.getByRole("heading", { name: "관리자 권한이 필요합니다" }).waitFor();
 
     journeyStage = "create-organization-open";
-    await adminPage.goto(`${publicOrigin}/organizations`, { waitUntil: "networkidle" });
+    await adminPage.goto(`${publicOrigin}/workspaces/new/organization`, { waitUntil: "networkidle" });
     journeyStage = "create-organization-form";
-    await adminPage.getByLabel("조직 주소").fill("alpha");
-    await adminPage.getByLabel("조직 이름").fill("Alpha Organization");
+    await adminPage.getByLabel("워크스페이스 이름").fill("Alpha Organization");
+    assert.equal(await adminPage.getByLabel("워크스페이스 주소").inputValue(), "alpha-organization");
+    await adminPage.getByLabel("워크스페이스 주소").fill("alpha");
     journeyStage = "create-organization-submit";
     const [organizationResponse] = await Promise.all([
       adminPage.waitForResponse((response) => response.request().method() === "POST" && response.url().endsWith("/api/v1/organizations")),
-      adminPage.getByRole("button", { name: "조직 만들기" }).click()
+      adminPage.getByRole("button", { name: "워크스페이스 만들기" }).click()
     ]);
     if (organizationResponse.status() !== 201) journeyStage = "create-organization-response-status";
     assert.equal(organizationResponse.status(), 201);
@@ -354,35 +359,31 @@ try {
     assert.equal(organizationResponse.headers().location, `/api/v1/organizations/${organizationId}`);
     await waitForCondition(() => organizationCreated);
     journeyStage = "create-organization-navigation";
-    try {
-      await adminPage.waitForURL(
-        new RegExp(`/organizations\\?organization=${organizationId}$`, "u"),
-        { waitUntil: "domcontentloaded", timeout: 15_000 }
-      );
-    } catch (error) {
-      throw new Error(`Organization was created but navigation was not rendered: ${adminPage.url()}`, { cause: error });
-    }
-    assert.equal(adminPage.url(), `${publicOrigin}/organizations?organization=${organizationId}`);
-    try {
-      await adminPage.getByRole("heading", { name: "멤버 초대" }).waitFor();
-    } catch (error) {
-      journeyStage = "create-organization-view-missing";
-      journeyStage = (await adminPage.getByText("Organizations are temporarily unavailable", { exact: true }).count()) > 0
-        ? "create-organization-unavailable"
-        : "create-organization-view-missing";
-      throw new Error(`Organization navigation did not render the management view: ${adminPage.url()} ${await adminPage.locator("body").innerText()}`, { cause: error });
-    }
-    await adminPage.getByLabel("조직 이름").fill("Alpha Organization Renamed");
+    const workspaceUrl = `${publicOrigin}/workspaces/${sharedScopeId}`;
+    await adminPage.waitForURL(workspaceUrl, { timeout: 15_000 });
+    journeyStage = "create-organization-view-missing";
+    await adminPage.getByText("첫 프로젝트를 만들어 보세요").waitFor();
+    journeyStage = "rename-organization";
+    await adminPage.goto(`${workspaceUrl}/settings`, { waitUntil: "networkidle" });
+    await adminPage.getByRole("textbox", { name: "워크스페이스 이름" }).fill("Alpha Organization Renamed");
     await adminPage.getByRole("button", { name: "이름 저장" }).click();
     await adminPage.getByRole("alert").filter({ hasText: "최신 버전을 불러온 뒤" }).waitFor();
     assert.equal(observedIfMatch, '"org-v1"');
     journeyStage = "validate-invitation-form";
+    const openInviteForm = () => adminPage.goto(`${workspaceUrl}/members/invite`, { waitUntil: "networkidle" });
+    const openInvitations = async () => {
+      await adminPage.goto(`${workspaceUrl}/members/invitations`, { waitUntil: "networkidle" });
+    };
+    const showAllInvitations = () => adminPage.getByRole("button", { name: /^전체/u }).click();
+    const pendingInvitation = adminPage.getByRole("list", { name: "워크스페이스 초대" }).locator("li").filter({ hasText: "수락 대기" });
+    await openInviteForm();
     const inviteeEmail = adminPage.getByLabel("초대할 이메일");
     assert.equal(await inviteeEmail.getAttribute("type"), "text");
     assert.equal(await inviteeEmail.getAttribute("inputmode"), "email");
     assert.equal(await inviteeEmail.evaluate((input: HTMLInputElement) => input.maxLength), -1);
-    assert.equal(await inviteeEmail.getAttribute("aria-describedby"), "organization-invitation-email-help");
-    await adminPage.getByText("기존 누리터 계정에 사용하는 이메일을 입력하세요.", { exact: true }).waitFor();
+    const inviteeEmailHelp = await inviteeEmail.evaluate((input) =>
+      document.getElementById(input.getAttribute("aria-describedby") ?? "")?.textContent);
+    assert.match(inviteeEmailHelp ?? "", /누리터 로그인에 쓰는 이메일/u);
     assert.equal(await adminPage.getByLabel("Invitee user ID").count(), 0);
 
     const legacyStatus = await adminPage.evaluate(async ({ csrfToken: csrf, inviteeId: userId, organizationId: id }) => {
@@ -427,7 +428,7 @@ try {
     for (const unicodeEmail of [bmpUnicodeEmail, astralUnicodeEmail]) {
       const requestsBefore = invitationBffRequestCount;
       await adminPage.getByLabel("초대할 이메일").fill(unicodeEmail);
-      await adminPage.getByRole("button", { name: "초대 발급" }).click();
+      await adminPage.getByRole("button", { name: "초대하기" }).click();
       await waitForCondition(() => observedUnavailableEmails.includes(unicodeEmail));
       await adminPage.getByRole("alert").filter({ hasText: "사용할 수 없는 계정이거나 이미 초대 또는 참여한 계정" }).waitFor();
       assert.equal(invitationBffRequestCount, requestsBefore + 1);
@@ -436,37 +437,38 @@ try {
     }
 
     await adminPage.getByLabel("초대할 이메일").fill("unavailable@example.test");
-    await adminPage.getByRole("button", { name: "초대 발급" }).click();
+    await adminPage.getByRole("button", { name: "초대하기" }).click();
     const unavailableError = adminPage.getByRole("alert").filter({ hasText: "사용할 수 없는 계정이거나 이미 초대 또는 참여한 계정" });
     await unavailableError.waitFor();
     assert.equal((await unavailableError.textContent())?.includes("unavailable@example.test"), false);
     assert.equal(organizationIssueCount, 0);
 
     await adminPage.getByLabel("초대할 이메일").fill("mail-queued@example.test");
-    await adminPage.getByRole("button", { name: "초대 발급" }).click();
-    await adminPage.getByRole("status").filter({ hasText: "조직 초대 이메일을 전송 대기열" }).waitFor();
+    await adminPage.getByRole("button", { name: "초대하기" }).click();
+    await adminPage.getByRole("status").filter({ hasText: "초대 이메일을 보내도록 예약" }).waitFor();
     assert.equal(await adminPage.locator("output").count(), 0);
     assert.equal(organizationIssueCount, 0);
 
     journeyStage = "issue-and-revoke-invitation";
     await adminPage.getByLabel("초대할 이메일").fill("Invitee@Example.Test");
-    await adminPage.getByRole("button", { name: "초대 발급" }).click();
+    await adminPage.getByRole("button", { name: "초대하기" }).click();
     let invitationUrl = await visibleOneTimeUrl(adminPage);
     await waitForCondition(() => organizationIssueCount === 1);
     assert.equal(await adminPage.getByLabel("초대할 이메일").inputValue(), "");
-    await adminPage.reload({ waitUntil: "networkidle" });
+    await openInvitations();
     await adminPage.getByRole("button", { name: "다시 발급" }).click();
     const reissuedUrl = await visibleOneTimeUrl(adminPage);
     assert.notEqual(reissuedUrl, invitationUrl);
     const revokedUrl = reissuedUrl;
     await waitForCondition(() => organizationReissueCount === 1);
-    await adminPage.reload({ waitUntil: "networkidle" });
-    await adminPage.getByText(/교체됨 · .* 만료/u).waitFor();
-    const pendingInvitation = adminPage.getByRole("list", { name: "조직 초대" }).locator("li").filter({ hasText: "전달 대기" });
-    await pendingInvitation.getByRole("button", { name: "취소" }).click();
+    await openInvitations();
+    await showAllInvitations();
+    await adminPage.getByText("새 초대로 바뀜", { exact: true }).waitFor();
+    await pendingInvitation.getByRole("button", { name: "초대 취소" }).click();
     await waitForCondition(() => organizationRevokeCount === 1);
-    await adminPage.reload({ waitUntil: "networkidle" });
-    await adminPage.getByText(/취소됨 · .* 만료/u).waitFor();
+    await openInvitations();
+    await showAllInvitations();
+    await adminPage.getByText("취소됨", { exact: true }).waitFor();
 
     journeyStage = "validate-revoked-invitation";
     await inviteePage.goto(revokedUrl, { waitUntil: "networkidle" });
@@ -480,8 +482,9 @@ try {
     assert.equal((await terminalError.textContent())?.includes("nrt_org_inv_"), false);
 
     journeyStage = "validate-malformed-terminal-responses";
+    await openInviteForm();
     await adminPage.getByLabel("초대할 이메일").fill("invitee@example.test");
-    await adminPage.getByRole("button", { name: "초대 발급" }).click();
+    await adminPage.getByRole("button", { name: "초대하기" }).click();
     const malformedUrl = await visibleOneTimeUrl(adminPage);
     await waitForCondition(() => organizationIssueCount === 2);
 
@@ -509,15 +512,14 @@ try {
     assert.equal(await inviteePage.getByText("Alpha Organization", { exact: true }).count(), 0);
     assert.equal(await inviteePage.getByText("조직 초대를 거절했습니다", { exact: false }).count(), 0);
 
-    await adminPage.reload({ waitUntil: "networkidle" });
-    const malformedPending = adminPage.getByRole("list", { name: "조직 초대" }).locator("li").filter({ hasText: "전달 대기" });
-    await malformedPending.getByRole("button", { name: "취소" }).click();
+    await openInvitations();
+    await pendingInvitation.getByRole("button", { name: "초대 취소" }).click();
     await waitForCondition(() => organizationRevokeCount === 2);
-    await adminPage.reload({ waitUntil: "networkidle" });
 
     journeyStage = "decline-issue";
+    await openInviteForm();
     await adminPage.getByLabel("초대할 이메일").fill("invitee@example.test");
-    await adminPage.getByRole("button", { name: "초대 발급" }).click();
+    await adminPage.getByRole("button", { name: "초대하기" }).click();
     const declineUrl = await visibleOneTimeUrl(adminPage);
     await waitForCondition(() => organizationIssueCount === 3);
     journeyStage = "decline-open";
@@ -532,7 +534,7 @@ try {
 
     journeyStage = "accept-invitation";
     await adminPage.getByLabel("초대할 이메일").fill("invitee@example.test");
-    await adminPage.getByRole("button", { name: "초대 발급" }).click();
+    await adminPage.getByRole("button", { name: "초대하기" }).click();
     invitationUrl = await visibleOneTimeUrl(adminPage);
     await waitForCondition(() => organizationIssueCount === 4);
     await inviteePage.goto(invitationUrl, { waitUntil: "networkidle" });
@@ -544,34 +546,34 @@ try {
     await inviteePage.getByRole("status").filter({ hasText: "조직 초대를 수락했습니다" }).waitFor();
     journeyStage = "accept-workspaces";
     await inviteePage.getByText("Invitee Personal", { exact: true }).waitFor();
-    const shared = inviteePage.getByRole("article").filter({ hasText: "Alpha Organization" });
-    await shared.getByText("조직 워크스페이스", { exact: true }).waitFor();
-    assert.match(await shared.getByRole("link", { name: "프로젝트 열기" }).getAttribute("href") ?? "", /workspace=0199ee6c-c777-7000-8000-000000009202/u);
-    await inviteePage.goto(`${publicOrigin}/organizations?organization=${organizationId}`, {
-      waitUntil: "networkidle"
-    });
-    await inviteePage.getByText("멤버 권한에서는 조직 정보를 조회할 수만 있습니다.").waitFor();
-    assert.equal(await inviteePage.getByRole("heading", { name: "멤버 초대" }).count(), 0);
+    const shared = inviteePage.getByRole("listitem").filter({ hasText: "Alpha Organization" });
+    await shared.getByText("조직 워크스페이스", { exact: false }).waitFor();
+    assert.equal(await shared.getByRole("link").getAttribute("href"), `/workspaces/${sharedScopeId}`);
+    await inviteePage.goto(`${publicOrigin}/organizations?organization=${organizationId}`, { waitUntil: "networkidle" });
+    assert.equal(inviteePage.url(), `${workspaceUrl}/members`);
+    await inviteePage.getByText("초대와 역할 변경은 소유자가 할 수 있습니다", { exact: false }).waitFor();
+    assert.equal(await inviteePage.getByRole("link", { name: "멤버 초대" }).count(), 0);
+    await inviteePage.goto(`${workspaceUrl}/members/invite`, { waitUntil: "networkidle" });
+    assert.equal(inviteePage.url(), `${workspaceUrl}/members`, "members must not reach the invitation form");
 
     journeyStage = "mutate-member";
-    await adminPage.goto(`${publicOrigin}/organizations?organization=${organizationId}`, { waitUntil: "networkidle" });
-    const inviteeMember = adminPage.locator(".record-list li").filter({ hasText: "Invited Teammate" });
-    await inviteeMember.getByRole("button", { name: "소유자로 변경" }).click();
-    try {
-      await waitForCondition(() => memberRoleChangeCount === 1);
-    } catch {
-      throw new Error(`member role mutation did not reach Core: ${adminPage.url()} ${await adminPage.locator("body").innerText()}`);
-    }
+    await adminPage.goto(`${workspaceUrl}/members`, { waitUntil: "networkidle" });
+    await adminPage.getByRole("link", { name: "Invited Teammate" }).click();
+    const role = adminPage.getByRole("combobox", { name: "워크스페이스 역할" });
+    await role.click();
+    await adminPage.getByRole("option", { name: "소유자" }).click();
+    await adminPage.getByRole("button", { name: "역할 저장" }).click();
+    await adminPage.getByRole("status").filter({ hasText: "역할을 저장했습니다" }).waitFor();
+    assert.equal(memberRoleChangeCount, 1);
     await adminPage.reload({ waitUntil: "networkidle" });
-    const updatedInviteeMember = adminPage.locator(".record-list li").filter({ hasText: "Invited Teammate" });
-    const makeMember = updatedInviteeMember.getByRole("button", { name: "멤버로 변경" });
-    if (await makeMember.count() !== 1) {
-      throw new Error(`member role mutation was not rendered: ${adminPage.url()} ${await adminPage.locator("body").innerText()}`);
-    }
-    await updatedInviteeMember.getByRole("button", { name: "제외" }).click();
+    assert.match(await role.textContent() ?? "", /소유자/u);
+    await adminPage.getByRole("button", { name: "멤버 제외" }).click();
+    assert.equal(memberDeleteCount, 0, "removal must wait for the confirmation");
+    await adminPage.getByRole("alertdialog").getByRole("button", { name: "멤버 제외" }).click();
     await waitForCondition(() => memberDeleteCount === 1);
+    await adminPage.waitForURL(`${workspaceUrl}/members`);
     await adminPage.reload({ waitUntil: "networkidle" });
-    await adminPage.getByText("Invited Teammate", { exact: true }).waitFor({ state: "detached" });
+    assert.equal(await adminPage.getByText("Invited Teammate", { exact: true }).count(), 0);
     assert.ok(observedMutationCookies.some((value) => value.endsWith(":admin")));
     assert.ok(observedMutationCookies.some((value) => value.endsWith(":invitee")));
     journeyStage = "verify-secret-safety";
@@ -609,7 +611,6 @@ type CollaborationJourneyStage =
   | "create-organization-response-location"
   | "create-organization-response-status"
   | "create-organization-submit"
-  | "create-organization-unavailable"
   | "create-organization-view-missing"
   | "decline-issue"
   | "decline-open"
@@ -618,6 +619,7 @@ type CollaborationJourneyStage =
   | "issue-and-revoke-invitation"
   | "launch-browser"
   | "mutate-member"
+  | "rename-organization"
   | "validate-client-rejection"
   | "validate-invitation-form"
   | "validate-malformed-terminal-responses"
@@ -689,7 +691,7 @@ function currentUser(session: Session) {
 
 function workspaces(session: Session) {
   const personal = { ownerType: "user", ownerId: session === "admin" ? adminId : inviteeId, displayLabel: session === "admin" ? "Admin Personal" : "Invitee Personal", storageScopeId: session === "admin" ? "0199ee6c-c777-7000-8000-000000009003" : "0199ee6c-c777-7000-8000-000000009103" };
-  const shared = { ownerType: "organization", ownerId: organizationId, displayLabel: "Alpha Organization", storageScopeId: "0199ee6c-c777-7000-8000-000000009202" };
+  const shared = { ownerType: "organization", ownerId: organizationId, displayLabel: "Alpha Organization", storageScopeId: sharedScopeId };
   if (!organizationCreated) return [personal];
   if (session === "admin" || members.some((member) => member.userId === inviteeId)) return [personal, shared];
   return [personal];
@@ -701,8 +703,7 @@ function visibleMemberPage(): OrganizationMember[] {
     displayName: `Member ${index + 1}`,
     role: "member"
   }));
-  const invitee = members.find((member) => member.userId === inviteeId);
-  return invitee === undefined ? fillers : [invitee, ...fillers.slice(0, 99)];
+  return [...members, ...fillers].slice(0, 100);
 }
 
 async function visibleOneTimeUrl(page: import("@playwright/test").Page): Promise<string> {

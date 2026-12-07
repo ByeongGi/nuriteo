@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-const message = "검증에 실패했습니다. HTTPS URL, 토큰, TLS 신뢰와 저장소 네트워크 연결을 확인하세요.";
+const message = "연결 정보가 맞지 않거나 서버에 연결할 수 없습니다. 저장소 주소와 접근 토큰을 확인하고, 내부 인증서를 쓰는 서버라면 사설 인증서를 등록하세요.";
 
 export const registryCreateSchema = z.object({
   displayName: z.string().min(1, message).max(200, message),

@@ -1,124 +1,115 @@
+"use client";
+
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { tv } from "tailwind-variants";
 
 import { Badge } from "#src/components/ui/badge.tsx";
-import { AdminSection, AdminSectionHeading } from "#src/app/(admin)/admin/_components/admin-surface.tsx";
+import { CollapsibleContent, CollapsibleIndicator, CollapsiblePanel, CollapsibleRoot, CollapsibleTrigger } from "#src/components/ui/collapsible.tsx";
+import { Panel } from "#src/components/ui/panel.tsx";
 
-const detailStyles = tv({
+const integrationStyles = tv({
   slots: {
-    backLink: "inline-flex w-fit items-center gap-2 text-xs font-medium text-muted-foreground hover:text-foreground",
-    summary: "grid grid-cols-[minmax(0,1.25fr)_minmax(22rem,1fr)] border-t border-muted-border max-[48rem]:grid-cols-1",
-    summaryCopy: "grid content-start gap-2 px-5 py-5 max-[37.5rem]:px-4",
-    summaryTitle: "m-0 text-base font-semibold text-foreground",
-    summaryDescription: "m-0 max-w-[40rem] text-sm leading-6 text-muted-foreground",
-    metrics: "m-0 grid grid-cols-2 border-l border-muted-border max-[48rem]:border-l-0 max-[48rem]:border-t max-[32rem]:grid-cols-1",
-    metric: "grid content-center gap-1 border-b border-muted-border px-5 py-3.5 even:border-l last:border-b-0 nth-last-2:border-b-0 max-[32rem]:border-l-0 max-[32rem]:nth-last-2:border-b max-[37.5rem]:px-4",
-    metricLabel: "text-xs text-muted-foreground",
-    metricValue: "m-0 min-w-0 text-sm font-semibold text-foreground [overflow-wrap:anywhere]",
-    sectionBody: "border-t border-muted-border px-4 py-4",
-    readOnlyGrid: "m-0 grid grid-cols-2 gap-x-8 gap-y-4 max-[40rem]:grid-cols-1",
-    readOnlyItem: "grid min-w-0 gap-1",
-    readOnlyLabel: "text-xs text-muted-foreground",
-    readOnlyValue: "m-0 text-sm font-medium text-foreground [overflow-wrap:anywhere]",
-    actionBar: "flex flex-wrap items-center justify-between gap-3 border-t border-muted-border px-4 py-3 max-[37.5rem]:flex-col max-[37.5rem]:items-stretch max-[37.5rem]:[&_[data-slot=button]]:w-full",
-    actionNote: "m-0 max-w-[40rem] text-xs leading-5 text-muted-foreground",
-    danger: "border-danger/30",
-    dangerCopy: "text-danger"
+    list: "m-0 list-none p-0",
+    row: "border-t border-border first:border-t-0",
+    link: "flex min-h-18 items-center justify-between gap-4 px-5 py-3.5 text-foreground no-underline transition-colors hover:bg-hover focus-visible:outline-offset-[-2px] max-[48rem]:px-4",
+    copy: "grid min-w-0 gap-0.5",
+    name: "text-sm font-semibold [overflow-wrap:anywhere]",
+    meta: "text-sm text-muted-foreground [overflow-wrap:anywhere]",
+    trailing: "flex shrink-0 items-center gap-3 text-muted-foreground",
+    status: "grid justify-items-start gap-2",
+    statusTitle: "m-0 text-base font-semibold text-foreground",
+    statusDescription: "m-0 text-sm text-muted-foreground text-pretty",
+    actions: "flex flex-wrap gap-2 max-[40rem]:grid",
+    facts: "m-0 grid gap-x-8 gap-y-4 min-[40rem]:grid-cols-2",
+    fact: "grid min-w-0 content-start gap-0.5",
+    factLabel: "text-sm text-muted-foreground",
+    factValue: "m-0 text-sm font-medium text-foreground [overflow-wrap:anywhere]"
   }
 });
 
-export interface IntegrationMetric {
+export type IntegrationState = "active" | "disabled";
+
+export interface IntegrationFact {
   readonly label: string;
   readonly value: ReactNode;
 }
 
-export function AdminIntegrationBackLink({ href, children }: { readonly href: string; readonly children: ReactNode }) {
-  return <Link className={detailStyles().backLink()} href={href}><span aria-hidden="true">←</span>{children}</Link>;
+function IntegrationBadge({ state }: { readonly state: IntegrationState }) {
+  if (state === "active") return <Badge size="sm" tone="success" variant="status">사용 중</Badge>;
+  return <Badge size="sm" variant="status">비활성</Badge>;
 }
 
-export function AdminIntegrationSummary({
-  description,
-  metrics,
-  state,
-  title
-}: {
-  readonly description: ReactNode;
-  readonly metrics: readonly IntegrationMetric[];
-  readonly state: "active" | "disabled";
-  readonly title: ReactNode;
+export function IntegrationList({ children, label }: { readonly children: ReactNode; readonly label: string }) {
+  return <ul aria-label={label} className={integrationStyles().list()}>{children}</ul>;
+}
+
+export function IntegrationListItem({ href, meta, name, state }: {
+  readonly href: string;
+  readonly meta: ReactNode;
+  readonly name: string;
+  readonly state: IntegrationState;
 }) {
-  const styles = detailStyles();
+  const styles = integrationStyles();
   return (
-    <AdminSection aria-label="연동 상태 요약">
-      <div className={styles.summary()}>
-        <div className={styles.summaryCopy()}>
-          <Badge className="justify-self-start" size="sm" tone={state === "active" ? "success" : "neutral"} variant="status">
-            {state === "active" ? "서비스에서 사용 중" : "설정 및 검증 필요"}
-          </Badge>
-          <h2 className={styles.summaryTitle()}>{title}</h2>
-          <p className={styles.summaryDescription()}>{description}</p>
-        </div>
-        <dl className={styles.metrics()}>
-          {metrics.map((metric) => (
-            <div className={styles.metric()} key={metric.label}>
-              <dt className={styles.metricLabel()}>{metric.label}</dt>
-              <dd className={styles.metricValue()}>{metric.value}</dd>
-            </div>
-          ))}
-        </dl>
+    <li className={styles.row()}>
+      <Link className={styles.link()} href={href}>
+        <span className={styles.copy()}>
+          <span className={styles.name()}>{name}</span>
+          <span className={styles.meta()}>{meta}</span>
+        </span>
+        <span className={styles.trailing()}><IntegrationBadge state={state} /><span aria-hidden="true">›</span></span>
+      </Link>
+    </li>
+  );
+}
+
+/** Opens a detail screen: what the state means, then the one action that moves it forward. */
+export function IntegrationStatus({ actions, children, description, state, title }: {
+  readonly actions: ReactNode;
+  readonly children?: ReactNode;
+  readonly description: ReactNode;
+  readonly state: IntegrationState;
+  readonly title: string;
+}) {
+  const styles = integrationStyles();
+  return (
+    <Panel>
+      <div className={styles.status()}>
+        <IntegrationBadge state={state} />
+        <h2 className={styles.statusTitle()}>{title}</h2>
+        <p className={styles.statusDescription()}>{description}</p>
       </div>
-    </AdminSection>
+      {children}
+      <div className={styles.actions()}>{actions}</div>
+    </Panel>
   );
 }
 
-export function AdminIntegrationSection({
-  action,
-  children,
-  description,
-  title
-}: {
-  readonly action?: ReactNode;
-  readonly children: ReactNode;
-  readonly description: ReactNode;
-  readonly title: ReactNode;
-}) {
-  const styles = detailStyles();
+export function IntegrationFacts({ items }: { readonly items: readonly IntegrationFact[] }) {
+  const styles = integrationStyles();
   return (
-    <AdminSection>
-      <AdminSectionHeading>
-        <div><h2>{title}</h2><p className="mt-1 text-xs leading-5 text-muted-foreground">{description}</p></div>
-        {action}
-      </AdminSectionHeading>
-      <div className={styles.sectionBody()}>{children}</div>
-    </AdminSection>
-  );
-}
-
-export function AdminIntegrationReadOnlyGrid({ items }: { readonly items: readonly IntegrationMetric[] }) {
-  const styles = detailStyles();
-  return (
-    <dl className={styles.readOnlyGrid()}>
+    <dl className={styles.facts()}>
       {items.map((item) => (
-        <div className={styles.readOnlyItem()} key={item.label}>
-          <dt className={styles.readOnlyLabel()}>{item.label}</dt>
-          <dd className={styles.readOnlyValue()}>{item.value}</dd>
+        <div className={styles.fact()} key={item.label}>
+          <dt className={styles.factLabel()}>{item.label}</dt>
+          <dd className={styles.factValue()}>{item.value}</dd>
         </div>
       ))}
     </dl>
   );
 }
 
-export function AdminIntegrationActionBar({ children, note }: { readonly children: ReactNode; readonly note: ReactNode }) {
-  const styles = detailStyles();
-  return <div className={styles.actionBar()}><p className={styles.actionNote()}>{note}</p><div className="flex flex-wrap gap-2 max-[37.5rem]:contents">{children}</div></div>;
+export function IntegrationTechnicalDetails({ items }: { readonly items: readonly IntegrationFact[] }) {
+  return (
+    <CollapsibleRoot>
+      <CollapsibleTrigger>기술 정보<CollapsibleIndicator>⌄</CollapsibleIndicator></CollapsibleTrigger>
+      <CollapsiblePanel><CollapsibleContent><IntegrationFacts items={items} /></CollapsibleContent></CollapsiblePanel>
+    </CollapsibleRoot>
+  );
 }
 
-export function AdminIntegrationDangerSection({ children, description, title }: { readonly children: ReactNode; readonly description: ReactNode; readonly title: ReactNode }) {
-  const styles = detailStyles();
-  return (
-    <AdminSection className={styles.danger()}>
-      <AdminSectionHeading><div><h2 className={styles.dangerCopy()}>{title}</h2><p className="mt-1 text-xs leading-5 text-muted-foreground">{description}</p></div>{children}</AdminSectionHeading>
-    </AdminSection>
-  );
+export function formatIntegrationDate(value: string | null): string {
+  if (value === null) return "확인 기록 없음";
+  return new Intl.DateTimeFormat("ko-KR", { dateStyle: "medium", timeStyle: "short" }).format(new Date(value));
 }

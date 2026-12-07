@@ -337,7 +337,7 @@ function FoundationsOverview() {
           <div className="foundation-type-specimen foundation-type-specimen--xs">
             <span>Caption</span>
             <p>BUILD 1042</p>
-            <TokenName>--n-font-size-xs · 12px</TokenName>
+            <TokenName>--n-font-size-xs · 13px</TokenName>
           </div>
         </div>
       </Section>

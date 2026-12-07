@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 
-import { visibleStudioExplorerFiles } from "../../src/projects/studio/_utils/explorer-files.ts";
+import { initialStudioFile, visibleStudioExplorerFiles } from "../../src/projects/studio/_utils/explorer-files.ts";
 
 const files = [
   { path: "package.json" },
@@ -17,5 +17,16 @@ assert.deepEqual(visibleStudioExplorerFiles(files).map((file) => file.path), [
   "src/main.tsx",
   "docs/node-modules-notes.md"
 ]);
+
+const openable = [
+  { kind: "text", path: "index.html" },
+  { kind: "binary", path: "logo.png" },
+  { kind: "text", path: "src/App.tsx" }
+];
+assert.equal(initialStudioFile(openable, null)?.path, "src/App.tsx", "a fresh Studio opens the component, not the HTML shell");
+assert.equal(initialStudioFile(openable, "index.html")?.path, "index.html", "the file in the URL wins");
+assert.equal(initialStudioFile(openable, "logo.png")?.path, "src/App.tsx", "a binary file cannot be the initial text file");
+assert.equal(initialStudioFile([{ kind: "text", path: "README.md" }], null)?.path, "README.md");
+assert.equal(initialStudioFile([], null), undefined);
 
 console.log("studio explorer hides npm and pnpm install trees");

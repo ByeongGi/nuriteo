@@ -43,7 +43,6 @@ function CatalogPreview() {
         <section className="grid gap-5 rounded-xl border border-border bg-raised p-5">
           <h2 className="text-lg font-semibold">제품 페이지 구조</h2>
           <PageHeader
-            eyebrow="개발"
             title="프로젝트"
             description="주요 작업과 현재 상태를 모든 사용자 화면에서 같은 순서로 전달합니다."
             actions={<Button variant="primary">새 프로젝트</Button>}

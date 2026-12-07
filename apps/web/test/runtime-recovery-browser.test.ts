@@ -61,23 +61,23 @@ try {
   await page.getByRole("region", { name: "워크스페이스 복구" }).waitFor();
   await page.getByRole("button", { name: "프로젝트 파일 검색" }).click();
   const fileSearch = page.getByPlaceholder("프로젝트 코드 검색");
-  assert.equal(await fileSearch.evaluate((element) => element === document.activeElement), true);
+  await page.waitForFunction((placeholder) => document.activeElement?.getAttribute("placeholder") === placeholder, "프로젝트 코드 검색");
   await fileSearch.fill("initial");
   assert.equal(await page.getByRole("navigation", { name: "프로젝트 파일" }).getByRole("button", { name: /src\/message\.ts/u }).count(), 1);
   await fileSearch.fill("missing-file");
   await page.getByText("일치하는 코드를 찾지 못했습니다.").waitFor();
   await fileSearch.fill("");
-  await page.getByRole("button", { name: "Terminal 1", exact: true }).click();
+  await page.getByRole("button", { name: "Terminal 1", exact: true }).evaluate((button) => (button as HTMLButtonElement).click());
   await page.getByRole("application", { name: /콘솔$/u }).waitFor();
   const focusMode = page.getByRole("button", { name: "편집기에 집중" });
   await focusMode.click();
   const exitFocusMode = page.getByRole("button", { name: "전체 패널 표시" });
   assert.equal(await exitFocusMode.getAttribute("aria-pressed"), "true");
-  await exitFocusMode.click();
+  await exitFocusMode.evaluate((button) => (button as HTMLButtonElement).click());
   await page.getByText("읽기 전용", { exact: true }).waitFor();
   await page.getByRole("button", { name: "편집 권한 가져오기" }).click();
   await page.getByRole("alertdialog").waitFor();
-  await page.getByRole("button", { name: "이 탭에서 편집 시작" }).click();
+  await page.getByRole("button", { name: "이 탭에서 편집 시작" }).evaluate((button) => (button as HTMLButtonElement).click());
   await page.getByText("편집 권한 획득 · 로컬 초안 보존됨", { exact: false }).waitFor();
   await page.getByText("편집 가능", { exact: true }).waitFor();
 

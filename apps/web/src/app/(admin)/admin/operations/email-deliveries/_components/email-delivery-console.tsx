@@ -1,28 +1,57 @@
 "use client";
 
 import type { EmailDelivery, EmailDeliveryCollection, EmailDeliveryState } from "@nuriteo/api-client";
+import Link from "next/link";
 
-import { AdminPageHeader } from "@/app/(admin)/admin/_components/admin-page-header.tsx";
-import { AdminFeedback, AdminPage, AdminSection } from "@/app/(admin)/admin/_components/admin-surface.tsx";
-import { useEmailDeliveryConsole } from "@/app/(admin)/admin/operations/email-deliveries/_hooks/use-email-delivery-console.ts";
-import { Badge } from "@/components/ui/badge.tsx";
-import { Button } from "@/components/ui/button.tsx";
-import { SelectField } from "@/components/ui/field.tsx";
+import { ConsoleFeedback, RecordRow, Rows, StatusSummary, listPagination } from "#src/app/(admin)/admin/operations/_components/console-parts.tsx";
+import { formatDateTime } from "#src/app/(admin)/admin/operations/_utils/format.ts";
+import { useEmailDeliveryConsole } from "#src/app/(admin)/admin/operations/email-deliveries/_hooks/use-email-delivery-console.ts";
+import type { EmailDeliveryAction } from "#src/app/(admin)/admin/operations/email-deliveries/_hooks/use-email-delivery-console.ts";
+import { Badge } from "#src/components/ui/badge.tsx";
+import { Button } from "#src/components/ui/button.tsx";
+import { ConfirmationDialog } from "#src/components/ui/confirmation-dialog.tsx";
+import { EmptyState } from "#src/components/ui/empty-state.tsx";
+import { SelectField } from "#src/components/ui/field.tsx";
+import { PageHeader } from "#src/components/ui/page-header.tsx";
+import { Page } from "#src/components/ui/page.tsx";
+import { Panel } from "#src/components/ui/panel.tsx";
 
-const FILTERS: readonly { readonly value: EmailDeliveryState; readonly label: string }[] = [
-  { value: "dead_letter", label: "최종 실패" },
-  { value: "retry_wait", label: "재시도 대기" },
-  { value: "pending", label: "전송 대기" },
-  { value: "sending", label: "전송 중" },
-  { value: "sent", label: "전송 완료" },
-  { value: "canceled", label: "폐기됨" }
-];
+type Tone = "accent" | "danger" | "neutral" | "success" | "warning";
+
+const STATES: Readonly<Record<EmailDeliveryState, { readonly empty: string; readonly label: string; readonly tone: Tone }>> = {
+  dead_letter: { label: "보내지 못함", tone: "danger", empty: "모두 보냈거나 보내는 중입니다. 보내지 못한 이메일이 생기면 여기에서 다시 보낼 수 있습니다." },
+  retry_wait: { label: "다시 시도 예정", tone: "warning", empty: "일시적인 오류로 다시 시도할 이메일이 여기에 나타납니다." },
+  pending: { label: "보낼 예정", tone: "neutral", empty: "차례를 기다리는 이메일이 여기에 나타납니다." },
+  sending: { label: "보내는 중", tone: "accent", empty: "지금 메일 서버로 보내고 있는 이메일이 여기에 나타납니다." },
+  sent: { label: "보냄", tone: "success", empty: "초대나 보안 알림을 이메일로 보내면 여기에 나타납니다." },
+  canceled: { label: "전송 취소", tone: "neutral", empty: "관리자가 전송을 취소한 이메일이 여기에 나타납니다." }
+};
+
+const STATE_OPTIONS = (Object.keys(STATES) as EmailDeliveryState[]).map((value) => ({ value, label: STATES[value].label }));
+
+const TEMPLATES: Readonly<Record<string, string>> = {
+  "access-token-lifecycle-v1": "액세스 토큰 알림",
+  "activation.invited": "계정 초대",
+  "identity.access.changed": "접근 권한 변경 알림",
+  "identity.access_changed": "접근 권한 변경 알림",
+  "identity.changed": "계정 변경 알림",
+  "identity.password.changed": "비밀번호 변경 알림",
+  "identity.password_changed": "비밀번호 변경 알림",
+  "mfa.enrollment_required": "2단계 인증 등록 요청",
+  "organization.invited": "조직 초대"
+};
+
+const FAILURES: Readonly<Record<string, string>> = {
+  ambiguous: "메일 서버가 받았는지 확인하지 못했습니다",
+  permanent: "메일 서버가 거부했습니다. 받는 주소를 확인하세요",
+  transient: "메일 서버가 일시적으로 응답하지 않았습니다"
+};
 
 export function EmailDeliveryConsole({ initial }: { readonly initial: EmailDeliveryCollection }) {
   const {
-    apply,
     cancelConfirmation,
     collection,
+    confirm,
     confirmation,
     feedback,
     mutation,
@@ -30,114 +59,108 @@ export function EmailDeliveryConsole({ initial }: { readonly initial: EmailDeliv
     pageIndex,
     pages,
     previousPage,
+    requestConfirmation,
     selectState,
     state
   } = useEmailDeliveryConsole(initial);
 
   return (
-    <AdminPage id="main-content" contentWidth="standard">
-      <AdminPageHeader
-        category="운영"
-        title="이메일 전송"
-        description="정제된 전송 메타데이터를 확인하세요. 본문, 토큰, 자격 증명과 공급자 응답 원문은 표시하지 않습니다."
-        aside={<Badge>현재 목록 {collection.items.length}건</Badge>}
-      />
-      {!collection.smtpConfigured ? <div className="flex flex-col gap-3 rounded-lg border border-warning bg-subtle p-4" role="status"><strong>SMTP를 사용할 수 없습니다</strong><span>SMTP를 구성하기 전에는 대기 중인 이메일을 전송할 수 없습니다. 앱 내 알림은 계속 정상적으로 제공됩니다.</span></div> : null}
-      <AdminSection className="overflow-hidden" aria-labelledby="delivery-list-title">
-        <div className="flex items-center justify-between gap-3 px-4 py-3 max-[37.5rem]:flex-col max-[37.5rem]:items-stretch [&_h2]:m-0">
-          <div><h2 id="delivery-list-title" className="text-sm">전송 내역</h2><p className="m-0 mt-1 text-xs text-muted-foreground">선택한 상태의 작업을 25건씩 확인합니다.</p></div>
-          <SelectField
-            label="상태"
-            density="compact"
-            options={FILTERS}
-            value={state}
-            disabled={mutation.isPending}
-            onValueChange={(nextValue) => selectState(nextValue as EmailDeliveryState)}
-          />
-        </div>
-        {collection.items.length === 0 ? <p className="m-0 grid min-h-48 place-content-center justify-items-center border-t border-muted-border text-center text-foreground">이 상태의 전송 작업이 없습니다.</p> : (
-          <div className="overflow-x-auto border-t border-muted-border">
-            <table className="w-full min-w-[58rem] table-fixed border-collapse text-left">
-              <colgroup><col className="w-[22%]" /><col className="w-[15%]" /><col className="w-[21%]" /><col className="w-[10%]" /><col className="w-[9%]" /><col className="w-[13%]" /><col className="w-[10%]" /></colgroup>
-              <thead className="bg-subtle/70 text-xs font-semibold text-muted-foreground [&_th]:border-b [&_th]:border-muted-border [&_th]:px-4 [&_th]:py-2.5"><tr><th scope="col">수신자</th><th scope="col">템플릿</th><th scope="col">리소스</th><th scope="col">상태</th><th scope="col">시도</th><th scope="col">최근 변경</th><th scope="col" className="text-right">작업</th></tr></thead>
-              <tbody>
-            {collection.items.map((delivery) => {
-              const pending = (function () {
-    if (confirmation?.id === delivery.id) {
-        return (confirmation.operation);
-    }
-    return (undefined);
-})();
-              return (
-                <EmailDeliveryRows delivery={delivery} key={delivery.id} pending={pending} disabled={mutation.isPending} onApply={apply} onCancelConfirmation={cancelConfirmation} />
-              );
-            })}
-              </tbody>
-            </table>
-          </div>
-        )}
-        <footer className="flex items-center justify-between gap-4 border-t border-muted-border px-4 py-3 max-[37.5rem]:flex-col max-[37.5rem]:items-stretch"><span className="text-xs text-muted-foreground" aria-live="polite">{pageIndex + 1}페이지 · 현재 {collection.items.length}건 · 페이지당 최대 25건</span><nav className="flex justify-end gap-2 max-[37.5rem]:[&_[data-slot=button]]:flex-1" aria-label="이메일 전송 내역 페이지 이동"><Button size="sm" disabled={pageIndex === 0 || mutation.isPending} onClick={previousPage}>이전</Button><Button size="sm" variant="primary" disabled={(pageIndex >= pages.length - 1 && collection.nextCursor === null) || mutation.isPending} onClick={() => void nextPage()}>{mutation.isPending ? "불러오는 중…" : "다음"}</Button></nav></footer>
-      </AdminSection>
-      {feedback ? <AdminFeedback feedbackTone={(function () {
-    if (feedback.error) {
-        return ("danger");
-    }
-    return ("success");
-})()} role={(function () {
-    if (feedback.error) {
-        return ("alert");
-    }
-    return ("status");
-})()}>{feedback.text}</AdminFeedback> : null}
-    </AdminPage>
+    <Page aria-busy={mutation.isPending}>
+      <PageHeader title="이메일 전송" description="초대와 보안 알림이 잘 전달됐는지 확인하고, 보내지 못한 이메일을 다시 보냅니다. 이메일 본문은 표시하지 않습니다." />
+      {collection.smtpConfigured ? null : (
+        <StatusSummary
+          actions={<Button render={<Link href="/admin/system/settings?category=smtp" />}>SMTP 설정 보기</Button>}
+          badge="이메일 꺼짐"
+          tone="warning"
+          title="지금은 이메일을 보낼 수 없습니다"
+          description="메일 서버(SMTP)가 연결되어 있지 않습니다. 앱 안의 알림은 계속 전달되며, 초대는 링크를 직접 전달해야 합니다."
+        />
+      )}
+      {feedback ? <ConsoleFeedback error={feedback.error}>{feedback.text}</ConsoleFeedback> : null}
+      <Panel
+        flush
+        title="전송 내역"
+        actions={<SelectField className="w-44" label="전송 상태" labelHidden options={STATE_OPTIONS} value={state} disabled={mutation.isPending} onValueChange={(next) => void selectState(next as EmailDeliveryState)} />}
+        footer={listPagination({
+          busy: mutation.isPending,
+          hasNext: pageIndex < pages.length - 1 || collection.nextCursor !== null,
+          hasPrevious: pageIndex > 0,
+          label: "이메일 전송 내역 페이지 이동",
+          onNext: () => void nextPage(),
+          onPrevious: previousPage,
+          page: pageIndex + 1
+        })}
+      >
+        {collection.items.length === 0
+          ? <EmptyState title={`'${STATES[state].label}' 상태인 이메일이 없습니다`}>{STATES[state].empty}</EmptyState>
+          : <Rows>{collection.items.map((delivery) => <DeliveryRow delivery={delivery} disabled={mutation.isPending} key={delivery.id} onAction={requestConfirmation} />)}</Rows>}
+      </Panel>
+      <DeliveryConfirmation busy={mutation.isPending} confirmation={confirmation} onCancel={cancelConfirmation} onConfirm={() => void confirm()} />
+    </Page>
   );
 }
 
-function EmailDeliveryRows({ delivery, disabled, onApply, onCancelConfirmation, pending }: { readonly delivery: EmailDelivery; readonly disabled: boolean; readonly onApply: (delivery: EmailDelivery, operation: "cancel" | "retry") => Promise<void>; readonly onCancelConfirmation: () => void; readonly pending: "cancel" | "retry" | undefined }) {
-  return <>
-    <tr className="hover:bg-hover [&>td]:border-b [&>td]:border-muted-border [&>td]:px-4 [&>td]:py-3 [&>td]:align-middle">
-      <td><div className="grid min-w-0 gap-1"><strong className="truncate text-sm">{delivery.recipientEmail}</strong><span className="truncate text-xs text-muted-foreground">{delivery.errorClass ?? "오류 없음"}{delivery.smtpCode === null ? "" : ` · SMTP ${delivery.smtpCode}`}</span></div></td>
-      <td><span className="block truncate text-xs" title={delivery.templateId}>{delivery.templateId}</span></td>
-      <td><div className="grid min-w-0 gap-1"><span className="truncate text-sm">{delivery.resourceType}</span><span className="truncate font-mono text-xs text-muted-foreground" title={delivery.resourceId}>{delivery.resourceId}</span></div></td>
-      <td><Badge size="sm" variant="status" tone={delivery.state === "sent" ? "success" : (function () {
-    if (delivery.state === "dead_letter") {
-        return ("danger");
-    }
-    return ("neutral");
-})()}>{FILTERS.find((item) => item.value === delivery.state)?.label ?? delivery.state}</Badge></td>
-      <td className="text-sm">{delivery.attemptCount}회</td>
-      <td><time className="whitespace-nowrap text-xs text-muted-foreground" dateTime={delivery.updatedAt}>{formatDate(delivery.updatedAt)}</time></td>
-      <td><div className="flex justify-end gap-2">{delivery.state === "dead_letter" ? <Button size="sm" variant={(function () {
-    if (pending === "retry") {
-        return ("danger");
-    }
-    return ("secondary");
-})()} disabled={disabled} onClick={() => void onApply(delivery, "retry")}>{(function () {
-    if (pending === "retry") {
-        return ("확인");
-    }
-    return ("재시도");
-})()}</Button> : null}{(["pending", "retry_wait"] as const).includes(delivery.state as "pending" | "retry_wait") ? <Button size="sm" variant={(function () {
-    if (pending === "cancel") {
-        return ("danger");
-    }
-    return ("secondary");
-})()} disabled={disabled} onClick={() => void onApply(delivery, "cancel")}>{(function () {
-    if (pending === "cancel") {
-        return ("확인");
-    }
-    return ("폐기");
-})()}</Button> : null}</div></td>
-    </tr>
-    {pending ? <tr><td className="border-b border-danger bg-subtle px-4 py-3 text-sm text-danger" colSpan={7}><div className="flex items-center justify-between gap-4"><span role="alert">{(function () {
-    if (pending === "retry") {
-        return ("현재 전송 가능 여부를 다시 확인한 뒤 새로운 시도를 만듭니다.");
-    }
-    return ("이 전송 작업만 영구적으로 폐기합니다.");
-})()} 최근 관리자 재인증이 필요합니다.</span><Button size="sm" disabled={disabled} onClick={onCancelConfirmation}>취소</Button></div></td></tr> : null}
-  </>;
+function DeliveryRow({ delivery, disabled, onAction }: {
+  readonly delivery: EmailDelivery;
+  readonly disabled: boolean;
+  readonly onAction: (action: EmailDeliveryAction) => void;
+}) {
+  const failure = delivery.errorClass === null ? undefined : FAILURES[delivery.errorClass] ?? "원인을 확인하지 못했습니다";
+  const cancelable = delivery.state === "pending" || delivery.state === "retry_wait";
+  let action;
+  if (delivery.state === "dead_letter") action = <Button type="button" aria-label={`${delivery.recipientEmail} 다시 보내기`} disabled={disabled} onClick={() => onAction({ delivery, operation: "retry" })}>다시 보내기</Button>;
+  if (cancelable) action = <Button type="button" aria-label={`${delivery.recipientEmail} 전송 취소`} disabled={disabled} onClick={() => onAction({ delivery, operation: "cancel" })}>전송 취소</Button>;
+  return (
+    <RecordRow
+      actions={action}
+      details={[
+        { label: "시도 횟수", value: `${delivery.attemptCount}회` },
+        { label: "메일 서버 응답 코드", value: delivery.smtpCode ?? "없음" },
+        { label: "이메일 종류 코드", mono: true, value: delivery.templateId },
+        { label: "연결된 항목", mono: true, value: `${delivery.resourceType} ${delivery.resourceId}` },
+        { label: "전송 번호", mono: true, value: delivery.id }
+      ]}
+    >
+      <span className="grid min-w-0 flex-1 gap-0.5">
+        <span className="flex flex-wrap items-center gap-2 font-medium text-foreground [overflow-wrap:anywhere]">{delivery.recipientEmail}<Badge size="sm" tone={STATES[delivery.state].tone} variant="status">{STATES[delivery.state].label}</Badge></span>
+        <span className="text-muted-foreground">{TEMPLATES[delivery.templateId] ?? "알림"} · <time dateTime={delivery.updatedAt}>{formatDateTime(delivery.updatedAt)}</time></span>
+        {failure ? <span className="text-danger">{failure}.</span> : null}
+      </span>
+    </RecordRow>
+  );
 }
 
-function formatDate(value: string) {
-  return new Intl.DateTimeFormat("ko-KR", { dateStyle: "medium", timeStyle: "short" }).format(new Date(value));
+function DeliveryConfirmation({ busy, confirmation, onCancel, onConfirm }: {
+  readonly busy: boolean;
+  readonly confirmation: EmailDeliveryAction | undefined;
+  readonly onCancel: () => void;
+  readonly onConfirm: () => void;
+}) {
+  const recipient = confirmation?.delivery.recipientEmail ?? "";
+  if (confirmation?.operation === "cancel") {
+    return (
+      <ConfirmationDialog
+        open
+        busy={busy}
+        cancelLabel="돌아가기"
+        confirmLabel={busy ? "취소하는 중…" : "전송 취소"}
+        title="이 이메일을 보내지 않을까요?"
+        description={`${recipient} 주소로 보낼 이메일을 취소합니다. 되돌릴 수 없습니다. 초대나 계정은 그대로 유지됩니다. 최근 관리자 재인증이 필요합니다.`}
+        onCancel={onCancel}
+        onConfirm={onConfirm}
+      />
+    );
+  }
+  return (
+    <ConfirmationDialog
+      open={confirmation !== undefined}
+      busy={busy}
+      confirmLabel={busy ? "요청하는 중…" : "다시 보내기"}
+      title="이메일을 다시 보낼까요?"
+      description={`${recipient} 주소로 다시 보냅니다. 이미 받은 경우 같은 이메일이 한 번 더 도착할 수 있습니다. 최근 관리자 재인증이 필요합니다.`}
+      tone="primary"
+      onCancel={onCancel}
+      onConfirm={onConfirm}
+    />
+  );
 }

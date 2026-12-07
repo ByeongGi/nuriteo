@@ -13,11 +13,11 @@ import { renameTeam } from "@/services/teams/api.ts";
 import type { FormEvent } from "react";
 import type { Team } from "@nuriteo/api-client";
 
-export function useTeamSettingsForm(organizationId: string, team: Team, teamEtag: string, workspaceId: string) {
+export function useTeamSettingsForm(organizationId: string, team: Team, teamEtag: string) {
   const mutation = useExclusiveMutation();
   const router = useRouter();
   const [error, setError] = useState<string>();
-  const detail = `/workspaces/${encodeURIComponent(workspaceId)}/teams/${encodeURIComponent(team.id)}`;
+  const [status, setStatus] = useState<string>();
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -30,9 +30,11 @@ export function useTeamSettingsForm(organizationId: string, team: Team, teamEtag
     }
     await mutation.run(async () => {
       setError(undefined);
+      setStatus(undefined);
       try {
         await renameTeam(createBrowserApiClient(), { organizationId, teamId: team.id, etag: teamEtag, displayName: parsed.data.displayName }, { csrfToken: readCsrfCredential() });
-        router.push(detail);
+        setStatus("팀 이름을 저장했습니다.");
+        router.refresh();
       } catch (cause) { setError(teamErrorMessage(cause)); }
     });
   }
@@ -40,6 +42,7 @@ export function useTeamSettingsForm(organizationId: string, team: Team, teamEtag
   return {
     error,
     handleSubmit,
-    isPending: mutation.isPending
+    isPending: mutation.isPending,
+    status
   };
 }

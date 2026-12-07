@@ -15,7 +15,7 @@ export function useMaintenanceConsole(initial: AdminMaintenanceStatus) {
   const router = useRouter();
   const mutation = useExclusiveMutation();
   const [status, setStatus] = useState(initial);
-  const [confirmed, setConfirmed] = useState(false);
+  const [confirming, setConfirming] = useState(false);
   const [feedback, setFeedback] = useState<Feedback>();
 
   async function update(nextEnabled: boolean) {
@@ -28,29 +28,39 @@ export function useMaintenanceConsole(initial: AdminMaintenanceStatus) {
           { headers: { "x-csrf-token": readCsrfCredential() }, timeoutMs: 35_000 }
         );
         setStatus(response.data);
-        setConfirmed(false);
         setFeedback({
           error: false,
           text: nextEnabled
-            ? "유지보수 모드가 활성화되었습니다. 기존 쓰기가 종료된 뒤 쓰기 경계를 닫았습니다."
-            : "유지보수 모드를 종료했습니다. 새 쓰기를 다시 허용합니다."
+            ? "점검 모드를 켰습니다. 작업을 마치면 이 화면에서 다시 끄세요."
+            : "점검 모드를 껐습니다. 이제 모든 사용자가 다시 저장할 수 있습니다."
         });
         router.refresh();
       } catch (error) {
         setFeedback({ error: true, text: maintenanceError(error) });
+      } finally {
+        setConfirming(false);
       }
     });
   }
 
-  return { confirmed, feedback, mutation, setConfirmed, status, update };
+  return {
+    closeConfirmation: () => setConfirming(false),
+    confirming,
+    feedback,
+    mutation,
+    openConfirmation: () => setConfirming(true),
+    reload: () => window.location.reload(),
+    status,
+    update
+  };
 }
 
 function maintenanceError(error: unknown): string {
   if (error instanceof ApiError) {
-    if (error.code === "REAUTHENTICATION_REQUIRED") return "보안을 위해 다시 로그인한 뒤 유지보수 변경을 다시 시도하세요.";
-    if (error.status === 403) return "이 유지보수 변경을 수행할 관리자 권한이 없습니다.";
-    if (error.status === 504) return "제한 시간 안에 활성 쓰기가 종료되지 않았습니다. 인스턴스는 안전을 위해 차단 상태를 유지합니다. 계속하기 전에 상태를 새로 불러오세요.";
-    if (error.code === "COMMIT_OUTCOME_UNKNOWN") return "제어 결과를 확인할 수 없습니다. 현재 상태를 새로 불러온 뒤 다시 시도하세요.";
+    if (error.code === "REAUTHENTICATION_REQUIRED") return "보안을 위해 다시 로그인한 뒤 점검 모드를 변경하세요.";
+    if (error.status === 403) return "점검 모드를 변경할 권한이 없습니다.";
+    if (error.status === 504) return "진행 중인 저장이 제한 시간 안에 끝나지 않았습니다. 안전을 위해 새 저장은 계속 막혀 있습니다. 현재 상태를 확인하세요.";
+    if (error.code === "COMMIT_OUTCOME_UNKNOWN") return "변경됐는지 확인할 수 없습니다. 현재 상태를 확인한 뒤 다시 시도하세요.";
   }
-  return "유지보수 모드를 변경하지 못했습니다. 현재 상태를 새로 불러온 뒤 다시 시도하세요.";
+  return "점검 모드를 변경하지 못했습니다. 현재 상태를 확인한 뒤 다시 시도하세요.";
 }

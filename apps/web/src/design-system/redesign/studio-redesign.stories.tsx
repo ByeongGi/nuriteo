@@ -62,8 +62,8 @@ async function startTemplate({ canvas }: { canvas: { getByRole: (role: string, o
 
 async function startTemplateWithTerminal(context: Parameters<typeof startTemplate>[0]) {
   await startTemplate(context);
-  await waitFor(() => context.canvas.getByRole("button", { name: "터미널" }));
-  context.canvas.getByRole("button", { name: "터미널" }).click();
+  await waitFor(() => context.canvas.getByRole("button", { name: "하단 패널" }));
+  context.canvas.getByRole("button", { name: "하단 패널" }).click();
 }
 
 async function startTemplateWithSearch(context: Parameters<typeof startTemplate>[0]) {

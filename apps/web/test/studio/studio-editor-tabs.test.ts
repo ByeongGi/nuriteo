@@ -16,6 +16,7 @@ import {
   settleEditorDraft
 } from "../../src/projects/studio/_utils/editor-tabs.ts";
 import { appendStudioConsole, freshServerLogLines, studioConsoleSourceLabel } from "../../src/projects/studio/_utils/preview-console.ts";
+import { runtimeDiagnosticCopy, studioSaveState } from "../../src/projects/studio/_utils/studio-shell-labels.ts";
 import { readStudioShellSources } from "./shell-sources.ts";
 
 const previewA = openEditorFile(createEditorTabs(), "src/App.tsx", "preview");
@@ -95,5 +96,13 @@ assert.equal(capped.some((entry) => entry.message === "page-0"), false);
 assert.equal(appendStudioConsole(capped, serverEntry).some((entry) => entry.source === "server"), true);
 assert.deepEqual(freshServerLogLines(["설치됨"], ["설치됨", "dev server ready"]), ["dev server ready"]);
 assert.deepEqual(freshServerLogLines(["a", "b"], ["b", "c"]), ["c"]);
+
+const settledState = { hasLocalOnlyChanges: false, isSaving: false, saveFailed: false };
+assert.equal(studioSaveState(settledState).label, "서버에 저장됨");
+assert.equal(studioSaveState({ ...settledState, hasLocalOnlyChanges: true }).label, "서버에 저장 안 됨");
+assert.equal(studioSaveState({ ...settledState, hasLocalOnlyChanges: true, saveFailed: true }).label, "서버에 저장하지 못함");
+assert.equal(studioSaveState({ hasLocalOnlyChanges: true, isSaving: true, saveFailed: true }).label, "서버에 저장하는 중");
+assert.match(runtimeDiagnosticCopy({ code: "ELEASEHELD", message: "Another tab" }).message, /다른 탭에서/u);
+assert.equal(runtimeDiagnosticCopy({ code: "RUNTIME_PREVIEW_FAILED", message: "port busy" }).detail, "RUNTIME_PREVIEW_FAILED · port busy");
 
 console.log("studio editor tabs keep one preview tab and per-file drafts");

@@ -12,6 +12,6 @@ export default async function AdminMaintenancePage() {
   try {
     return <MaintenanceConsole initial={await getAdminMaintenanceStatus(await createServerApiClient())} />;
   } catch (error) {
-    return <EntryUnavailable title="점검 모드 제어를 일시적으로 사용할 수 없습니다" description="현재 쓰기 허용 상태를 안전하게 확인하지 못했습니다. 변경된 점검 설정은 없습니다." reference={safeRequestReference(error)} retryHref="/admin/operations/maintenance" />;
+    return <EntryUnavailable title="점검 모드 상태를 불러올 수 없습니다" description="변경된 내용은 없습니다. 잠시 뒤 다시 시도하세요." reference={safeRequestReference(error)} retryHref="/admin/operations/maintenance" />;
   }
 }

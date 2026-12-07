@@ -136,7 +136,7 @@ export interface StudioShellData {
   readonly matchFileCase: boolean;
   readonly matchingFiles: readonly RuntimeWorkspaceFile[];
   readonly onProjectCommit: ((result: { readonly projectEtag: string; readonly projectVersion: number }) => void) | undefined;
-  readonly onProjectReload: (() => void) | undefined;
+  readonly onProjectReload: (() => Promise<void> | void) | undefined;
   readonly openPaths: readonly string[];
   readonly packageSyncGenerationRef: StudioMutableRef<number>;
   readonly pendingDeletePath: string | undefined;
@@ -239,9 +239,8 @@ export interface StudioShellData {
   readonly unmountedRef: StudioMutableRef<boolean>;
   readonly unsubscribeRef: StudioMutableRef<() => void>;
   readonly useFileRegularExpression: boolean;
-  readonly utilityLayout: string | undefined;
   readonly visibleFiles: readonly RuntimeWorkspaceFile[];
-  readonly workbenchLayout: string | undefined;
+  readonly workbenchLayout: string;
   readonly workbenchRef: StudioMutableRef<HTMLDivElement | null>;
   readonly workbenchStyle: CSSProperties;
   readonly workspace: RuntimeWorkspaceState | undefined;
@@ -294,7 +293,7 @@ export interface StudioShellSession extends StudioShellData {
   runCommand: (command: string) => Promise<void>;
   runPreview: () => Promise<void>;
   saveSelectedFile: () => void;
-  saveToServer: () => Promise<void>;
+  saveToServer: (options?: { readonly replaceServerContent?: boolean }) => Promise<void>;
   selectFile: (path: string, currentWorkspace?: RuntimeWorkspaceState, mode?: EditorOpenMode) => void;
   showEditorText: (content: string) => void;
   showSplitText: (content: string) => void;

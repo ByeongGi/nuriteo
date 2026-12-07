@@ -23,13 +23,14 @@ export function useIdentityConnections(initialIdentities: readonly OidcIdentity[
         await unlinkOidcIdentity(createBrowserApiClient(), identity.providerId, { csrfToken: readCsrfCredential() });
         setIdentities((items) => items.filter((item) => item.providerId !== identity.providerId));
         setPendingIdentity(undefined);
-        setMessage({ error: false, text: `${identity.providerDisplayName} 연결을 해제하고 브라우저 세션을 안전하게 갱신했습니다.` });
+        setMessage({ error: false, text: `${identity.providerDisplayName} 연결을 해제하고 세션을 안전하게 갱신했습니다.` });
       } catch (error) {
+        setPendingIdentity(undefined);
         setMessage({
           error: true,
           text: error instanceof ApiError && error.status === 409
-            ? "사용할 수 있는 로그인 수단을 하나 이상 유지해야 합니다."
-            : "계정 연결을 해제하지 못했습니다. 다시 로그인한 뒤 시도하세요."
+            ? "마지막 남은 로그인 방법이라 해제할 수 없습니다. 다른 로그인 방법을 먼저 준비하세요."
+            : "연결을 해제하지 못했습니다. 다시 로그인한 뒤 시도하세요."
         });
       }
     });

@@ -40,11 +40,11 @@ export async function loadMfaRoute(mode: MfaRouteMode): Promise<MfaRouteLoad> {
   } catch (error) {
     if (isExplicitlySignedOut(error)) redirect(signInHref(routeHref));
     return {
-      description: "MFA 상태를 안전하게 불러오지 못했습니다. 변경된 자격 증명은 없습니다.",
+      description: "2단계 인증 설정은 바뀌지 않았습니다. 잠시 후 다시 시도하세요.",
       kind: "unavailable",
       reference: safeRequestReference(error),
       retryHref: routeHref,
-      title: "보안 설정을 일시적으로 사용할 수 없습니다"
+      title: "보안 설정을 불러오지 못했습니다"
     };
   }
 

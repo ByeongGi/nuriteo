@@ -4,29 +4,23 @@ import { listDirectProjectRoles } from "@/services/projects/api.ts";
 
 import type { Metadata } from "next";
 
-import { ProjectDashboard } from "@/projects/_components/project-dashboard.tsx";
+import { ProjectAccess } from "@/app/(workspace)/workspaces/[workspaceId]/projects/[projectId]/settings/access/_components/project-access.tsx";
 import { loadProjectContext } from "@/app/(workspace)/workspaces/[workspaceId]/projects/[projectId]/_utils/project-context.ts";
-import { ProjectSettingsNotice, ProjectSettingsPanel, ProjectSettingsSection } from "@/app/(workspace)/workspaces/[workspaceId]/projects/[projectId]/settings/_components/project-settings-section.tsx";
+import { EmptyState } from "#src/components/ui/empty-state.tsx";
+import { Panel } from "#src/components/ui/panel.tsx";
+import { SectionHeader } from "#src/components/ui/section-header.tsx";
 
 export const metadata: Metadata = { title: "프로젝트 접근 권한" };
 
 export default async function AccessSettingsPage({ params }: { readonly params: Promise<{ projectId: string; workspaceId: string }> }) {
   const { projectId, workspaceId } = await params;
-  const { client, project, workspace, workspaces } = await loadProjectContext(workspaceId, projectId);
+  const { client, project, workspace } = await loadProjectContext(workspaceId, projectId);
   if (workspace.ownerType !== "organization") {
     return (
-      <ProjectSettingsSection
-        projectName={project.data.name}
-        title="접근 권한"
-        description="개인 워크스페이스 프로젝트의 접근 범위입니다."
-      >
-        <ProjectSettingsNotice>
-          <p>개인 워크스페이스의 프로젝트는 계정 소유자에게만 연결됩니다.</p>
-        </ProjectSettingsNotice>
-        <ProjectSettingsPanel>
-          <p>팀 또는 멤버별 역할이 필요하면 조직 워크스페이스로 프로젝트를 구성하세요. 현재 프로젝트에는 별도의 역할을 추가할 수 없습니다.</p>
-        </ProjectSettingsPanel>
-      </ProjectSettingsSection>
+      <>
+        <SectionHeader title="접근 권한" />
+        <Panel><EmptyState title="나만 볼 수 있는 프로젝트입니다">개인 워크스페이스의 프로젝트는 공유할 수 없습니다. 함께 작업하려면 공유 워크스페이스에 프로젝트를 만드세요.</EmptyState></Panel>
+      </>
     );
   }
   let roleManagement;
@@ -41,18 +35,21 @@ export default async function AccessSettingsPage({ params }: { readonly params: 
     if (!(error instanceof ApiError) || (error.status !== 403 && error.status !== 404)) throw error;
   }
   return (
-    <ProjectDashboard
-      key={`${project.data.id}:${project.data.version}:access`}
-      detailSection="access"
-      canManageRoles={roleManagement !== undefined}
-      initialProject={project.data}
-      initialProjectEtag={project.etag}
-      {...(roleManagement === undefined ? {} : {
-        initialGrants: roleManagement.grants,
-        organizationMembers: roleManagement.members
-      })}
-      selectedScope={workspace.storageScopeId}
-      workspaces={workspaces}
-    />
+    <>
+      <SectionHeader description="이 프로젝트를 누가 열고 편집할 수 있는지 정합니다. 소유자는 항상 관리할 수 있습니다." title="접근 권한" />
+      {roleManagement === undefined ? (
+        <Panel><EmptyState title="권한을 볼 수 없습니다">프로젝트 권한은 워크스페이스 소유자만 확인하고 바꿀 수 있습니다. 필요한 권한이 있다면 소유자에게 요청하세요.</EmptyState></Panel>
+      ) : (
+        <ProjectAccess
+          initialEtag={project.etag}
+          initialGrants={roleManagement.grants}
+          key={`${project.data.id}:${project.data.version}:access`}
+          members={roleManagement.members}
+          organizationId={workspace.ownerId}
+          projectId={projectId}
+          workspaceId={workspaceId}
+        />
+      )}
+    </>
   );
 }

@@ -1,38 +1,71 @@
 "use client";
 
 import type { OrganizationMember } from "@nuriteo/api-client";
-import Link from "next/link";
 
+import { Row, RowList } from "@/app/(workspace)/_components/row-list.tsx";
+import { SEARCHABLE_LIST_SIZE } from "@/app/(workspace)/_utils/searchable-list.ts";
 import { useMemberDirectory } from "@/app/(workspace)/workspaces/[workspaceId]/members/_hooks/use-member-directory.ts";
-import { memberManagementStyles } from "@/app/(workspace)/workspaces/[workspaceId]/members/_components/member-management.styles.ts";
-import { WorkspaceSection } from "@/app/(workspace)/workspaces/[workspaceId]/_components/workspace-section.tsx";
+import { downloadMemberCsv } from "@/app/(workspace)/workspaces/[workspaceId]/members/_utils/download-member-csv.ts";
+import { memberRoleLabel } from "@/app/(workspace)/workspaces/[workspaceId]/members/_utils/member-role.ts";
+import { Badge } from "@/components/ui/badge.tsx";
 import { Button } from "@/components/ui/button.tsx";
+import { EmptyState } from "@/components/ui/empty-state.tsx";
 import { SelectField } from "@/components/ui/field.tsx";
+import { Panel } from "@/components/ui/panel.tsx";
 import { SearchField } from "@/components/ui/search-field.tsx";
 
-export function MemberDirectory({ canManage, currentUserId, members, organizationName, workspaceId }: Readonly<{ canManage: boolean; currentUserId: string; members: readonly OrganizationMember[]; organizationName: string; workspaceId: string }>) {
-  const styles = memberManagementStyles();
-  const { deferredQuery, query, role, setQuery, setRole, visibleMembers } = useMemberDirectory(members);
+export function MemberDirectory({ currentUserId, members, workspaceId }: Readonly<{
+  currentUserId: string;
+  members: readonly OrganizationMember[];
+  workspaceId: string;
+}>) {
+  const { deferredQuery, names, query, role, setQuery, setRole, visibleMembers } = useMemberDirectory(members);
   const base = `/workspaces/${encodeURIComponent(workspaceId)}/members`;
 
   return (
-    <WorkspaceSection eyebrow={organizationName} title="멤버" description="워크스페이스에 참여 중인 멤버를 조회하고 찾습니다." actions={<><Button size="sm" render={<Link href={`${base}/export`} />}>내보내기</Button>{canManage ? <><Button size="sm" render={<Link href={`${base}/invitations`} />}>초대 내역</Button><Button size="sm" variant="primary" render={<Link href={`${base}/invite`} />}>멤버 초대</Button></> : null}</>}>
-      <div className={styles.toolbar()}>
-        <SearchField label="멤버 검색" placeholder="이름 또는 멤버 ID 검색" value={query} onChange={(event) => setQuery(event.currentTarget.value)} />
-        <SelectField label="역할 필터" labelHidden options={[{ value: "all", label: "모든 역할" }, { value: "owner", label: "소유자" }, { value: "member", label: "멤버" }]} value={role} onValueChange={setRole} />
-      </div>
-      <p className={styles.summary()} role="status">전체 {members.length}명 중 {visibleMembers.length}명</p>
-      {visibleMembers.length === 0 ? <div className={styles.empty()}>조건에 맞는 멤버가 없습니다.</div> : <ul className={styles.list()} aria-busy={query !== deferredQuery} aria-label="워크스페이스 멤버">{visibleMembers.map((member) => <li className={styles.row()} key={member.userId}><div className={styles.identity()}><span className={styles.name()}>{member.displayName}{(function () {
-    if (member.userId === currentUserId) {
-        return (" (나)");
-    }
-    return ("");
-})()}</span><span className={styles.metadata()}>{member.userId}</span></div><span className={styles.role()}>{(function () {
-    if (member.role === "owner") {
-        return ("소유자");
-    }
-    return ("멤버");
-})()}</span><Button size="sm" render={<Link href={`${base}/${encodeURIComponent(member.userId)}`} />}>상세 보기</Button></li>)}</ul>}
-    </WorkspaceSection>
+    <>
+      {members.length >= SEARCHABLE_LIST_SIZE ? (
+        <section aria-label="멤버 검색 및 필터" className="grid gap-3 md:grid-cols-[minmax(0,1fr)_12rem]">
+          <SearchField label="멤버 검색" placeholder="이름으로 검색" value={query} onChange={(event) => setQuery(event.currentTarget.value)} />
+          <SelectField label="역할 필터" labelHidden options={[{ value: "all", label: "모든 역할" }, { value: "owner", label: "소유자" }, { value: "member", label: "멤버" }]} value={role} onValueChange={setRole} />
+        </section>
+      ) : null}
+      <p className="sr-only" role="status">전체 {members.length}명 중 {visibleMembers.length}명</p>
+      {visibleMembers.length === 0 ? (
+        <Panel><EmptyState title="조건에 맞는 멤버가 없습니다">검색어를 지우거나 다른 역할을 선택하세요.</EmptyState></Panel>
+      ) : (
+        <Panel
+          flush
+          footer={(
+            <>
+              <span>이름, 역할, 계정 ID를 파일로 저장할 수 있습니다. 이메일은 포함되지 않습니다.</span>
+              <Button variant="ghost" onClick={() => downloadMemberCsv(members)}>CSV 내보내기</Button>
+            </>
+          )}
+          title={`멤버 ${visibleMembers.length}명`}
+        >
+          <RowList busy={query !== deferredQuery} label="워크스페이스 멤버">
+            {visibleMembers.map((member) => <MemberRow base={base} isCurrentUser={member.userId === currentUserId} key={member.userId} member={member} name={names.get(member.userId) ?? member.displayName} />)}
+          </RowList>
+        </Panel>
+      )}
+    </>
+  );
+}
+
+function MemberRow({ base, isCurrentUser, member, name }: Readonly<{
+  base: string;
+  isCurrentUser: boolean;
+  member: OrganizationMember;
+  name: string;
+}>) {
+  return (
+    <Row
+      badges={isCurrentUser ? <Badge size="sm" tone="accent" variant="status">나</Badge> : undefined}
+      end={<span className="text-sm text-muted-foreground">{memberRoleLabel(member.role)}</span>}
+      link={{ href: `${base}/${encodeURIComponent(member.userId)}` }}
+      mark={Array.from(member.displayName.trim())[0]?.toUpperCase()}
+      name={name}
+    />
   );
 }

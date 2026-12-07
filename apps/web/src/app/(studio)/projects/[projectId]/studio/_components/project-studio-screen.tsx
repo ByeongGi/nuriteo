@@ -3,36 +3,37 @@
 import type { Project } from "@nuriteo/api-client";
 import dynamic from "next/dynamic";
 import Link from "next/link";
-import type { ReactNode } from "react";
-import { tv } from "tailwind-variants";
+import { useContext, type ReactNode } from "react";
 
+import { buttonVariants } from "#src/components/ui/button.styles.ts";
+import { MenuLinkItem } from "#src/components/ui/menu.tsx";
 import { useProjectStudioScreen } from "@/app/(studio)/projects/[projectId]/studio/_hooks/use-project-studio-screen.ts";
-
+import { StudioBootPanel } from "@/projects/studio/_components/studio-boot-panel.tsx";
+import { StudioIcon } from "@/projects/studio/_components/studio-icon.tsx";
+import { studioBarStyles } from "@/projects/studio/_components/studio-ide-styles.ts";
+import { StudioNavigationContext } from "@/projects/studio/_components/studio-navigation.ts";
 import type { PreviewOriginConfiguration } from "@/runtime/preview-origin-contract.ts";
 
-const studioFrameStyles = tv({
-  slots: {
-    root: "grid h-dvh min-h-0 min-w-0 grid-rows-[2.75rem_minmax(0,1fr)] overflow-hidden bg-page text-foreground",
-    bar: "grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-4 border-b border-muted-border bg-sidebar px-2.5 max-[40rem]:gap-2",
-    identity: "flex min-w-0 items-center gap-3",
-    identityCopy: "flex min-w-0 items-center gap-2 [&_strong]:max-w-[min(34vw,32rem)] [&_strong]:truncate [&_strong]:text-sm [&_strong]:font-semibold [&_strong]:text-foreground [&_span]:max-w-[min(28vw,28rem)] [&_span]:truncate [&_span]:text-2xs [&_span]:text-muted-foreground",
-    back: "grid size-7 shrink-0 place-items-center rounded text-sm leading-none text-muted-foreground no-underline hover:bg-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-1 focus-visible:ring-offset-sidebar",
-    studioMark: "grid size-6 shrink-0 place-items-center rounded bg-primary text-2xs font-bold text-on-primary shadow-sm",
-    divider: "text-muted-foreground/40",
-    version: "shrink-0 rounded-md bg-subtle px-2 py-0.5 font-mono text-2xs tabular-nums text-muted-foreground",
-    navigation: "flex items-center gap-1",
-    navigationLink: "rounded border border-transparent px-2.5 py-1.5 text-2xs font-semibold text-muted-foreground no-underline hover:border-muted-border hover:bg-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-1 focus-visible:ring-offset-sidebar max-[32rem]:px-2",
-    workspace: "min-h-0 min-w-0 overflow-hidden",
-    loading: "grid min-h-[calc(100vh-3rem)] place-items-center bg-surface text-muted-foreground"
-  }
-});
-
-const studioStyles = studioFrameStyles();
+const barStyles = studioBarStyles();
+const menuLinkClass = "block content-center pl-[2.125rem] text-foreground no-underline";
 
 const ProjectIdeShell = dynamic(
   () => import("@/projects/_components/project-ide-shell.tsx").then((module) => module.ProjectIdeShell),
-  { loading: () => <div className={studioStyles.loading()} role="status">스튜디오를 준비하고 있어요.</div>, ssr: false }
+  { loading: () => <StudioShellFallback />, ssr: false }
 );
+
+function StudioShellFallback() {
+  const navigation = useContext(StudioNavigationContext);
+  return (
+    <div className="flex h-full flex-col">
+      <header className={barStyles.bar()}>
+        {navigation?.back}
+        <h1 className={barStyles.title()}>{navigation?.projectName}</h1>
+      </header>
+      <StudioBootPanel busy title="Studio를 준비하고 있습니다"><p role="status">편집기를 불러오는 중…</p></StudioBootPanel>
+    </div>
+  );
+}
 
 interface Props {
   readonly previewConfiguration: PreviewOriginConfiguration;
@@ -44,20 +45,20 @@ interface Props {
 }
 
 export function ProjectStudioScreen(props: Props) {
-  const { commitProject, etag, project, reloadProject } = useProjectStudioScreen(props.project, props.projectEtag);
+  const { commitProject, etag, openCount, project, reopenProject } = useProjectStudioScreen(props.project, props.projectEtag);
 
   return (
     <ProjectStudioFrame project={project} workspaceLabel={props.workspaceLabel} workspaceScope={props.workspaceScope}>
-        <ProjectIdeShell
-          key={`${props.workspaceScope}:${project.id}:${project.state}`}
-          {...(props.runtimeAssetRevision === undefined ? {} : { assetRevision: props.runtimeAssetRevision })}
-          previewConfiguration={props.previewConfiguration}
-          project={project}
-          projectEtag={etag}
-          onProjectCommit={commitProject}
-          onProjectReload={reloadProject}
-          workspaceScope={props.workspaceScope}
-        />
+      <ProjectIdeShell
+        key={`${props.workspaceScope}:${project.id}:${project.state}:${openCount}`}
+        {...(props.runtimeAssetRevision === undefined ? {} : { assetRevision: props.runtimeAssetRevision })}
+        previewConfiguration={props.previewConfiguration}
+        project={project}
+        projectEtag={etag}
+        onProjectCommit={commitProject}
+        onProjectReload={reopenProject}
+        workspaceScope={props.workspaceScope}
+      />
     </ProjectStudioFrame>
   );
 }
@@ -73,27 +74,21 @@ export function ProjectStudioFrame({ children, project, workspaceLabel, workspac
   const settingsHref = `${projectBaseHref}/${encodeURIComponent(project.id)}/settings`;
   const historyHref = `${projectBaseHref}/${encodeURIComponent(project.id)}/history`;
 
+  const navigation = {
+    back: <Link href={workspaceHref} className={barStyles.back()} aria-label={`${workspaceLabel} 프로젝트 목록으로 돌아가기`} title={`${workspaceLabel} 프로젝트 목록`}><StudioIcon name="back" /></Link>,
+    menuLinks: (
+      <>
+        <MenuLinkItem className={menuLinkClass} render={<Link href={historyHref}>버전과 복구</Link>} />
+        <MenuLinkItem className={menuLinkClass} render={<Link href={settingsHref}>프로젝트 관리</Link>} />
+      </>
+    ),
+    projectName: project.name,
+    restoreLink: <Link className={buttonVariants({ className: "mt-3 justify-self-center no-underline", variant: "primary" })} href={settingsHref}>프로젝트 관리로 이동</Link>
+  };
+
   return (
-    <main id="main-content" className={studioStyles.root()} tabIndex={-1}>
-      <header className={studioStyles.bar()}>
-        <div className={studioStyles.identity()}>
-          <Link href={workspaceHref} className={studioStyles.back()} aria-label={`${workspaceLabel} 프로젝트 목록으로 돌아가기`}>←</Link>
-          <span className={studioStyles.studioMark()} aria-hidden="true">S</span>
-          <div className={studioStyles.identityCopy()}>
-            <strong>{project.name}</strong>
-            <span className={studioStyles.divider()} aria-hidden="true">/</span>
-            <span>{workspaceLabel} · {project.slug}</span>
-          </div>
-          <span className={studioStyles.version()}>v{project.version}</span>
-        </div>
-        <nav className={studioStyles.navigation()} aria-label="Studio 프로젝트 메뉴">
-          <Link className={studioStyles.navigationLink()} href={historyHref}>버전과 복구</Link>
-          <Link className={studioStyles.navigationLink()} href={settingsHref}>프로젝트 관리</Link>
-        </nav>
-      </header>
-      <section className={studioStyles.workspace()} aria-label={`${project.name} Studio`}>
-        {children}
-      </section>
+    <main id="main-content" className="h-dvh min-w-0 overflow-hidden bg-background text-foreground" tabIndex={-1}>
+      <StudioNavigationContext value={navigation}>{children}</StudioNavigationContext>
     </main>
   );
 }

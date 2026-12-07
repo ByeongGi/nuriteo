@@ -59,12 +59,7 @@ function createStudioRuntimeAdapter({ fileCount = 4, mode = "ready", projectId }
         projectId,
         "ready",
         mode === "conflict" ? "conflict" : "writer",
-        mode === "conflict" ? [writerConflictDiagnostic()] : (function () {
-    if (mode === "failure") {
-        return ([previewFailureDiagnostic()]);
-    }
-    return ([]);
-})()
+        initialDiagnostics(mode)
       ));
     },
     subscribe(listener) {
@@ -209,6 +204,12 @@ function copyRuntimeState(state: RuntimeViewState): RuntimeViewState {
     ports: state.ports.map((port) => ({ ...port })),
     processes: state.processes.map((process) => ({ ...process, argv: [...process.argv] }))
   };
+}
+
+function initialDiagnostics(mode: NonNullable<StudioRuntimeFixtureOptions["mode"]>): readonly RuntimeDiagnostic[] {
+  if (mode === "conflict") return [writerConflictDiagnostic()];
+  if (mode === "failure") return [previewFailureDiagnostic()];
+  return [];
 }
 
 function writerConflictDiagnostic(): RuntimeDiagnostic {

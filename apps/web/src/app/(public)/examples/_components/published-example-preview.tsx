@@ -4,7 +4,9 @@ import type { PublicPublishedExample } from "@nuriteo/api-client";
 
 import { usePublishedExamplePreview } from "@/app/(public)/examples/_hooks/use-published-example-preview.ts";
 import { examplesStyles } from "@/app/(public)/examples/_components/examples.styles.ts";
+import { SystemStateMessage } from "@/app/_components/system-state-message.tsx";
 import { Button } from "@/components/ui/button.tsx";
+import { Panel } from "@/components/ui/panel.tsx";
 
 import type { PreviewOriginConfiguration } from "@/runtime/preview-origin-contract.ts";
 
@@ -30,69 +32,49 @@ export function PublishedExamplePreview({
     stopPreview
   } = usePublishedExamplePreview({ assetRevision, example, previewConfiguration });
 
-  return (
-    <section className={styles.preview()} aria-labelledby="published-preview-title">
-      <div className={styles.previewHeader()}>
-        <div>
-          <h3 id="published-preview-title" className={styles.previewTitle()}>
-            격리된 미리보기
-          </h3>
-          <p className={styles.previewDescription()}>
-            이 고정 공개 버전을 별도 출처의 임시 브라우저 런타임에서 실행합니다. 계정 쿠키, 인증, CSRF, 환경값과 스토리지 자격 증명은 전송하지 않습니다.
-          </p>
-        </div>
-        {status === "running" || status === "loading" ? (
-          <Button type="button" variant="secondary" onClick={() => void stopPreview()}>
-            {(function () {
-    if (status === "loading") {
-        return ("미리보기 취소");
-    }
-    return ("미리보기 종료");
-})()}
-          </Button>
-        ) : (
-          <Button type="button" disabled={disabled || status === "stopping"} onClick={() => void startPreview()}>
-            {(function () {
-    if (status === "stopping") {
-        return ("종료하는 중…");
-    }
-    return ("격리 미리보기 실행");
-})()}
-          </Button>
-        )}
-      </div>
+  if (disabled) {
+    return (
+      <Panel title="미리보기">
+        <p className={styles.text()} role="status">이 서버에서는 예제를 바로 실행해 볼 수 없습니다. 내 워크스페이스로 복제하거나 파일을 내려받아 살펴보세요.</p>
+      </Panel>
+    );
+  }
 
-      {previewConfiguration.status === "disabled" ? (
-        <p className={styles.previewNotice()} role="status">
-          {previewConfiguration.message} 동일 출처 미리보기는 비활성화되어 있습니다.
-        </p>
-      ) : null}
-      {status === "loading" ? (
-        <p className={styles.previewNotice()} role="status">
-          고정 번들을 검증하고 격리된 런타임을 시작하는 중…
-        </p>
-      ) : null}
-      {error !== undefined ? (
-        <p className={styles.previewError()} role="alert">
-          {error}
-        </p>
-      ) : null}
-      {previewUrl !== undefined ? (
-        <div
-          className={styles.previewFrame()}
-          data-public-preview-url={previewUrl}
-        >
-          <iframe
-            ref={attachPreviewFrame}
-            title={`${example.name} public Preview`}
-            className={styles.previewIframe()}
-            src={previewUrl}
-            sandbox="allow-scripts allow-same-origin"
-            allow="cross-origin-isolated"
-            referrerPolicy="no-referrer"
-          />
-        </div>
-      ) : null}
-    </section>
+  return (
+    <Panel
+      title="미리보기"
+      description="이 브라우저 안의 격리된 공간에서 실행합니다. 내 계정 정보는 예제에 전달되지 않습니다."
+      actions={status === "running" ? <Button onClick={() => void stopPreview()}>미리보기 종료</Button> : undefined}
+    >
+      <div className={styles.preview()}>
+        {error === undefined ? null : <SystemStateMessage tone="danger">{error}</SystemStateMessage>}
+        {status === "loading" ? (
+          <div className={styles.previewIdle()}>
+            <p className={styles.text()} role="status">예제를 준비하고 있습니다. 잠시만 기다려 주세요…</p>
+            <Button onClick={() => void stopPreview()}>미리보기 취소</Button>
+          </div>
+        ) : null}
+        {status === "stopping" ? <div className={styles.previewIdle()}><p className={styles.text()} role="status">미리보기를 종료하는 중…</p></div> : null}
+        {status === "idle" ? (
+          <div className={styles.previewIdle()}>
+            <p className={styles.text()}>버튼을 누르면 예제가 실행되고 결과가 여기에 나타납니다.</p>
+            <Button aria-label="격리 미리보기 실행" onClick={() => void startPreview()}>미리보기 실행</Button>
+          </div>
+        ) : null}
+        {previewUrl !== undefined ? (
+          <div data-public-preview-url={previewUrl}>
+            <iframe
+              ref={attachPreviewFrame}
+              title={`${example.name} 미리보기`}
+              className={styles.previewIframe()}
+              src={previewUrl}
+              sandbox="allow-scripts allow-same-origin"
+              allow="cross-origin-isolated"
+              referrerPolicy="no-referrer"
+            />
+          </div>
+        ) : null}
+      </div>
+    </Panel>
   );
 }

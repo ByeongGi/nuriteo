@@ -1,8 +1,13 @@
 "use client";
 
+import { useContext } from "react";
+
 import { Button } from "#src/components/ui/button.tsx";
 import { createRetryableLazyFeature } from "#src/lib/retryable-lazy-feature.ts";
+import { StudioBootPanel } from "@/projects/studio/_components/studio-boot-panel.tsx";
+import { StudioNavigationContext } from "@/projects/studio/_components/studio-navigation.ts";
 import { createEditorDraftState, createEditorTabs } from "@/projects/studio/_utils/editor-tabs.ts";
+import { initialStudioFile } from "@/projects/studio/_utils/explorer-files.ts";
 import { projectContentErrorCode, projectTemplateLabel, resumeErrorMessage, runtimeErrorCode } from "@/projects/studio/_utils/studio-shell-labels.ts";
 import {
   EMPTY_RUNTIME_STATE,
@@ -150,8 +155,7 @@ export function bindStudioWorkspace(session: StudioShellSession): void {
         materialized = await adapter.workspace.materializeBundle(savedContent.files);
       }
       const requestedPath = new URL(globalThis.location.href).searchParams.get("file");
-      const firstTextFile = materialized.files.find((file) => file.kind === "text" && file.path === requestedPath)
-        ?? materialized.files.find((file) => file.kind === "text");
+      const firstTextFile = initialStudioFile(materialized.files, requestedPath);
       setWorkspace(materialized);
       const freshDrafts = createEditorDraftState();
       editorDraftsRef.current = freshDrafts;
@@ -253,23 +257,36 @@ export function bindStudioWorkspace(session: StudioShellSession): void {
 }
 
 export function StudioWorkspaceStart({ session }: { readonly session: StudioShellSession }) {
-  const {
-    css,
-    error,
-    isStarting,
-    project,
-    startWorkspace
-  } = session;
-  const studioStartActionLabel = error ? ("다시 시도") : ("Studio 열기");
-  function studioStartButton() {
-    if (!isStarting && project.state === "active") return (<Button type="button" variant="primary" onClick={() => void startWorkspace()}>{studioStartActionLabel}</Button>);
-    return (null);
+  const { error, isStarting, project, resumeStatus, startWorkspace } = session;
+  const navigation = useContext(StudioNavigationContext);
+  if (isStarting) {
+    return (
+      <StudioBootPanel busy title="Studio를 준비하고 있습니다">
+        <p role="status" aria-live="polite">{resumeStatus}</p>
+        <p>아직 저장한 적이 없으면 {projectTemplateLabel(project.templateId)} 시작 템플릿으로 엽니다.</p>
+      </StudioBootPanel>
+    );
   }
-  const studioRestartHint = project.state === "active" ? ("프로젝트에 고정된 시작 템플릿으로 Studio를 다시 열 수 있습니다.") : ("활성 프로젝트만 Studio에서 열 수 있습니다.");
-  const studioStartHint = isStarting ? (`저장본을 확인한 뒤, 저장본이 없으면 프로젝트에 고정된 ${projectTemplateLabel(project.templateId)} 템플릿을 자동으로 엽니다.`) : (error ?? (studioRestartHint));
-  const studioStoppedTitle = error ? ("Studio를 준비하지 못했습니다") : ("Studio가 종료되었습니다");
-  const studioIdleTitle = project.state === "active" ? (studioStoppedTitle) : ("보관된 프로젝트입니다");
-  const studioPreparingTitle = isStarting ? ("Studio를 준비하고 있습니다") : (studioIdleTitle);
-  return (<div className={css.start()} role="status"><span className={css.startMark()} aria-hidden="true">N</span><h4>{studioPreparingTitle}</h4><p>{studioStartHint}</p>{studioStartButton()}</div>);
+  if (project.state !== "active") {
+    return (
+      <StudioBootPanel title="보관된 프로젝트입니다">
+        <p>보관된 프로젝트는 읽기 전용이라 Studio에서 열 수 없습니다. 편집하려면 프로젝트 관리에서 먼저 복원하세요.</p>
+        {navigation?.restoreLink}
+      </StudioBootPanel>
+    );
+  }
+  if (error) {
+    return (
+      <StudioBootPanel title="Studio를 준비하지 못했습니다">
+        <p role="alert">{error}</p>
+        <Button className="mt-3 justify-self-center" type="button" variant="primary" onClick={() => void startWorkspace()}>다시 시도</Button>
+      </StudioBootPanel>
+    );
+  }
+  return (
+    <StudioBootPanel title="Studio를 종료했습니다">
+      <p>다시 열면 마지막으로 서버에 저장한 내용이 나옵니다. 저장한 적이 없으면 시작 템플릿으로 엽니다.</p>
+      <Button className="mt-3 justify-self-center" type="button" variant="primary" onClick={() => void startWorkspace()}>Studio 열기</Button>
+    </StudioBootPanel>
+  );
 }
-

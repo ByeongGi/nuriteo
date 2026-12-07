@@ -114,14 +114,8 @@ export function ProjectMonacoEditor({ editorSettings = DEFAULT_EDITOR_SETTINGS, 
 
   useEffect(() => {
     const applySelectedTheme = (event: Event) => {
-      const preference = event instanceof CustomEvent
-        ? parseEditorThemePreference((function () {
-    if (typeof event.detail === "string") {
-        return (event.detail);
-    }
-    return (undefined);
-})())
-        : themePreference;
+      const requested = event instanceof CustomEvent && typeof event.detail === "string" ? event.detail : undefined;
+      const preference = event instanceof CustomEvent ? parseEditorThemePreference(requested) : themePreference;
       const selectedTheme = resolveProjectMonacoTheme(preference);
       setTheme(selectedTheme);
       mountedMonacoRef.current?.editor.setTheme(selectedTheme);
@@ -184,7 +178,7 @@ export function ProjectMonacoEditor({ editorSettings = DEFAULT_EDITOR_SETTINGS, 
       <Editor
         height="100%"
         language={editorLanguageForPath(path)}
-        loading={<div className="grid h-full place-items-center bg-surface text-xs text-muted-foreground" role="status">코드 편집기를 준비하는 중…</div>}
+        loading={<div className="grid h-full place-items-center bg-surface text-sm text-muted-foreground" role="status">코드 편집기를 준비하는 중…</div>}
         onChange={(nextValue) => onChange(nextValue ?? "")}
         onValidate={(markers) => onDiagnosticsChange?.(markers.map((marker) => ({
           column: marker.startColumn,

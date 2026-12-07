@@ -2,113 +2,66 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { tv } from "tailwind-variants";
 
-import { ProductEntryShell } from "#src/app/_components/product-entry-shell.tsx";
-import { Button } from "#src/components/ui/button.tsx";
-
-type SystemStateKind = "access-denied" | "not-found" | "service-unavailable" | "stale";
+import { ProductBrand } from "#src/app/_components/product-entry-shell.tsx";
+import { buttonVariants } from "#src/components/ui/button.styles.ts";
 
 interface SystemStateProps {
-  readonly actions?: ReactNode;
-  readonly description: string;
-  readonly kind: SystemStateKind;
+  readonly actions: ReactNode;
+  readonly alert?: boolean;
+  readonly description: ReactNode;
+  /** Renders a section with an h2 for screens whose layout already owns the main landmark and h1. */
+  readonly embedded?: boolean;
   readonly reference?: string | undefined;
   readonly title: string;
 }
 
 const stateStyles = tv({
   slots: {
-    body: "mt-6 grid gap-4",
-    reference:
-      "m-0 overflow-wrap-anywhere rounded-md border border-muted-border bg-subtle px-3 py-2 font-mono text-xs text-muted-foreground",
-    actions: "flex flex-wrap items-center gap-3 max-[24rem]:grid max-[24rem]:grid-cols-1",
-    action: "max-[24rem]:w-full"
-  }
+    page: "grid min-h-dvh content-center justify-items-center gap-8 bg-background px-4 py-10 text-foreground outline-none in-data-[slot=app-shell]:min-h-[80vh] [[data-slot=site-header]~&]:min-h-[70vh]",
+    body: "grid w-full max-w-[32rem] justify-items-center gap-3 text-center",
+    title: "m-0 text-xl font-semibold tracking-[-0.02em] text-balance [word-break:keep-all]",
+    description: "m-0 text-sm leading-relaxed text-muted-foreground text-pretty [word-break:keep-all]",
+    actions: "mt-3 flex flex-wrap items-center justify-center gap-2",
+    reference: "m-0 mt-3 text-xs text-subtle-foreground [&_code]:select-all [&_code]:font-mono [&_code]:[overflow-wrap:anywhere]"
+  },
+  variants: {
+    embedded: {
+      true: {
+        page: "min-h-0 rounded-xl border border-border bg-surface px-6 py-14 in-data-[slot=app-shell]:min-h-0",
+        title: "text-lg"
+      },
+      false: {}
+    }
+  },
+  defaultVariants: { embedded: false }
 });
 
-const stateCopy: Record<SystemStateKind, { readonly eyebrow: string }> = {
-  "access-denied": { eyebrow: "접근 권한이 필요합니다" },
-  "not-found": { eyebrow: "페이지를 찾을 수 없습니다" },
-  "service-unavailable": { eyebrow: "연결 확인이 필요합니다" },
-  stale: { eyebrow: "최신 상태 확인이 필요합니다" }
-};
-
-export function SystemState({ actions, description, kind, reference, title }: SystemStateProps) {
-  const styles = stateStyles();
+export function SystemState({ actions, alert = false, description, embedded = false, reference, title }: SystemStateProps) {
+  const styles = stateStyles({ embedded });
+  const Title = embedded ? "h2" : "h1";
+  const body = (
+    <div className={styles.body()} role={alert ? "alert" : undefined}>
+      <Title className={styles.title()}>{title}</Title>
+      <p className={styles.description()}>{description}</p>
+      <div className={styles.actions()}>{actions}</div>
+      {reference ? <p className={styles.reference()}>관리자에게 문의할 때 알려 주세요. 오류 번호 <code>{reference}</code></p> : null}
+    </div>
+  );
+  if (embedded) return <section className={styles.page()}>{body}</section>;
   return (
-    <ProductEntryShell
-      compact
-      description={description}
-      eyebrow={stateCopy[kind].eyebrow}
-      title={title}
-      titleId={`${kind}-title`}
-    >
-      <div className={styles.body()} role={kind === "service-unavailable" ? "alert" : undefined}>
-        {reference ? <p className={styles.reference()}>요청 참조: {reference}</p> : null}
-        {actions ? <div className={styles.actions()}>{actions}</div> : null}
-      </div>
-    </ProductEntryShell>
+    <main id="main-content" className={styles.page()} tabIndex={-1}>
+      <ProductBrand />
+      {body}
+    </main>
   );
 }
 
-export function AccessDeniedState({ backHref = "/workspaces" }: { readonly backHref?: string }) {
+export function NotFoundState({ homeHref = "/", homeLabel = "홈으로 가기" }: Readonly<{ homeHref?: string; homeLabel?: string }>) {
   return (
     <SystemState
-      actions={<Button className={stateStyles().action()} render={<Link href={backHref} />}>돌아가기</Button>}
-      description="이 화면을 볼 수 있는 역할이 없습니다. 권한이 필요하다면 워크스페이스 관리자에게 문의하세요."
-      kind="access-denied"
-      title="이 페이지에 접근할 수 없습니다"
+      actions={<Link className={buttonVariants({ className: "no-underline", variant: "primary" })} href={homeHref}>{homeLabel}</Link>}
+      description="주소가 바뀌었거나 삭제되었을 수 있습니다. 볼 권한이 없는 페이지도 이렇게 표시됩니다."
+      title="페이지를 찾을 수 없습니다"
     />
   );
 }
-
-export function NotFoundState({ homeHref = "/" }: { readonly homeHref?: string }) {
-  return (
-    <SystemState
-      actions={<Button className={stateStyles().action()} render={<Link href={homeHref} />}>홈으로 돌아가기</Button>}
-      description="주소를 다시 확인하거나 홈에서 원하는 화면으로 이동하세요."
-      kind="not-found"
-      title="이 주소에는 페이지가 없습니다"
-    />
-  );
-}
-
-export function ServiceUnavailableState({
-  description,
-  reference,
-  retryHref,
-  title
-}: {
-  readonly description: string;
-  readonly reference?: string | undefined;
-  readonly retryHref: string;
-  readonly title: string;
-}) {
-  return (
-    <SystemState
-      actions={<Button className={stateStyles().action()} variant="primary" render={<Link href={retryHref} />}>다시 시도</Button>}
-      description={description}
-      kind="service-unavailable"
-      reference={reference}
-      title={title}
-    />
-  );
-}
-
-export function StaleState({
-  description = "다른 곳에서 정보가 변경되었습니다. 최신 상태를 불러온 뒤 다시 확인하세요.",
-  refreshHref
-}: {
-  readonly description?: string;
-  readonly refreshHref: string;
-}) {
-  return (
-    <SystemState
-      actions={<Button className={stateStyles().action()} variant="primary" render={<Link href={refreshHref} />}>최신 상태 불러오기</Button>}
-      description={description}
-      kind="stale"
-      title="화면의 정보가 오래되었습니다"
-    />
-  );
-}
-
-export type { SystemStateKind, SystemStateProps };

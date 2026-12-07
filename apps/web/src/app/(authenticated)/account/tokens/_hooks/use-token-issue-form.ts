@@ -66,6 +66,6 @@ export function calculateExpiryDays(value: Date | string): number | undefined {
 
 function formatExpiryDescription(value: Date): string {
   const days = calculateExpiryDays(value);
-  if (days === 0) return "오늘 발급 · 24시간 유효";
-  return `${days ?? 0}일 후 만료`;
+  if (days === 0) return "24시간 동안 쓸 수 있습니다";
+  return `${days ?? 0}일 뒤에 만료됩니다. 최대 1년까지 정할 수 있습니다.`;
 }

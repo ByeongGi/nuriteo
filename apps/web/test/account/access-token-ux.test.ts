@@ -59,16 +59,17 @@ function sourceContracts() {
     read("src/app/(authenticated)/account/tokens/_hooks/use-token-console.ts")
   ].join("\n");
   const page = read("src/app/(authenticated)/access-tokens/page.tsx");
-  const accountNavigation = read("src/app/(authenticated)/account/_components/account-navigation.tsx");
+  const accountLayout = read("src/app/(authenticated)/account/layout.tsx");
   assert.match(console, /한 번만 표시/u);
   assert.match(console, /토큰 값을 다시 확인할 수 없습니다/u);
   assert.match(console, /REAUTHENTICATION_REQUIRED/u);
   assert.match(console, /토큰 작업을 수행할 권한이 없습니다/u);
+  assert.match(console, /<EmptyState title="아직 토큰이 없습니다" action=/u);
   assert.match(console, /navigator\.clipboard\.writeText/u);
   assert.match(page, /redirect\("\/account\/tokens"\)/u);
   assert.match(page, /settings\/tokens/u);
-  assert.match(accountNavigation, /\/account\/tokens/u);
-  assert.match(accountNavigation, /개인 토큰/u);
+  assert.match(accountLayout, /\/account\/tokens/u);
+  assert.match(accountLayout, /개인 토큰/u);
   assert.doesNotMatch(`${console}\n${page}`, /localStorage|sessionStorage|dangerouslySetInnerHTML/u);
 }
 

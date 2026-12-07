@@ -45,10 +45,10 @@ export default async function SignInPage({ searchParams }: { readonly searchPara
 
     return (
       <EntryUnavailable
-        description="누리터가 현재 세션을 확인하지 못했습니다. 개발 서버가 준비되면 다시 시도하세요."
+        description="서버가 잠시 응답하지 않습니다. 계정과 저장된 작업에는 영향이 없습니다. 잠시 후 다시 시도하세요."
         reference={safeRequestReference(error)}
         retryHref="/sign-in"
-        title="로그인을 일시적으로 사용할 수 없습니다"
+        title="지금은 로그인할 수 없습니다"
       />
     );
   }

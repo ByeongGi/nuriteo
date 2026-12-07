@@ -1,80 +1,111 @@
 import { tv } from "tailwind-variants";
 
+export const studioIconButtonStyles = tv({
+  base: "size-8 min-h-8 shrink-0 rounded-sm text-muted-foreground hover:text-foreground aria-pressed:bg-selected aria-pressed:text-primary focus-visible:ring-offset-0 max-[48rem]:size-10 max-[48rem]:min-h-10"
+});
+
+export const studioBarStyles = tv({
+  slots: {
+    bar: "flex min-h-12 min-w-0 shrink-0 items-center gap-2 border-b border-border bg-sidebar px-2 max-[48rem]:flex-wrap max-[48rem]:gap-y-1 max-[48rem]:py-1.5",
+    title: "m-0 min-w-0 max-w-[min(28vw,24rem)] truncate text-sm font-semibold text-foreground max-[48rem]:max-w-none max-[48rem]:flex-1",
+    back: "grid size-8 shrink-0 place-items-center rounded-sm text-muted-foreground no-underline hover:bg-hover hover:text-foreground max-[48rem]:size-10"
+  }
+});
+
 export const ideStyles = tv({
   slots: {
-    shell: "relative flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-surface text-foreground",
-    header: "flex min-h-12 shrink-0 min-w-0 items-center justify-between gap-4 border-b border-muted-border bg-raised px-3 py-1.5 max-[48rem]:items-start max-[48rem]:flex-col",
-    identity: "flex min-w-0 items-center gap-2.5 [&_p]:m-0 [&_p]:text-[0.6875rem] [&_p]:font-semibold [&_p]:uppercase [&_p]:tracking-[0.06em] [&_p]:text-foreground [&_h3]:m-0 [&_h3]:truncate",
-    identityCopy: "grid min-w-0 gap-0.5",
-    runtimeMeta: "flex items-center gap-2 text-[0.6875rem] text-muted-foreground",
-    headerActions: "flex flex-wrap items-center justify-end gap-1.5 max-[48rem]:w-full max-[48rem]:justify-start [&_[data-slot=button]]:min-h-8 [&_[data-slot=button]]:px-2.5 [&_[data-slot=button]]:text-[0.6875rem] [&_[data-slot=button]]:shadow-none",
-    access: "rounded-sm border border-primary/25 bg-selected px-1.5 py-0.5 text-[0.625rem] font-semibold text-primary",
-    saveState: "flex max-w-80 items-center gap-2 truncate text-[0.6875rem] text-muted-foreground [&_i.is-dirty]:inline-block [&_i.is-dirty]:size-1.5 [&_i.is-dirty]:shrink-0 [&_i.is-dirty]:rounded-full [&_i.is-dirty]:bg-primary",
-    quickOpen: "absolute left-1/2 top-14 z-50 grid w-[min(38rem,calc(100%-2rem))] -translate-x-1/2 grid-rows-[auto_minmax(0,20rem)] overflow-hidden rounded-md border border-muted-border bg-raised shadow-xl [&_input]:h-10 [&_input]:w-full [&_input]:border-0 [&_input]:border-b [&_input]:border-muted-border [&_input]:bg-surface [&_input]:px-3 [&_input]:font-mono [&_input]:text-sm [&_input]:outline-none [&_ul]:m-0 [&_ul]:grid [&_ul]:max-h-80 [&_ul]:list-none [&_ul]:overflow-auto [&_ul]:p-1 [&_button]:grid [&_button]:min-h-9 [&_button]:w-full [&_button]:grid-cols-[minmax(0,1fr)_auto] [&_button]:items-center [&_button]:gap-3 [&_button]:rounded-sm [&_button]:border-0 [&_button]:bg-transparent [&_button]:px-3 [&_button]:text-left [&_button]:hover:bg-hover [&_button]:aria-selected:bg-selected [&_button]:aria-selected:text-primary [&_button_strong]:truncate [&_button_strong]:font-mono [&_button_strong]:text-xs [&_button_small]:truncate [&_button_small]:font-mono [&_button_small]:text-[0.625rem] [&_button_small]:text-muted-foreground",
-    message: "mx-2 mt-1.5 flex shrink-0 items-center gap-3 rounded border px-2.5 py-1.5 text-[0.6875rem]",
-    panelHeading: "flex min-h-9 items-center justify-between gap-3 border-y border-muted-border bg-subtle px-3 [&>div]:flex [&>div]:items-center [&>div]:gap-2 [&_span]:text-[0.625rem] [&_span]:font-semibold [&_span]:uppercase [&_span]:tracking-[0.08em] [&_span]:text-muted-foreground [&_strong]:text-[0.6875rem] [&_strong]:font-semibold [&_strong]:text-foreground",
-    fileActions: "flex items-center gap-px [&_button]:grid [&_button]:size-7 [&_button]:place-items-center [&_button]:rounded-sm [&_button]:border-0 [&_button]:bg-transparent [&_button]:text-sm [&_button]:text-muted-foreground [&_button]:hover:bg-hover [&_button]:hover:text-foreground [&_button:disabled]:cursor-not-allowed [&_button:disabled]:opacity-35",
-    fileOperation: "mx-2 mt-2 grid grid-cols-[minmax(0,1fr)_auto] gap-1 [&_input]:h-8 [&_input]:min-w-0 [&_input]:rounded-sm [&_input]:border [&_input]:border-primary [&_input]:bg-surface [&_input]:px-2.5 [&_input]:font-mono [&_input]:text-[0.6875rem] [&_button]:min-h-8 [&_button]:px-2 [&_button]:text-[0.625rem]",
-    workbench: "grid min-h-0 min-w-0 flex-1 grid-cols-[3rem_var(--studio-sidebar-width)_minmax(24rem,1fr)_var(--studio-preview-width)] max-[72rem]:grid-cols-[3rem_14rem_minmax(0,1fr)] max-[72rem]:overflow-auto max-[48rem]:grid-cols-[3rem_minmax(0,1fr)]",
-    activity: "flex min-h-0 flex-col items-center gap-1 border-r border-muted-border bg-sidebar py-2 max-[48rem]:max-h-72",
-    activityButton: "grid size-10 place-items-center rounded-sm border-0 border-l-2 border-l-transparent bg-transparent p-0 text-muted-foreground hover:bg-hover hover:text-foreground aria-[pressed=true]:border-l-primary aria-[pressed=true]:bg-selected aria-[pressed=true]:text-primary focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-primary [&_svg]:size-[1.15rem]",
-    activityDivider: "my-1 h-px w-6 bg-muted-border",
-    files: "relative grid min-h-0 min-w-0 grid-rows-[auto_auto_auto_auto_minmax(0,1fr)] overflow-visible border-r border-muted-border bg-raised max-[48rem]:col-start-2 max-[48rem]:max-h-72 max-[48rem]:border-r-0 max-[48rem]:border-b [&>*:not([role=separator])]:min-w-0",
-    projectSummary: "grid gap-1 px-3 py-3 [&_strong]:truncate [&_strong]:text-xs [&_strong]:font-semibold [&_strong]:text-foreground [&_span]:truncate [&_span]:text-[0.6875rem] [&_span]:text-muted-foreground",
-    fileList: "min-h-0 overflow-auto px-1.5 pb-3",
-    contentResults: "min-h-0 overflow-auto px-1.5 pb-3 [&_ul]:m-0 [&_ul]:grid [&_ul]:list-none [&_ul]:gap-1 [&_ul]:p-0 [&_button]:grid [&_button]:w-full [&_button]:grid-cols-[minmax(0,1fr)_auto] [&_button]:gap-x-2 [&_button]:rounded-sm [&_button]:border-0 [&_button]:bg-transparent [&_button]:px-2 [&_button]:py-2 [&_button]:text-left [&_button]:hover:bg-hover [&_button_strong]:truncate [&_button_strong]:font-mono [&_button_strong]:text-[0.6875rem] [&_button_strong]:text-primary [&_button_small]:font-mono [&_button_small]:text-[0.625rem] [&_button_small]:text-muted-foreground [&_button_span]:col-span-2 [&_button_span]:mt-1 [&_button_span]:truncate [&_button_span]:font-mono [&_button_span]:text-[0.625rem] [&_button_span]:text-muted-foreground",
-    editorStack: "grid min-h-0 min-w-0 grid-rows-[minmax(0,1fr)_auto] border-r border-muted-border max-[72rem]:min-h-[30rem] max-[72rem]:border-r-0 max-[48rem]:col-span-2",
-    editor: "grid min-h-0 min-w-0 grid-rows-[2.5rem_minmax(0,1fr)_auto] bg-surface data-[path=true]:grid-rows-[2.5rem_auto_minmax(0,1fr)_auto]",
-    editorBreadcrumbs: "flex min-h-7 min-w-0 items-center gap-1 overflow-x-auto border-b border-muted-border bg-surface px-3 font-mono text-[0.625rem] text-muted-foreground [&_span]:truncate",
-    splitPane: "grid min-h-0 min-w-0 grid-rows-[1.75rem_minmax(0,1fr)]",
-    splitPaneBar: "flex min-w-0 items-center justify-between gap-2 border-b border-muted-border bg-subtle px-2 font-mono text-[0.625rem] text-muted-foreground [&_span]:truncate [&_button]:grid [&_button]:size-6 [&_button]:place-items-center [&_button]:border-0 [&_button]:bg-transparent [&_button]:text-muted-foreground [&_button]:hover:bg-hover [&_button]:hover:text-foreground",
-    utility: "relative grid min-h-0 min-w-0 grid-rows-[minmax(0,1fr)] overflow-visible border-l border-muted-border bg-raised max-[72rem]:col-span-3 max-[72rem]:min-h-96 max-[72rem]:border-l-0 max-[72rem]:border-t max-[48rem]:col-span-2 [&>*:not([role=separator])]:min-w-0",
-    fileSearch: "relative mx-2 mt-2 block [&_input]:h-8 [&_input]:w-full [&_input]:rounded-sm [&_input]:border [&_input]:border-muted-border [&_input]:bg-surface [&_input]:pl-2.5 [&_input]:pr-7 [&_input]:text-[0.6875rem]",
-    searchArea: "grid gap-1",
-    replaceRow: "mx-2 grid grid-cols-[minmax(0,1fr)_auto] gap-1 [&_input]:h-8 [&_input]:min-w-0 [&_input]:rounded-sm [&_input]:border [&_input]:border-muted-border [&_input]:bg-surface [&_input]:px-2.5 [&_input]:font-mono [&_input]:text-[0.6875rem] [&_button]:min-h-8 [&_button]:px-2 [&_button]:text-[0.625rem]",
-    searchControls: "mx-2 flex items-center justify-end gap-1 [&_button]:grid [&_button]:size-7 [&_button]:place-items-center [&_button]:rounded-sm [&_button]:border-0 [&_button]:bg-transparent [&_button]:font-mono [&_button]:text-[0.625rem] [&_button]:font-semibold [&_button]:text-muted-foreground [&_button]:hover:bg-hover [&_button]:hover:text-foreground [&_button[aria-pressed=true]]:bg-selected [&_button[aria-pressed=true]]:text-primary",
-    fileCount: "mx-3 mb-1.5 mt-2 text-[0.625rem] uppercase tracking-[0.05em] text-muted-foreground",
-    fileIcon: "font-mono text-[0.6875rem] text-primary",
-    fileEmpty: "px-2 py-4 text-[0.6875rem] text-muted-foreground",
-    fileMore: "mt-2 min-h-8 w-full rounded-sm border border-dashed border-muted-border bg-transparent text-[0.6875rem] font-semibold text-primary hover:border-solid hover:bg-hover",
-    editorTabs: "flex min-w-0 items-stretch overflow-x-auto overflow-y-hidden border-b border-muted-border bg-subtle text-[0.6875rem] text-muted-foreground [&>span]:self-center [&>span]:px-3 [&>div]:flex [&>div]:max-w-64 [&>div]:shrink-0 [&>div]:items-center [&>div]:border-r [&>div]:border-muted-border [&>div.is-active]:border-t-2 [&>div.is-active]:border-t-primary [&>div.is-active]:bg-surface [&>div.is-active]:text-foreground [&>div.is-preview_strong]:italic [&>div.is-preview_strong]:font-normal [&_.tab-select]:flex [&_.tab-select]:min-w-0 [&_.tab-select]:items-center [&_.tab-select]:gap-2 [&_.tab-select]:border-0 [&_.tab-select]:bg-transparent [&_.tab-select]:px-3 [&_.tab-select]:py-1 [&_.tab-select]:text-inherit [&_.tab-close]:mr-1 [&_.tab-close]:grid [&_.tab-close]:size-6 [&_.tab-close]:place-items-center [&_.tab-close]:border-0 [&_.tab-close]:bg-transparent [&_.tab-close]:text-muted-foreground [&_.tab-close]:hover:bg-hover [&_strong]:max-w-40 [&_strong]:truncate [&_i.is-dirty]:inline-block [&_i.is-dirty]:size-1.5 [&_i.is-dirty]:shrink-0 [&_i.is-dirty]:rounded-full [&_i.is-dirty]:bg-primary",
-    editorHost: "relative min-h-0 min-w-0 overflow-hidden bg-surface focus-within:shadow-[inset_0_0_0_1px_var(--n-color-border-focus)]",
-    editorPanes: "grid h-full min-h-0 min-w-0 grid-cols-1 divide-x divide-muted-border data-[split=true]:grid-cols-2 max-[56rem]:data-[split=true]:grid-cols-1 max-[56rem]:data-[split=true]:grid-rows-2 max-[56rem]:data-[split=true]:divide-x-0 max-[56rem]:data-[split=true]:divide-y [&>div]:min-h-0 [&>div]:min-w-0",
-    editorEmpty: "grid place-content-center justify-items-center p-8 text-center text-muted-foreground [&>span]:mb-3 [&>span]:grid [&>span]:size-12 [&>span]:place-items-center [&>span]:rounded-lg [&>span]:border [&>span]:border-muted-border [&>span]:bg-subtle [&>span]:text-xl [&>span]:text-primary [&_p]:mt-2 [&_p]:max-w-md [&_p]:text-xs",
-    status: "flex min-h-7 min-w-0 items-center justify-between gap-3 border-t border-muted-border bg-subtle px-2.5 text-[0.625rem] text-muted-foreground max-[48rem]:flex-wrap max-[48rem]:py-2 [&>span]:flex [&>span]:min-w-0 [&>span]:items-center [&>span]:gap-2 [&>span]:truncate [&_button]:min-h-6 [&_button]:bg-transparent [&_button]:px-2 [&_button]:text-[0.625rem] [&_i.is-dirty]:inline-block [&_i.is-dirty]:size-1.5 [&_i.is-dirty]:shrink-0 [&_i.is-dirty]:rounded-full [&_i.is-dirty]:bg-primary",
-    utilityEmpty: "grid place-content-center justify-items-center p-8 text-center text-muted-foreground [&>span]:mb-3 [&>span]:grid [&>span]:size-12 [&>span]:place-items-center [&>span]:rounded-lg [&>span]:border [&>span]:border-muted-border [&>span]:bg-subtle [&>span]:text-xl [&>span]:text-primary [&_p]:mt-2 [&_p]:max-w-md [&_p]:text-xs",
-    preview: "grid min-h-0 grid-rows-[auto_minmax(0,1fr)] overflow-hidden [&_iframe]:h-full [&_iframe]:min-h-0 [&_iframe]:w-full [&_iframe]:border-0 [&_iframe]:bg-white",
-    previewToolbar: "grid min-h-10 grid-cols-[auto_minmax(8rem,1fr)_auto] items-center gap-1.5 border-b border-muted-border bg-raised px-1.5 text-[0.6875rem] text-muted-foreground",
-    previewControls: "flex items-center gap-px [&_button]:grid [&_button]:size-7 [&_button]:place-items-center [&_button]:rounded-sm [&_button]:border-0 [&_button]:bg-transparent [&_button]:text-sm [&_button]:text-muted-foreground [&_button]:hover:bg-hover [&_button]:hover:text-foreground [&_button:disabled]:opacity-35",
-    previewAddress: "flex min-w-0 items-center gap-2 rounded-full border border-muted-border bg-surface px-3 py-1 font-mono text-[0.625rem] text-muted-foreground focus-within:border-focus focus-within:ring-2 focus-within:ring-focus/20 [&_input]:min-w-0 [&_input]:flex-1 [&_input]:border-0 [&_input]:bg-transparent [&_input]:p-0 [&_input]:font-mono [&_input]:text-[0.625rem] [&_input]:text-foreground [&_input]:outline-none disabled:[&_input]:text-muted-foreground",
-    previewActions: "flex items-center gap-1 [&_[data-slot=button]]:min-h-7 [&_[data-slot=button]]:px-2 [&_[data-slot=button]]:text-[0.625rem]",
-    live: "flex items-center gap-1.5 text-[0.625rem] font-bold text-success",
-    start: "grid min-h-[30rem] flex-1 place-content-center justify-items-center gap-4 bg-page p-[clamp(2rem,7vw,4rem)] text-center [&_h4]:m-0 [&_p]:m-0 [&_p]:max-w-lg [&_p]:text-sm [&_p]:leading-6 [&_p]:text-muted-foreground",
-    startMark: "mb-6 grid size-12 place-items-center rounded-lg bg-primary text-lg font-bold text-on-primary",
-    recoveryActions: "flex flex-wrap gap-2 px-4",
-    recovery: "mx-4 grid gap-3 rounded-lg border border-warning/30 bg-warning/10 p-4 text-sm",
-    terminal: "relative grid h-48 min-h-0 grid-rows-[2rem_minmax(0,1fr)] border-t border-white/10 bg-[var(--n-color-studio-editor)] text-[var(--n-color-studio-fg)]",
-    terminalToolbar: "flex min-h-8 items-center justify-between gap-3 border-b border-white/10 bg-[var(--n-color-studio-raised)] pl-2 text-[0.6875rem] text-white/70 [&_[role=toolbar]]:flex [&_[role=toolbar]]:h-full [&_[role=toolbar]]:min-w-0 [&_[role=toolbar]]:items-stretch [&_[role=toolbar]_button]:min-w-0 [&_[role=toolbar]_button]:border-0 [&_[role=toolbar]_button]:border-b-2 [&_[role=toolbar]_button]:border-b-transparent [&_[role=toolbar]_button]:bg-transparent [&_[role=toolbar]_button]:px-2.5 [&_[role=toolbar]_button]:text-white/50 [&_[role=toolbar]_button]:hover:text-white/85 [&_[role=toolbar]_button[aria-pressed=true]]:border-b-[var(--n-color-studio-success)] [&_[role=toolbar]_button[aria-pressed=true]]:text-white",
-    terminalActions: "flex h-full shrink-0 items-center [&_button]:grid [&_button]:h-full [&_button]:min-w-8 [&_button]:place-items-center [&_button]:border-0 [&_button]:border-l [&_button]:border-white/10 [&_button]:bg-transparent [&_button]:px-2 [&_button]:text-sm [&_button]:text-white/55 [&_button]:hover:bg-white/5 [&_button]:hover:text-white",
-    runtimeList: "m-0 grid min-h-0 list-none content-start gap-px overflow-auto p-2 font-mono text-[0.6875rem] text-white/70 [&_li]:grid [&_li]:grid-cols-[minmax(0,1fr)_auto] [&_li]:items-center [&_li]:gap-x-4 [&_li]:rounded-sm [&_li]:px-2.5 [&_li]:py-2 [&_li]:hover:bg-white/5 [&_strong]:truncate [&_strong]:font-medium [&_strong]:text-white/90 [&_span]:truncate [&_span]:text-white/45 [&_button]:rounded-sm [&_button]:border [&_button]:border-white/15 [&_button]:bg-transparent [&_button]:px-2 [&_button]:py-1 [&_button]:font-sans [&_button]:text-[0.625rem] [&_button]:text-white/65 [&_button]:hover:bg-white/10 [&_button]:hover:text-white [&_a]:text-[var(--n-color-studio-success)] [&_a]:no-underline [&_a]:hover:underline"
+    shell: "relative flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-surface text-sm text-foreground",
+    runState: "flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground",
+    headerActions: "ml-auto flex min-w-0 shrink-0 items-center gap-1 max-[48rem]:w-full max-[48rem]:flex-wrap max-[48rem]:justify-end",
+    saveState: "flex min-h-8 shrink-0 cursor-pointer whitespace-nowrap items-center gap-1.5 rounded-sm border-0 bg-transparent px-2 text-xs font-medium hover:bg-hover max-[48rem]:mr-auto max-[48rem]:min-h-10",
+    panelToggle: "min-h-8 gap-1.5 px-2 text-xs text-muted-foreground aria-pressed:bg-selected aria-pressed:text-primary max-[48rem]:min-h-10",
+    saveButton: "ml-1 min-h-8 gap-2 px-3 text-xs [&_kbd]:font-sans [&_kbd]:opacity-80 max-[48rem]:min-h-10",
+    menuTrigger: "grid size-8 shrink-0 cursor-pointer place-items-center rounded-sm border-0 bg-transparent p-0 text-muted-foreground hover:bg-hover hover:text-foreground data-[popup-open]:bg-hover max-[48rem]:size-10",
+    quickOpen: "absolute left-1/2 top-12 z-50 grid w-[min(38rem,calc(100%-2rem))] -translate-x-1/2 grid-rows-[auto_minmax(0,1fr)] overflow-hidden rounded-lg border border-border bg-raised shadow-overlay",
+    quickOpenInput: "rounded-none border-0 border-b border-border bg-transparent font-mono shadow-none focus:ring-0",
+    quickOpenList: "m-0 grid max-h-80 list-none overflow-auto p-1",
+    quickOpenItem: "flex min-h-9 w-full items-center justify-start gap-2 rounded-sm px-2 text-left font-normal aria-[current=true]:bg-selected [&_strong]:shrink-0 [&_strong]:font-medium [&_small]:min-w-0 [&_small]:flex-1 [&_small]:truncate [&_small]:text-right [&_small]:text-xs [&_small]:text-muted-foreground",
+    notice: "flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b px-3 py-2 text-sm [&_p]:m-0 [&_p]:min-w-0 [&_p]:flex-1 [&_p]:basis-64",
+    workbench: "grid min-h-0 min-w-0 flex-1 grid-rows-[minmax(0,1fr)] max-[72rem]:overflow-auto max-[48rem]:flex max-[48rem]:flex-col",
+    narrowNote: "m-0 hidden shrink-0 border-b border-border px-3 py-2 text-xs leading-relaxed text-muted-foreground max-[48rem]:block",
+    activity: "flex min-h-0 flex-col items-center gap-1 border-r border-border bg-sidebar py-2 max-[48rem]:shrink-0 max-[48rem]:flex-row max-[48rem]:border-b max-[48rem]:border-r-0 max-[48rem]:px-2 max-[48rem]:py-1",
+    files: "relative flex min-h-0 min-w-0 flex-col border-r border-border bg-sidebar max-[48rem]:h-64 max-[48rem]:shrink-0 max-[48rem]:border-b max-[48rem]:border-r-0",
+    panelHeading: "flex min-h-10 shrink-0 items-center justify-between gap-2 pl-3 pr-1.5",
+    panelTitle: "m-0 truncate text-xs font-semibold text-foreground",
+    fileActions: "flex shrink-0 items-center",
+    fileOperation: "grid shrink-0 grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-1 px-2 pb-2 [&_label]:col-span-full [&_label]:text-xs [&_label]:text-muted-foreground",
+    sidebarInput: "min-h-8 px-2 font-mono text-xs",
+    searchArea: "grid shrink-0 gap-1.5 px-2 pb-2",
+    searchRow: "grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-1",
+    searchOption: "size-8 min-h-8 rounded-sm p-0 font-mono text-xs text-muted-foreground aria-pressed:bg-selected aria-pressed:text-primary",
+    searchCount: "m-0 text-xs text-muted-foreground",
+    fileList: "min-h-0 flex-1 overflow-auto px-1.5 pb-3",
+    searchResults: "m-0 grid list-none gap-px p-0",
+    searchResult: "grid w-full grid-cols-[minmax(0,1fr)_auto] justify-normal gap-x-2 gap-y-0.5 rounded-sm px-2 py-1.5 text-left font-mono text-xs font-normal [&_strong]:truncate [&_strong]:font-medium [&_small]:text-xs [&_small]:text-muted-foreground [&_span]:col-span-full [&_span]:truncate [&_span]:text-muted-foreground",
+    fileEmpty: "m-0 px-2 py-4 text-xs leading-relaxed text-muted-foreground",
+    fileMore: "mt-2 min-h-8 w-full text-xs text-link",
+    editorStack: "grid min-h-0 min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)_auto] bg-surface max-[48rem]:h-[36rem] max-[48rem]:shrink-0",
+    editor: "flex min-h-0 min-w-0 flex-col",
+    editorTabs: "flex min-h-10 min-w-0 shrink-0 items-stretch border-b border-border bg-subtle",
+    editorTabList: "flex min-w-0 flex-1 items-stretch overflow-x-auto overflow-y-hidden",
+    editorTabHint: "self-center px-3 text-xs text-muted-foreground",
+    editorTab: "flex max-w-64 shrink-0 items-center border-r border-border pr-1 text-muted-foreground [&.is-active]:bg-surface [&.is-active]:text-foreground [&.is-active]:shadow-[inset_0_2px_0_var(--n-color-action-primary)] [&.is-preview_strong]:italic",
+    editorTabSelect: "h-full min-w-0 gap-2 rounded-none border-0 pl-3 pr-1 text-xs font-normal text-inherit hover:bg-transparent [&_strong]:truncate [&_strong]:font-normal",
+    editorTabClose: "size-6 min-h-6",
+    editorActions: "flex shrink-0 items-center border-l border-border px-1",
+    editorBreadcrumbs: "flex min-h-7 min-w-0 shrink-0 items-center gap-1 overflow-x-auto px-3 font-mono text-xs text-muted-foreground",
+    editorHost: "relative min-h-0 min-w-0 flex-1 overflow-hidden",
+    editorPanes: "grid h-full min-h-0 min-w-0 grid-cols-1 divide-x divide-border data-[split=true]:grid-cols-2 max-[56rem]:data-[split=true]:grid-cols-1 max-[56rem]:data-[split=true]:grid-rows-2 max-[56rem]:data-[split=true]:divide-x-0 max-[56rem]:data-[split=true]:divide-y [&>div]:min-h-0 [&>div]:min-w-0",
+    splitPane: "grid min-h-0 min-w-0 grid-rows-[2rem_minmax(0,1fr)]",
+    splitPaneBar: "flex min-w-0 items-center justify-between gap-2 border-b border-border bg-subtle pl-3 pr-1 font-mono text-xs text-muted-foreground [&_span]:truncate",
+    dirtyMark: "inline-block size-2 shrink-0 rounded-full bg-warning",
+    empty: "grid min-h-0 flex-1 place-content-center justify-items-center gap-2 p-6 text-center text-sm text-muted-foreground [&_p]:m-0 [&_p]:max-w-md [&_p]:text-xs [&_p]:leading-relaxed [&_strong]:text-foreground",
+    utility: "relative grid min-h-0 min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)] border-l border-border bg-surface max-[72rem]:col-span-full max-[72rem]:min-h-96 max-[48rem]:shrink-0 max-[72rem]:border-l-0 max-[72rem]:border-t",
+    preview: "flex min-h-0 min-w-0 flex-col overflow-hidden",
+    previewToolbar: "flex min-h-10 shrink-0 items-center gap-1.5 border-b border-border bg-subtle px-1.5",
+    previewControls: "flex shrink-0 items-center",
+    previewAddress: "min-w-0 flex-1",
+    previewAddressInput: "min-h-8 border-border px-2.5 font-mono text-xs shadow-none",
+    previewFrame: "relative min-h-0 flex-1 overflow-hidden",
+    previewStopped: "absolute inset-0 grid place-content-center justify-items-center gap-2 bg-raised/95 p-6 text-center text-sm [&_p]:m-0 [&_p]:max-w-sm [&_p]:text-xs [&_p]:leading-relaxed [&_p]:text-muted-foreground",
+    recovery: "grid shrink-0 gap-2 border-b border-warning/30 bg-warning-subtle px-3 py-2 text-sm",
+    recoveryItem: "flex flex-wrap items-center gap-x-3 gap-y-2 [&_p]:m-0 [&_p]:min-w-0 [&_p]:flex-1 [&_p]:basis-72",
+    terminal: "relative flex min-h-0 flex-col border-t border-border bg-surface",
+    terminalToolbar: "flex min-h-9 shrink-0 items-stretch justify-between gap-2 border-b border-border bg-subtle px-1",
+    terminalTabs: "flex min-w-0 items-stretch overflow-x-auto overflow-y-hidden",
+    terminalTab: "h-auto min-h-9 shrink-0 rounded-none border-0 px-2.5 text-xs font-normal text-muted-foreground aria-pressed:font-medium aria-pressed:text-foreground aria-pressed:shadow-[inset_0_-2px_0_var(--n-color-action-primary)] focus-visible:ring-inset focus-visible:ring-offset-0",
+    terminalActions: "flex shrink-0 items-center",
+    panelBody: "min-h-0 flex-1 overflow-auto px-3 py-2 text-xs",
+    panelEmpty: "m-0 py-1 text-xs text-muted-foreground",
+    runtimeList: "m-0 grid list-none content-start p-0 [&>li]:flex [&>li]:items-center [&>li]:justify-between [&>li]:gap-4 [&>li]:border-b [&>li]:border-muted-border [&>li]:py-1.5 [&>li:last-child]:border-b-0 [&_strong]:truncate [&_strong]:font-mono [&_strong]:font-medium [&_span]:truncate [&_span]:text-muted-foreground",
+    runtimeAction: "min-h-8 px-2.5 text-xs",
+    consoleList: "m-0 grid list-none p-0 font-mono",
+    consoleEntry: "grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 border-b border-muted-border py-1 last:border-b-0 [&_p]:m-0 [&_p]:min-w-0 [&_p]:whitespace-pre-wrap [&_p]:break-words [&_small]:font-sans [&_small]:text-xs [&_small]:text-subtle-foreground [&_pre]:col-span-full [&_pre]:m-0 [&_pre]:whitespace-pre-wrap [&_pre]:pt-1 [&_pre]:text-muted-foreground",
+    problem: "grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2",
+    status: "flex min-h-8 min-w-0 shrink-0 items-center gap-x-3 border-t border-border bg-sidebar pl-3 pr-1.5 text-xs text-muted-foreground max-[48rem]:py-1",
+    statusDraft: "flex min-w-0 items-center gap-2 truncate",
+    statusFile: "ml-auto shrink-0 tabular-nums max-[48rem]:hidden",
+    statusAction: "min-h-6 shrink-0 rounded-sm px-2 text-xs shadow-none max-[48rem]:ml-auto max-[48rem]:min-h-10"
   },
   variants: {
     sidebarOpen: {
-      false: {
-        files: "hidden"
-      }
+      false: { files: "hidden" }
     },
     previewOpen: {
       false: { utility: "hidden" }
     },
     focus: {
-      true: { workbench: "grid-cols-[minmax(0,1fr)]", activity: "hidden", files: "hidden", utility: "hidden" }
+      true: { activity: "hidden", files: "hidden", utility: "hidden" }
     }
   }
 });
 
+export const noticeTones = {
+  danger: "border-danger/30 bg-danger-subtle text-foreground [&>svg]:text-danger",
+  warning: "border-warning/30 bg-warning-subtle text-foreground [&>svg]:text-warning"
+} as const;
+
 export const runtimeDot = tv({
-  base: "size-2 shrink-0 rounded-full bg-muted-foreground",
-  variants: { state: { ready: "bg-success", running: "bg-success", failed: "bg-danger", idle: "bg-muted-foreground", starting: "bg-warning", stopping: "bg-warning" } },
-  defaultVariants: { state: "idle" }
+  base: "size-2 shrink-0 rounded-full",
+  variants: { tone: { neutral: "bg-subtle-foreground", progress: "animate-pulse bg-warning motion-reduce:animate-none", success: "bg-success", danger: "bg-danger" } }
 });

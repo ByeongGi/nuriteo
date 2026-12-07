@@ -33,7 +33,7 @@ export function useTeamCreateForm(organizationId: string, workspaceId: string) {
       setError(undefined);
       try {
         const result = await createTeam(createBrowserApiClient(), { organizationId, slug: parsed.data.slug, displayName: parsed.data.displayName }, { csrfToken: readCsrfCredential() });
-        router.push(`${base}/${encodeURIComponent(result.data.id)}`);
+        router.push(`${base}/${encodeURIComponent(result.data.id)}/members`);
       } catch (cause) { setError(teamErrorMessage(cause)); }
     });
   }

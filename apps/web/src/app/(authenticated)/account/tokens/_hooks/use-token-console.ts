@@ -49,7 +49,7 @@ export function useAccessTokenConsole(initialTokens: readonly AccessToken[], tar
     if (!parsed.success) {
       setFeedback({
         error: true,
-        text: parsed.error.issues[0]?.message ?? "이름, 권한 범위와 만료 기간을 확인하세요. 관리자가 더 짧은 최대 만료 기간을 설정했을 수 있습니다."
+        text: parsed.error.issues[0]?.message ?? "이름, 권한, 만료일을 확인하세요. 관리자가 만료 기간을 더 짧게 제한했을 수 있습니다."
       });
       return;
     }
@@ -84,8 +84,9 @@ export function useAccessTokenConsole(initialTokens: readonly AccessToken[], tar
         );
         setTokens((current) => current.map((candidate) => candidate.id === token.id ? result.data : candidate));
         setPendingAction(undefined);
-        setFeedback({ error: false, text: `${token.name} 토큰을 즉시 폐기했습니다.` });
+        setFeedback({ error: false, text: `${token.name} 토큰을 폐기했습니다. 이 토큰으로는 더 이상 접근할 수 없습니다.` });
       } catch (error) {
+        setPendingAction(undefined);
         setFeedback(tokenFailure(error));
       }
     });
@@ -108,6 +109,7 @@ export function useAccessTokenConsole(initialTokens: readonly AccessToken[], tar
         setIssued(result.data);
         setPendingAction(undefined);
       } catch (error) {
+        setPendingAction(undefined);
         setFeedback(tokenFailure(error));
       }
     });
@@ -117,7 +119,7 @@ export function useAccessTokenConsole(initialTokens: readonly AccessToken[], tar
     if (issued === undefined) return;
     try {
       await navigator.clipboard.writeText(issued.plaintext);
-      setFeedback({ error: false, text: "토큰을 복사했습니다. 지금 안전한 자격 증명 관리 도구에 보관하세요." });
+      setFeedback({ error: false, text: "토큰을 복사했습니다. 비밀번호 관리자처럼 안전한 곳에 붙여 넣으세요." });
     } catch {
       setFeedback({ error: true, text: "복사하지 못했습니다. 토큰 값을 선택해 직접 복사하세요." });
     }
@@ -132,20 +134,42 @@ export function useAccessTokenConsole(initialTokens: readonly AccessToken[], tar
     void revoke(pendingAction.token);
   }
 
+  function openIssuing() {
+    setFeedback(undefined);
+    setIsIssuing(true);
+  }
+
+  function cancelIssuing() {
+    setFeedback(undefined);
+    setIsIssuing(false);
+  }
+
+  function dismissIssued() {
+    setFeedback(undefined);
+    setIssued(undefined);
+  }
+
+  function clearFilters() {
+    setQuery("");
+    setStatusFilter("all");
+  }
+
   return {
     activeTokens,
+    cancelIssuing,
+    clearFilters,
     confirmPendingAction,
     copyIssued,
+    dismissIssued,
     feedback,
     isFiltering: query !== deferredQuery,
     isIssuing,
     isPending: mutation.isPending,
     issue,
     issued,
+    openIssuing,
     pendingAction,
     query,
-    setIsIssuing,
-    setIssued,
     setPendingAction,
     setQuery,
     setStatusFilter,
@@ -160,7 +184,7 @@ function tokenFailure(error: unknown): { readonly error: true; readonly text: st
   if (error instanceof ApiError && error.code === "COMMIT_OUTCOME_UNKNOWN") return { error: true, text: "서버에서 작업을 완료했을 수 있습니다. 다시 시도하기 전에 토큰 목록을 새로고침하세요." };
   if (error instanceof ApiError && error.code === "REAUTHENTICATION_REQUIRED") return { error: true, text: "보안을 위해 다시 로그인한 뒤 토큰 작업을 다시 시도하세요." };
   if (error instanceof ApiError && error.status === 403) return { error: true, text: "이 토큰 작업을 수행할 권한이 없습니다." };
-  if (error instanceof ApiError && error.status === 409) return { error: true, text: "이 토큰 또는 프로젝트가 더 이상 활성 상태가 아닙니다. 페이지를 새로고침하세요." };
-  if (error instanceof ApiError && (error.status === 400 || error.status === 422)) return { error: true, text: "이름, 권한 범위와 만료 기간을 확인하세요. 관리자가 더 짧은 최대 만료 기간을 설정했을 수 있습니다." };
-  return { error: true, text: "토큰 서비스를 일시적으로 사용할 수 없습니다. 이 페이지에는 토큰 원문을 남기지 않았습니다." };
+  if (error instanceof ApiError && error.status === 409) return { error: true, text: "이미 만료되거나 폐기된 토큰이거나 프로젝트를 쓸 수 없는 상태입니다. 페이지를 새로고침하세요." };
+  if (error instanceof ApiError && (error.status === 400 || error.status === 422)) return { error: true, text: "이름, 권한, 만료일을 확인하세요. 관리자가 만료 기간을 더 짧게 제한했을 수 있습니다." };
+  return { error: true, text: "서버 문제로 완료하지 못했습니다. 토큰 목록을 새로고침해 상태를 확인한 뒤 다시 시도하세요." };
 }

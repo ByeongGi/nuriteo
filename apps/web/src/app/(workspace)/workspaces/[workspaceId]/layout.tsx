@@ -1,4 +1,5 @@
 import { getMfaStatus } from "@/services/mfa/api.ts";
+import { listNotifications } from "@/services/notifications/api.ts";
 import { getCurrentUser } from "@/services/session/api.ts";
 import { getCurrentWorkspaces } from "@/services/workspaces/api.ts";
 
@@ -8,10 +9,8 @@ import { Suspense } from "react";
 import type { ReactNode } from "react";
 
 import { EntryUnavailable } from "#src/app/_components/entry-unavailable.tsx";
-import {
-  WorkspaceShellFrame,
-  WorkspaceShellLoading
-} from "@/app/(workspace)/_components/workspace-shell-frame.tsx";
+import { AppShell, AppShellLoading } from "#src/app/_components/app-shell.tsx";
+import { WorkspaceNavigation } from "@/app/(workspace)/_components/workspace-navigation.tsx";
 import { signInHref } from "@/app/(public)/sign-in/_utils/return-to.ts";
 import {
   isExplicitlySignedOut,
@@ -25,7 +24,7 @@ export default function WorkspaceLayout({
   params
 }: Readonly<{ children: ReactNode; params: Promise<{ workspaceId: string }> }>) {
   return (
-    <Suspense fallback={<WorkspaceShellLoading />}>
+    <Suspense fallback={<AppShellLoading label="워크스페이스를 불러오는 중" />}>
       <WorkspaceSessionBoundary params={params}>{children}</WorkspaceSessionBoundary>
     </Suspense>
   );
@@ -39,10 +38,11 @@ async function WorkspaceSessionBoundary({
 
   try {
     const client = await createServerApiClient();
-    const [current, mfa, workspaceResult, maintenance] = await Promise.all([
+    const [current, mfa, workspaceResult, notifications, maintenance] = await Promise.all([
       getCurrentUser(client),
       getMfaStatus(client),
       getCurrentWorkspaces(client),
+      listNotifications(client, { limit: 1 }).catch(() => undefined),
       client
         .get<{ readonly readOnly: boolean; readonly phase: string }>("/maintenance")
         .then((response) => response.data)
@@ -60,15 +60,20 @@ async function WorkspaceSessionBoundary({
     const themeMode = parseThemeMode(cookieStore.get(THEME_COOKIE_NAME)?.value);
 
     return (
-      <WorkspaceShellFrame
+      <AppShell
+        area="workspace"
         displayName={current.data.user.display_name}
         email={current.data.user.email}
+        isInstanceAdmin={current.data.user.is_instance_admin}
         maintenanceReadOnly={maintenance?.readOnly}
+        navigation={<WorkspaceNavigation organization={workspace.ownerType === "organization"} workspaceId={workspace.storageScopeId} />}
         themeMode={themeMode}
+        unreadCount={notifications?.data.unreadCount ?? 0}
         workspace={workspace}
+        workspaces={workspaceResult.data.workspaces}
       >
         {children}
-      </WorkspaceShellFrame>
+      </AppShell>
     );
   } catch (error) {
     unstable_rethrow(error);
@@ -80,7 +85,7 @@ async function WorkspaceSessionBoundary({
 
     return (
       <EntryUnavailable
-        description="워크스페이스 세션을 확인하지 못했습니다. Core 서비스 상태를 확인한 뒤 다시 시도하세요."
+        description="서버와 연결하지 못했습니다. 저장된 작업은 그대로입니다. 잠시 후 다시 시도하세요."
         reference={safeRequestReference(error)}
         retryHref="/workspaces"
         title="워크스페이스를 일시적으로 사용할 수 없습니다"

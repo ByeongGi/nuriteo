@@ -1,7 +1,7 @@
 "use client";
 
 import { FitAddon } from "@xterm/addon-fit";
-import { Terminal } from "@xterm/xterm";
+import { Terminal, type ITheme } from "@xterm/xterm";
 import { useEffect, useRef } from "react";
 
 interface Props {
@@ -33,29 +33,16 @@ export function ProjectTerminalView(props: Props) {
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
-    const studioColor = (name: string) => getComputedStyle(document.documentElement)
-      .getPropertyValue(`--n-color-studio-${name}`)
-      .trim();
     const terminal = new Terminal({
       allowTransparency: false,
       convertEol: true,
       cursorBlink: true,
       cursorStyle: "block",
       fontFamily: "SFMono-Regular, Consolas, 'Liberation Mono', monospace",
-      fontSize: 12,
+      fontSize: 13,
       lineHeight: 1.35,
       scrollback: 5_000,
-      theme: {
-        background: studioColor("editor"),
-        black: studioColor("editor"),
-        brightBlack: studioColor("fg-subtle"),
-        brightGreen: studioColor("success"),
-        cursor: studioColor("fg"),
-        cursorAccent: studioColor("editor"),
-        foreground: studioColor("fg"),
-        green: studioColor("success"),
-        selectionBackground: studioColor("selected")
-      }
+      theme: terminalTheme()
     });
     const fitAddon = new FitAddon();
     terminal.loadAddon(fitAddon);
@@ -94,6 +81,11 @@ export function ProjectTerminalView(props: Props) {
       fitTerminal(terminal, fitAddon);
     };
     const resizeSubscription = terminal.onResize(({ cols, rows }) => propsRef.current.onResize(cols, rows));
+    const updateTheme = () => { terminal.options.theme = terminalTheme(); };
+    const themeObserver = new MutationObserver(updateTheme);
+    themeObserver.observe(document.documentElement, { attributeFilter: ["data-theme-mode"], attributes: true });
+    const colorScheme = globalThis.matchMedia("(prefers-color-scheme: dark)");
+    colorScheme.addEventListener("change", updateTheme);
     const resizeObserver = new ResizeObserver(() => fit());
     resizeObserver.observe(host);
     fit();
@@ -120,6 +112,8 @@ export function ProjectTerminalView(props: Props) {
       disposed = true;
       cancelAnimationFrame(fitFrame);
       resizeObserver.disconnect();
+      themeObserver.disconnect();
+      colorScheme.removeEventListener("change", updateTheme);
       resizeSubscription.dispose();
       dataSubscription.dispose();
       terminal.dispose();
@@ -143,7 +137,38 @@ export function ProjectTerminalView(props: Props) {
     renderedOutputLengthRef.current = output.length;
   }, [output]);
 
-  return <div ref={hostRef} className="min-h-0 overflow-hidden bg-[var(--n-color-studio-editor)] px-2 py-2" role="application" aria-label={`${props.sessionName} 콘솔`} />;
+  return <div ref={hostRef} className="min-h-0 flex-1 overflow-hidden bg-surface px-3 py-2" role="application" aria-label={`${props.sessionName} 콘솔`} />;
+}
+
+function terminalTheme(): ITheme {
+  const styles = getComputedStyle(document.documentElement);
+  const color = (name: string) => styles.getPropertyValue(`--n-color-${name}`).trim();
+  const ansi = {
+    black: color("fg-default"),
+    blue: color("action-primary"),
+    cyan: color("status-info"),
+    green: color("status-success"),
+    magenta: color("fg-accent"),
+    red: color("status-danger"),
+    white: color("fg-muted"),
+    yellow: color("status-warning")
+  };
+  return {
+    ...ansi,
+    background: color("bg-surface"),
+    brightBlack: color("fg-subtle"),
+    brightBlue: ansi.blue,
+    brightCyan: ansi.cyan,
+    brightGreen: ansi.green,
+    brightMagenta: ansi.magenta,
+    brightRed: ansi.red,
+    brightWhite: color("fg-default"),
+    brightYellow: ansi.yellow,
+    cursor: color("fg-default"),
+    cursorAccent: color("bg-surface"),
+    foreground: color("fg-default"),
+    selectionBackground: `${ansi.blue}55`
+  };
 }
 
 interface ShellInputState {

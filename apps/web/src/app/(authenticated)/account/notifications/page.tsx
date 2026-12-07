@@ -16,8 +16,9 @@ export default async function AccountNotificationsPage() {
   } catch (error) {
     return (
       <EntryUnavailable
-        title="알림 설정을 일시적으로 사용할 수 없습니다"
-        description="현재 수신 설정은 변경하지 않았습니다. 잠시 후 다시 시도하세요."
+        embedded
+        title="알림 설정을 불러오지 못했습니다"
+        description="받기로 한 알림은 그대로입니다. 잠시 후 다시 시도하세요."
         reference={safeRequestReference(error)}
         retryHref="/account/notifications"
       />

@@ -13,20 +13,18 @@ import { ApiError } from "@/services/http/api.ts";
 import type { ChangeEvent, FormEvent } from "react";
 import type { AdminPolicyImpact, AdminSetting, AdminSettingValue, AdminStatus } from "@nuriteo/api-client";
 
-interface SettingDescriptor {
-  readonly label: string;
-  readonly description: string;
-  readonly unit?: string;
-}
-
-export function useAdminSettings(status: AdminStatus) {
+export function useAdminSettings(status: AdminStatus, initialCategory: string) {
   const [restartRequired, setRestartRequired] = useState(status.restartRequired);
-  const [category, setCategory] = useState("all");
+  const [category, setCategory] = useState(initialCategory);
   const [query, setQuery] = useState("");
 
   return {
     category,
-    onCategory: setCategory,
+    onCategory: (next: string) => {
+      setCategory(next);
+      setQuery("");
+      window.history.replaceState(null, "", `?category=${encodeURIComponent(next)}`);
+    },
     onQueryChange: (event: ChangeEvent<HTMLInputElement>) => setQuery(event.currentTarget.value),
     onRestartRequired: () => setRestartRequired(true),
     query,
@@ -35,12 +33,12 @@ export function useAdminSettings(status: AdminStatus) {
 }
 
 export function useSettingEditor({
-  descriptor,
   initial,
+  label,
   onRestartRequired
 }: {
-  readonly descriptor: SettingDescriptor;
   readonly initial: AdminSetting;
+  readonly label: string;
   readonly onRestartRequired: () => void;
 }) {
   const router = useRouter();
@@ -93,7 +91,7 @@ export function useSettingEditor({
         const value = parseSettingDraft(setting.constraint, draft, unlimited);
         if (impact?.signature !== valueSignature(value)) {
           setFeedback({
-            message: "변경을 적용하기 전에 현재 값의 영향을 검토해 주세요.",
+            message: "변경을 적용하기 전에 영향을 먼저 확인하세요.",
             reconcile: false,
             tone: "error"
           });
@@ -109,15 +107,28 @@ export function useSettingEditor({
         setUnlimited(result.data.value === null);
         setImpact(undefined);
         if (result.data.applyMode === "server_restart") onRestartRequired();
-        setFeedback({ message: `${descriptor.label} 설정을 저장했습니다.`, reconcile: false, tone: "success" });
+        setFeedback({ message: `${label} 설정을 저장했습니다.${result.data.applyMode === "server_restart" ? " 서버를 다시 시작하면 적용됩니다." : ""}`, reconcile: false, tone: "success" });
       } catch (error) {
         setFeedback(settingFailure(error));
       }
     });
   }
 
+  function discard() {
+    setDraft(settingValueToDraft(setting.value));
+    setUnlimited(setting.value === null);
+    setImpact(undefined);
+    setFeedback(undefined);
+  }
+
+  const edited = draft !== settingValueToDraft(setting.value) || unlimited !== (setting.value === null);
+  const differsFromDefault = draft !== settingValueToDraft(setting.defaultValue) || unlimited !== (setting.defaultValue === null);
+
   return {
+    differsFromDefault,
+    discard,
     draft,
+    edited,
     feedback,
     impact,
     mutation,
@@ -132,7 +143,7 @@ export function useSettingEditor({
   };
 }
 
-export function settingValueToDraft(value: AdminSettingValue): string {
+function settingValueToDraft(value: AdminSettingValue): string {
   return value === null ? "" : String(value);
 }
 
@@ -144,28 +155,28 @@ function settingFailure(error: unknown): { message: string; reconcile: boolean; 
   if (error instanceof ApiError) {
     if (error.status === 412 || error.status === 428) {
       return {
-        message: "다른 곳에서 설정이 변경되었습니다. 최신 상태를 불러온 뒤 다시 저장해 주세요.",
+        message: "다른 곳에서 설정이 변경되었습니다. 최신 값을 불러온 뒤 다시 변경하세요.",
         reconcile: true,
         tone: "error"
       };
     }
     if (error.code === "REAUTHENTICATION_REQUIRED") {
       return {
-        message: "보안을 위해 다시 로그인한 뒤 설정 변경을 다시 시도하세요.",
+        message: "보안을 위해 다시 로그인한 뒤 변경하세요.",
         reconcile: false,
         tone: "error"
       };
     }
     if (error.status === 403) {
       return {
-        message: "이 설정을 변경할 관리자 권한이 없습니다.",
+        message: "이 설정을 변경할 권한이 없습니다.",
         reconcile: false,
         tone: "error"
       };
     }
     if (error.status === 400 || error.status === 422) {
       return {
-        message: "서버 정책에서 허용하지 않는 값입니다. 값을 확인한 뒤 다시 시도해 주세요.",
+        message: "사용할 수 없는 값입니다. 다른 설정과 충돌하지 않는지 확인하세요.",
         reconcile: false,
         tone: "error"
       };
@@ -174,7 +185,7 @@ function settingFailure(error: unknown): { message: string; reconcile: boolean; 
   return {
     message: error instanceof TypeError
       ? error.message
-      : "설정을 안전하게 저장하지 못했습니다. 변경 사항은 확정되지 않았습니다.",
+      : "저장됐는지 확인하지 못했습니다. 페이지를 새로 고쳐 현재 값을 확인하세요.",
     reconcile: false,
     tone: "error"
   };

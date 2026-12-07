@@ -16,8 +16,9 @@ export default async function AccountIdentitiesPage() {
   } catch (error) {
     return (
       <EntryUnavailable
-        title="연결된 로그인을 일시적으로 사용할 수 없습니다"
-        description="계정 연결은 변경하지 않았습니다. 인증 서비스 상태를 확인한 뒤 다시 시도하세요."
+        embedded
+        title="연결된 로그인을 불러오지 못했습니다"
+        description="계정 연결은 바뀌지 않았습니다. 잠시 후 다시 시도하세요."
         reference={safeRequestReference(error)}
         retryHref="/account/identities"
       />

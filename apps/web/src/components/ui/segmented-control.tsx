@@ -9,11 +9,11 @@ import type { VariantProps } from "tailwind-variants";
 const segmentedControlStyles = tv({
   slots: {
     root: "flex min-w-0 gap-1 overflow-x-auto rounded-lg bg-subtle p-1",
-    item: "min-h-8 shrink-0 rounded-md px-3 text-xs font-medium whitespace-nowrap text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-1 focus-visible:ring-offset-subtle data-[pressed]:bg-surface data-[pressed]:font-semibold data-[pressed]:text-foreground data-[pressed]:shadow-xs motion-reduce:transition-none"
+    item: "min-h-9 shrink-0 rounded-md px-3 text-sm font-medium max-[48rem]:min-h-10 whitespace-nowrap text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-1 focus-visible:ring-offset-subtle data-[pressed]:bg-surface data-[pressed]:font-semibold data-[pressed]:text-foreground data-[pressed]:shadow-xs motion-reduce:transition-none"
   },
   variants: {
     size: {
-      compact: { item: "min-h-7 px-2.5" },
+      compact: { item: "min-h-8 px-2.5" },
       default: {}
     },
     width: {

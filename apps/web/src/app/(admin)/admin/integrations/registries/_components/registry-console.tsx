@@ -2,233 +2,215 @@
 
 import type { RegistryConfiguration, RegistryConnection, RegistryScopeRoute } from "@nuriteo/api-client";
 import Link from "next/link";
-import type { FormEvent } from "react";
 
-import { AdminConnectionGuide } from "@/app/(admin)/admin/_components/admin-connection-guide.tsx";
-import { AdminEmptyState, AdminForm, AdminFormActionNote, AdminFormActions, AdminFormFieldSpan, AdminFormSection } from "@/app/(admin)/admin/_components/admin-form-layout.tsx";
-import { AdminIntegrationActionBar, AdminIntegrationBackLink, AdminIntegrationDangerSection, AdminIntegrationReadOnlyGrid, AdminIntegrationSection, AdminIntegrationSummary } from "@/app/(admin)/admin/_components/admin-integration-detail.tsx";
-import { AdminPageHeader } from "@/app/(admin)/admin/_components/admin-page-header.tsx";
-import { AdminCollectionHeading, AdminFeedback, AdminIntegrationRecord, AdminPage, AdminPanel, AdminRecordActions, AdminSection } from "@/app/(admin)/admin/_components/admin-surface.tsx";
-import { IntegrationCaConsole } from "@/app/(admin)/admin/_components/integration-ca-console.tsx";
-import { useRegistryConsole } from "@/app/(admin)/admin/integrations/registries/_hooks/use-registry-console.ts";
-import { Badge } from "@/components/ui/badge.tsx";
+import { formatIntegrationDate, IntegrationFacts, IntegrationList, IntegrationListItem, IntegrationStatus, IntegrationTechnicalDetails } from "@/app/(admin)/admin/_components/admin-integration-detail.tsx";
+import { AdminAreaNotice, AdminNotice } from "@/app/(admin)/admin/_components/admin-notice.tsx";
+import { IntegrationCaDisclosure } from "@/app/(admin)/admin/_components/integration-ca-console.tsx";
+import { SavedTextField } from "@/app/(admin)/admin/_components/saved-text-field.tsx";
+import { useNewRegistry, useRegistry } from "@/app/(admin)/admin/integrations/registries/_hooks/use-registry-console.ts";
 import { buttonVariants } from "@/components/ui/button.styles.ts";
 import { Button } from "@/components/ui/button.tsx";
 import { ConfirmationDialog } from "@/components/ui/confirmation-dialog.tsx";
-import { SelectField, TextField } from "@/components/ui/field.tsx";
+import { EmptyState } from "@/components/ui/empty-state.tsx";
+import { TextField } from "@/components/ui/field.tsx";
+import { PageHeader } from "@/components/ui/page-header.tsx";
+import { Page, PageForm } from "@/components/ui/page.tsx";
+import { Panel } from "@/components/ui/panel.tsx";
 
-export function RegistryConsole({
-  createMode = false,
-  detailMode = false,
-  initialConfiguration
-}: {
-  readonly createMode?: boolean;
-  readonly detailMode?: boolean;
-  readonly initialConfiguration: RegistryConfiguration;
-}) {
-  const screen = useRegistryConsole({ createMode, detailMode, initialConfiguration });
-  const { active, feedback, mutation, pendingDeletion, registries, scopes } = screen;
-  if (createMode) return <RegistryCreate busy={mutation.isPending} feedback={feedback} onSubmit={screen.create} />;
-  if (screen.detailRegistry && screen.activate && screen.disable && screen.rename && screen.rotate && screen.setDefault) {
-    return <RegistryDetail
-      registry={screen.detailRegistry}
-      scopes={scopes}
-      busy={mutation.isPending}
-      feedback={feedback}
-      pendingDeletion={pendingDeletion}
-      onActivate={screen.activate}
-      onDelete={() => screen.requestDeletion(screen.detailRegistry as RegistryConnection)}
-      onDeleteCancel={screen.cancelDeletion}
-      onDeleteConfirm={() => screen.confirmDeletion()}
-      onDisable={screen.disable}
-      onRename={screen.rename}
-      onRotate={screen.rotate}
-      onSetDefault={screen.setDefault}
-    />;
-  }
+const listHref = "/admin/integrations/registries";
+const back = { href: listHref, label: "패키지 저장소" };
 
-  return <AdminPage id="main-content" contentWidth="standard">
-    <AdminPageHeader
-      category="연동"
-      title="패키지 저장소"
-      description="전역 npm 호환 저장소와 정확한 스코프 경로를 관리합니다. 선택한 경로가 실패해도 다른 저장소로 우회하지 않습니다."
-      aside={<div className="flex items-center gap-2"><Badge>활성 {active.length}개 · 전체 {registries.length}개</Badge><Link className={buttonVariants({ size: "sm", variant: "primary" })} href="/admin/integrations/registries/new">새 저장소</Link></div>}
-    />
-    <AdminPanel aria-labelledby="registry-list">
-      <AdminCollectionHeading><h2 id="registry-list">등록된 저장소</h2><Badge>{registries.length}개</Badge></AdminCollectionHeading>
-      {registries.length === 0 ? <AdminEmptyState title="등록된 패키지 저장소가 없습니다">새 저장소를 등록해 첫 npm 호환 연결을 구성하세요.</AdminEmptyState> : <ul className="mt-6 grid list-none gap-2 p-0">{registries.map((registry) => <AdminIntegrationRecord key={registry.id}>
-        <div><strong>{registry.displayName}{(function () {
-    if (registry.isDefault) {
-        return (" · 기본값");
-    }
-    return ("");
-})()}</strong><span>{(function () {
-    if (registry.state === "active") {
-        return ("활성");
-    }
-    return ("비활성");
-})()}</span><small>{registry.baseUrl} · 연결된 스코프 {scopes.filter((scope) => scope.connectionId === registry.id).length}개</small></div>
-        <AdminRecordActions><Link className={buttonVariants({ size: "sm", variant: "secondary" })} href={`/admin/integrations/registries/${registry.id}`}>상세 보기</Link></AdminRecordActions>
-      </AdminIntegrationRecord>)}</ul>}
-    </AdminPanel>
-    <AdminPanel aria-labelledby="scope-routing">
-      <h2 id="scope-routing">스코프 경로</h2>
-      <p><code>@company</code> 같은 정확한 npm 스코프를 하나의 활성 저장소에 연결합니다. 저장소를 사용할 수 없으면 안전하게 실패합니다.</p>
-      <AdminForm onSubmit={screen.mapScope}>
-        <AdminFormSection title="경로 추가" description="하나의 스코프는 하나의 활성 저장소에만 연결됩니다.">
-          <TextField label="패키지 스코프" name="scope" placeholder="@company" maxLength={65} required disabled={mutation.isPending || active.length === 0} />
-          <SelectField label="저장소" name="connectionId" options={active.map((registry) => ({ value: registry.id, label: registry.displayName }))} required disabled={mutation.isPending || active.length === 0} />
-        </AdminFormSection>
-        <AdminFormActions>
-          <AdminFormActionNote>{active.length === 0 ? "먼저 저장소 연결을 검증하고 활성화하세요." : "저장소 장애 시 다른 경로로 자동 우회하지 않습니다."}</AdminFormActionNote>
-          <Button disabled={mutation.isPending || active.length === 0}>스코프 경로 저장</Button>
-        </AdminFormActions>
-      </AdminForm>
-      {scopes.length === 0 ? <AdminEmptyState title="등록된 스코프 경로가 없습니다">활성 저장소를 선택해 첫 패키지 경로를 추가하세요.</AdminEmptyState> : <ul className="mt-6 grid list-none gap-2 p-0 [&>li]:flex [&>li]:items-center [&>li]:justify-between [&>li]:gap-3 [&>li]:border-b [&>li]:border-muted-border [&>li]:py-3 [&>li>div]:grid [&>li>div]:gap-1 [&_span]:text-xs [&_span]:text-muted-foreground">{scopes.map((route) => <li key={route.scope}><div><strong>{route.scope}</strong><span>{registries.find((registry) => registry.id === route.connectionId)?.displayName ?? "사용할 수 없는 저장소"}</span></div></li>)}</ul>}
-    </AdminPanel>
-    {feedback ? <AdminFeedback feedbackTone={(function () {
-    if (feedback.error) {
-        return ("danger");
-    }
-    return ("success");
-})()} role={(function () {
-    if (feedback.error) {
-        return ("alert");
-    }
-    return ("status");
-})()}>{feedback.text}</AdminFeedback> : null}
-    <ConfirmationDialog busy={mutation.isPending} confirmLabel={mutation.isPending ? "삭제 중…" : "저장소 삭제"} description={`${pendingDeletion?.displayName ?? "선택한 저장소"}의 자격 증명과 연결된 스코프 경로가 영구적으로 삭제됩니다.`} open={pendingDeletion !== undefined} title="패키지 저장소를 삭제할까요?" onCancel={screen.cancelDeletion} onConfirm={screen.confirmDeletion} />
-  </AdminPage>;
-}
-
-interface RegistryDetailProps {
-  readonly busy: boolean;
-  readonly feedback: { readonly error: boolean; readonly text: string } | undefined;
-  readonly onActivate: () => void;
-  readonly onDelete: () => void;
-  readonly onDeleteCancel: () => void;
-  readonly onDeleteConfirm: () => void;
-  readonly onDisable: () => void;
-  readonly onRename: (event: FormEvent<HTMLFormElement>) => void;
-  readonly onRotate: (event: FormEvent<HTMLFormElement>) => void;
-  readonly onSetDefault: () => void;
-  readonly pendingDeletion: RegistryConnection | undefined;
-  readonly registry: RegistryConnection;
-  readonly scopes: readonly RegistryScopeRoute[];
-}
-
-function RegistryCreate({ busy, feedback, onSubmit }: { readonly busy: boolean; readonly feedback: { readonly error: boolean; readonly text: string } | undefined; readonly onSubmit: (event: FormEvent<HTMLFormElement>) => void }) {
+export function RegistryList({ configuration }: { readonly configuration: RegistryConfiguration }) {
+  const registries = configuration.items;
+  const missingDefault = registries.some((registry) => registry.state === "active") && !registries.some((registry) => registry.isDefault);
+  const createLink = <Link className={buttonVariants({ variant: "primary" })} href={`${listHref}/new`}>패키지 저장소 추가</Link>;
   return (
-    <AdminPage id="main-content" contentWidth="narrow" aria-busy={busy}>
-      <AdminIntegrationBackLink href="/admin/integrations/registries">패키지 저장소</AdminIntegrationBackLink>
-      <AdminPageHeader category="패키지 저장소" title="새 패키지 저장소" description="npm 호환 원본과 접근 토큰을 등록한 뒤 상세 화면에서 검증하고 활성화합니다." />
-      <AdminConnectionGuide subject="패키지 저장소" />
-      <AdminPanel><AdminForm onSubmit={onSubmit} aria-busy={busy}>
-        <AdminFormSection title="저장소 정보" description="관리 화면에 표시할 이름과 정확한 npm 호환 HTTPS 주소를 입력합니다.">
-          <TextField label="표시 이름" name="displayName" maxLength={200} required disabled={busy} />
-          <TextField label="HTTPS 기본 URL" description="npm 호환 레지스트리의 기본 주소" name="baseUrl" type="url" maxLength={2048} required disabled={busy} placeholder="https://registry.example.com" />
-        </AdminFormSection>
-        <AdminFormSection title="인증 정보" description="패키지 읽기와 게시에 사용할 전용 접근 토큰을 등록합니다.">
-          <AdminFormFieldSpan><TextField label="접근 토큰" description="토큰은 저장 후 다시 표시되지 않습니다." name="token" type="password" autoComplete="new-password" maxLength={4096} required disabled={busy} /></AdminFormFieldSpan>
-        </AdminFormSection>
-        <AdminFormActions><AdminFormActionNote>비활성 상태로 저장되며 완료 후 상세 화면으로 이동합니다.</AdminFormActionNote><Button type="submit" variant="primary" disabled={busy}>저장소 등록</Button></AdminFormActions>
-      </AdminForm></AdminPanel>
-      {feedback ? <AdminFeedback feedbackTone={(function () {
-    if (feedback.error) {
-        return ("danger");
-    }
-    return ("success");
-})()} role={(function () {
-    if (feedback.error) {
-        return ("alert");
-    }
-    return ("status");
-})()}>{feedback.text}</AdminFeedback> : null}
-    </AdminPage>
+    <Page>
+      <PageHeader
+        title="패키지 저장소"
+        description="프로젝트가 npm 패키지를 받아 올 저장소를 관리합니다."
+        actions={registries.length === 0 ? undefined : createLink}
+      />
+      {missingDefault ? <AdminNotice tone="warning">기본 저장소가 없습니다. 스코프를 연결하지 않은 패키지는 받을 수 없으니 사용 중인 저장소 하나를 기본 저장소로 지정하세요.</AdminNotice> : null}
+      <Panel flush>
+        {registries.length === 0 ? (
+          <EmptyState title="아직 연결한 패키지 저장소가 없습니다" action={createLink}>
+            npm과 호환되는 저장소를 추가하면 회사 내부 패키지를 프로젝트에서 설치할 수 있습니다.
+          </EmptyState>
+        ) : (
+          <IntegrationList label="패키지 저장소 목록">
+            {registries.map((registry) => (
+              <IntegrationListItem
+                href={`${listHref}/${registry.id}`}
+                key={registry.id}
+                meta={registryMeta(registry, configuration.scopes)}
+                name={registry.displayName}
+                state={registry.state}
+              />
+            ))}
+          </IntegrationList>
+        )}
+      </Panel>
+    </Page>
   );
 }
 
-function RegistryDetail({ busy, feedback, onActivate, onDelete, onDeleteCancel, onDeleteConfirm, onDisable, onRename, onRotate, onSetDefault, pendingDeletion, registry, scopes }: RegistryDetailProps) {
+export function NewRegistry() {
+  const { busy, create, error } = useNewRegistry();
+  return (
+    <Page>
+      <PageHeader back={back} title="패키지 저장소 추가" description="저장해도 바로 사용되지 않습니다. 다음 화면에서 연결을 확인한 뒤 활성화합니다." />
+      <PageForm>
+        <Panel>
+          <form className="grid gap-5" onSubmit={create} aria-busy={busy}>
+            <TextField label="이름" description="관리자 화면에서 저장소를 구분하는 이름입니다." name="displayName" maxLength={200} required disabled={busy} />
+            <TextField label="저장소 주소" description="npm과 호환되는 저장소의 HTTPS 주소입니다." name="baseUrl" type="url" maxLength={2048} required disabled={busy} placeholder="https://registry.example.com" />
+            <TextField label="접근 토큰" description="이 서비스 전용으로 발급한 토큰을 권장합니다. 저장한 뒤에는 다시 볼 수 없습니다." name="token" type="password" autoComplete="new-password" maxLength={4096} required disabled={busy} />
+            {error === undefined ? null : <AdminNotice tone="danger">{error}</AdminNotice>}
+            <Button className="justify-self-start max-[40rem]:w-full" type="submit" variant="primary" disabled={busy}>{busy ? "저장 중…" : "저장하고 계속"}</Button>
+          </form>
+        </Panel>
+      </PageForm>
+    </Page>
+  );
+}
+
+export function RegistryDetail({ initialRegistry, initialScopes }: {
+  readonly initialRegistry: RegistryConnection;
+  readonly initialScopes: readonly RegistryScopeRoute[];
+}) {
+  const screen = useRegistry(initialRegistry, initialScopes);
+  const { busy, feedback, registry, scopes } = screen;
   const active = registry.state === "active";
   return (
-    <AdminPage id="main-content" contentWidth="standard" aria-busy={busy}>
-      <AdminIntegrationBackLink href="/admin/integrations/registries">패키지 저장소</AdminIntegrationBackLink>
-      <AdminPageHeader
-        category="패키지 저장소"
-        title={registry.displayName}
-        description="패키지 연결 상태, 인증 정보와 적용 중인 스코프를 관리합니다."
-        aside={<Badge tone={active ? "success" : "neutral"} variant="status">{active ? "활성" : "비활성"}</Badge>}
+    <Page aria-busy={busy}>
+      <PageHeader back={back} title={registry.displayName} />
+      <PageForm>
+        <RegistryStatus {...screen} />
+        {active || scopes.length > 0 ? <RegistryScopes {...screen} /> : null}
+
+        <Panel title="연결 정보">
+          {active ? (
+            <IntegrationFacts items={[
+              { label: "저장소 주소", value: registry.baseUrl },
+              { label: "마지막 연결 확인", value: formatIntegrationDate(registry.validatedAt) }
+            ]} />
+          ) : (
+            <form className="grid gap-5" onSubmit={screen.rename}>
+              <SavedTextField label="이름" name="displayName" savedValue={registry.displayName} maxLength={200} required disabled={busy} />
+              <IntegrationFacts items={[{ label: "저장소 주소", value: registry.baseUrl }]} />
+              <p className="m-0 text-sm text-muted-foreground">주소를 바꾸려면 패키지 저장소를 새로 추가하세요.</p>
+              <AdminAreaNotice area="details" feedback={feedback} />
+              <Button className="justify-self-start max-[40rem]:w-full" type="submit" disabled={busy}>이름 저장</Button>
+            </form>
+          )}
+        </Panel>
+
+        {active ? null : (
+          <Panel title="접근 토큰 교체" description="저장소에서 토큰을 새로 발급했을 때만 입력하세요.">
+            <form className="grid gap-5" onSubmit={screen.rotate}>
+              <TextField label="새 접근 토큰" description="저장한 뒤에는 다시 볼 수 없습니다." name="token" type="password" autoComplete="new-password" maxLength={4096} required disabled={busy} />
+              <AdminAreaNotice area="token" feedback={feedback} />
+              <Button className="justify-self-start max-[40rem]:w-full" type="submit" disabled={busy}>토큰 교체</Button>
+            </form>
+          </Panel>
+        )}
+
+        <IntegrationCaDisclosure type="registry" integrationId={registry.id} />
+        <IntegrationTechnicalDetails items={[
+          { label: "저장소 ID", value: registry.id },
+          { label: "마지막 연결 확인", value: formatIntegrationDate(registry.validatedAt) },
+          { label: "설정 버전", value: registry.configVersion },
+          { label: "토큰 버전", value: registry.credentialVersion }
+        ]} />
+
+        <Panel tone="danger" title="패키지 저장소 삭제" description="연결 정보, 접근 토큰과 스코프 연결이 삭제되며 되돌릴 수 없습니다.">
+          {active
+            ? <p className="m-0 text-sm text-muted-foreground">먼저 비활성화해야 삭제할 수 있습니다.</p>
+            : <Button className="justify-self-start max-[40rem]:w-full" variant="danger" disabled={busy} onClick={() => screen.openDialog("delete")}>삭제</Button>}
+          <AdminAreaNotice area="danger" feedback={feedback} />
+        </Panel>
+      </PageForm>
+      <ConfirmationDialog
+        busy={busy} open={screen.dialog === "disable"} title={`${registry.displayName} 사용을 중단할까요?`}
+        description={disableConsequence(registry, scopes)}
+        confirmLabel={busy ? "비활성화 중…" : "비활성화"} onCancel={screen.closeDialog} onConfirm={screen.disable}
       />
-      <AdminIntegrationSummary
-        state={active ? "active" : "disabled"}
-        title={active ? "패키지 요청에 이 저장소를 사용할 수 있습니다" : "패키지 요청에 아직 사용되지 않습니다"}
-        description={active ? "활성 연결은 안전을 위해 읽기 전용으로 표시됩니다. 이름이나 토큰을 변경하려면 먼저 비활성화하세요." : "연결 주소와 접근 토큰을 확인한 뒤 실제 레지스트리 검증을 통과하면 활성화할 수 있습니다."}
-        metrics={[
-          { label: "기본 저장소", value: registry.isDefault ? "사용 중" : "아님" },
-          { label: "연결된 스코프", value: `${scopes.length}개` },
-          { label: "최근 검증", value: formatRegistryDate(registry.validatedAt) },
-          { label: "자격 증명", value: `v${registry.credentialVersion}` }
-        ]}
+      <ConfirmationDialog
+        busy={busy} open={screen.dialog === "delete"} title={`${registry.displayName}을(를) 삭제할까요?`}
+        description={`연결 정보, 접근 토큰과 스코프 연결 ${scopes.length}개가 영구적으로 삭제됩니다. 다시 쓰려면 처음부터 등록해야 합니다.`}
+        confirmLabel={busy ? "삭제 중…" : "패키지 저장소 삭제"} onCancel={screen.closeDialog} onConfirm={screen.remove}
       />
-      <AdminIntegrationSection title="저장소 연결" description="npm 호환 HTTPS 원본과 관리 화면에 표시할 이름을 확인합니다.">
-        {active ? (
-          <AdminIntegrationReadOnlyGrid items={[
-            { label: "표시 이름", value: registry.displayName },
-            { label: "기본 URL", value: registry.baseUrl },
-            { label: "설정 버전", value: `v${registry.configVersion}` },
-            { label: "동작 방식", value: "연결 실패 시 다른 저장소로 우회하지 않음" }
-          ]} />
-        ) : (
-          <form className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-4 max-[42rem]:grid-cols-1" onSubmit={onRename}>
-            <TextField label="표시 이름" name="displayName" defaultValue={registry.displayName} maxLength={200} required disabled={busy} />
-            <Button disabled={busy}>이름 저장</Button>
-          </form>
-        )}
-      </AdminIntegrationSection>
-      <AdminIntegrationSection title="접근 토큰" description="전용 토큰을 교체하면 연결을 다시 검증해야 합니다.">
-        {active ? <p className="m-0 text-sm text-muted-foreground">활성 연결의 접근 토큰은 보호되어 있습니다. 토큰을 교체하려면 먼저 저장소를 비활성화하세요.</p> : (
-          <form className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-4 max-[42rem]:grid-cols-1" onSubmit={onRotate}>
-            <TextField label="새 접근 토큰" name="token" type="password" autoComplete="new-password" maxLength={4096} required disabled={busy} />
-            <Button disabled={busy}>토큰 교체</Button>
-          </form>
-        )}
-      </AdminIntegrationSection>
-      <AdminIntegrationSection title="패키지 스코프" description="현재 이 저장소로 고정된 패키지 경로입니다.">
-        {scopes.length === 0 ? <p className="m-0 text-sm text-muted-foreground">연결된 스코프가 없습니다. 저장소 목록에서 스코프 경로를 추가할 수 있습니다.</p> : (
-          <ul className="m-0 grid list-none gap-2 p-0">{scopes.map((scope) => <li className="rounded-md border border-muted-border bg-subtle px-3 py-2 font-mono text-sm" key={scope.scope}>{scope.scope}</li>)}</ul>
-        )}
-      </AdminIntegrationSection>
-      <AdminIntegrationSection title="TLS 인증서 신뢰" description="사설 인증 기관을 사용하는 레지스트리에만 별도 CA를 등록하세요.">
-        <IntegrationCaConsole appearance="detail" type="registry" integrationId={registry.id} />
-      </AdminIntegrationSection>
-      <AdminSection>
-        <AdminIntegrationActionBar note={active ? "비활성화하면 연결된 패키지 경로가 즉시 실패하며 다른 저장소로 자동 우회하지 않습니다." : "활성화 전에 HTTPS, 토큰 권한과 인증서 신뢰를 실제로 검증합니다."}>
-          {active ? <Button disabled={busy} onClick={onDisable}>저장소 비활성화</Button> : <Button variant="primary" disabled={busy} onClick={onActivate}>검증 후 활성화</Button>}
-          {active && !registry.isDefault ? <Button disabled={busy} onClick={onSetDefault}>기본값으로 설정</Button> : null}
-        </AdminIntegrationActionBar>
-      </AdminSection>
-      <AdminIntegrationDangerSection title="저장소 삭제" description="연결 설정, 접근 토큰과 연결된 스코프 경로를 영구적으로 제거합니다. 먼저 저장소를 비활성화해야 합니다.">
-        <Button variant="danger" disabled={busy || active} onClick={onDelete}>저장소 삭제</Button>
-      </AdminIntegrationDangerSection>
-      {feedback ? <AdminFeedback feedbackTone={(function () {
-    if (feedback.error) {
-        return ("danger");
-    }
-    return ("success");
-})()} role={(function () {
-    if (feedback.error) {
-        return ("alert");
-    }
-    return ("status");
-})()}>{feedback.text}</AdminFeedback> : null}
-      <ConfirmationDialog busy={busy} confirmLabel={busy ? "삭제 중…" : "저장소 삭제"} description={`${registry.displayName}의 자격 증명과 연결된 스코프 경로가 영구적으로 삭제됩니다.`} open={pendingDeletion !== undefined} title="패키지 저장소를 삭제할까요?" onCancel={onDeleteCancel} onConfirm={onDeleteConfirm} />
-    </AdminPage>
+    </Page>
   );
 }
 
-function formatRegistryDate(value: string | null): string {
-  if (value === null) return "검증 기록 없음";
-  return new Intl.DateTimeFormat("ko-KR", { dateStyle: "medium", timeStyle: "short" }).format(new Date(value));
+function RegistryStatus({ activate, busy, feedback, openDialog, registry, setDefault }: ReturnType<typeof useRegistry>) {
+  if (registry.state !== "active") {
+    return (
+      <IntegrationStatus
+        state="disabled"
+        title="연결을 확인하면 사용할 수 있습니다"
+        description="저장된 주소와 토큰으로 실제로 연결해 봅니다. 성공하면 바로 활성화되고, 실패하면 아무것도 바뀌지 않습니다."
+        actions={<Button variant="primary" disabled={busy} onClick={activate}>연결 확인 후 활성화</Button>}
+      >
+        <AdminAreaNotice area="status" feedback={feedback} />
+      </IntegrationStatus>
+    );
+  }
+  const disableButton = <Button disabled={busy} onClick={() => openDialog("disable")}>비활성화</Button>;
+  if (registry.isDefault) {
+    return (
+      <IntegrationStatus
+        state="active"
+        title="기본 저장소로 사용 중입니다"
+        description="스코프를 따로 연결하지 않은 모든 패키지를 이 저장소에서 받습니다. 이름이나 토큰을 바꾸려면 먼저 비활성화하세요."
+        actions={disableButton}
+      >
+        <AdminAreaNotice area="status" feedback={feedback} />
+      </IntegrationStatus>
+    );
+  }
+  return (
+    <IntegrationStatus
+      state="active"
+      title="연결한 스코프에 사용 중입니다"
+      description="아래에 연결한 스코프의 패키지만 이 저장소에서 받습니다. 이름이나 토큰을 바꾸려면 먼저 비활성화하세요."
+      actions={<><Button disabled={busy} onClick={setDefault}>기본 저장소로 지정</Button>{disableButton}</>}
+    >
+      <AdminAreaNotice area="status" feedback={feedback} />
+    </IntegrationStatus>
+  );
 }
 
+function RegistryScopes({ busy, feedback, mapScope, registry, scopes }: ReturnType<typeof useRegistry>) {
+  return (
+    <Panel title="연결한 스코프" description="@company/button처럼 스코프가 붙은 패키지를 이 저장소에서만 받습니다. 저장소에 문제가 생겨도 다른 저장소에서 대신 받지 않습니다.">
+      {scopes.length === 0 ? null : (
+        <ul aria-label="연결한 스코프 목록" className="m-0 grid list-none divide-y divide-border p-0">
+          {scopes.map((route) => <li className="py-2.5 font-mono text-sm first:pt-0 last:pb-0" key={route.scope}>{route.scope}</li>)}
+        </ul>
+      )}
+      {registry.state === "active" ? (
+        <form className="grid gap-5" onSubmit={mapScope}>
+          <TextField label="추가할 스코프" description="다른 저장소에 연결된 스코프를 입력하면 이 저장소로 옮겨집니다." name="scope" placeholder="@company" maxLength={65} required disabled={busy} autoComplete="off" />
+          <AdminAreaNotice area="scopes" feedback={feedback} />
+          <Button className="justify-self-start max-[40rem]:w-full" type="submit" disabled={busy}>스코프 연결</Button>
+        </form>
+      ) : <AdminNotice tone="warning">저장소가 비활성이라 이 스코프의 패키지를 받을 수 없습니다.</AdminNotice>}
+    </Panel>
+  );
+}
 
+function registryMeta(registry: RegistryConnection, routes: readonly RegistryScopeRoute[]): string {
+  const scopes = routes.filter((route) => route.connectionId === registry.id).map((route) => route.scope);
+  return [registry.isDefault ? "기본 저장소" : undefined, registry.baseUrl, scopes.length === 0 ? undefined : scopes.join(", ")]
+    .filter((part) => part !== undefined)
+    .join(" · ");
+}
+
+function disableConsequence(registry: RegistryConnection, scopes: readonly RegistryScopeRoute[]): string {
+  const scopeText = scopes.length === 0 ? "" : `${scopes.map((route) => route.scope).join(", ")} 패키지를 바로 받을 수 없게 됩니다. `;
+  const defaultText = registry.isDefault ? "기본 저장소 지정도 해제되어 다시 활성화한 뒤 새로 지정해야 합니다. " : "";
+  return `${scopeText}${defaultText}연결 정보와 토큰은 유지되며 다시 활성화할 수 있습니다.`;
+}

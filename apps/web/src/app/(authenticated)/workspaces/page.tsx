@@ -23,18 +23,8 @@ interface WorkspacesPageProps {
 }
 
 export default async function WorkspacesPage({ searchParams }: WorkspacesPageProps) {
-  const {
-    invitation,
-    joined
-  } = await searchParams;
-  const invitationStatus = joined === "1"
-    ? "조직 초대를 수락했습니다. 공유 워크스페이스를 사용할 수 있습니다."
-    : (function () {
-    if (invitation === "declined") {
-        return ("조직 초대를 거절했습니다. 워크스페이스 접근 권한은 추가되지 않았습니다.");
-    }
-    return (undefined);
-})();
+  const { invitation, joined } = await searchParams;
+  const invitationStatus = invitationResult(invitation, joined);
   try {
     const client = await createServerApiClient();
     const result = await getCurrentWorkspaces(client);
@@ -59,4 +49,10 @@ export default async function WorkspacesPage({ searchParams }: WorkspacesPagePro
       />
     );
   }
+}
+
+function invitationResult(invitation: string | string[] | undefined, joined: string | string[] | undefined): string | undefined {
+  if (joined === "1") return "조직 초대를 수락했습니다. 아래 목록에서 새 워크스페이스를 열 수 있습니다.";
+  if (invitation === "declined") return "조직 초대를 거절했습니다. 워크스페이스 접근 권한은 추가되지 않았습니다.";
+  return undefined;
 }

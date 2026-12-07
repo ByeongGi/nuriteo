@@ -134,49 +134,23 @@ function testThemeAndTokenContract(): void {
 }
 
 function testComponentOwnedStyleBoundaries(): void {
-  const authenticatedShell = read("src/app/(authenticated)/_components/authenticated-shell-frame.tsx");
-  const authenticatedNavigation = read("src/app/(authenticated)/_components/authenticated-navigation.tsx");
-  const projectDashboard = read("src/projects/_components/project-dashboard.tsx");
-  const adminShell = read("src/app/(admin)/admin/_components/admin-shell-frame.tsx");
-  const adminNavigation = read("src/app/(admin)/admin/_components/admin-navigation.tsx");
+  const appShell = read("src/app/_components/app-shell.tsx");
+  const appNavigation = read("src/app/_components/app-navigation.tsx");
   const globals = read("src/styles/globals.css");
 
-  for (const [name, source] of [
-    ["authenticated shell", authenticatedShell],
-    ["authenticated navigation", authenticatedNavigation],
-    ["project dashboard", projectDashboard],
-    ["admin shell", adminShell],
-    ["admin navigation", adminNavigation]
-  ] as const) {
-    assert.match(source, /from "tailwind-variants"/u, `${name} must own its Tailwind Variants styles`);
+  for (const [name, source] of [["app shell", appShell], ["app navigation", appNavigation]] as const) {
     assert.match(source, /const \w+Styles = tv\(\{[\s\S]+slots:\s*\{/u, `${name} must expose named TV slots`);
   }
-
-  assert.doesNotMatch(
-    authenticatedShell,
-    /className="authenticated-(?:shell|navigation)[^"]*"/u,
-    "the authenticated shell must not depend on legacy global classes"
-  );
-  assert.doesNotMatch(
-    authenticatedNavigation,
-    /className="authenticated-navigation[^"]*"/u,
-    "authenticated navigation must not depend on legacy global classes"
-  );
-  assert.doesNotMatch(
-    projectDashboard,
-    /className="project-(?:page|layout|sidebar|catalog|record)[^"]*"/u,
-    "the project catalog must render through its TV slots"
-  );
-  assert.doesNotMatch(
-    adminShell,
-    /className="admin-(?:application-shell|sidebar|mobile-header|shell)[^"]*"/u,
-    "the admin shell must not depend on legacy global classes"
-  );
-  assert.doesNotMatch(
-    adminNavigation,
-    /className="admin-navigation[^"]*"/u,
-    "admin navigation must not depend on legacy global classes"
-  );
+  for (const layout of [
+    "src/app/(authenticated)/layout.tsx",
+    "src/app/(workspace)/workspaces/[workspaceId]/layout.tsx",
+    "src/app/(admin)/admin/layout.tsx"
+  ] as const) {
+    assert.match(read(layout), /<AppShell\n/u, `${layout} must use the shared application shell`);
+  }
+  for (const file of findFiles("src").filter((candidate) => candidate.endsWith(".tsx") || candidate.endsWith(".styles.ts"))) {
+    assert.doesNotMatch(read(file), /text-\[0\.[0-7]\d*rem\]/u, `${file} must not set text below the type scale`);
+  }
 
   assert.doesNotMatch(globals, /unlayered\s+project\s+override/iu);
   assert.doesNotMatch(

@@ -16,6 +16,7 @@ import {
   projectOwnerPath,
   projectRolePath
 } from "../src/lib/api/project-bff.ts";
+import { suggestSlug } from "../src/app/(workspace)/_utils/suggest-slug.ts";
 import { projectSaveSessionPath } from "../src/lib/api/project-bff.ts";
 import { forwardSaveSessionRequest } from "../src/lib/api/save-bff.ts";
 import { readStudioShellSources } from "./studio/shell-sources.ts";
@@ -34,6 +35,7 @@ try {
   await testSaveForwardingBoundary();
   await testPostDispatchCommitAmbiguity();
   await testContentStreamForwarding();
+  testSuggestedSlugs();
   testProjectSourceContracts();
 } finally {
   globalThis.fetch = originalFetch;
@@ -390,6 +392,15 @@ async function assertProblemCode(response: Response, status: number, code: strin
   assert.equal((await response.json() as { code: string }).code, code);
 }
 
+function testSuggestedSlugs() {
+  assert.equal(suggestSlug("Customer Portal"), "customer-portal");
+  assert.equal(suggestSlug("  Café App! "), "cafe-app");
+  assert.equal(suggestSlug("고객 포털"), "", "a name without Latin letters must not produce a guess");
+  for (const name of [`${"a".repeat(62)} b`, ` ${"a".repeat(80)}`, "--- x ---"]) {
+    assert.match(suggestSlug(name), /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u, "a suggestion must pass the Project slug rule");
+  }
+}
+
 function testProjectSourceContracts() {
   assert.equal(
     fs.existsSync(path.join(webRoot, "src/app/(authenticated)/projects/[projectId]/settings/page.tsx")),
@@ -401,12 +412,26 @@ function testProjectSourceContracts() {
     true,
     "workspace-first IA requires a canonical Studio route"
   );
-  const dashboard = [
-    read("src/projects/_components/project-dashboard.tsx"),
-    read("src/projects/_hooks/use-project-dashboard.ts"),
-    read("src/projects/_utils/project-dashboard.ts"),
-    read("src/projects/_schema/project-dashboard.ts")
+  const workspaceRoute = "src/app/(workspace)/workspaces/[workspaceId]/";
+  const projectList = [
+    read(`${workspaceRoute}_components/project-list.tsx`),
+    read(`${workspaceRoute}_hooks/use-project-list.ts`)
   ].join("\n");
+  const projectCreation = [
+    read(`${workspaceRoute}projects/new/_components/project-create-form.tsx`),
+    read(`${workspaceRoute}projects/new/_hooks/use-project-create-form.ts`)
+  ].join("\n");
+  const projectAccess = [
+    read(`${workspaceRoute}projects/[projectId]/settings/access/_components/project-access.tsx`),
+    read(`${workspaceRoute}projects/[projectId]/settings/access/_hooks/use-project-access.ts`)
+  ].join("\n");
+  const projectLifecycle = [
+    read(`${workspaceRoute}projects/[projectId]/settings/danger/_components/project-lifecycle.tsx`),
+    read(`${workspaceRoute}projects/[projectId]/settings/danger/_hooks/use-project-lifecycle.ts`)
+  ].join("\n");
+  const projectMutation = read("src/projects/_hooks/use-project-mutation.ts");
+  const projectLinks = read("src/projects/_utils/project-links.ts");
+  const projectScreens = [projectList, projectCreation, projectAccess, projectLifecycle, projectMutation].join("\n");
   const ideShell = readStudioShellSources();
   const terminalView = read("src/projects/_components/project-terminal-view.tsx");
   const templatePicker = read("src/projects/_components/project-template-picker.tsx");
@@ -421,66 +446,67 @@ function testProjectSourceContracts() {
   const legacyStudioPage = read("src/app/(studio)/projects/[projectId]/studio/page.tsx");
   const workspaceProjectStudioPage = read("src/app/(studio)/workspaces/[workspaceId]/projects/[projectId]/studio/page.tsx");
   const studioStory = read("src/design-system/redesign/studio-redesign.stories.tsx");
-  const projectLinkHelpers = dashboard.slice(
-    dashboard.indexOf("function projectHref"),
-    dashboard.indexOf("function visibleInState")
-  );
-  assert.match(dashboard, /createBrowserApiClient\(\)/u);
-  assert.match(dashboard, /readCsrfCredential\(\)/u);
-  assert.match(dashboard, /useExclusiveMutation\(\)/u);
-  assert.match(dashboard, /useDeferredValue\(projectQuery\)/u);
-  assert.match(dashboard, /aria-busy=\{isSearchPending\}/u);
-  assert.match(dashboard, /검색은 현재 불러온 프로젝트에 적용됩니다/u);
-  assert.match(dashboard, /createProjectRoleDirectory/u);
-  assert.match(dashboard, /COMMIT_OUTCOME_UNKNOWN|needsReconciliation/u);
-  assert.doesNotMatch(dashboard, /router\.replace\([^;]+;\s*router\.refresh\(\)/u);
-  assert.match(dashboard, /router\.replace\(projectStudioHref\(workspace\.storageScopeId, result\.data\.id\)\)/u);
-  assert.match(dashboard, /<ProjectTemplatePicker disabled=\{mutation\.isPending\} \/>/u);
-  assert.match(dashboard, /templateId: projectTemplateId\(data\.get\("templateId"\)\)/u);
+  for (const [name, source] of Object.entries({ projectAccess, projectCreation, projectLifecycle })) {
+    assert.match(source, /createBrowserApiClient\(\)/u, `${name} must use the browser API client`);
+    assert.match(source, /readCsrfCredential\(\)/u, `${name} must send the CSRF credential`);
+    assert.match(source, /useProjectMutation\(\)/u, `${name} must run one change at a time`);
+    assert.match(source, /needsReconciliation/u, `${name} must offer a way out of an unknown outcome`);
+  }
+  assert.match(projectMutation, /useExclusiveMutation\(\)/u);
+  assert.match(projectList, /useDeferredValue\(projectQuery\)/u);
+  assert.match(projectList, /busy=\{isSearchPending\}/u);
+  assert.match(projectList, /검색은 현재 불러온 프로젝트에 적용됩니다/u);
+  assert.match(projectList, /첫 프로젝트를 만들어 보세요/u, "an empty workspace must invite the first Project instead of reporting no search results");
+  assert.match(projectAccess, /createProjectRoleDirectory/u);
+  assert.doesNotMatch(projectScreens, /router\.replace\([^;]+;\s*router\.refresh\(\)/u);
+  assert.match(projectCreation, /router\.replace\(projectStudioHref\(workspace\.storageScopeId, result\.data\.id\)\)/u);
+  assert.match(projectCreation, /<ProjectTemplatePicker disabled=\{isPending\} \/>/u);
+  assert.match(projectCreation, /templateId: parsed\.data\.templateId/u);
   assert.match(templatePicker, /name="templateId"/u);
   assert.match(templatePicker, /id: "vite-react"[\s\S]+recommended: true/u);
   assert.match(templatePicker, /id: "next-app"/u);
   assert.match(templatePicker, /프로젝트 생성 후 변경할 수 없습니다/u);
-  assert.match(dashboard, /title="이 프로젝트를 삭제할까요\?"/u);
-  assert.match(dashboard, /name: project\.name/u);
-  assert.doesNotMatch(dashboard, /confirmName|정확한 프로젝트 이름/u);
+  assert.match(projectLifecycle, /title="이 프로젝트를 삭제할까요\?"/u);
+  assert.match(projectLifecycle, /이 작업은 되돌릴 수 없습니다/u);
+  assert.match(projectLifecycle, /name: project\.name/u);
+  assert.doesNotMatch(projectLifecycle, /confirmName|정확한 프로젝트 이름/u);
   assert.match(
-    dashboard,
-    /const projectRowHref = item\.state === "active" \? \(projectStudioHref\(workspace\.storageScopeId, item\.id\)\) : \(projectDetailHref\(workspace\.storageScopeId, state, item\.id\)\);[\s\S]+href=\{projectRowHref\}/u,
+    projectList,
+    /link=\{\{ href: isActive \? projectStudioHref\(scope, project\.id\) : settingsHref \}\}/u,
     "활성 프로젝트의 목록 주 동작은 설정 화면이 아니라 Studio를 열어야 합니다."
   );
   assert.match(
-    dashboard,
-    /href=\{projectDetailHref\(workspace\.storageScopeId, state, item\.id\)\}[\s\S]+aria-label=\{`\$\{item\.name\} 프로젝트 설정`\}/u,
+    projectList,
+    /aria-label=\{`\$\{project\.name\} 프로젝트 설정`\}[^>]+href=\{settingsHref\}/u,
     "프로젝트 설정은 목록의 별도 보조 동작이어야 합니다."
   );
-  assert.match(dashboard, /function projectHref\([\s\S]+return `\/workspaces\/\$\{encodeURIComponent\(scope\)\}\?\$\{query\.toString\(\)\}`/u);
-  assert.match(dashboard, /function projectDetailHref\([\s\S]+return `\/workspaces\/\$\{encodeURIComponent\(scope\)\}\/projects\/\$\{encodeURIComponent\(projectId\)\}\/settings\/general\?/u);
-  assert.match(dashboard, /function projectStudioHref\([\s\S]+return `\/workspaces\/\$\{encodeURIComponent\(scope\)\}\/projects\/\$\{encodeURIComponent\(projectId\)\}\/studio`/u);
+  assert.match(projectLinks, /function projectHref\([\s\S]+return `\/workspaces\/\$\{encodeURIComponent\(scope\)\}\?\$\{query\.toString\(\)\}`/u);
+  assert.match(projectLinks, /function projectDetailHref\([\s\S]+return `\/workspaces\/\$\{encodeURIComponent\(scope\)\}\/projects\/\$\{encodeURIComponent\(projectId\)\}\/settings\/general\?/u);
+  assert.match(projectLinks, /function projectStudioHref\([\s\S]+return `\/workspaces\/\$\{encodeURIComponent\(scope\)\}\/projects\/\$\{encodeURIComponent\(projectId\)\}\/studio`/u);
   assert.doesNotMatch(
-    projectLinkHelpers,
+    projectLinks,
     /new URLSearchParams\(\{[^}]*workspace:/u,
     "canonical project links must carry workspace identity in the path, not a query parameter"
   );
-  assert.match(dashboard, /"편집기 열기"/u);
   assert.match(legacyPage, /redirect\(projectsHref\(workspaceId, state\)\)/u);
-  assert.doesNotMatch(legacyPage, /createServerApiClient|<ProjectDashboard/u);
+  assert.doesNotMatch(legacyPage, /createServerApiClient|<ProjectList/u);
   assert.match(legacyProjectPage, /\/studio/u);
   assert.match(legacySettingsPage, /\/settings\/general\?/u);
-  assert.match(workspacePage, /<ProjectDashboard/u);
+  assert.match(workspacePage, /<ProjectList/u);
   assert.match(workspacePage, /createServerApiClient\(\)/u);
   assert.match(workspacePage, /listProjects/u);
   assert.match(workspaceProjectsPage, /redirect\(`\/workspaces\/\$\{encodeURIComponent\(workspaceId\)\}\?/u);
-  assert.doesNotMatch(workspaceProjectsPage, /createServerApiClient|listProjects|<ProjectDashboard/u);
+  assert.doesNotMatch(workspaceProjectsPage, /createServerApiClient|listProjects|<ProjectList/u);
   assert.match(projectSettingsPage, /settings\/general/u);
   assert.match(projectAccessSettingsPage, /listOrganizationMembers/u);
   assert.match(projectAccessSettingsPage, /roleManagement/u);
   assert.doesNotMatch(projectAccessSettingsPage, /listProjects/u);
-  assert.match(dashboard, /<SelectField label="조직 멤버"/u);
-  assert.doesNotMatch(dashboard, /Organization member user ID/u);
+  assert.match(projectAccess, /label="워크스페이스 멤버"/u);
+  assert.match(projectAccess, /권한을 따로 줄 멤버가 없습니다/u);
+  assert.doesNotMatch(projectAccess, /Organization member user ID/u);
   assert.match(projectAccessSettingsPage, /key=\{`\$\{project\.data\.id\}:\$\{project\.data\.version\}:access`\}/u);
   assert.match(projectAccessSettingsPage, /error\.status !== 403 && error\.status !== 404/u);
-  assert.doesNotMatch(dashboard, /<ProjectIdeShell/u);
+  assert.doesNotMatch(projectScreens, /<ProjectIdeShell/u);
   assert.match(studioScreen, /<ProjectIdeShell/u);
   assert.match(studioScreen, /export function ProjectStudioFrame/u);
   assert.match(studioScreen, /const workspaceHref = `\/workspaces\/\$\{encodeURIComponent\(workspaceScope\)\}`/u);
@@ -492,7 +518,7 @@ function testProjectSourceContracts() {
   assert.doesNotMatch(legacyStudioPage, /<ProjectStudioScreen|createServerApiClient/u);
   assert.match(workspaceProjectStudioPage, /<ProjectStudioScreen/u);
   assert.match(workspaceProjectStudioPage, /getProject/u);
-  assert.match(studioScreen, /key=\{`\$\{props\.workspaceScope\}:\$\{project\.id\}:\$\{project\.state\}`\}/u);
+  assert.match(studioScreen, /key=\{`\$\{props\.workspaceScope\}:\$\{project\.id\}:\$\{project\.state\}(?::\$\{openCount\})?`\}/u);
   assert.match(ideShell, /command\.length > MAX_TERMINAL_COMMAND_CHARS/u);
   assert.match(ideShell, /aria-label="프로젝트 파일"/u);
   assert.match(ideShell, /aria-label="텍스트 편집기"/u);
@@ -518,7 +544,7 @@ function testProjectSourceContracts() {
   assert.doesNotMatch(ideShell, /localDraftKey/u);
   assert.doesNotMatch(ideShell, /BrowserRuntimeSupervisor|HostProcessTable|createPreviewWorkflowController|service-backend/u);
   assert.doesNotMatch(
-    `${dashboard}\n${workspaceProjectsPage}\n${projectSettingsPage}\n${studioScreen}\n${ideShell}`,
+    `${projectScreens}\n${workspaceProjectsPage}\n${projectSettingsPage}\n${studioScreen}\n${ideShell}`,
     /localStorage|sessionStorage|(?<![\w-])console\./u,
     "project screens must not use browser storage or console calls"
   );

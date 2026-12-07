@@ -7,55 +7,113 @@ export function workbenchLayoutClass({ focusMode, previewOpen, sidebarOpen }: Re
   focusMode: boolean;
   previewOpen: boolean;
   sidebarOpen: boolean;
-}>): string | undefined {
-  if (focusMode) {
-    return "grid-cols-[minmax(0,1fr)]";
-  }
+}>): string {
+  if (focusMode) return "grid-cols-[minmax(0,1fr)]";
   if (!sidebarOpen && !previewOpen) {
-    return "grid-cols-[3rem_minmax(24rem,1fr)] max-[48rem]:grid-cols-[3rem_minmax(0,1fr)]";
+    return "grid-cols-[3rem_minmax(0,1fr)]";
   }
   if (!sidebarOpen) {
-    return "grid-cols-[3rem_minmax(24rem,1fr)_var(--studio-preview-width)] max-[72rem]:grid-cols-[3rem_minmax(0,1fr)] max-[48rem]:grid-cols-[3rem_minmax(0,1fr)]";
+    return "grid-cols-[3rem_minmax(24rem,1fr)_var(--studio-preview-width)] max-[72rem]:grid-cols-[3rem_minmax(0,1fr)] max-[72rem]:grid-rows-[minmax(28rem,1fr)_24rem]";
   }
   if (!previewOpen) {
-    return "grid-cols-[3rem_var(--studio-sidebar-width)_minmax(24rem,1fr)] max-[72rem]:grid-cols-[3rem_14rem_minmax(0,1fr)] max-[48rem]:grid-cols-[3rem_minmax(0,1fr)]";
+    return "grid-cols-[3rem_var(--studio-sidebar-width)_minmax(0,1fr)]";
   }
-  return undefined;
+  return "grid-cols-[3rem_var(--studio-sidebar-width)_minmax(24rem,1fr)_var(--studio-preview-width)] max-[72rem]:grid-cols-[3rem_14rem_minmax(0,1fr)] max-[72rem]:grid-rows-[minmax(28rem,1fr)_24rem]";
 }
 
-export function previewConsoleTone(level: StudioConsoleEntry["level"]): string {
-  if (level === "error") return "text-[var(--n-color-studio-danger)]";
-  if (level === "warn") return "text-[var(--n-color-studio-warning)]";
-  if (level === "info") return "text-[var(--n-color-studio-syntax-symbol)]";
-  if (level === "debug") return "text-white/45";
-  return "text-white/80";
+export function commandKeyLabel(key: string): string {
+  const isApple = typeof navigator !== "undefined" && /Mac|iPhone|iPad/u.test(navigator.platform);
+  return isApple ? `⌘${key}` : `Ctrl+${key}`;
+}
+
+export interface StudioSaveState {
+  readonly label: string;
+  readonly tone: "danger" | "progress" | "success" | "warning";
+}
+
+export function studioSaveState({ hasLocalOnlyChanges, isSaving, saveFailed }: Readonly<{
+  hasLocalOnlyChanges: boolean;
+  isSaving: boolean;
+  saveFailed: boolean;
+}>): StudioSaveState {
+  if (isSaving) return { label: "서버에 저장하는 중", tone: "progress" };
+  if (saveFailed) return { label: "서버에 저장하지 못함", tone: "danger" };
+  if (hasLocalOnlyChanges) return { label: "서버에 저장 안 됨", tone: "warning" };
+  return { label: "서버에 저장됨", tone: "success" };
+}
+
+export interface StudioRunState {
+  readonly label: string;
+  readonly tone: "danger" | "neutral" | "progress" | "success";
+}
+
+export function studioRunState(state: Readonly<{
+  hasError: boolean;
+  hasWorkspace: boolean;
+  isArchived: boolean;
+  isPreviewReady: boolean;
+  isRunningPreview: boolean;
+  isServerStopped: boolean;
+  isStarting: boolean;
+}>): StudioRunState {
+  if (state.isArchived) return { label: "보관됨", tone: "neutral" };
+  if (state.isStarting) return { label: "준비하는 중", tone: "progress" };
+  if (!state.hasWorkspace) return state.hasError ? { label: "시작하지 못함", tone: "danger" } : { label: "종료됨", tone: "neutral" };
+  if (state.isRunningPreview) return { label: "개발 서버 시작 중", tone: "progress" };
+  if (state.isServerStopped) return { label: "개발 서버 중지됨", tone: "danger" };
+  if (state.isPreviewReady) return { label: "실행 중", tone: "success" };
+  return { label: "미리보기 꺼짐", tone: "neutral" };
+}
+
+const DIAGNOSTIC_MESSAGES: Readonly<Record<string, string>> = {
+  ELEASEHELD: "다른 탭에서 이 프로젝트를 편집하고 있습니다. 이 탭에서는 파일을 볼 수만 있습니다.",
+  ELEASELOST: "다른 탭이 편집 권한을 가져갔습니다. 저장하지 않은 내용은 이 탭에 그대로 보이지만 여기서는 편집할 수 없습니다.",
+  EOPFSQUOTA: "브라우저 저장 공간이 부족합니다. 패키지 캐시를 비워 공간을 확보하세요. 편집한 내용은 그대로입니다.",
+  LOCAL_DRAFT_COORDINATION_UNAVAILABLE: "이 브라우저에서는 여러 탭의 편집을 안전하게 조율할 수 없어 읽기 전용으로 열었습니다.",
+  RUNTIME_PREVIEW_FAILED: "미리보기를 시작하지 못했습니다. 편집한 내용은 그대로입니다.",
+  RUNTIME_RECOVERY_FAILED: "복구 작업을 끝내지 못했습니다. 편집한 내용은 그대로입니다."
+};
+
+const CAUSE_IN_MESSAGE = new Set(["RUNTIME_PREVIEW_FAILED", "RUNTIME_RECOVERY_FAILED"]);
+
+export function runtimeDiagnosticCopy({ code, message }: Readonly<{ code: string; message: string }>): { readonly detail: string; readonly message: string } {
+  const translated = DIAGNOSTIC_MESSAGES[code];
+  if (translated === undefined) return { detail: code, message };
+  return { detail: CAUSE_IN_MESSAGE.has(code) ? `${code} · ${message}` : code, message: translated };
+}
+
+export function previewConsoleTone(level: StudioConsoleEntry["level"], source: StudioConsoleEntry["source"]): string {
+  if (level === "error") return "text-danger";
+  if (level === "warn") return "text-warning";
+  if (level === "debug" || source === "server") return "text-muted-foreground";
+  return "text-foreground";
+}
+
+export function previewConsoleLevelLabel(level: StudioConsoleEntry["level"]): string | undefined {
+  if (level === "error") return "오류";
+  if (level === "warn") return "경고";
+  return undefined;
 }
 
 export function projectTemplateLabel(templateId: Project["templateId"]): string {
   return templateId === "next-app" ? "Next.js" : "Vite + React";
 }
 
-export function runtimeLifecycleLabel(value: string): string {
-  const labels: Readonly<Record<string, string>> = {
-    idle: "대기",
-    booting: "시작 중",
-    ready: "준비됨",
-    stopping: "종료 중",
-    stopped: "종료됨",
-    failed: "오류"
-  };
-  return labels[value] ?? value;
-}
-
 export function serverSavePhaseLabel(value: string): string {
   const labels: Readonly<Record<string, string>> = {
-    planning: "저장 계획 수립 중",
-    creating: "저장본 생성 중",
+    planning: "저장 준비 중",
+    creating: "저장본 만드는 중",
     uploading: "업로드 중",
     committing: "서버에 반영 중",
     reconciling: "처리 결과 확인 중"
   };
   return labels[value] ?? value;
+}
+
+export function serverSaveFailureMessage(failure: "retry" | "stale"): string {
+  return failure === "stale"
+    ? "다른 곳에서 이 프로젝트가 바뀌어 저장하지 않았습니다. 편집 중인 내용은 이 탭에 그대로 있습니다. 어느 쪽을 남길지 선택하세요."
+    : "서버 저장을 완료하지 못했습니다. 로컬 초안은 보존되므로 서비스가 준비되면 다시 시도하세요.";
 }
 
 export function recoveryActionLabel(kind: RuntimeRecoveryActionKind): string {

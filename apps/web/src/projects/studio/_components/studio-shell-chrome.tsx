@@ -1,89 +1,73 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { Button } from "#src/components/ui/button.tsx";
 import { Input } from "#src/components/ui/input.tsx";
 import { MenuGroupLabel, MenuItem, MenuPopup, MenuPortal, MenuPositioner, MenuRadioGroup, MenuRadioItem, MenuRadioItemIndicator, MenuRoot, MenuSeparator, MenuTrigger } from "#src/components/ui/menu.tsx";
 import { SearchField } from "#src/components/ui/search-field.tsx";
-import { editorLanguageLabel } from "@/projects/_utils/project-editor-language.ts";
 import { DEFAULT_EDITOR_SETTINGS, EDITOR_FONT_SIZES, parseEditorFontSize, readEditorSettings, writeEditorSettings } from "@/projects/_utils/project-editor-settings.ts";
 import type { EditorSettings } from "@/projects/_utils/project-editor-settings.ts";
 import { EDITOR_THEME_OPTIONS } from "@/projects/_utils/project-editor-theme.ts";
 import { ProjectFileTree } from "@/projects/_components/project-file-tree.tsx";
-import { runtimeDot } from "@/projects/studio/_components/studio-ide-styles.ts";
-import { FILE_LIST_BATCH_SIZE, type StudioShellSession } from "@/projects/studio/_utils/studio-shell-session.ts";
-import { runtimeLifecycleLabel } from "@/projects/studio/_utils/studio-shell-labels.ts";
+import { StudioIconButton } from "@/projects/studio/_components/studio-icon-button.tsx";
+import { StudioFileIcon, StudioIcon } from "@/projects/studio/_components/studio-icon.tsx";
+import { commandKeyLabel } from "@/projects/studio/_utils/studio-shell-labels.ts";
+import { FILE_LIST_BATCH_SIZE, type FileOperation, type StudioShellSession } from "@/projects/studio/_utils/studio-shell-session.ts";
+
+const NO_DIRECTORIES: readonly string[] = [];
+const QUICK_OPEN_LIMIT = 40;
+
+const FILE_OPERATION_COPY = {
+  create: { label: "새 파일 경로", submit: "만들기" },
+  directory: { label: "새 폴더 경로", submit: "만들기" },
+  rename: { label: "바꿀 파일 경로", submit: "변경" }
+} satisfies Record<FileOperation, { readonly label: string; readonly submit: string }>;
+
+const ON_OFF_OPTIONS = [
+  { label: "끄기", value: "off" },
+  { label: "켜기", value: "on" }
+] as const;
 
 const ProjectMonacoEditor = dynamic(
   () => import("@/projects/_components/project-monaco-editor.tsx").then((module) => module.ProjectMonacoEditor),
   {
-    loading: () => <div className="grid h-full min-h-0 place-items-center bg-surface text-xs text-muted-foreground" role="status">코드 편집기를 준비하는 중…</div>,
+    loading: () => <div className="grid h-full min-h-0 place-items-center bg-surface text-sm text-muted-foreground" role="status">코드 편집기를 준비하는 중…</div>,
     ssr: false
   }
 );
 
 function EditorBreadcrumbs({ className, path }: Readonly<{ className: string; path: string }>) {
   const parts = path.split("/");
-  return <nav aria-label="파일 경로" className={className}>{parts.map((part, index) => {
-    const crumb = parts.slice(0, index + 1).join("/");
-    const isFile = index === parts.length - 1;
-    return <span className="flex min-w-0 items-center gap-1" key={crumb}>{index > 0 ? <span aria-hidden="true">/</span> : null}<span className={isFile ? "truncate text-foreground" : "truncate"}>{part}</span></span>;
-  })}</nav>;
+  return (
+    <nav aria-label="파일 경로" className={className}>
+      {parts.map((part, index) => (
+        <span className="flex min-w-0 items-center gap-1" key={parts.slice(0, index + 1).join("/")}>
+          {index > 0 ? <StudioIcon className="size-3 shrink-0" name="chevronRight" /> : null}
+          <span className={index === parts.length - 1 ? "truncate text-foreground" : "truncate"}>{part}</span>
+        </span>
+      ))}
+    </nav>
+  );
 }
 
-export function StudioShellHeader({ session }: { readonly session: StudioShellSession }) {
-  const {
-    canWriteLocalDraft,
-    css,
-    hasUnpublishedChanges,
-    hasUnsavedEditorChange,
-    hasWorkspace,
-    isFocusMode,
-    isPreviewOpen,
-    isServerSaving,
-    isTerminalOpen,
-    project,
-    projectEtag,
-    runtime,
-    saveToServer,
-    serverSaveStatus,
-    setConfirmingWorkspaceStop,
-    setIsFocusMode,
-    setIsPreviewOpen,
-    setIsTerminalOpen,
-    stopWorkspace
-  } = session;
-  const serverSaveLabel = isServerSaving ? ("저장 중…") : ("서버에 저장");
-  const focusModeLabel = isFocusMode ? ("패널 표시") : ("집중 모드");
-  const unsavedEditorClass = hasUnsavedEditorChange ? ("is-dirty") : ("");
-  const workspaceAccessLabel = canWriteLocalDraft ? ("편집 가능") : ("읽기 전용");
+function EditorMenuGroup({ label, onValueChange, options, value }: Readonly<{
+  label: string;
+  onValueChange: (value: unknown) => void;
+  options: readonly { readonly label: string; readonly value: string }[];
+  value: string;
+}>) {
   return (
-      <header className={css.header()}>
-        <div className={css.identity()}>
-          <span className={runtimeDot({ state: runtime.lifecycle === "ready" || runtime.lifecycle === "failed" ? runtime.lifecycle : "idle" })} aria-hidden="true" />
-          <div className={css.identityCopy()}>
-            <p>개발 워크스페이스</p>
-            <div className={css.runtimeMeta()}>
-              <span>{runtimeLifecycleLabel(runtime.lifecycle)}</span>
-              {hasWorkspace ? <span className={css.access()}>{workspaceAccessLabel}</span> : null}
-            </div>
-          </div>
-          <h3 className="sr-only" id="project-ide-title">{project.name} 개발 편집기</h3>
-        </div>
-        {hasWorkspace ? <div className={css.headerActions()}>
-          <span className={css.saveState()} role="status" aria-live="polite"><i className={unsavedEditorClass} aria-hidden="true" />{serverSaveStatus}</span>
-          <Button type="button" size="sm" aria-pressed={isPreviewOpen} onClick={() => setIsPreviewOpen((current) => !current)}>미리보기</Button>
-          <Button type="button" size="sm" aria-pressed={isTerminalOpen} onClick={() => setIsTerminalOpen((current) => !current)}>하단 패널</Button>
-          <Button type="button" size="sm" aria-pressed={isFocusMode} onClick={() => setIsFocusMode((current) => !current)}>{focusModeLabel}</Button>
-          <Button aria-label="서버에 저장" type="button" size="sm" variant="primary" disabled={isServerSaving || !projectEtag || !canWriteLocalDraft} onClick={() => void saveToServer()}>{serverSaveLabel}<kbd>⌘S</kbd></Button>
-          <Button aria-label="워크스페이스 종료" type="button" size="sm" onClick={() => {
-            if (hasUnpublishedChanges || hasUnsavedEditorChange) setConfirmingWorkspaceStop(true);
-            else void stopWorkspace();
-          }}>종료</Button>
-        </div> : null}
-      </header>
+    <MenuRadioGroup value={value} onValueChange={onValueChange}>
+      <MenuGroupLabel>{label}</MenuGroupLabel>
+      {options.map((option) => (
+        <MenuRadioItem closeOnClick key={option.value} value={option.value}>
+          <MenuRadioItemIndicator className="data-[unchecked]:invisible" keepMounted aria-hidden="true"><StudioIcon name="check" /></MenuRadioItemIndicator>
+          <span className="tabular-nums">{option.label}</span>
+        </MenuRadioItem>
+      ))}
+    </MenuRadioGroup>
   );
 }
 
@@ -100,15 +84,32 @@ export function StudioQuickOpen({ session }: { readonly session: StudioShellSess
     setQuickOpenIndex,
     setQuickOpenQuery
   } = session;
+  if (!isQuickOpenOpen) return null;
+  const results = matchingFiles.slice(0, QUICK_OPEN_LIMIT);
   return (
     <>
-      {isQuickOpenOpen ? <section className={css.quickOpen()} aria-label="빠른 파일 열기"><label className="sr-only" htmlFor={`quick-open-${project.id}`}>빠른 파일 열기</label><Input id={`quick-open-${project.id}`} autoFocus value={quickOpenQuery} placeholder="파일 이름을 입력하세요" onChange={(event) => { setQuickOpenQuery(event.currentTarget.value); setQuickOpenIndex(0); }} onKeyDown={(event) => {
-        const resultCount = Math.min(matchingFiles.length, 40);
-        if (event.key === "Escape") setIsQuickOpenOpen(false);
-        if (event.key === "ArrowDown" && resultCount > 0) { event.preventDefault(); setQuickOpenIndex((current) => (current + 1) % resultCount); }
-        if (event.key === "ArrowUp" && resultCount > 0) { event.preventDefault(); setQuickOpenIndex((current) => (current - 1 + resultCount) % resultCount); }
-        if (event.key === "Enter" && matchingFiles[quickOpenIndex]) { selectFile(matchingFiles[quickOpenIndex].path); setIsQuickOpenOpen(false); }
-      }} /><ul>{matchingFiles.slice(0, 40).map((file, index) => <li key={file.path}><Button type="button" size="sm" variant="ghost" aria-selected={index === quickOpenIndex} onMouseEnter={() => setQuickOpenIndex(index)} onClick={() => { selectFile(file.path); setIsQuickOpenOpen(false); }}><strong>{file.name}</strong><small>{file.path}</small></Button></li>)}</ul></section> : null}
+      <div className="absolute inset-0 z-40" aria-hidden="true" onPointerDown={() => setIsQuickOpenOpen(false)} />
+      <section className={css.quickOpen()} aria-label="빠른 파일 열기">
+        <label className="sr-only" htmlFor={`quick-open-${project.id}`}>빠른 파일 열기</label>
+        <Input className={css.quickOpenInput()} id={`quick-open-${project.id}`} autoFocus autoComplete="off" value={quickOpenQuery} placeholder="파일 이름을 입력하세요" onChange={(event) => { setQuickOpenQuery(event.currentTarget.value); setQuickOpenIndex(0); }} onKeyDown={(event) => {
+          if (event.key === "Escape") setIsQuickOpenOpen(false);
+          if (event.key === "ArrowDown" && results.length > 0) { event.preventDefault(); setQuickOpenIndex((current) => (current + 1) % results.length); }
+          if (event.key === "ArrowUp" && results.length > 0) { event.preventDefault(); setQuickOpenIndex((current) => (current - 1 + results.length) % results.length); }
+          if (event.key === "Enter" && matchingFiles[quickOpenIndex]) { selectFile(matchingFiles[quickOpenIndex].path); setIsQuickOpenOpen(false); }
+        }} />
+        {results.length > 0 && (
+          <ul className={css.quickOpenList()}>
+            {results.map((file, index) => (
+              <li key={file.path}>
+                <Button className={css.quickOpenItem()} type="button" size="sm" variant="ghost" aria-current={index === quickOpenIndex ? "true" : undefined} onMouseEnter={() => setQuickOpenIndex(index)} onClick={() => { selectFile(file.path); setIsQuickOpenOpen(false); }}>
+                  <StudioFileIcon path={file.path} /><strong>{file.name}</strong><small>{file.path}</small>
+                </Button>
+              </li>
+            ))}
+          </ul>
+        )}
+        {results.length === 0 && <p className="m-0 p-4 text-sm text-muted-foreground">이름이 일치하는 파일이 없습니다.</p>}
+      </section>
     </>
   );
 }
@@ -125,219 +126,221 @@ export function StudioActivityBar({ session }: { readonly session: StudioShellSe
     setSidebarPanel,
     sidebarPanel
   } = session;
-  const focusEditorLabel = isFocusMode ? ("전체 패널 표시") : ("편집기에 집중");
   return (
-          <aside className={css.activity()} aria-label="Studio 도구">
-            <Button
-              className={css.activityButton()}
-              type="button"
-              size="icon"
-              variant="ghost"
-              aria-label="프로젝트 파일"
-              aria-pressed={isSidebarOpen && sidebarPanel === "files"}
-              onClick={() => {
-                setIsSidebarOpen((current) => {
-                  if (sidebarPanel === "files") return (!current);
-                  return (true);
-                });
-                setSidebarPanel("files");
-                setFileListLimit(FILE_LIST_BATCH_SIZE);
-              }}
-            >
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d="M3.5 5.5h6l2 2h9v12h-17z"/><path d="M3.5 9.5h17"/></svg>
-            </Button>
-            <Button
-              className={css.activityButton()}
-              type="button"
-              size="icon"
-              variant="ghost"
-              aria-label="프로젝트 파일 검색"
-              aria-pressed={isSidebarOpen && sidebarPanel === "search"}
-              onClick={() => {
-                setIsSidebarOpen((current) => {
-                  if (sidebarPanel === "search") return (!current);
-                  return (true);
-                });
-                setSidebarPanel("search");
-                setFileListLimit(FILE_LIST_BATCH_SIZE);
-                globalThis.requestAnimationFrame(() => fileSearchRef.current?.focus());
-              }}
-            >
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 5 5"/></svg>
-            </Button>
-            <span className={css.activityDivider()} aria-hidden="true" />
-            <Button
-              className={css.activityButton()}
-              type="button"
-              size="icon"
-              variant="ghost"
-              aria-label={focusEditorLabel}
-              aria-pressed={isFocusMode}
-              onClick={() => setIsFocusMode((current) => !current)}
-            >
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d="M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4"/></svg>
-            </Button>
-          </aside>
+    <aside className={css.activity()} aria-label="Studio 도구">
+      <StudioIconButton
+        icon="files"
+        label="프로젝트 파일"
+        shortcut={commandKeyLabel("B")}
+        aria-pressed={isSidebarOpen && sidebarPanel === "files"}
+        onClick={() => {
+          setIsSidebarOpen((current) => sidebarPanel === "files" ? !current : true);
+          setSidebarPanel("files");
+          setFileListLimit(FILE_LIST_BATCH_SIZE);
+        }}
+      />
+      <StudioIconButton
+        icon="search"
+        label="프로젝트 파일 검색"
+        aria-pressed={isSidebarOpen && sidebarPanel === "search"}
+        onClick={() => {
+          setIsSidebarOpen((current) => sidebarPanel === "search" ? !current : true);
+          setSidebarPanel("search");
+          setFileListLimit(FILE_LIST_BATCH_SIZE);
+          globalThis.requestAnimationFrame(() => fileSearchRef.current?.focus());
+        }}
+      />
+      <StudioIconButton
+        icon="focus"
+        label={isFocusMode ? "전체 패널 표시" : "편집기에 집중"}
+        aria-pressed={isFocusMode}
+        onClick={() => setIsFocusMode((current) => !current)}
+      />
+    </aside>
   );
 }
 
-export function StudioFileSidebar({ session }: { readonly session: StudioShellSession }) {
+function FileOperationForm({ operation, session }: Readonly<{ operation: FileOperation; session: StudioShellSession }>) {
+  const { commitFileOperation, css, fileOperationValue, project, setFileOperation, setFileOperationValue } = session;
+  const copy = FILE_OPERATION_COPY[operation];
+  return (
+    <form className={css.fileOperation()} onSubmit={commitFileOperation}>
+      <label htmlFor={`file-operation-${project.id}`}>{copy.label}</label>
+      <Input className={css.sidebarInput()} id={`file-operation-${project.id}`} autoFocus autoComplete="off" spellCheck={false} value={fileOperationValue} onChange={(event) => setFileOperationValue(event.currentTarget.value)} onKeyDown={(event) => { if (event.key === "Escape") setFileOperation(undefined); }} />
+      <Button className="min-h-8 px-2.5" type="submit" size="sm">{copy.submit}</Button>
+      <StudioIconButton icon="close" label="취소" onClick={() => setFileOperation(undefined)} />
+    </form>
+  );
+}
+
+// Typing re-renders the whole shell, so the tree gets stable props and skips those renders.
+function SessionFileTree({ session }: { readonly session: StudioShellSession }) {
+  const { canWriteLocalDraft, editorDrafts, selectedPath, visibleFiles, workspace } = session;
+  const sessionRef = useRef(session);
+  sessionRef.current = session;
+  const [handlers] = useState(() => ({
+    beginCreate: (path: string) => sessionRef.current.beginCreate(path),
+    beginCreateDirectory: (path: string) => sessionRef.current.beginCreateDirectory(path),
+    beginRename: (path: string) => sessionRef.current.beginRename(path),
+    copyExplorerPath: (path: string) => sessionRef.current.copyExplorerPath(path),
+    moveExplorerPath: (from: string, targetDirectory: string) => sessionRef.current.moveExplorerPath(from, targetDirectory),
+    openInSplit: (path: string) => sessionRef.current.openInSplit(path),
+    pinFile: (path: string) => sessionRef.current.selectFile(path, sessionRef.current.workspace, "pin"),
+    requestDelete: (path: string) => sessionRef.current.requestDelete(path),
+    selectFile: (path: string) => sessionRef.current.selectFile(path)
+  }));
+  const { beginCreate, beginCreateDirectory, beginRename, copyExplorerPath, moveExplorerPath, openInSplit, pinFile, requestDelete, selectFile } = handlers;
+  const dirtyKey = [...editorDrafts.dirtyPaths].join("\n");
+  const dirtyPaths = useMemo(() => new Set(dirtyKey.split("\n")), [dirtyKey]);
+  return <ProjectFileTree canWrite={canWriteLocalDraft} directories={workspace?.directories ?? NO_DIRECTORIES} dirtyPaths={dirtyPaths} files={visibleFiles} onCopyPath={copyExplorerPath} onCreateDirectory={beginCreateDirectory} onCreateInDirectory={beginCreate} onDelete={requestDelete} onMove={moveExplorerPath} onOpenInSplit={openInSplit} onPin={pinFile} onRename={beginRename} onSelect={selectFile} selectedPath={selectedPath} />;
+}
+
+function ProjectFilesPanel({ session }: { readonly session: StudioShellSession }) {
   const {
     beginCreate,
     beginCreateDirectory,
     beginFileOperation,
-    beginHorizontalResize,
-    beginRename,
     canWriteLocalDraft,
-    commitFileOperation,
-    contentSearchError,
-    contentSearchMatches,
-    copyExplorerPath,
     css,
-    editorDrafts,
     explorerFiles,
     fileOperation,
-    fileOperationValue,
-    fileQuery,
-    fileSearchRef,
     hasMoreFiles,
-    isContentSearchPending,
-    matchFileCase,
     matchingFiles,
-    moveExplorerPath,
-    openInSplit,
-    project,
-    replaceInProject,
-    replaceQuery,
-    requestDelete,
-    selectFile,
     selectedPath,
     setConfirmingFileDelete,
+    setFileListLimit,
+    setPendingDeletePath,
+    visibleFiles
+  } = session;
+  const hasTree = visibleFiles.length > 0 || (session.workspace?.directories.length ?? 0) > 0;
+  return (
+    <>
+      <div className={css.panelHeading()}>
+        <h2 className={css.panelTitle()}>파일 {explorerFiles.length}개</h2>
+        <div className={css.fileActions()}>
+          <StudioIconButton icon="newFile" label="새 파일" disabled={!canWriteLocalDraft} onClick={() => beginCreate()} />
+          <StudioIconButton icon="newFolder" label="새 폴더" disabled={!canWriteLocalDraft} onClick={() => beginCreateDirectory()} />
+          <StudioIconButton icon="rename" label="선택한 파일 이름 변경" disabled={!selectedPath || !canWriteLocalDraft} onClick={() => beginFileOperation("rename")} />
+          <StudioIconButton icon="trash" label="선택한 파일 삭제" disabled={!selectedPath || !canWriteLocalDraft} onClick={() => { setPendingDeletePath(selectedPath); setConfirmingFileDelete(true); }} />
+        </div>
+      </div>
+      {fileOperation ? <FileOperationForm operation={fileOperation} session={session} /> : null}
+      <div className={css.fileList()}>
+        {hasTree
+          ? <SessionFileTree session={session} />
+          : <p className={css.fileEmpty()}>파일이 없습니다. 위의 새 파일 버튼으로 시작하세요.</p>}
+        {hasMoreFiles ? <Button className={css.fileMore()} variant="ghost" type="button" onClick={() => setFileListLimit((current) => current + FILE_LIST_BATCH_SIZE)}>다음 {Math.min(FILE_LIST_BATCH_SIZE, matchingFiles.length - visibleFiles.length)}개 보기</Button> : null}
+      </div>
+    </>
+  );
+}
+
+function CodeSearchPanel({ session }: { readonly session: StudioShellSession }) {
+  const {
+    canWriteLocalDraft,
+    contentSearchError,
+    contentSearchMatches,
+    css,
+    fileQuery,
+    fileSearchRef,
+    isContentSearchPending,
+    matchFileCase,
+    replaceInProject,
+    replaceQuery,
+    selectFile,
     setEditorPositionRequest,
     setFileListLimit,
-    setFileOperation,
-    setFileOperationValue,
     setFileQuery,
     setMatchFileCase,
-    setPendingDeletePath,
     setReplaceQuery,
     setUseFileRegularExpression,
-    sidebarPanel,
-    sidebarWidth,
     totalContentSearchMatches,
-    useFileRegularExpression,
-    visibleFiles,
-    workspace
+    useFileRegularExpression
   } = session;
-  function moreFilesButton() {
-    if (hasMoreFiles) return (<Button className={css.fileMore()} variant="ghost" type="button" onClick={() => setFileListLimit((current) => current + FILE_LIST_BATCH_SIZE)}>다음 {Math.min(FILE_LIST_BATCH_SIZE, matchingFiles.length - visibleFiles.length)}개 보기</Button>);
-    return (null);
-  }
-  function projectFileTree() {
-    if (visibleFiles.length > 0 || (workspace?.directories.length ?? 0) > 0) return (<ProjectFileTree canWrite={canWriteLocalDraft} directories={workspace?.directories ?? []} dirtyPaths={editorDrafts.dirtyPaths} files={visibleFiles} onCopyPath={copyExplorerPath} onCreateDirectory={beginCreateDirectory} onCreateInDirectory={beginCreate} onDelete={requestDelete} onMove={moveExplorerPath} onOpenInSplit={openInSplit} onPin={(path) => selectFile(path, workspace, "pin")} onRename={beginRename} onSelect={selectFile} selectedPath={selectedPath} />);
-    return (<p className={css.fileEmpty()}>프로젝트 파일이 없습니다.</p>);
-  }
-  function moreContentResults() {
-    if (contentSearchMatches.length < totalContentSearchMatches) return (<Button className={css.fileMore()} variant="ghost" type="button" onClick={() => setFileListLimit((current) => current + FILE_LIST_BATCH_SIZE)}>검색 결과 더 보기</Button>);
-    return (null);
-  }
-  const contentSearchEmptyLabel = fileQuery.trim() ? ("일치하는 코드를 찾지 못했습니다.") : ("검색어를 입력하면 프로젝트 전체 코드를 찾습니다.");
-  function contentSearchResults() {
-    if (contentSearchMatches.length > 0) return (<ul>{contentSearchMatches.map((match, index) => <li key={`${match.path}:${match.line}:${match.column}:${index}`}><Button type="button" size="sm" variant="ghost" onClick={() => { selectFile(match.path); setEditorPositionRequest({ column: match.column, line: match.line, requestId: Date.now() }); }}><strong>{match.path}</strong><small>{match.line}:{match.column}</small><span>{match.snippet || "빈 줄"}</span></Button></li>)}</ul>);
-    return (<p className={css.fileEmpty()}>{contentSearchEmptyLabel}</p>);
-  }
-  function contentSearchPanel() {
-    if (sidebarPanel === "search") return (<div className={css.contentResults()}>
-              {contentSearchResults()}
-              {moreContentResults()}
-            </div>);
-    return (<div className={css.fileList()}>
-              {projectFileTree()}
-              {moreFilesButton()}
-            </div>);
-  }
-  const sidebarCountLabel = sidebarPanel === "search" ? (contentSearchError ?? `${totalContentSearchMatches}개 코드 검색 결과`) : (`파일 ${explorerFiles.length}개`);
-  function fileSearchPanel() {
-    if (sidebarPanel === "search") return ((
-              <div className={css.searchArea()}>
-                <SearchField className={css.fileSearch()} label="코드 검색" aria-busy={isContentSearchPending} aria-invalid={contentSearchError !== undefined} ref={fileSearchRef} value={fileQuery} onChange={(event) => { setFileQuery(event.currentTarget.value); setFileListLimit(FILE_LIST_BATCH_SIZE); }} placeholder="프로젝트 코드 검색" autoComplete="off" />
-                <div className={css.searchControls()} aria-label="파일 검색 옵션">
-                  <Button type="button" size="icon" variant="ghost" aria-label="대소문자 구분" aria-pressed={matchFileCase} onClick={() => setMatchFileCase((current) => !current)}>Aa</Button>
-                  <Button type="button" size="icon" variant="ghost" aria-label="정규식 사용" aria-pressed={useFileRegularExpression} onClick={() => setUseFileRegularExpression((current) => !current)}>.*</Button>
-                </div>
-                <form className={css.replaceRow()} onSubmit={(event) => { event.preventDefault(); replaceInProject(); }}>
-                  <Input aria-label="바꿀 내용" value={replaceQuery} onChange={(event) => setReplaceQuery(event.currentTarget.value)} placeholder="바꿀 내용" autoComplete="off" />
-                  <Button type="submit" size="sm" disabled={!canWriteLocalDraft || fileQuery.length === 0 || totalContentSearchMatches === 0}>모두 바꾸기</Button>
-                </form>
-              </div>
-            ));
-    return (<span aria-hidden="true" />);
-  }
-  const fileOperationSubmitLabel = fileOperation === "rename" ? ("변경") : ("생성");
-  const directoryPathLabel = fileOperation === "directory" ? ("새 폴더 경로") : ("변경할 파일 경로");
-  const createFilePathLabel = fileOperation === "create" ? ("새 파일 경로") : (directoryPathLabel);
-  function fileOperationForm() {
-    if (fileOperation) return (<form className={css.fileOperation()} onSubmit={commitFileOperation}><label className="sr-only" htmlFor={`file-operation-${project.id}`}>{createFilePathLabel}</label><Input id={`file-operation-${project.id}`} autoFocus value={fileOperationValue} onChange={(event) => setFileOperationValue(event.currentTarget.value)} onKeyDown={(event) => { if (event.key === "Escape") setFileOperation(undefined); }} /><Button type="submit" size="sm">{fileOperationSubmitLabel}</Button></form>);
-    return (fileSearchPanel());
-  }
-  const sidebarHeading = sidebarPanel === "search" ? ("코드 검색") : ("파일");
-  const sidebarEyebrow = sidebarPanel === "search" ? ("검색") : ("프로젝트");
+  const hasQuery = fileQuery.trim().length > 0;
+  const emptyMessage = hasQuery ? "일치하는 코드를 찾지 못했습니다." : "검색어를 입력하면 프로젝트 전체 코드를 찾습니다.";
   return (
-          <nav className={css.files()} aria-label="프로젝트 파일">
-            <div className="absolute inset-y-0 right-[-0.25rem] z-20 w-2 cursor-col-resize touch-none max-[72rem]:hidden" role="separator" aria-label="파일 패널 너비 조절" aria-orientation="vertical" aria-valuemin={192} aria-valuemax={360} aria-valuenow={sidebarWidth} onPointerDown={(event) => beginHorizontalResize("files", event)} />
-            <div className={css.projectSummary()}>
-              <strong>{project.name}</strong>
-              <span>{project.slug} · v{project.version}</span>
-            </div>
-            <div className={css.panelHeading()}>
-              <div>
-                <span>{sidebarEyebrow}</span>
-                <strong>{sidebarHeading}</strong>
-              </div>
-              <div className={css.fileActions()}>
-                <Button type="button" size="icon" variant="ghost" aria-label="새 파일" title="새 파일" disabled={!canWriteLocalDraft} onClick={() => beginCreate()}>＋</Button>
-                <Button type="button" size="icon" variant="ghost" aria-label="새 폴더" title="새 폴더" disabled={!canWriteLocalDraft} onClick={() => beginCreateDirectory()}>▣</Button>
-                <Button type="button" size="icon" variant="ghost" aria-label="선택한 파일 이름 변경" title="이름 변경" disabled={!selectedPath || !canWriteLocalDraft} onClick={() => beginFileOperation("rename")}>✎</Button>
-                <Button type="button" size="icon" variant="ghost" aria-label="선택한 파일 삭제" title="삭제" disabled={!selectedPath || !canWriteLocalDraft} onClick={() => { setPendingDeletePath(selectedPath); setConfirmingFileDelete(true); }}>⌫</Button>
-                <kbd>⌘P</kbd>
-              </div>
-            </div>
-            {fileOperationForm()}
-            <p className={css.fileCount()} aria-live="polite">
-              {sidebarCountLabel}
-            </p>
-            {contentSearchPanel()}
-          </nav>
+    <>
+      <div className={css.panelHeading()}><h2 className={css.panelTitle()}>코드 검색</h2></div>
+      <div className={css.searchArea()}>
+        <div className={css.searchRow()}>
+          <SearchField density="compact" label="코드 검색" aria-busy={isContentSearchPending} aria-invalid={contentSearchError !== undefined} ref={fileSearchRef} value={fileQuery} onChange={(event) => { setFileQuery(event.currentTarget.value); setFileListLimit(FILE_LIST_BATCH_SIZE); }} placeholder="프로젝트 코드 검색" autoComplete="off" />
+          <Button className={css.searchOption()} type="button" variant="ghost" aria-label="대소문자 구분" title="대소문자 구분" aria-pressed={matchFileCase} onClick={() => setMatchFileCase((current) => !current)}>Aa</Button>
+          <Button className={css.searchOption()} type="button" variant="ghost" aria-label="정규식 사용" title="정규식 사용" aria-pressed={useFileRegularExpression} onClick={() => setUseFileRegularExpression((current) => !current)}>.*</Button>
+        </div>
+        <form className="grid grid-cols-[minmax(0,1fr)_auto] gap-1" onSubmit={(event) => { event.preventDefault(); replaceInProject(); }}>
+          <Input className={css.sidebarInput()} aria-label="바꿀 내용" value={replaceQuery} onChange={(event) => setReplaceQuery(event.currentTarget.value)} placeholder="바꿀 내용" autoComplete="off" />
+          <Button className="min-h-8 px-2.5" type="submit" size="sm" disabled={!canWriteLocalDraft || fileQuery.length === 0 || totalContentSearchMatches === 0}>모두 바꾸기</Button>
+        </form>
+        <p className={css.searchCount()} aria-live="polite">{contentSearchError ?? (hasQuery ? `검색 결과 ${totalContentSearchMatches}개` : null)}</p>
+      </div>
+      <div className={css.fileList()}>
+        {contentSearchMatches.length > 0 ? (
+          <ul className={css.searchResults()}>
+            {contentSearchMatches.map((match, index) => (
+              <li key={`${match.path}:${match.line}:${match.column}:${index}`}>
+                <Button className={css.searchResult()} type="button" size="sm" variant="ghost" onClick={() => { selectFile(match.path); setEditorPositionRequest({ column: match.column, line: match.line, requestId: Date.now() }); }}>
+                  <strong>{match.path}</strong><small>{match.line}:{match.column}</small><span>{match.snippet || "빈 줄"}</span>
+                </Button>
+              </li>
+            ))}
+          </ul>
+        ) : <p className={css.fileEmpty()}>{emptyMessage}</p>}
+        {contentSearchMatches.length < totalContentSearchMatches ? <Button className={css.fileMore()} variant="ghost" type="button" onClick={() => setFileListLimit((current) => current + FILE_LIST_BATCH_SIZE)}>검색 결과 더 보기</Button> : null}
+      </div>
+    </>
   );
+}
+
+export function StudioFileSidebar({ session }: { readonly session: StudioShellSession }) {
+  const { beginHorizontalResize, css, sidebarPanel, sidebarWidth } = session;
+  return (
+    <nav className={css.files()} aria-label="프로젝트 파일">
+      <div className="absolute inset-y-0 right-[-0.25rem] z-20 w-2 cursor-col-resize touch-none max-[72rem]:hidden" role="separator" aria-label="파일 패널 너비 조절" aria-orientation="vertical" aria-valuemin={192} aria-valuemax={360} aria-valuenow={sidebarWidth} onPointerDown={(event) => beginHorizontalResize("files", event)} />
+      {sidebarPanel === "search" ? <CodeSearchPanel session={session} /> : <ProjectFilesPanel session={session} />}
+    </nav>
+  );
+}
+
+function EditorTabs({ session }: { readonly session: StudioShellSession }) {
+  const { closeFile, css, editorDrafts, editorTabs, openPaths, selectFile, selectedPath, workspace } = session;
+  if (openPaths.length === 0) return <span className={css.editorTabHint()}>열린 파일이 없습니다</span>;
+  return openPaths.map((path) => {
+    const fileName = path.split("/").at(-1) ?? path;
+    const isActive = path === selectedPath;
+    const isPreview = editorTabs.previewPath === path && !editorTabs.pinnedPaths.has(path);
+    const tabClass = [isActive ? "is-active" : "", isPreview ? "is-preview" : ""].filter(Boolean).join(" ");
+    return (
+      <div className={css.editorTab({ className: tabClass })} key={path}>
+        <Button className={css.editorTabSelect()} type="button" size="sm" variant="ghost" aria-pressed={isActive} title={isPreview ? `${path} · 두 번 누르면 탭을 고정합니다` : path} onClick={() => selectFile(path, workspace, "activate")} onDoubleClick={() => selectFile(path, workspace, "pin")}>
+          <StudioFileIcon path={path} />
+          <strong>{fileName}</strong>
+          {editorDrafts.dirtyPaths.has(path) ? <span className={css.dirtyMark()} role="img" aria-label="저장하지 않은 변경 사항" /> : null}
+        </Button>
+        <StudioIconButton className={css.editorTabClose()} icon="close" label={`${fileName} 닫기`} onClick={() => closeFile(path)} />
+      </div>
+    );
+  });
 }
 
 export function StudioEditorColumn({ children, session }: { readonly children: ReactNode; readonly session: StudioShellSession }) {
   const {
-    activeBufferDirty,
     canWriteLocalDraft,
     changeEditorThemePreference,
     closeAllFiles,
-    closeFile,
     closeSavedFiles,
     closeSplit,
     css,
     editorContent,
-    editorDrafts,
     editorFormatRequestId,
-    editorLineCount,
     editorPositionRequest,
-    editorStatus,
-    editorTabs,
     editorThemePreference,
     handlePrimaryEditorChange,
     handleSplitEditorChange,
     isEditorSplit,
-    isSaving,
     openPaths,
     project,
     readWorkspaceText,
-    saveSelectedFile,
-    selectFile,
     selectedPath,
     setEditorDiagnostics,
     setEditorFormatRequestId,
@@ -355,115 +358,60 @@ export function StudioEditorColumn({ children, session }: { readonly children: R
     setEditorSettings(next);
     writeEditorSettings(next);
   }
-  const applyDraftLabel = isSaving ? ("적용 중…") : ("로컬 초안에 적용");
-  const activeBufferClass = activeBufferDirty ? ("is-dirty") : ("");
-  const splitEditorValue = splitPath === selectedPath ? (editorContent) : (splitContent);
-  function splitEditorPane() {
-    if (isEditorSplit && splitPath) return (<div className={css.splitPane()}><div className={css.splitPaneBar()}><span title={splitPath}>{splitPath}</span><Button type="button" size="icon" variant="ghost" aria-label="분할 편집기 닫기" onClick={closeSplit}>×</Button></div><ProjectMonacoEditor editorSettings={editorSettings} path={splitPath} projectKey={`${workspaceScope}:${project.id}`} readOnly={!canWriteLocalDraft} themePreference={editorThemePreference} value={splitEditorValue} onChange={handleSplitEditorChange} /></div>);
-    return (null);
-  }
-  const editorPriorityPaths = splitPath ? ([...openPaths, splitPath]) : (openPaths);
-  function editorSurface() {
-    if (selectedPath) return (<div className={css.editorHost()}><div className={css.editorPanes()} data-split={isEditorSplit}><ProjectMonacoEditor editorSettings={editorSettings} formatRequestId={editorFormatRequestId} path={selectedPath} priorityPaths={editorPriorityPaths} projectKey={`${workspaceScope}:${project.id}`} readOnly={!canWriteLocalDraft} readWorkspaceText={readWorkspaceText} revealPosition={editorPositionRequest} themePreference={editorThemePreference} value={editorContent} workspaceFiles={workspace?.files} onDiagnosticsChange={setEditorDiagnostics} onChange={handlePrimaryEditorChange} />{splitEditorPane()}</div></div>);
-    return (<div className={css.editorEmpty()}><span aria-hidden="true">⌘</span><strong>편집할 파일을 선택하세요</strong><p>왼쪽 파일 목록에서 선택하거나 <kbd>⌘P</kbd>로 빠르게 찾을 수 있습니다.</p></div>);
-  }
-  function editorBreadcrumbs() {
-    if (selectedPath) return (<EditorBreadcrumbs className={css.editorBreadcrumbs()} path={selectedPath} />);
-    return (null);
-  }
-  const splitEditorLabel = isEditorSplit ? ("편집기 분할 닫기") : ("편집기 분할");
-  function editorTabList() {
-    if (openPaths.length > 0) return (openPaths.map((path) => {
-                  const fileName = path.split("/").at(-1) ?? path;
-                  const isActive = path === selectedPath;
-                  const isPreview = editorTabs.previewPath === path && !editorTabs.pinnedPaths.has(path);
-          const previewTabClass = isPreview ? ("is-preview") : ("");
-          const activeTabClass = isActive ? ("is-active") : ("");
-                  const tabClass = [activeTabClass, previewTabClass].filter(Boolean).join(" ") || undefined;
-          function dirtyTabMarker() {
-            if (editorDrafts.dirtyPaths.has(path)) return (<i className="is-dirty" aria-label="저장하지 않은 변경 사항" />);
-            return (null);
-          }
-          const editorTabTitle = isPreview ? (`${path} · 미리보기`) : (path);
-                  return <div className={tabClass} key={path}>
-                    <Button className="tab-select" type="button" size="sm" variant="ghost" aria-pressed={isActive} title={editorTabTitle} onClick={() => selectFile(path, workspace, "activate")} onDoubleClick={() => selectFile(path, workspace, "pin")}><span className={css.fileIcon()} aria-hidden="true">#</span><strong>{fileName}</strong>{dirtyTabMarker()}</Button>
-                    <Button className="tab-close" type="button" size="icon" variant="ghost" aria-label={`${fileName} 닫기`} onClick={() => closeFile(path)}>×</Button>
-                  </div>;
-                }));
-    return (<span>파일을 선택하세요</span>);
-  }
-  const textEditorOpen = selectedPath ? (true) : (undefined);
+  const projectKey = `${workspaceScope}:${project.id}`;
+  const priorityPaths = splitPath ? [...openPaths, splitPath] : openPaths;
+  const splitValue = splitPath === selectedPath ? editorContent : splitContent;
+  const splitPane = isEditorSplit && splitPath ? (
+    <div className={css.splitPane()}>
+      <div className={css.splitPaneBar()}><span title={splitPath}>{splitPath}</span><StudioIconButton className={css.editorTabClose()} icon="close" label="분할 편집기 닫기" onClick={closeSplit} /></div>
+      <ProjectMonacoEditor editorSettings={editorSettings} path={splitPath} projectKey={projectKey} readOnly={!canWriteLocalDraft} themePreference={editorThemePreference} value={splitValue} onChange={handleSplitEditorChange} />
+    </div>
+  ) : null;
   return (
-          <div className={css.editorStack()}>
-            <section className={css.editor()} aria-label="텍스트 편집기" data-path={textEditorOpen}>
-              <div className={css.editorTabs()} role="toolbar" aria-label="열린 파일">
-                {editorTabList()}
-                <div className="sticky right-0 ml-auto !max-w-none !gap-0 !border-l !border-r-0 !border-muted-border bg-subtle !px-1" role="group" aria-label="편집기 작업">
-                  <Button className="grid size-7 place-items-center rounded-sm border-0 bg-transparent text-muted-foreground hover:bg-hover hover:text-foreground" type="button" size="icon" variant="ghost" aria-label="문서 서식 정리" disabled={!selectedPath || !canWriteLocalDraft} onClick={() => setEditorFormatRequestId(Date.now())}>↹</Button>
-                  <Button className="grid size-7 place-items-center rounded-sm border-0 bg-transparent text-muted-foreground hover:bg-hover hover:text-foreground" type="button" size="icon" variant="ghost" aria-label={splitEditorLabel} disabled={!selectedPath} onClick={toggleSplit}>◫</Button>
-                  <MenuRoot>
-                    <MenuTrigger className="grid size-7 place-items-center rounded-sm border-0 bg-transparent text-muted-foreground hover:bg-hover hover:text-foreground" type="button" aria-label="편집기 작업 더 보기">•••</MenuTrigger>
-                    <MenuPortal>
-                      <MenuPositioner align="end" side="bottom" sideOffset={4}>
-                        <MenuPopup className="w-56 text-xs">
-                          <MenuRadioGroup value={editorThemePreference} onValueChange={changeEditorThemePreference}>
-                            <MenuGroupLabel>에디터 테마</MenuGroupLabel>
-                            {EDITOR_THEME_OPTIONS.map((option) => (
-                              <MenuRadioItem closeOnClick key={option.value} value={option.value}>
-                                <MenuRadioItemIndicator className="data-[unchecked]:invisible" keepMounted aria-hidden="true">✓</MenuRadioItemIndicator>
-                                <span>{option.label}</span>
-                              </MenuRadioItem>
-                            ))}
-                          </MenuRadioGroup>
-                          <MenuSeparator />
-                          <MenuRadioGroup value={String(editorSettings.fontSize)} onValueChange={(value) => updateEditorSettings({ ...editorSettings, fontSize: parseEditorFontSize(value) })}>
-                            <MenuGroupLabel>글자 크기</MenuGroupLabel>
-                            {EDITOR_FONT_SIZES.map((size) => (
-                              <MenuRadioItem closeOnClick key={size} value={String(size)}>
-                                <MenuRadioItemIndicator className="data-[unchecked]:invisible" keepMounted aria-hidden="true">✓</MenuRadioItemIndicator>
-                                <span className="tabular-nums">{size}</span>
-                              </MenuRadioItem>
-                            ))}
-                          </MenuRadioGroup>
-                          <MenuSeparator />
-                          <MenuRadioGroup value={editorSettings.wordWrap} onValueChange={(value) => updateEditorSettings({ ...editorSettings, wordWrap: value === "on" ? "on" : "off" })}>
-                            <MenuGroupLabel>줄바꿈</MenuGroupLabel>
-                            <MenuRadioItem closeOnClick value="off">
-                              <MenuRadioItemIndicator className="data-[unchecked]:invisible" keepMounted aria-hidden="true">✓</MenuRadioItemIndicator>
-                              <span>끄기</span>
-                            </MenuRadioItem>
-                            <MenuRadioItem closeOnClick value="on">
-                              <MenuRadioItemIndicator className="data-[unchecked]:invisible" keepMounted aria-hidden="true">✓</MenuRadioItemIndicator>
-                              <span>켜기</span>
-                            </MenuRadioItem>
-                          </MenuRadioGroup>
-                          <MenuSeparator />
-                          <MenuRadioGroup value={editorSettings.minimap ? "on" : "off"} onValueChange={(value) => updateEditorSettings({ ...editorSettings, minimap: value === "on" })}>
-                            <MenuGroupLabel>미니맵</MenuGroupLabel>
-                            <MenuRadioItem closeOnClick value="off">
-                              <MenuRadioItemIndicator className="data-[unchecked]:invisible" keepMounted aria-hidden="true">✓</MenuRadioItemIndicator>
-                              <span>끄기</span>
-                            </MenuRadioItem>
-                            <MenuRadioItem closeOnClick value="on">
-                              <MenuRadioItemIndicator className="data-[unchecked]:invisible" keepMounted aria-hidden="true">✓</MenuRadioItemIndicator>
-                              <span>켜기</span>
-                            </MenuRadioItem>
-                          </MenuRadioGroup>
-                          <MenuSeparator />
-                          <MenuItem disabled={openPaths.length === 0} onClick={closeSavedFiles}><span aria-hidden="true" /><span>저장된 편집기 닫기</span></MenuItem>
-                          <MenuItem disabled={openPaths.length === 0} onClick={closeAllFiles}><span aria-hidden="true" /><span>모든 편집기 닫기</span></MenuItem>
-                        </MenuPopup>
-                      </MenuPositioner>
-                    </MenuPortal>
-                  </MenuRoot>
-                </div>
-              </div>
-              {editorBreadcrumbs()}
-              {editorSurface()}
-              <div className={css.status()}><span><i className={activeBufferClass} aria-hidden="true" />{editorStatus}</span><span className="tabular-nums">{editorLanguageLabel(selectedPath)} · {editorLineCount}줄 · {editorContent.length}자 · UTF-8</span><Button aria-label="로컬 초안에 적용" type="button" size="sm" disabled={!selectedPath || isSaving || !canWriteLocalDraft} onClick={saveSelectedFile}>{applyDraftLabel}</Button></div>
-            </section>
-            {children}
+    <div className={css.editorStack()}>
+      <section className={css.editor()} aria-label="텍스트 편집기">
+        <div className={css.editorTabs()}>
+          <div className={css.editorTabList()} role="toolbar" aria-label="열린 파일"><EditorTabs session={session} /></div>
+          <div className={css.editorActions()} role="group" aria-label="편집기 작업">
+            <StudioIconButton icon="format" label="문서 서식 정리" disabled={!selectedPath || !canWriteLocalDraft} onClick={() => setEditorFormatRequestId(Date.now())} />
+            <StudioIconButton icon="split" label={isEditorSplit ? "편집기 분할 닫기" : "편집기 분할"} shortcut={commandKeyLabel("\\")} aria-pressed={isEditorSplit} disabled={!selectedPath} onClick={toggleSplit} />
+            <MenuRoot>
+              <MenuTrigger className={css.menuTrigger()} type="button" aria-label="편집기 작업 더 보기" title="편집기 설정"><StudioIcon name="more" /></MenuTrigger>
+              <MenuPortal>
+                <MenuPositioner align="end" side="bottom" sideOffset={4}>
+                  <MenuPopup className="max-h-[var(--available-height)] w-56 overflow-auto">
+                    <MenuItem disabled={openPaths.length === 0} onClick={closeSavedFiles}><span aria-hidden="true" /><span>변경 없는 탭 닫기</span></MenuItem>
+                    <MenuItem disabled={openPaths.length === 0} onClick={closeAllFiles}><span aria-hidden="true" /><span>모든 탭 닫기</span></MenuItem>
+                    <MenuSeparator />
+                    <EditorMenuGroup label="편집기 테마" options={EDITOR_THEME_OPTIONS} value={editorThemePreference} onValueChange={changeEditorThemePreference} />
+                    <MenuSeparator />
+                    <EditorMenuGroup label="글자 크기" options={EDITOR_FONT_SIZES.map((size) => ({ label: String(size), value: String(size) }))} value={String(editorSettings.fontSize)} onValueChange={(value) => updateEditorSettings({ ...editorSettings, fontSize: parseEditorFontSize(value) })} />
+                    <MenuSeparator />
+                    <EditorMenuGroup label="줄바꿈" options={ON_OFF_OPTIONS} value={editorSettings.wordWrap} onValueChange={(value) => updateEditorSettings({ ...editorSettings, wordWrap: value === "on" ? "on" : "off" })} />
+                    <MenuSeparator />
+                    <EditorMenuGroup label="미니맵" options={ON_OFF_OPTIONS} value={editorSettings.minimap ? "on" : "off"} onValueChange={(value) => updateEditorSettings({ ...editorSettings, minimap: value === "on" })} />
+                  </MenuPopup>
+                </MenuPositioner>
+              </MenuPortal>
+            </MenuRoot>
           </div>
+        </div>
+        {selectedPath?.includes("/") ? <EditorBreadcrumbs className={css.editorBreadcrumbs()} path={selectedPath} /> : null}
+        {selectedPath ? (
+          <div className={css.editorHost()}>
+            <div className={css.editorPanes()} data-split={isEditorSplit}>
+              <ProjectMonacoEditor editorSettings={editorSettings} formatRequestId={editorFormatRequestId} path={selectedPath} priorityPaths={priorityPaths} projectKey={projectKey} readOnly={!canWriteLocalDraft} readWorkspaceText={readWorkspaceText} revealPosition={editorPositionRequest} themePreference={editorThemePreference} value={editorContent} workspaceFiles={workspace?.files} onDiagnosticsChange={setEditorDiagnostics} onChange={handlePrimaryEditorChange} />
+              {splitPane}
+            </div>
+          </div>
+        ) : (
+          <div className={css.empty()}>
+            <strong>편집할 파일을 선택하세요</strong>
+            <p>왼쪽 파일 목록에서 고르거나 <kbd className="font-sans">{commandKeyLabel("P")}</kbd>를 눌러 이름으로 찾으세요.</p>
+          </div>
+        )}
+      </section>
+      {children}
+    </div>
   );
 }
-

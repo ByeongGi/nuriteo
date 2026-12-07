@@ -7,7 +7,7 @@ import { parseAuditEventCollection } from "@/app/(admin)/admin/system/audit-log/
 
 import type { AuditEventPage } from "@/app/(admin)/admin/system/audit-log/_utils/audit-log-model.ts";
 
-export const AUDIT_PAGE_SIZE = 25;
+const AUDIT_PAGE_SIZE = 25;
 
 export function useAuditLogTable(initialPage: AuditEventPage) {
   const [pageIndex, setPageIndex] = useState(0);

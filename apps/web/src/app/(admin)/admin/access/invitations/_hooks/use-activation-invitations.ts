@@ -18,6 +18,7 @@ export function useActivationInvitations(initial: ActivationInvitationCollection
   const [oneTimeUrl, setOneTimeUrl] = useState<string>();
   const [deliveryNotice, setDeliveryNotice] = useState<string>();
   const [error, setError] = useState<string>();
+  const [revokeTarget, setRevokeTarget] = useState<ActivationInvitation>();
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | ActivationInvitation["status"]>("all");
   const [pages, setPages] = useState<readonly ActivationInvitationCollection[]>([initial]);
@@ -25,7 +26,6 @@ export function useActivationInvitations(initial: ActivationInvitationCollection
   const [pageLoading, setPageLoading] = useState(false);
   const page = pages[pageIndex] ?? initial;
   const invitations = page.items;
-  const pendingCount = invitations.filter((invitation) => invitation.status === "pending").length;
   const deferredQuery = useDeferredValue(query).trim().toLocaleLowerCase("ko-KR");
   const visibleInvitations = invitations.filter((invitation) => (
     (statusFilter === "all" || invitation.status === statusFilter)
@@ -64,21 +64,24 @@ export function useActivationInvitations(initial: ActivationInvitationCollection
         { csrfToken: readCsrfCredential() }
       );
       if (result.data.delivery === "email_queued") {
-        setDeliveryNotice("새 계정 활성화 이메일을 전송 대기열에 추가했습니다.");
+        setDeliveryNotice("새 계정 활성화 이메일을 전송 대기열에 추가했습니다. 이전 링크는 더 이상 쓸 수 없습니다.");
       } else {
         setOneTimeUrl(result.data.activationUrl.consume());
       }
     });
   }
 
-  async function revoke(invitationId: string) {
+  async function revoke() {
+    if (revokeTarget === undefined) return;
     await mutate("activation-invitation-terminal", async () => {
       await revokeActivationInvitation(
         createBrowserApiClient(),
-        invitationId,
+        revokeTarget.id,
         { csrfToken: readCsrfCredential() }
       );
+      setDeliveryNotice(`${revokeTarget.email} 초대를 취소했습니다.`);
     });
+    setRevokeTarget(undefined);
   }
 
   async function nextPage() {
@@ -100,6 +103,11 @@ export function useActivationInvitations(initial: ActivationInvitationCollection
     }
   }
 
+  function clearFilters() {
+    setQuery("");
+    setStatusFilter("all");
+  }
+
   return {
     dismissOneTimeUrl: () => setOneTimeUrl(undefined),
     deliveryNotice,
@@ -112,13 +120,15 @@ export function useActivationInvitations(initial: ActivationInvitationCollection
     pageIndex,
     pageLoading,
     pages,
-    pendingCount,
     previousPage: () => setPageIndex((current) => Math.max(0, current - 1)),
     onQueryChange: (event: ChangeEvent<HTMLInputElement>) => setQuery(event.currentTarget.value),
     query,
     reissue,
+    clearFilters,
+    closeRevoke: () => setRevokeTarget(undefined),
+    openRevoke: setRevokeTarget,
     revoke,
-    setQuery,
+    revokeTarget,
     setStatusFilter,
     statusFilter,
     visibleInvitations
@@ -168,5 +178,5 @@ export function useNewActivationInvitation() {
     });
   }
 
-  return { deliveryNotice, error, issue, mutation, oneTimeUrl };
+  return { deliveryNotice, error, issue, mutation, oneTimeUrl, startAnother: () => setOneTimeUrl(undefined) };
 }

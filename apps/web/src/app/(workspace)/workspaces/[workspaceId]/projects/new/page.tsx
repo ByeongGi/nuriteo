@@ -3,8 +3,10 @@ import { getCurrentWorkspaces } from "@/services/workspaces/api.ts";
 import type { Metadata } from "next";
 import { redirect, unstable_rethrow } from "next/navigation";
 
-import { ProjectDashboard } from "@/projects/_components/project-dashboard.tsx";
+import { ProjectCreateForm } from "@/app/(workspace)/workspaces/[workspaceId]/projects/new/_components/project-create-form.tsx";
 import { EntryUnavailable } from "#src/app/_components/entry-unavailable.tsx";
+import { PageHeader } from "#src/components/ui/page-header.tsx";
+import { Page, PageForm } from "#src/components/ui/page.tsx";
 import { isExplicitlySignedOut, safeRequestReference } from "#src/lib/api/presentation-error.ts";
 import { createServerApiClient } from "#src/lib/api/server-client.ts";
 
@@ -18,12 +20,14 @@ export default async function NewProjectPage({ params }: Readonly<{ params: Prom
     if (workspace === undefined) redirect("/workspaces");
 
     return (
-      <ProjectDashboard
-        selectedScope={workspace.storageScopeId}
-        selectedState="active"
-        view="create"
-        workspaces={workspaces}
-      />
+      <Page>
+        <PageHeader
+          back={{ href: `/workspaces/${encodeURIComponent(workspaceId)}`, label: "프로젝트" }}
+          description={`${workspace.displayLabel}에 만들고 바로 Studio를 엽니다.`}
+          title="새 프로젝트"
+        />
+        <PageForm><ProjectCreateForm workspace={workspace} /></PageForm>
+      </Page>
     );
   } catch (error) {
     unstable_rethrow(error);

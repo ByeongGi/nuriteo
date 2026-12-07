@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-const message = "검증에 실패했습니다. HTTPS 발급자, 클라이언트 설정, 리디렉션 URI와 제공자 네트워크 연결을 확인하세요.";
+const message = "연결 정보가 맞지 않거나 서버에 연결할 수 없습니다. 발급자 주소, 클라이언트 ID와 비밀키, 등록한 리디렉션 주소를 확인하세요.";
 
 export const oidcProviderCreateSchema = z.object({
   displayName: z.string().min(1, message).max(200, message),

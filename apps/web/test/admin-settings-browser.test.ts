@@ -207,32 +207,35 @@ try {
     const page = await admin.newPage();
     await page.goto(`${origin}/admin/system/settings`, { waitUntil: "networkidle" });
     await page.getByRole("heading", { level: 1, name: "인스턴스 설정" }).waitFor();
-    assert.equal(await page.getByText("0.1.0-beta.1", { exact: true }).count(), 1);
-    assert.equal(await page.getByText("최신 상태", { exact: true }).count(), 1);
+    assert.equal(await page.getByText("재시작 필요", { exact: true }).count(), 0);
+    assert.equal(await page.getByText("invitations.default_expiry_hours", { exact: true }).count(), 0);
+    await page.getByRole("button", { name: "기술 정보" }).click();
+    await page.getByText("0.1.0-beta.1", { exact: true }).waitFor();
+    await page.getByText("invitations.default_expiry_hours", { exact: true }).waitFor();
 
     const settingsLink = page.getByRole("navigation", { name: "시스템 관리" })
-      .getByRole("link", { name: "정책 설정" });
-    const invitationsLink = page.getByRole("navigation", { name: "시스템 관리" })
-      .getByRole("link", { name: "가입 초대" });
+      .getByRole("link", { name: "인스턴스 설정" });
+    const updatesLink = page.getByRole("navigation", { name: "시스템 관리" })
+      .getByRole("link", { name: "버전 관리" });
     assert.equal(await settingsLink.getAttribute("aria-current"), "page");
-    await settingsLink.focus();
+    await updatesLink.focus();
     await page.keyboard.press("Tab");
-    assert.equal(await invitationsLink.evaluate((element) => element === document.activeElement), true);
+    assert.equal(await settingsLink.evaluate((element) => element === document.activeElement), true);
 
-    const invitationForm = page.locator("form").filter({ hasText: "초대 만료" });
-    const expiry = invitationForm.getByLabel("초대 만료");
+    const invitationForm = page.locator("form").filter({ hasText: "초대 유효 기간" });
+    const expiry = invitationForm.getByLabel("초대 유효 기간");
     assert.equal(await expiry.inputValue(), "168");
-    assert.equal(await page.getByText("3", { exact: true }).count() > 0, true);
+    assert.equal(await invitationForm.getByRole("button").count(), 0);
     await expiry.fill("0");
     await invitationForm.getByRole("button", { name: "영향 검토" }).click();
-    await invitationForm.getByRole("alert").filter({ hasText: "허용 범위를 벗어났습니다" }).waitFor();
+    await invitationForm.getByRole("alert").filter({ hasText: "사이의 정수를 입력하세요" }).waitFor();
     assert.equal(observedPreviews.length, 0);
     await expiry.fill("336");
-    assert.equal(await invitationForm.getByRole("button", { name: "변경 적용" }).isDisabled(), true);
+    assert.equal(await invitationForm.getByRole("button", { name: "변경 적용" }).count(), 0);
     await invitationForm.getByRole("button", { name: "영향 검토" }).click();
     await invitationForm.getByText("기존 데이터는 자동으로 삭제되지 않습니다.").waitFor();
     await invitationForm.getByRole("button", { name: "변경 적용" }).click();
-    await invitationForm.getByRole("status").filter({ hasText: "초대 만료 설정을 저장했습니다." }).waitFor();
+    await invitationForm.getByRole("status").filter({ hasText: "초대 유효 기간 설정을 저장했습니다." }).waitFor();
     assert.equal(settingValue, 336);
     assert.equal(settingVersion, 2);
     assert.deepEqual(observedMutations[0]?.body, { value: 336 });
@@ -251,26 +254,26 @@ try {
     await conflict.filter({ hasText: "다른 곳에서 설정이 변경" }).waitFor();
     assert.equal(observedMutations[1]?.etag, '"setting-v2"');
     await conflict.getByRole("button", { name: "최신 상태 불러오기" }).click();
-    await assertEventually(async () => (await page.getByLabel("초대 만료").inputValue()) === "400");
-    const refreshedInvitationForm = page.locator("form").filter({ hasText: "초대 만료" });
+    await assertEventually(async () => (await page.getByLabel("초대 유효 기간").inputValue()) === "400");
+    const refreshedInvitationForm = page.locator("form").filter({ hasText: "초대 유효 기간" });
     await refreshedInvitationForm.getByRole("button", { name: "기본값으로 초기화" }).click();
-    await refreshedInvitationForm.getByText("영향 검토 완료").waitFor();
-    assert.equal(await refreshedInvitationForm.getByLabel("초대 만료").inputValue(), "168");
+    await refreshedInvitationForm.getByText("적용하면 이렇게 바뀝니다").waitFor();
+    assert.equal(await refreshedInvitationForm.getByLabel("초대 유효 기간").inputValue(), "168");
     await refreshedInvitationForm.getByRole("button", { name: "변경 적용" }).click();
-    await refreshedInvitationForm.getByRole("status").filter({ hasText: "초대 만료 설정을 저장했습니다." }).waitFor();
+    await refreshedInvitationForm.getByRole("status").filter({ hasText: "초대 유효 기간 설정을 저장했습니다." }).waitFor();
     assert.equal(settingValue, 168);
 
     await page.getByRole("navigation", { name: "시스템 관리" })
       .getByRole("link", { name: "운영 현황" })
       .click();
     await page.getByRole("heading", { level: 1, name: "운영 현황" }).waitFor();
-    assert.equal(await page.getByText("오브젝트 스토리지 준비 상태 점검에 실패했습니다.", { exact: true }).count(), 1);
-    assert.equal(await page.getByText("1 GiB", { exact: true }).count(), 1);
-    assert.equal(await page.getByText("1 MiB", { exact: true }).count(), 1);
-    await page.getByRole("button", { name: "지원 번들 다운로드" }).waitFor();
+    assert.equal(await page.getByText("오브젝트 스토리지에 연결할 수 없습니다", { exact: true }).count(), 1);
+    assert.equal(await page.getByText("1 GB", { exact: true }).count(), 1);
+    assert.equal(await page.getByText("1 MB", { exact: true }).count(), 1);
+    await page.getByRole("button", { name: "진단 파일 다운로드" }).waitFor();
     const [download] = await Promise.all([
       page.waitForEvent("download"),
-      page.getByRole("button", { name: "지원 번들 다운로드" }).click()
+      page.getByRole("button", { name: "진단 파일 다운로드" }).click()
     ]);
     assert.match(download.suggestedFilename(), /^nuriteo-support-.+\.json$/u);
     assert.equal(
@@ -291,7 +294,7 @@ try {
     const memberPage = await member.newPage();
     await memberPage.goto(`${origin}/admin/operations`, { waitUntil: "networkidle" });
     await memberPage.getByRole("heading", { name: "관리자 권한이 필요합니다" }).waitFor();
-    assert.equal(await memberPage.getByText("핵심 의존성", { exact: true }).count(), 0);
+    assert.equal(await memberPage.getByText("데이터베이스와 오브젝트 스토리지", { exact: true }).count(), 0);
     await Promise.all([admin.close(), member.close()]);
   } finally {
     await browser.close();

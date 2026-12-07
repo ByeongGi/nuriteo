@@ -14,7 +14,7 @@ import {
 import { previewOriginConfiguration } from "#src/lib/preview/config.ts";
 import { ReadOnlyExampleShell } from "#src/app/(public)/examples/_components/read-only-example-shell.tsx";
 
-export const metadata: Metadata = { title: "읽기 전용 예제" };
+export const metadata: Metadata = { title: "공개 예제" };
 
 interface Props {
   readonly params: Promise<{
@@ -45,10 +45,10 @@ export default async function FixedExampleVersionPage({ params }: Props) {
     if (error instanceof ApiError && error.status === 404) notFound();
     return (
       <EntryUnavailable
-        description="이 고정 예제 버전을 안전하게 불러오지 못했습니다. 비공개 프로젝트 데이터에는 접근하지 않았습니다."
+        description="서버가 잠시 응답하지 않습니다. 예제는 그대로 있습니다. 잠시 후 다시 시도하세요."
         reference={safeRequestReference(error)}
         retryHref={`/examples/${encodeURIComponent(publicId)}/versions/${encodeURIComponent(rawVersionNumber)}`}
-        title="예제 버전을 일시적으로 사용할 수 없습니다"
+        title="예제를 불러오지 못했습니다"
       />
     );
   }

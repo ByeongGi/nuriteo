@@ -1,6 +1,7 @@
 "use client";
 
 import { ErrorView } from "#src/app/_components/error-view.tsx";
+import "#src/styles/globals.css";
 
 interface GlobalErrorProps {
   error: Error & { digest?: string };

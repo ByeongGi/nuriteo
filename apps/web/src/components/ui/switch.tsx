@@ -12,7 +12,7 @@ const switchStyles = tv({
     label: "font-medium leading-5",
     description: "text-xs leading-relaxed text-subtle-foreground",
     control:
-      "relative h-6 w-10 shrink-0 cursor-pointer rounded-full bg-disabled outline-none transition-colors data-[checked]:bg-primary data-[disabled]:cursor-not-allowed focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 focus-visible:ring-offset-background",
+      "relative h-6 w-10 shrink-0 cursor-pointer rounded-full bg-strong-border outline-none transition-colors data-[checked]:bg-primary data-[disabled]:cursor-not-allowed focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 focus-visible:ring-offset-background",
     thumb: "absolute left-0.5 top-0.5 size-5 rounded-full bg-white shadow-xs transition-transform data-[checked]:translate-x-4 motion-reduce:transition-none"
   },
   variants: {

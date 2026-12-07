@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-const message = "일정, 시간대와 보존 한도를 확인해 주세요.";
+const message = "일정과 보관 개수가 허용 범위 안에 있는지 확인하세요.";
 
 function ranged(min: number, max: number) {
   return z.number().int(message).min(min, message).max(max, message);

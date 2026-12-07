@@ -5,6 +5,7 @@ import { redirect, unstable_rethrow } from "next/navigation";
 
 import { EntryUnavailable } from "#src/app/_components/entry-unavailable.tsx";
 import { InvitationDirectory } from "@/app/(workspace)/workspaces/[workspaceId]/members/invitations/_components/invitation-directory.tsx";
+import { MembersPage } from "@/app/(workspace)/workspaces/[workspaceId]/members/_components/members-page.tsx";
 import { loadWorkspaceMemberContext } from "@/app/(workspace)/workspaces/[workspaceId]/members/_utils/member-page-data.ts";
 import { isExplicitlySignedOut, safeRequestReference } from "#src/lib/api/presentation-error.ts";
 import { createServerApiClient } from "#src/lib/api/server-client.ts";
@@ -17,10 +18,14 @@ export default async function WorkspaceInvitationsPage({ params }: { readonly pa
     const context = await loadWorkspaceMemberContext(workspaceId);
     if (!context.canManage) redirect(`/workspaces/${encodeURIComponent(workspaceId)}/members`);
     const invitations = await listOrganizationInvitations(await createServerApiClient(), context.organization.id);
-    return <InvitationDirectory invitations={invitations.data.items} organizationId={context.organization.id} organizationName={context.organization.displayName} workspaceId={workspaceId} />;
+    return (
+      <MembersPage canManage={context.canManage} workspaceId={workspaceId}>
+        <InvitationDirectory invitations={invitations.data.items} members={context.members} organizationId={context.organization.id} workspaceId={workspaceId} />
+      </MembersPage>
+    );
   } catch (error) {
     unstable_rethrow(error);
     if (isExplicitlySignedOut(error)) redirect("/sign-in");
-    return <EntryUnavailable title="초대 내역을 불러올 수 없습니다" description="워크스페이스 초대 상태를 안전하게 불러오지 못했습니다." reference={safeRequestReference(error)} retryHref={`/workspaces/${encodeURIComponent(workspaceId)}/members/invitations`} />;
+    return <EntryUnavailable title="초대 내역을 불러올 수 없습니다" description="잠시 후 다시 시도하세요." reference={safeRequestReference(error)} retryHref={`/workspaces/${encodeURIComponent(workspaceId)}/members/invitations`} />;
   }
 }

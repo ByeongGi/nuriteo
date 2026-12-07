@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-const message = "Git 제공자 변경을 안전하게 완료하지 못했습니다.";
+const message = "처리하지 못했습니다. 서버 주소, API 주소, OAuth 정보와 접근 권한을 확인한 뒤 다시 시도하세요.";
 
 const kindSchema = z.enum(["generic", "github", "github_enterprise", "gitlab", "gitlab_self_managed"], { error: message });
 

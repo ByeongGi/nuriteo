@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { tv } from "tailwind-variants";
 
 import { ThemeSelector } from "#src/components/theme-selector.tsx";
+import { buttonVariants } from "#src/components/ui/button.styles.ts";
 import type { ThemeMode } from "#src/lib/theme.ts";
 
 interface SiteHeaderProps {
@@ -13,35 +14,35 @@ interface SiteHeaderProps {
 
 const siteHeaderStyles = tv({
   slots: {
-    root: "min-h-[var(--n-layout-header-height)] border-b border-muted-border bg-sidebar",
-    inner: "mx-auto flex min-h-[var(--n-layout-header-height)] max-w-[var(--n-layout-content-max)] items-center justify-between gap-4 px-[var(--n-layout-content-gutter)]",
-    brand: "inline-flex items-center gap-2 text-xs font-semibold tracking-[0.12em] text-foreground no-underline",
-    mark: "grid size-7 place-items-center rounded-md border border-border bg-surface tracking-normal text-accent-foreground",
-    actions: "flex items-center gap-4"
+    root: "border-b border-border bg-surface",
+    inner: "mx-auto flex min-h-16 w-full max-w-[72rem] items-center justify-between gap-4 px-8 max-[48rem]:px-4",
+    brand: "inline-flex min-h-10 items-center gap-2.5 text-sm font-semibold text-foreground no-underline",
+    brandName: "max-[30rem]:sr-only",
+    mark: "grid size-8 place-items-center rounded-md bg-primary text-sm font-bold text-on-primary",
+    actions: "flex items-center gap-2",
+    navigation: "flex items-center gap-1",
+    link: "px-3 no-underline aria-[current=page]:bg-active"
   }
 });
 
 export function SiteHeader({ themeMode }: SiteHeaderProps) {
   const pathname = usePathname();
   const styles = siteHeaderStyles();
-  const isPublicRoute = pathname === "/" || pathname.startsWith("/examples");
+  const isExamples = pathname.startsWith("/examples");
 
-  if (!isPublicRoute) return null;
+  if (pathname !== "/" && !isExamples) return null;
 
   return (
-    <header className={styles.root()}>
+    <header className={styles.root()} data-slot="site-header">
       <div className={styles.inner()}>
         <Link className={styles.brand()} href="/" aria-label="NURITEO 홈">
-          <span className={styles.mark()} aria-hidden="true">
-            N
-          </span>
-          <span>NURITEO</span>
+          <span className={styles.mark()} aria-hidden="true">N</span>
+          <span className={styles.brandName()}>NURITEO</span>
         </Link>
         <div className={styles.actions()}>
-          <nav aria-label="공개 메뉴">
-            <Link className="text-sm font-medium text-muted-foreground no-underline transition-colors hover:text-foreground" href="/examples">
-              예제
-            </Link>
+          <nav aria-label="공개 메뉴" className={styles.navigation()}>
+            <Link aria-current={isExamples ? "page" : undefined} className={buttonVariants({ className: styles.link(), variant: "ghost" })} href="/examples">예제</Link>
+            <Link className={buttonVariants({ className: styles.link(), variant: "ghost" })} href="/workspaces">내 워크스페이스</Link>
           </nav>
           <ThemeSelector initialMode={themeMode} />
         </div>

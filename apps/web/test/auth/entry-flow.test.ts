@@ -103,7 +103,8 @@ function testAccessibleCredentialBoundary(): void {
   assert.match(signInHook, /router\.replace\(destination\)/u);
   assert.match(form, /begin\?returnTo=\$\{encodeURIComponent\(destination\)\}/u);
   assert.match(signInHook, /passwordInput\.current\.value = ""/u);
-  assert.match(form, /role="alert"/u);
+  assert.match(form, /<SystemStateMessage id="sign-in-error" tone="danger">/u);
+  assert.match(read("src/app/_components/system-state-message.tsx"), /role=\{tone === "danger" \? "alert" : "status"\}/u);
   assert.doesNotMatch(`${form}\n${signInHook}`, /localStorage|sessionStorage|URLSearchParams|console\./u);
   assert.match(browserClient, /REAUTHENTICATION_REQUIRED/u);
   assert.match(browserClient, /window\.location\.assign\(reauthenticationHref\(returnTo\)\)/u);

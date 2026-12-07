@@ -54,8 +54,8 @@ function testRequestScopedAuthenticatedBoundary(): void {
   assert.match(layout, /await getCurrentUser\(client\)/u);
   assert.match(layout, /getCurrentWorkspaces\(client\)/u);
   assert.match(layout, /workspaces=\{workspaces\}/u);
-  assert.match(layout, /<Suspense fallback=\{<AuthenticatedShellLoading/u);
-  assert.match(layout, /<AuthenticatedShellFrame/u);
+  assert.match(layout, /<Suspense fallback=\{<AppShellLoading/u);
+  assert.match(layout, /<AppShell\n/u);
   assert.match(layout, /isExplicitlySignedOut\(error\)/u);
   assert.match(layout, /redirect\(signInHref\(requestPath\)\)/u);
   assert.match(page, /await createServerApiClient\(\)/u);
@@ -71,21 +71,20 @@ function testAccessibleStateContract(): void {
   const newWorkspace = read("src/app/(authenticated)/workspaces/new/page.tsx");
   const loading = read("src/app/(authenticated)/workspaces/loading.tsx");
   const sharedLoading = read("src/app/_components/workspace-page-loading.tsx");
-  const navigation = [
-    read("src/app/(authenticated)/_components/authenticated-navigation.tsx"),
-    read("src/app/(authenticated)/_hooks/use-authenticated-navigation.ts")
-  ].join("\n");
-  const logout = [
-    read("src/app/(authenticated)/_components/logout-button.tsx"),
-    read("src/app/(authenticated)/_hooks/use-logout-button.ts")
-  ].join("\n");
+  const shell = read("src/app/_components/app-shell.tsx");
+  const accountMenu = read("src/app/_components/account-menu.tsx");
+  const switcher = read("src/app/_components/workspace-switcher.tsx");
+  const navigation = read("src/app/_components/app-navigation.tsx");
+  const workspaceNavigation = read("src/app/(workspace)/_components/workspace-navigation.tsx");
+  const workspaceLayout = read("src/app/(workspace)/workspaces/[workspaceId]/layout.tsx");
+  const logout = read("src/app/(authenticated)/_hooks/use-logout-button.ts");
 
   assert.match(page, /<WorkspaceScreen/u);
   assert.match(catalog, /aria-label="워크스페이스 검색 및 필터"/u);
   assert.match(catalog, /<SegmentedControl/u);
   assert.match(catalog, /value=\{filter\}/u);
   assert.match(catalog, /onValueChange=\{setFilter\}/u);
-  assert.match(catalog, /href=\{`\/workspaces\/\$\{encodeURIComponent\(workspace\.storageScopeId\)\}`\}/u);
+  assert.match(catalog, /href: `\/workspaces\/\$\{encodeURIComponent\(workspace\.storageScopeId\)\}`/u);
   assert.match(catalog, /워크스페이스 열기/u);
   assert.match(catalog, /export function EmptyWorkspaceScreen/u);
   assert.match(catalog, /공유 워크스페이스 만들기/u);
@@ -97,24 +96,26 @@ function testAccessibleStateContract(): void {
   assert.match(sharedLoading, /aria-busy="true"/u);
   assert.match(sharedLoading, /aria-live="polite"/u);
   assert.match(loading, /워크스페이스를 불러오는 중/u);
-  assert.match(navigation, /<LogoutButton\s*\/>/u);
-  assert.match(navigation, /mobileMore:/u);
-  assert.match(navigation, /계정 및 시스템 메뉴 열기/u);
-  assert.match(navigation, /<span>더보기<\/span>/u);
-  assert.match(navigation, /aria-label="모바일 계정 메뉴"/u);
-  assert.match(navigation, /<LogoutButton placement="mobile"\s*\/>/u);
-  assert.match(navigation, /workspaces\.find\(\(workspace\) => workspace\.storageScopeId === requestedScope\)/u);
-  assert.doesNotMatch(navigation, /label: "대시보드"/u);
-  assert.match(navigation, /label: "워크스페이스"/u);
-  assert.doesNotMatch(navigation, /label: "프로젝트"/u);
-  assert.match(navigation, /aria-label="현재 워크스페이스 메뉴"/u);
-  assert.match(navigation, /aria-label="협업 메뉴"/u);
-  assert.doesNotMatch(navigation, /workspaceBaseHref[^\n]+\/projects/u);
-  assert.doesNotMatch(navigation, /workspaceBaseHref[^\n]+[?&]workspace=/u);
+  assert.match(shell, /<AccountMenu displayName=\{displayName\} email=\{email\}/u);
+  assert.match(shell, /<WorkspaceSwitcher current=\{workspace\} workspaces=\{workspaces\} \/>/u);
+  assert.match(shell, /area !== "admin" && isInstanceAdmin/u, "only instance administrators may see the admin entry");
+  assert.match(shell, /<CollapsibleTrigger className=\{styles\.mobileTrigger\(\)\}>메뉴<\/CollapsibleTrigger>/u, "narrow screens need a named menu button");
+  assert.match(navigation, /<nav aria-label=\{label\}/u);
+  assert.match(navigation, /aria-current=\{item === current \? "page" : undefined\}/u);
+  assert.match(workspaceNavigation, /label="워크스페이스 메뉴"/u);
+  assert.match(workspaceNavigation, /label: "프로젝트"/u);
+  assert.doesNotMatch(workspaceNavigation, /[?&]workspace=/u);
+  assert.match(workspaceLayout, /item\.storageScopeId === workspaceId/u);
+  assert.match(workspaceLayout, /if \(workspace === undefined\) redirect\("\/workspaces"\)/u, "a workspace outside the session must not render");
+  assert.match(switcher, /aria-label=\{`워크스페이스 전환, 현재/u);
+  assert.match(switcher, /href=\{`\/workspaces\/\$\{encodeURIComponent\(workspace\.storageScopeId\)\}`\}/u);
+  assert.match(accountMenu, /aria-label=\{`\$\{displayName\} 계정 메뉴`\}/u);
+  assert.match(accountMenu, /useLogoutButton\(\)/u);
+  assert.match(accountMenu, /onClick=\{\(\) => void logout\(\)\}/u);
+  assert.match(accountMenu, /\{error \? <p [^>]*role="alert">\{error\}/u);
   assert.match(logout, /await deleteSession/u);
   assert.match(logout, /csrfToken: readCsrfCredential\(\)/u);
   assert.match(logout, /router\.replace\("\/sign-in"\)/u);
-  assert.match(logout, /role="alert"/u);
 }
 
 function workspace(

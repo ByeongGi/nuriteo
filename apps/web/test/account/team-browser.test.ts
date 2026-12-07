@@ -183,23 +183,26 @@ try {
     await owner.goto(teamsUrl, { waitUntil: "networkidle" });
     await owner.getByRole("heading", { level: 1, name: "팀" }).waitFor();
     assert.equal(await owner.locator("html").getAttribute("data-theme-mode"), "light");
-    await owner.getByRole("button", { name: "새 팀" }).click();
+    await owner.getByRole("link", { name: "새 팀" }).click();
     await owner.getByRole("heading", { level: 1, name: "새 팀" }).waitFor();
-    await owner.getByLabel("팀 주소").fill("platform");
     await owner.getByLabel("팀 이름", { exact: true }).fill("Platform");
+    assert.equal(await owner.getByLabel("팀 주소").inputValue(), "platform");
     const [createResponse] = await Promise.all([
       owner.waitForResponse((candidate) => candidate.request().method() === "POST" && candidate.url().endsWith("/teams")),
       owner.getByRole("button", { name: "팀 만들기" }).click()
     ]);
     assert.equal(createResponse.status(), 201);
-    await owner.waitForURL((url) => url.pathname === `/workspaces/${scopeId}/teams/${teamId}`);
+    await owner.waitForURL((url) => url.pathname === `/workspaces/${scopeId}/teams/${teamId}/members`);
+    await owner.getByRole("heading", { level: 1, name: "Platform" }).waitFor();
     assert.equal(await owner.getByRole("heading", { level: 1, name: "Platform" }).count(), 1, await owner.locator("body").innerText());
-    assert.equal(new URL(owner.url()).pathname, `/workspaces/${scopeId}/teams/${teamId}`);
+    await owner.goto(`${web.origin}/workspaces/${scopeId}/teams/${teamId}/delete`, { waitUntil: "networkidle" });
+    assert.equal(new URL(owner.url()).pathname, `/workspaces/${scopeId}/teams/${teamId}/settings`);
     await owner.getByRole("button", { name: "팀 삭제" }).click();
-    await owner.getByRole("heading", { level: 1, name: "팀 삭제" }).waitFor();
+    const confirmation = owner.getByRole("alertdialog");
+    await confirmation.getByText(/되돌릴 수 없습니다/u).waitFor();
     assert.equal(await owner.getByLabel(/삭제하려면/u).count(), 0, "team deletion must not require typing the team name");
     const deleteResponse = owner.waitForResponse((candidate) => candidate.request().method() === "DELETE" && candidate.url().endsWith(`/teams/${teamId}`));
-    await owner.getByRole("button", { name: "팀 삭제", exact: true }).click();
+    await confirmation.getByRole("button", { name: "팀 삭제", exact: true }).click();
     assert.equal((await deleteResponse).status(), 200);
     await owner.waitForURL((url) => url.pathname === `/workspaces/${scopeId}/teams`);
     assert.equal(team, undefined);

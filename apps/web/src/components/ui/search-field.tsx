@@ -35,7 +35,9 @@ function SearchField({ className, density, inputClassName, label, ...props }: Se
   const styles = searchFieldStyles({ density });
   return (
     <label className={styles.root({ className })} data-slot="search-field">
-      <span className={styles.icon()} aria-hidden="true">⌕</span>
+      <span className={styles.icon()} aria-hidden="true">
+        <svg className="size-4" fill="none" stroke="currentColor" strokeLinecap="round" strokeWidth="1.4" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.25" /><path d="m10.25 10.25 3.25 3.25" /></svg>
+      </span>
       <span className="sr-only">{label}</span>
       <Input
         aria-label={label}

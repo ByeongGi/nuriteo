@@ -55,11 +55,14 @@ try {
     readSource("src/app/(admin)/admin/operations/maintenance/_components/maintenance-console.tsx"),
     readSource("src/app/(admin)/admin/operations/maintenance/_hooks/use-maintenance-console.ts")
   ].join("\n");
-  const shell = readSource("src/app/(authenticated)/_components/authenticated-shell-frame.tsx");
+  const shell = readSource("src/app/_components/app-shell.tsx");
   assert.match(adminLayout, /is_instance_admin/u);
   assert.match(consoleSource, /최근 관리자 재인증이 필요/u);
   assert.match(consoleSource, /종료 제한 시간을 넘기면 안전을 위해 차단 상태를 유지/u);
   assert.match(consoleSource, /aria-busy=\{mutation\.isPending\}/u);
+  assert.match(consoleSource, /<ConfirmationDialog/u);
+  assert.match(consoleSource, /새 저장과 수정이 거부됩니다/u);
+  assert.match(shell, /maintenanceReadOnly \?/u);
   assert.match(shell, /관리 작업이 끝날 때까지 프로젝트는 읽기 전용입니다/u);
   assert.match(legacyPage, /redirect\("\/admin\/operations\/maintenance"\)/u);
   assert.doesNotMatch(`${page}\n${consoleSource}\n${shell}`, /dangerouslySetInnerHTML|localStorage|sessionStorage/u);

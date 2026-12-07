@@ -14,7 +14,8 @@ import { visibleStudioExplorerFiles } from "@/projects/studio/_utils/explorer-fi
 import { useStudioEditorActions } from "@/projects/studio/_hooks/studio-editor-actions.ts";
 import { ideStyles } from "@/projects/studio/_components/studio-ide-styles.ts";
 import { workbenchLayoutClass } from "@/projects/studio/_utils/studio-shell-labels.ts";
-import { StudioActivityBar, StudioEditorColumn, StudioFileSidebar, StudioQuickOpen, StudioShellHeader } from "@/projects/studio/_components/studio-shell-chrome.tsx";
+import { StudioActivityBar, StudioEditorColumn, StudioFileSidebar, StudioQuickOpen } from "@/projects/studio/_components/studio-shell-chrome.tsx";
+import { StudioShellHeader, StudioStatusBar } from "@/projects/studio/_components/studio-shell-header.tsx";
 import {
   EMPTY_RUNTIME_STATE,
   EMPTY_WORKSPACE_FILES,
@@ -28,7 +29,7 @@ import {
   type SidebarPanel
 } from "@/projects/studio/_utils/studio-shell-session.ts";
 import { StudioPreviewConsole, StudioPreviewConsoleActions, StudioPreviewPanel, StudioPreviewPorts, useStudioPreview } from "@/projects/studio/_components/studio-preview-session.tsx";
-import { StudioServerSaveFailure, StudioWorkspaceRecovery, bindStudioServerSave } from "@/projects/studio/_components/studio-server-save.tsx";
+import { StudioNotices, StudioWorkspaceRecovery, bindStudioServerSave } from "@/projects/studio/_components/studio-server-save.tsx";
 import { StudioTerminalDock, bindStudioTerminal } from "@/projects/studio/_components/studio-terminal-session.tsx";
 import { StudioWorkspaceStart, bindStudioWorkspace } from "@/projects/studio/_components/studio-workspace-session.tsx";
 import { useUnsavedChangesGuard } from "#src/lib/use-unsaved-changes-guard.ts";
@@ -51,7 +52,7 @@ interface Props {
   readonly project: Project;
   readonly projectEtag?: string;
   readonly onProjectCommit?: (result: { readonly projectEtag: string; readonly projectVersion: number }) => void;
-  readonly onProjectReload?: () => void;
+  readonly onProjectReload?: () => Promise<void> | void;
   readonly resumeProjectContentLoader?: () => Promise<Pick<ResumeFeature, "resumeProjectContent">>;
   readonly runtimeFeatureLoader?: () => Promise<RuntimeFeature>;
   readonly workspaceScope: string;
@@ -109,7 +110,7 @@ export function ProjectIdeShell({ assetRevision, onProjectCommit, onProjectReloa
   const [editorThemePreference, setEditorThemePreference] = useState<EditorThemePreference>("system");
   const terminal = useProjectTerminalSessions();
   const [error, setError] = useState<string>();
-  const [isStarting, setIsStarting] = useState(false);
+  const [isStarting, setIsStarting] = useState(project.state === "active");
   const [resumeStatus, setResumeStatus] = useState<string>();
   const [isRunningPreview, setIsRunningPreview] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -205,13 +206,15 @@ export function ProjectIdeShell({ assetRevision, onProjectCommit, onProjectReloa
     globalThis.history.replaceState(globalThis.history.state, "", nextUrl);
   }, [bottomPanel, hasWorkspace, isTerminalOpen, selectedPath]);
 
-  const css = ideStyles({ focus: isFocusMode, previewOpen: isPreviewOpen, sidebarOpen: isSidebarOpen });
+  const css = useMemo(
+    () => ideStyles({ focus: isFocusMode, previewOpen: isPreviewOpen, sidebarOpen: isSidebarOpen }),
+    [isFocusMode, isPreviewOpen, isSidebarOpen]
+  );
   const workbenchLayout = workbenchLayoutClass({
     focusMode: isFocusMode,
     previewOpen: isPreviewOpen,
     sidebarOpen: isSidebarOpen
   });
-  const utilityLayout = isSidebarOpen ? undefined : "max-[72rem]:col-span-2";
   const workbenchStyle = {
     "--studio-preview-width": `${previewWidth}px`,
     "--studio-sidebar-width": `${sidebarWidth}px`
@@ -375,7 +378,6 @@ export function ProjectIdeShell({ assetRevision, onProjectCommit, onProjectReloa
     unmountedRef,
     unsubscribeRef,
     useFileRegularExpression,
-    utilityLayout,
     visibleFiles,
     workbenchLayout,
     workbenchRef,
@@ -477,43 +479,46 @@ export function ProjectIdeShell({ assetRevision, onProjectCommit, onProjectReloa
   });
 
   const { deleteSelectedFile, stopWorkspace } = session;
+  const deletesDirectory = pendingDeletePath !== undefined && !workspace?.files.some((file) => file.path === pendingDeletePath);
   return (
     <section className={css.shell()} aria-labelledby="project-ide-title">
       <StudioShellHeader session={session} />
       <StudioQuickOpen session={session} />
-      {error ? <div className={css.message({ className: "border-danger/30 bg-danger/10 text-danger" })} role="alert"><strong>작업을 완료하지 못했습니다.</strong><span>{error}</span></div> : null}
-      <StudioServerSaveFailure session={session} />
-      {resumeStatus ? <p className={css.message({ className: "border-primary/20 bg-selected text-foreground" })} role="status" aria-live="polite">{resumeStatus}</p> : null}
+      {hasWorkspace ? <StudioNotices session={session} /> : null}
       <StudioWorkspaceRecovery session={session} />
-      {project.state !== "active" ? <p className="m-3 text-sm text-muted-foreground">보관된 프로젝트는 읽기 전용입니다. 버전과 복구 지점은 계속 확인할 수 있으며, 기록을 변경하거나 워크스페이스를 시작하려면 먼저 프로젝트를 복원하세요.</p> : null}
+      {hasWorkspace ? <p className="sr-only" role="status">{resumeStatus}</p> : null}
       {hasWorkspace ? (
-        <div className={css.workbench({ className: workbenchLayout })} ref={workbenchRef} style={workbenchStyle}>
-          <StudioActivityBar session={session} />
-          <StudioFileSidebar session={session} />
-          <StudioEditorColumn session={session}>
-            <StudioTerminalDock
-              consoleActions={<StudioPreviewConsoleActions session={session} />}
-              consolePanel={<StudioPreviewConsole session={session} />}
-              portList={<StudioPreviewPorts session={session} />}
-              session={session}
-            />
-          </StudioEditorColumn>
-          <StudioPreviewPanel session={session} />
-        </div>
+        <>
+          <div className={css.workbench({ className: workbenchLayout })} ref={workbenchRef} style={workbenchStyle}>
+            {!isFocusMode && <p className={css.narrowNote()}>Studio는 데스크톱 Chrome에 맞춰져 있습니다. 좁은 화면에서는 아래로 스크롤해 편집기와 미리보기를 보세요.</p>}
+            <StudioActivityBar session={session} />
+            <StudioFileSidebar session={session} />
+            <StudioEditorColumn session={session}>
+              <StudioTerminalDock
+                consoleActions={<StudioPreviewConsoleActions session={session} />}
+                consolePanel={<StudioPreviewConsole session={session} />}
+                portList={<StudioPreviewPorts session={session} />}
+                session={session}
+              />
+            </StudioEditorColumn>
+            <StudioPreviewPanel session={session} />
+          </div>
+          <StudioStatusBar session={session} />
+        </>
       ) : <StudioWorkspaceStart session={session} />}
       <ConfirmationDialog
-        confirmLabel="파일 삭제"
-        description={`${pendingDeletePath ?? selectedPath ?? "선택한 파일"}을 로컬 초안에서 삭제합니다. 서버에 저장하기 전에는 기존 서버 버전에 영향을 주지 않습니다.`}
+        confirmLabel={deletesDirectory ? "폴더 삭제" : "파일 삭제"}
+        description={`로컬 초안에서 삭제할 경로: ${pendingDeletePath ?? selectedPath ?? "선택한 파일"}. 서버 저장본은 다음에 서버에 저장할 때 바뀝니다.`}
         open={confirmingFileDelete}
-        title="이 파일을 삭제할까요?"
+        title={deletesDirectory ? "이 폴더와 안의 파일을 모두 삭제할까요?" : "이 파일을 삭제할까요?"}
         onCancel={() => { setConfirmingFileDelete(false); setPendingDeletePath(undefined); }}
         onConfirm={deleteSelectedFile}
       />
       <ConfirmationDialog
         confirmLabel="초안을 버리고 종료"
-        description="서버에 저장하지 않은 로컬 초안과 편집 중인 내용이 사라집니다. 필요한 변경은 먼저 서버에 저장하세요."
+        description="서버에 저장하지 않은 로컬 초안이 사라지고 되돌릴 수 없습니다. 남겨야 하는 변경이 있으면 취소하고 먼저 서버에 저장하세요."
         open={confirmingWorkspaceStop}
-        title="브라우저 워크스페이스를 종료할까요?"
+        title="서버에 저장하지 않은 내용을 버리고 종료할까요?"
         onCancel={() => setConfirmingWorkspaceStop(false)}
         onConfirm={() => void stopWorkspace()}
       />

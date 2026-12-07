@@ -34,8 +34,8 @@ function presentSignInError(cause: unknown): SignInErrorState {
   return {
     message:
       kind === "invalid-credentials"
-        ? "이메일 또는 비밀번호를 다시 확인하세요."
-        : "현재 로그인할 수 없습니다. 잠시 후 다시 시도하세요.",
+        ? "이메일 또는 비밀번호가 맞지 않습니다. 다시 입력하세요."
+        : "서버 문제로 로그인하지 못했습니다. 잠시 후 다시 시도하세요.",
     reference: safeRequestReference(cause)
   };
 }

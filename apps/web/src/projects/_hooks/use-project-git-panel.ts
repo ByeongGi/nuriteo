@@ -23,33 +23,18 @@ import { ApiError } from "@/services/http/api.ts";
 import type { FormEvent } from "react";
 import type { GitConnection, GitProvider, GitRemote, Project } from "@nuriteo/api-client";
 
-export interface ProjectGitState {
-  readonly connections: readonly GitConnection[];
-  readonly providers: readonly GitProvider[];
-  readonly remote?: GitRemote | undefined;
-  readonly remoteEtag?: string | undefined;
-}
-
-export function useProjectGitPanel(project: Project, initialState?: ProjectGitState | undefined) {
+export function useProjectGitPanel(project: Project) {
   const mutation = useExclusiveMutation();
-  const [providers, setProviders] = useState<readonly GitProvider[]>(initialState?.providers ?? []);
-  const [connections, setConnections] = useState<readonly GitConnection[]>(initialState?.connections ?? []);
-  const [remote, setRemote] = useState<GitRemote | undefined>(initialState?.remote);
-  const [remoteEtag, setRemoteEtag] = useState<string | undefined>(initialState?.remoteEtag);
-  const [loading, setLoading] = useState(initialState === undefined);
+  const [providers, setProviders] = useState<readonly GitProvider[]>([]);
+  const [connections, setConnections] = useState<readonly GitConnection[]>([]);
+  const [remote, setRemote] = useState<GitRemote>();
+  const [remoteEtag, setRemoteEtag] = useState<string>();
+  const [loading, setLoading] = useState(true);
+  const [isLoaded, setIsLoaded] = useState(false);
+  const [pendingDisconnect, setPendingDisconnect] = useState<GitConnection>();
   const [feedback, setFeedback] = useState<{ readonly error: boolean; readonly text: string }>();
 
   useEffect(() => {
-    if (initialState !== undefined) {
-      setProviders(initialState.providers);
-      setConnections(initialState.connections);
-      setRemote(initialState.remote);
-      setRemoteEtag(initialState.remoteEtag);
-      setLoading(false);
-      setFeedback(undefined);
-      return;
-    }
-
     const controller = new AbortController();
     async function load() {
       setLoading(true);
@@ -68,6 +53,7 @@ export function useProjectGitPanel(project: Project, initialState?: ProjectGitSt
         setConnections(connectionResult.data);
         setRemote(remoteResult?.data);
         setRemoteEtag(remoteResult?.etag);
+        setIsLoaded(true);
       } catch (error) {
         if (!controller.signal.aborted) {
           setFeedback({ error: true, text: gitFailureMessage(error) });
@@ -78,7 +64,7 @@ export function useProjectGitPanel(project: Project, initialState?: ProjectGitSt
     }
     void load();
     return () => controller.abort();
-  }, [initialState, project.id]);
+  }, [project.id]);
 
   async function run(action: () => Promise<string>) {
     await mutation.run(async () => {
@@ -117,7 +103,7 @@ export function useProjectGitPanel(project: Project, initialState?: ProjectGitSt
       );
       setConnections((items) => [...items, result.data]);
       form.reset();
-      return "Git 자격 증명을 연결했습니다. 토큰 원문은 다시 표시되지 않습니다.";
+      return "Git 계정을 연결했습니다. 토큰은 다시 표시되지 않습니다.";
     });
   }
 
@@ -139,11 +125,14 @@ export function useProjectGitPanel(project: Project, initialState?: ProjectGitSt
       );
       setConnections((items) => items.map((item) => item.id === connection.id ? result.data : item));
       form.reset();
-      return "Git 자격 증명을 교체했습니다.";
+      return "토큰을 교체했습니다.";
     });
   }
 
-  async function disconnect(connection: GitConnection) {
+  async function disconnect() {
+    const connection = pendingDisconnect;
+    if (connection === undefined) return;
+    setPendingDisconnect(undefined);
     await run(async () => {
       await disconnectGitProvider(
         createBrowserApiClient(),
@@ -151,7 +140,7 @@ export function useProjectGitPanel(project: Project, initialState?: ProjectGitSt
         { csrfToken: readCsrfCredential() }
       );
       setConnections((items) => items.filter((item) => item.id !== connection.id));
-      return "Git 자격 증명 연결을 해제했습니다.";
+      return "Git 계정 연결을 해제했습니다.";
     });
   }
 
@@ -174,7 +163,7 @@ export function useProjectGitPanel(project: Project, initialState?: ProjectGitSt
       }, { csrfToken: readCsrfCredential() });
       setRemote(result.data.remote);
       setRemoteEtag(result.etag);
-      return `Git 객체 ${result.data.changedObjects}개를 프로젝트 작업 버전으로 가져왔습니다.`;
+      return "저장소를 가져왔습니다. Studio에서 파일을 확인하세요.";
     });
   }
 
@@ -189,7 +178,7 @@ export function useProjectGitPanel(project: Project, initialState?: ProjectGitSt
       );
       setRemote(result.data.remote);
       setRemoteEtag(result.etag);
-      return `변경된 Git 객체 ${result.data.changedObjects}개를 가져왔습니다.`;
+      return result.data.changedObjects === 0 ? "이미 최신 상태입니다." : "저장소의 변경사항을 프로젝트에 가져왔습니다.";
     });
   }
 
@@ -231,12 +220,15 @@ export function useProjectGitPanel(project: Project, initialState?: ProjectGitSt
     disconnect,
     feedback,
     importRepository,
+    isLoaded,
+    isPending: mutation.isPending,
     loading,
-    mutation,
+    pendingDisconnect,
     providers,
     pull,
     push,
     remote,
-    rotate
+    rotate,
+    setPendingDisconnect
   };
 }

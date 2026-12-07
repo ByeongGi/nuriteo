@@ -1,48 +1,52 @@
 "use client";
 
+import type { AdminPolicyCleanupPreview } from "@nuriteo/api-client";
 import Link from "next/link";
 
-import { useCleanupPreview } from "@/app/(admin)/admin/operations/storage-cleanup/_hooks/use-cleanup-preview.ts";
-import { AdminPageHeader } from "@/app/(admin)/admin/_components/admin-page-header.tsx";
-import { AdminNote, AdminPage, AdminSection, AdminSectionHeading } from "@/app/(admin)/admin/_components/admin-surface.tsx";
-import { Button } from "@/components/ui/button.tsx";
-
-import type { AdminPolicyCleanupPreview } from "@nuriteo/api-client";
+import { ConsoleFeedback, Facts, StatusSummary } from "#src/app/(admin)/admin/operations/_components/console-parts.tsx";
+import { formatBytes, formatCount, formatDuration } from "#src/app/(admin)/admin/operations/_utils/format.ts";
+import { useCleanupPreview } from "#src/app/(admin)/admin/operations/storage-cleanup/_hooks/use-cleanup-preview.ts";
+import { Button } from "#src/components/ui/button.tsx";
+import { PageHeader } from "#src/components/ui/page-header.tsx";
+import { Page } from "#src/components/ui/page.tsx";
 
 export function StorageCleanupPreview({ initial }: { readonly initial: AdminPolicyCleanupPreview }) {
   const { failure, mutation, preview, refresh } = useCleanupPreview(initial);
+  const candidates = preview.eligibleCandidates;
+  const reachedLimit = candidates >= preview.batchLimit;
+  const amount = `${formatCount(candidates)}개${reachedLimit ? " 이상" : ""}`;
 
   return (
-    <AdminPage id="main-content" contentWidth="narrow">
-      <Link className="inline-flex w-fit items-center gap-2 text-xs font-medium text-muted-foreground hover:text-foreground" href="/admin/operations"><span aria-hidden="true">←</span>운영 현황</Link>
-      <AdminPageHeader category="운영" title="스토리지 정리 점검" description="삭제를 실행하지 않고 현재 정책에 따라 정리 가능한 오브젝트와 예상 회수량만 확인합니다." />
-      <AdminSection aria-labelledby="cleanup-preview-title">
-        <AdminSectionHeading><div><p className="m-0 mb-3 text-xs font-semibold uppercase tracking-[0.08em] text-accent-foreground">읽기 전용 점검</p><h2 id="cleanup-preview-title">정리 예상 결과</h2></div><Button type="button" size="sm" onClick={refresh} disabled={mutation.isPending}>{mutation.isPending ? "새로 고치는 중…" : "다시 점검"}</Button></AdminSectionHeading>
-        <dl className="m-0 grid grid-cols-2 border-t border-muted-border max-[37.5rem]:grid-cols-1 [&>div]:border-b [&>div]:border-r [&>div]:border-muted-border [&>div]:px-5 [&>div]:py-4 [&>div:nth-child(2n)]:border-r-0 max-[37.5rem]:[&>div]:border-r-0 [&_dd]:mt-1 [&_dd]:text-lg [&_dd]:font-semibold [&_dt]:text-xs [&_dt]:text-muted-foreground">
-          <Metric label="가비지 컬렉션" value={preview.gcEnabled ? "켜짐" : "꺼짐"} />
-          <Metric label="유예 기간" value={formatDuration(preview.gracePeriodSeconds)} />
-          <Metric label="정리 대상" value={`${preview.eligibleCandidates.toLocaleString("ko-KR")}개`} />
-          <Metric label="예상 회수량" value={formatBytes(preview.expectedReclaimBytes)} />
-        </dl>
-        <AdminNote>최대 {preview.batchLimit.toLocaleString("ko-KR")}개 후보를 확인했습니다. 이 화면에서는 오브젝트를 삭제하지 않습니다.</AdminNote>
-        {failure ? <p className="m-0 border-t border-danger px-5 py-3 text-sm text-danger" role="alert">정리 미리보기를 새로 고치지 못했습니다.</p> : null}
-      </AdminSection>
-    </AdminPage>
+    <Page aria-busy={mutation.isPending}>
+      <PageHeader
+        back={{ href: "/admin/operations", label: "운영 현황" }}
+        title="저장 공간 정리"
+        description="더 이상 쓰지 않는 파일이 얼마나 쌓였는지 확인합니다. 이 화면에서는 아무것도 삭제하지 않습니다."
+      />
+      <StatusSummary
+        actions={<>
+          <Button type="button" onClick={refresh} disabled={mutation.isPending}>{mutation.isPending ? "확인하는 중…" : "다시 확인"}</Button>
+          <Button render={<Link href="/admin/system/settings?category=object_storage" />}>정리 설정</Button>
+        </>}
+        badge={preview.gcEnabled ? "자동 정리 켜짐" : "자동 정리 꺼짐"}
+        tone={preview.gcEnabled ? "success" : "warning"}
+        title={candidates === 0 ? "정리할 파일이 없습니다" : `정리할 수 있는 파일이 ${amount} 있습니다`}
+        description={cleanupNote(preview)}
+      >
+        <Facts items={[
+          { label: "정리할 파일", value: amount },
+          { label: "비울 수 있는 공간", value: `${formatBytes(preview.expectedReclaimBytes)}${reachedLimit ? " 이상" : ""}` },
+          { label: "삭제 전 보관 기간", value: preview.gracePeriodSeconds === 0 ? "없음" : formatDuration(preview.gracePeriodSeconds) }
+        ]} />
+        {reachedLimit ? <p className="m-0 text-sm text-muted-foreground">한 번에 {formatCount(preview.batchLimit)}개까지만 확인하므로 실제로는 더 많을 수 있습니다.</p> : null}
+        {failure ? <ConsoleFeedback error>다시 확인하지 못했습니다. 위 숫자는 이전에 확인한 결과입니다.</ConsoleFeedback> : null}
+      </StatusSummary>
+    </Page>
   );
 }
 
-function Metric({ label, value }: { readonly label: string; readonly value: string }) {
-  return <div><dt>{label}</dt><dd>{value}</dd></div>;
-}
-
-function formatDuration(seconds: number): string {
-  if (seconds % 86400 === 0) return `${seconds / 86400}일`;
-  if (seconds % 3600 === 0) return `${seconds / 3600}시간`;
-  return `${seconds.toLocaleString("ko-KR")}초`;
-}
-
-function formatBytes(value: string): string {
-  const bytes = Number(value);
-  if (!Number.isSafeInteger(bytes)) return `${value}바이트`;
-  return new Intl.NumberFormat("ko-KR", { style: "unit", unit: "megabyte", maximumFractionDigits: 1 }).format(bytes / 1_048_576);
+function cleanupNote({ eligibleCandidates, gcEnabled }: AdminPolicyCleanupPreview): string {
+  if (!gcEnabled) return "쓰지 않는 파일이 저절로 지워지지 않습니다. 공간을 비우려면 정리 설정에서 자동 정리를 켜세요.";
+  if (eligibleCandidates === 0) return "쓰지 않는 파일은 보관 기간이 지나면 자동으로 지워집니다. 할 일이 없습니다.";
+  return "다음 자동 정리 때 지워집니다. 따로 할 일이 없습니다.";
 }

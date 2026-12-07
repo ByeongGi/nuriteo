@@ -13,10 +13,10 @@ export default async function TeamMembersPage({ params }: { readonly params: Pro
   const href = `/workspaces/${encodeURIComponent(workspaceId)}/teams/${encodeURIComponent(teamId)}/members`;
   try {
     const context = await loadTeamContext(workspaceId, teamId);
-    return <TeamMemberManager canManage={context.canManageMembers} currentUserId={context.currentUserId} members={context.members} organizationId={context.organization.id} organizationMembers={context.organizationMembers} organizationName={context.organization.displayName} team={context.team} workspaceId={workspaceId} />;
+    return <TeamMemberManager canInviteMembers={context.canInviteMembers} canManage={context.canManageMembers} currentUserId={context.currentUserId} members={context.members} organizationId={context.organization.id} organizationMembers={context.organizationMembers} team={context.team} workspaceId={workspaceId} />;
   } catch (error) {
     unstable_rethrow(error);
     if (isExplicitlySignedOut(error)) redirect("/sign-in");
-    return <EntryUnavailable title="팀 멤버를 불러올 수 없습니다" description="팀 멤버십 정보를 안전하게 불러오지 못했습니다." reference={safeRequestReference(error)} retryHref={href} />;
+    return <EntryUnavailable embedded title="팀 멤버를 불러올 수 없습니다" description="잠시 후 다시 시도하세요." reference={safeRequestReference(error)} retryHref={href} />;
   }
 }

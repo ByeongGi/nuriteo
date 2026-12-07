@@ -3,8 +3,10 @@
 import { useRouter } from "next/navigation";
 import { useDeferredValue, useMemo, useState } from "react";
 
+import { memberNames } from "@/app/(workspace)/workspaces/[workspaceId]/members/_utils/member-names.ts";
 import { teamMemberAddSchema, teamMemberRoleSchema } from "@/app/(workspace)/workspaces/[workspaceId]/teams/[teamId]/members/_schema/team-member.ts";
 import { teamErrorMessage, teamMemberEtag } from "@/app/(workspace)/workspaces/[workspaceId]/teams/_utils/team-error.ts";
+import { teamRoleLabel } from "@/app/(workspace)/workspaces/[workspaceId]/teams/_utils/team-role.ts";
 import { readCsrfCredential } from "@/lib/api/browser-security.ts";
 import { createBrowserApiClient } from "@/lib/api/browser-client.ts";
 import { useExclusiveMutation } from "@/lib/use-exclusive-mutation.ts";
@@ -30,12 +32,13 @@ export function useTeamMemberManager({
   const [error, setError] = useState<string>();
   const [status, setStatus] = useState<string>();
   const deferredQuery = useDeferredValue(query);
-  const memberById = useMemo(() => new Map(organizationMembers.map((member) => [member.userId, member] as const)), [organizationMembers]);
+  const names = useMemo(() => memberNames(organizationMembers), [organizationMembers]);
+  const [pendingRemoval, setPendingRemoval] = useState<TeamMember>();
   const availableMembers = organizationMembers.filter((candidate) => !members.some((member) => member.userId === candidate.userId));
   const visibleMembers = useMemo(() => {
     const normalized = deferredQuery.trim().toLocaleLowerCase("ko-KR");
-    return normalized === "" ? members : members.filter((member) => `${memberById.get(member.userId)?.displayName ?? ""} ${member.role} ${member.userId}`.toLocaleLowerCase("ko-KR").includes(normalized));
-  }, [deferredQuery, memberById, members]);
+    return normalized === "" ? members : members.filter((member) => `${names.get(member.userId) ?? ""} ${teamRoleLabel(member.role)} ${member.userId}`.toLocaleLowerCase("ko-KR").includes(normalized));
+  }, [deferredQuery, members, names]);
 
   async function run(action: () => Promise<void>, message: string) {
     await mutation.run(async () => {
@@ -68,7 +71,10 @@ export function useTeamMemberManager({
     await run(async () => { await changeTeamMemberRole(createBrowserApiClient(), { organizationId, teamId: team.id, userId: member.userId, etag: teamMemberEtag(member.version), role: parsed.data.role }, { csrfToken: readCsrfCredential() }); }, "팀 멤버 역할을 저장했습니다.");
   }
 
-  async function remove(member: TeamMember) {
+  async function remove() {
+    const member = pendingRemoval;
+    if (member === undefined) return;
+    setPendingRemoval(undefined);
     await run(async () => { await removeTeamMember(createBrowserApiClient(), { organizationId, teamId: team.id, userId: member.userId, etag: teamMemberEtag(member.version) }, { csrfToken: readCsrfCredential() }); }, "팀에서 멤버를 제외했습니다.");
   }
 
@@ -76,12 +82,13 @@ export function useTeamMemberManager({
     add,
     availableMembers,
     changeRole,
-    deferredQuery,
     error,
     isPending: mutation.isPending,
-    memberById,
+    names,
+    pendingRemoval,
     query,
     remove,
+    setPendingRemoval,
     setQuery,
     status,
     visibleMembers

@@ -150,16 +150,17 @@ async function fixedVersionForkJourney(browser: Awaited<ReturnType<typeof chromi
   ]);
   const page = await context.newPage();
   await page.goto(`${publicOrigin}/examples/${publicId}/versions/3`, { waitUntil: "networkidle" });
-  await page.getByText("고정 스냅샷", { exact: true }).waitFor();
-  await page.getByText("이 공개 화면은 버전 3에 고정", { exact: false }).waitFor();
-  await page.getByLabel("워크스페이스").selectOption(organizationScopeId);
-  await page.getByLabel("프로젝트 슬러그").fill("browser-fixed-fork");
+  await page.getByText("읽기 전용", { exact: false }).first().waitFor();
+  await page.getByText("버전 3에 고정된 파일", { exact: false }).waitFor();
+  await page.getByRole("combobox", { name: "워크스페이스" }).click();
+  await page.getByRole("option", { name: "Team Workspace" }).click();
+  await page.getByLabel("프로젝트 주소").fill("browser-fixed-fork");
   await page.getByLabel("프로젝트 이름").fill("Browser fixed fork");
 
   await page.getByRole("button", { name: "워크스페이스로 복제" }).click();
   await page.getByRole("alert").filter({ hasText: "같은 값으로 다시 시도" }).waitFor();
   await Promise.all([
-    page.waitForURL(`**/projects/${projectId}?workspace=${organizationScopeId}`),
+    page.waitForURL(`**/workspaces/${organizationScopeId}/projects/${projectId}/studio`),
     page.getByRole("button", { name: "워크스페이스로 복제" }).click()
   ]);
 

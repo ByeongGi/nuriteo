@@ -40,10 +40,10 @@ export default async function HomePage() {
 function HomeServiceUnavailable({ error }: { readonly error: unknown }) {
   return (
     <EntryUnavailable
-      description="누리터 서비스 상태를 확인하지 못했습니다. 설정 변경은 적용하지 않았습니다."
+      description="서버가 시작 중이거나 잠시 응답하지 않습니다. 저장된 프로젝트와 설정은 그대로 있습니다. 잠시 후 다시 시도하세요."
       reference={safeRequestReference(error)}
       retryHref="/"
-      title="서비스 상태를 확인할 수 없습니다"
+      title="NURITEO에 연결할 수 없습니다"
     />
   );
 }

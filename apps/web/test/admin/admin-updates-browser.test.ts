@@ -145,16 +145,17 @@ try {
     ]);
     const page = await admin.newPage();
     await page.goto(`${origin}/admin/system/updates`, { waitUntil: "networkidle" });
-    await page.getByRole("heading", { name: "승인 전 차단 요인을 해결하세요" }).waitFor();
-    assert.equal(await page.getByRole("button", { name: "업데이트 승인 기록" }).count(), 0);
+    await page.getByRole("heading", { name: "먼저 해결할 문제" }).waitFor();
+    assert.equal(await page.getByRole("button", { name: "업데이트 승인" }).count(), 0);
     assert.equal(await page.getByText(/postgres:\/\//).count(), 0);
 
     blocked = false;
     await page.reload({ waitUntil: "networkidle" });
-    const approve = page.getByRole("button", { name: "업데이트 승인 기록" });
-    assert.equal(await approve.isDisabled(), true);
-    await page.getByRole("checkbox").check();
-    await approve.click();
+    await page.getByRole("button", { name: "업데이트 승인" }).click();
+    const approval = page.getByRole("alertdialog");
+    await approval.getByText("업데이트는 시작되지 않으며").waitFor();
+    assert.equal(approvals, 0);
+    await approval.getByRole("button", { name: "승인 기록" }).click();
     await page.getByRole("status").filter({ hasText: "업데이트는 시작하지 않았습니다" }).waitFor();
     await page.getByRole("link", { name: "승인 이력" }).click();
     await page.getByRole("heading", { name: "승인 기록" }).waitFor();
@@ -165,17 +166,20 @@ try {
     });
 
     await page.goto(`${origin}/admin/operations/maintenance`, { waitUntil: "networkidle" });
-    await page.getByRole("heading", { name: "유지보수 모드 시작" }).waitFor();
-    await page.getByRole("checkbox").check();
-    await page.getByRole("button", { name: "유지보수 시작" }).click();
-    await page.getByRole("status").filter({ hasText: "유지보수 모드가 활성화" }).waitFor();
+    await page.getByRole("heading", { name: "점검 모드가 꺼져 있습니다" }).waitFor();
+    await page.getByRole("button", { name: "점검 모드 켜기" }).click();
+    const start = page.getByRole("alertdialog");
+    await start.getByText("새 저장과 수정이 거부됩니다").waitFor();
+    assert.equal(maintenanceChanges, 0);
+    await start.getByRole("button", { name: "점검 모드 켜기" }).click();
+    await page.getByRole("status").filter({ hasText: "점검 모드를 켰습니다" }).waitFor();
     await page.reload({ waitUntil: "networkidle" });
-    await page.getByText("관리 작업이 끝날 때까지 프로젝트는 읽기 전용입니다.").waitFor();
+    await page.getByRole("heading", { name: "점검 모드가 켜져 있습니다" }).waitFor();
     assert.equal(maintenanceChanges, 1);
 
-    await page.getByRole("checkbox").check();
-    await page.getByRole("button", { name: "쓰기 재개" }).click();
-    await page.getByRole("status").filter({ hasText: "유지보수 모드를 종료" }).waitFor();
+    await page.getByRole("button", { name: "점검 모드 끄기" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "점검 모드 끄기" }).click();
+    await page.getByRole("status").filter({ hasText: "점검 모드를 껐습니다" }).waitFor();
     assert.equal(maintenanceChanges, 2);
     assert.equal(maintenanceEnabled, false);
     await admin.close();

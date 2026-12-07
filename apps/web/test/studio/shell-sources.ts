@@ -11,6 +11,7 @@ const studioShellSources = [
   "src/projects/studio/_components/studio-preview-session.tsx",
   "src/projects/studio/_components/studio-server-save.tsx",
   "src/projects/studio/_components/studio-shell-chrome.tsx",
+  "src/projects/studio/_components/studio-shell-header.tsx",
   "src/projects/studio/_utils/studio-shell-labels.ts",
   "src/projects/studio/_utils/studio-shell-session.ts",
   "src/projects/studio/_components/studio-terminal-session.tsx",

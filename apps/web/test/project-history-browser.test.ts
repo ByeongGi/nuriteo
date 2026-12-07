@@ -112,10 +112,10 @@ try {
 
   const beforeRefactor = page.locator("li", { hasText: "Before refactor" });
   await beforeRefactor.getByRole("button", { name: "복구" }).click();
-  const confirm = page.getByRole("button", { name: "서버 작업 버전 복구" });
+  const confirm = page.getByRole("button", { name: "이 시점으로 복구" });
   const cancel = page.getByRole("button", { name: "취소" });
   await confirm.waitFor();
-  assert.equal(await cancel.evaluate((element) => element === document.activeElement), true);
+  await cancel.and(page.locator(":focus")).waitFor();
   await page.keyboard.press("Tab");
   assert.equal(await confirm.evaluate((element) => element === document.activeElement), true);
   await page.keyboard.press("Shift+Tab");
@@ -128,7 +128,7 @@ try {
   await beforeRefactor.getByRole("button", { name: "복구" }).click();
   // This isolated fixture does not load the production Tailwind positioning
   // styles, so the Base UI inert guard can geometrically cover the portal.
-  await page.getByRole("button", { name: "서버 작업 버전 복구" }).evaluate((button: HTMLButtonElement) => button.click());
+  await page.getByRole("button", { name: "이 시점으로 복구" }).evaluate((button: HTMLButtonElement) => button.click());
   await page.getByText("서버 작업 버전은 이제 v2입니다. 브라우저의 로컬 초안은 바꾸지 않았습니다.").waitFor();
   await page.getByText("현재 로컬 초안은 열린 상태로 그대로 유지됩니다.").waitFor();
   assert.deepEqual(await page.evaluate(() => ({

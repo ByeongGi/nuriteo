@@ -117,7 +117,7 @@ try {
     throw new Error(`Studio did not reach the ready state:\n${await page.locator("body").innerText()}`, { cause: error });
   }
   assert.equal(await page.evaluate(() => window.__nuriteoRuntimeProbe.runtimeCreatedWorkers), 2);
-  await page.getByRole("button", { name: "App.tsx", exact: true }).click();
+  await page.getByRole("navigation", { name: "프로젝트 파일" }).getByRole("button", { name: "App.tsx", exact: true }).click();
   await page.locator(".monaco-editor .view-lines").waitFor({ timeout: 20_000 });
   await page.getByText(/TypeScript ·/u).waitFor({ timeout: 20_000 });
   await page.getByRole("button", { name: "편집기 작업 더 보기" }).click();
@@ -284,7 +284,8 @@ try {
   await page.getByText("열린 개발 서버 포트가 없습니다.", { exact: true }).waitFor();
   assert.equal(await page.getByRole("region", { name: "미리보기", exact: true }).getAttribute("data-preview-url"), null);
 
-  await page.getByRole("button", { name: "워크스페이스 종료" }).click();
+  await page.getByRole("button", { name: "Studio 메뉴" }).click();
+  await page.getByRole("menuitem", { name: "워크스페이스 종료" }).evaluate((item: HTMLElement) => item.click());
   // The fixture intentionally omits Next.js/Tailwind global CSS; force the
   // portal action because its production stacking styles are not present.
   await page.getByRole("button", { name: "초안을 버리고 종료" }).evaluate((button: HTMLButtonElement) => button.click());

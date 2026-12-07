@@ -7,6 +7,9 @@ import type { ChangeEvent } from "react";
 
 type VisibilityFilter = "all" | PublicPublishedExample["visibility"];
 
+// A shorter gallery is faster to scan than to search.
+const SEARCHABLE_EXAMPLE_COUNT = 7;
+
 export function useExamplesGallery(examples: readonly PublicPublishedExample[]) {
   const [query, setQuery] = useState("");
   const [visibility, setVisibility] = useState<VisibilityFilter>("all");
@@ -32,15 +35,23 @@ export function useExamplesGallery(examples: readonly PublicPublishedExample[]) 
     setQuery(event.currentTarget.value);
   }
 
+  function clearFilters() {
+    setQuery("");
+    setVisibility("all");
+  }
+
   function onVisibilityChange(value: VisibilityFilter) {
     setVisibility(value);
   }
 
   return {
+    clearFilters,
     isFiltering,
     onQueryChange,
     onVisibilityChange,
     query,
+    showSearch: examples.length >= SEARCHABLE_EXAMPLE_COUNT,
+    showVisibility: visibilityCounts.public > 0 && visibilityCounts.unlisted > 0,
     visibility,
     visibilityCounts,
     visibleExamples

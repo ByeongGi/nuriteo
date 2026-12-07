@@ -128,7 +128,7 @@ export function usePublishedExamplePreview({
         },
         reportDiagnostic(diagnostic) {
           if (!unmountedRef.current && diagnostic.severity === "error") {
-            setError("격리된 공개 미리보기를 안전하게 중지했습니다.");
+            setError("예제에 문제가 생겨 미리보기를 멈췄습니다. 종료한 뒤 다시 실행하세요.");
           }
         }
       });
@@ -191,7 +191,7 @@ export function usePublishedExamplePreview({
       publicId: example.publicId,
       versionNumber: example.versionNumber,
       onDiagnostic() {
-        if (!unmountedRef.current) setError("격리된 공개 미리보기를 안전하게 중지했습니다.");
+        if (!unmountedRef.current) setError("예제에 문제가 생겨 미리보기를 멈췄습니다. 종료한 뒤 다시 실행하세요.");
       },
       onRecoveryRequired() {
         if (created !== undefined) recoverPreview(created, bridgeModule, binding);
@@ -236,7 +236,7 @@ export function usePublishedExamplePreview({
       setPreviewUrl(nextBridge.url);
     })().catch(() => {
       if (!unmountedRef.current && operationRef.current === operation) {
-        setError("격리된 공개 미리보기에 다시 연결하지 못했습니다. 중지한 뒤 새 세션으로 실행하세요.");
+        setError("미리보기에 다시 연결하지 못했습니다. 종료한 뒤 다시 실행하세요.");
       }
     }).finally(() => {
       recoveryRef.current = null;
@@ -268,15 +268,15 @@ export function usePublishedExamplePreview({
 function previewErrorMessage(error: unknown): string {
   const contentError = error as Partial<PublicPreviewContentError> | undefined;
   if (contentError?.code === "PUBLIC_PREVIEW_LIMIT_EXCEEDED") {
-    return "이 예제는 브라우저 미리보기 제한을 초과합니다. 검증된 아카이브는 계속 다운로드할 수 있습니다.";
+    return "예제가 커서 브라우저에서 실행할 수 없습니다. 파일로 내려받을 수는 있습니다.";
   }
   if (contentError?.code === "PUBLIC_PREVIEW_CONTENT_UNAVAILABLE") {
-    return "이 게시 버전을 더 이상 사용할 수 없습니다.";
+    return "이 예제는 더 이상 공개되어 있지 않습니다.";
   }
   if (contentError?.code === "PUBLIC_PREVIEW_INTEGRITY_FAILED") {
-    return "공개 번들의 무결성 검증에 실패하여 실행하지 않았습니다.";
+    return "예제 파일이 손상되어 실행하지 않았습니다.";
   }
-  return "격리된 공개 미리보기를 시작하지 못했습니다. 계정 자격 증명은 공유되지 않았습니다. 새 세션으로 다시 시도하세요.";
+  return "미리보기를 시작하지 못했습니다. 다시 시도하세요. 내 계정 정보는 예제에 전달되지 않았습니다.";
 }
 
 function temporaryUuidV7(): string {

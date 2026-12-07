@@ -40,6 +40,7 @@ const core = http.createServer(async (request, response) => {
   if (!request.headers.cookie?.includes("nuriteo_dev_session=")) return problem(response, 401, "AUTHENTICATION_REQUIRED");
   if (request.method === "GET" && requestPath === "/api/v1/me") return json(response, currentUser(session));
   if (request.method === "GET" && requestPath === "/api/v1/mfa") return json(response, mfaStatus());
+  if (request.method === "GET" && requestPath === "/api/v1/me/workspaces") return json(response, { workspaces: [] });
   if (request.method === "GET" && requestPath === "/api/v1/maintenance") return json(response, { readOnly: false, phase: "idle" });
   if (request.method === "GET" && requestPath.startsWith("/api/v1/notifications")) {
     const query = new URL(requestPath, "http://core").searchParams;
@@ -125,9 +126,9 @@ try {
     await loadMore.focus();
     assert.equal(await loadMore.evaluate((element) => element === document.activeElement), true);
     await loadMore.press("Enter");
-    await page.getByText("Operations notification").waitFor();
-    assert.equal(await page.getByText("Account access updated").count(), 1);
-    const primaryNotification = page.getByRole("listitem").filter({ hasText: "Account access updated" });
+    await page.getByText("서버 운영 소식이 있습니다").waitFor();
+    assert.equal(await page.getByText("계정이나 접근 권한이 바뀌었습니다").count(), 1);
+    const primaryNotification = page.getByRole("listitem").filter({ hasText: "계정이나 접근 권한이 바뀌었습니다" });
     await primaryNotification.getByRole("button", { name: "읽음으로 표시" }).click();
     await primaryNotification.getByRole("button", { name: "읽지 않음으로 표시" }).waitFor();
     notification = notificationView("read", 3);
@@ -135,12 +136,13 @@ try {
     await page.getByRole("alert").filter({ hasText: "다른 곳에서 변경" }).waitFor();
     await page.reload({ waitUntil: "networkidle" });
     await page.getByRole("button", { name: "알림 보관" }).click();
-    await page.getByRole("tab", { name: "보관된 알림" }).click();
+    await page.getByRole("tab", { name: "보관함" }).click();
     await page.getByRole("button", { name: "알림 복원" }).waitFor();
-    await page.getByLabel("협업").check();
+    await page.goto(`${origin}/account/notifications`, { waitUntil: "networkidle" });
+    await page.getByRole("switch", { name: "협업" }).check();
     await page.getByRole("button", { name: "알림 설정 저장" }).click();
     await page.getByRole("status").filter({ hasText: "저장했습니다" }).waitFor();
-    assert.equal(await page.getByText(/SMTP가 설정되지 않았습니다/u).count(), 1);
+    assert.equal(await page.getByText(/지금은 이메일이 발송되지 않습니다/u).count(), 1);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
 
     const admin = await browser.newContext({ viewport: { width: 390, height: 844 } });
@@ -148,21 +150,31 @@ try {
     const adminPage = await admin.newPage();
     await adminPage.goto(`${origin}/admin/operations/email-deliveries`, { waitUntil: "networkidle" });
     await adminPage.getByRole("heading", { level: 1, name: "이메일 전송" }).waitFor();
-    assert.equal(await adminPage.getByRole("status").filter({ hasText: "SMTP를 사용할 수 없습니다" }).count(), 1);
-    const retry = adminPage.getByRole("button", { name: "지금 재시도" });
+    assert.equal(await adminPage.getByText("지금은 이메일을 보낼 수 없습니다").count(), 1);
+    const dialog = adminPage.getByRole("alertdialog");
+    const selectState = async (label: string) => {
+      await adminPage.getByRole("combobox", { name: "전송 상태" }).click();
+      await adminPage.getByRole("option", { name: label, exact: true }).click();
+    };
+    const retry = adminPage.getByRole("button", { name: "user@example.test 다시 보내기" });
     await retry.focus();
     assert.equal(await retry.evaluate((element) => element === document.activeElement), true);
     await retry.press("Enter");
-    await adminPage.getByRole("alert").filter({ hasText: "최근 관리자 재인증" }).waitFor();
-    await adminPage.getByRole("button", { name: "재시도 확인" }).click();
-    await adminPage.getByRole("status").filter({ hasText: "새 전송 작업" }).waitFor();
-    await adminPage.getByLabel("상태").selectOption("pending");
-    await adminPage.getByRole("button", { name: "폐기" }).click();
-    await adminPage.getByRole("button", { name: "폐기 확인" }).click();
-    await adminPage.getByRole("status").filter({ hasText: "전송 작업만 폐기" }).waitFor();
-    await adminPage.getByLabel("상태").selectOption("sending");
-    await adminPage.getByRole("article").getByText("전송 중", { exact: true }).waitFor();
-    assert.equal(await adminPage.getByRole("button", { name: /폐기/u }).count(), 0);
+    await dialog.filter({ hasText: "최근 관리자 재인증" }).waitFor();
+    await dialog.getByRole("button", { name: "다시 보내기" }).click();
+    await dialog.waitFor({ state: "hidden" });
+    await selectState("보낼 예정");
+    await adminPage.getByRole("button", { name: "user@example.test 전송 취소" }).click();
+    await dialog.filter({ hasText: "되돌릴 수 없습니다" }).waitFor();
+    await dialog.getByRole("button", { name: "전송 취소" }).click();
+    await dialog.waitFor({ state: "hidden" });
+    await selectState("보내는 중");
+    await adminPage.getByRole("listitem").getByText("보내는 중", { exact: true }).waitFor();
+    assert.equal(await adminPage.getByRole("button", { name: /전송 취소/u }).count(), 0);
+    assert.deepEqual(
+      mutations.filter((entry) => entry.path.includes("email-deliveries")).map((entry) => entry.path),
+      [`/api/v1/admin/email-deliveries/${deadId}/retry`, `/api/v1/admin/email-deliveries/${pendingId}/cancel`]
+    );
     assert.equal(await adminPage.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
     assert.ok(mutations.every((entry) => entry.csrf === csrf && entry.origin === origin));
     assert.ok(mutations.filter((entry) => entry.path.includes("email-deliveries")).every((entry) => entry.idempotency !== undefined));

@@ -1,4 +1,5 @@
 import { getMfaStatus } from "@/services/mfa/api.ts";
+import { listNotifications } from "@/services/notifications/api.ts";
 import { getCurrentUser } from "@/services/session/api.ts";
 
 import { cookies, headers } from "next/headers";
@@ -14,12 +15,13 @@ import {
 import { createServerApiClient } from "#src/lib/api/server-client.ts";
 import { parseThemeMode, THEME_COOKIE_NAME } from "#src/lib/theme.ts";
 import { AdminAccessRequired } from "#src/app/(admin)/admin/_components/admin-access-required.tsx";
-import { AdminShellFrame, AdminShellLoading } from "@/app/(admin)/admin/_components/admin-shell-frame.tsx";
+import { AppShell, AppShellLoading } from "#src/app/_components/app-shell.tsx";
+import { AdminNavigation } from "@/app/(admin)/admin/_components/admin-navigation.tsx";
 import { signInHref } from "@/app/(public)/sign-in/_utils/return-to.ts";
 
 export default function AdminLayout({ children }: Readonly<{ children: ReactNode }>) {
   return (
-    <Suspense fallback={<AdminShellLoading />}>
+    <Suspense fallback={<AppShellLoading label="관리자 영역을 불러오는 중" />}>
       <AdminSessionBoundary>{children}</AdminSessionBoundary>
     </Suspense>
   );
@@ -28,9 +30,10 @@ export default function AdminLayout({ children }: Readonly<{ children: ReactNode
 async function AdminSessionBoundary({ children }: Readonly<{ children: ReactNode }>) {
   try {
     const client = await createServerApiClient();
-    const [current, mfa] = await Promise.all([
+    const [current, mfa, notifications] = await Promise.all([
       getCurrentUser(client),
-      getMfaStatus(client)
+      getMfaStatus(client),
+      listNotifications(client, { limit: 1 }).catch(() => undefined)
     ]);
 
     if (mfa.data.restricted) redirect("/mfa");
@@ -44,13 +47,18 @@ async function AdminSessionBoundary({ children }: Readonly<{ children: ReactNode
     const themeMode = parseThemeMode(cookieStore.get(THEME_COOKIE_NAME)?.value);
 
     return (
-      <AdminShellFrame
+      <AppShell
+        area="admin"
         displayName={current.data.user.display_name}
         email={current.data.user.email}
+        isInstanceAdmin
+        navigation={<AdminNavigation />}
         themeMode={themeMode}
+        unreadCount={notifications?.data.unreadCount ?? 0}
+        workspaces={[]}
       >
         {children}
-      </AdminShellFrame>
+      </AppShell>
     );
   } catch (error) {
     unstable_rethrow(error);
@@ -61,7 +69,7 @@ async function AdminSessionBoundary({ children }: Readonly<{ children: ReactNode
 
     return (
       <EntryUnavailable
-        description="관리자 세션을 확인하지 못했습니다. Core 서비스 상태를 확인한 뒤 다시 시도하세요."
+        description="서버와 연결하지 못했습니다. Core 서비스가 실행 중인지 확인한 뒤 다시 시도하세요."
         reference={safeRequestReference(error)}
         retryHref="/admin"
         title="관리자 영역을 일시적으로 사용할 수 없습니다"

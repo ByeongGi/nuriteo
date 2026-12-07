@@ -1,12 +1,18 @@
 import type { Metadata } from "next";
 
-import { ProjectDashboard } from "@/projects/_components/project-dashboard.tsx";
 import { loadProjectContext } from "@/app/(workspace)/workspaces/[workspaceId]/projects/[projectId]/_utils/project-context.ts";
+import { ProjectLifecycle } from "@/app/(workspace)/workspaces/[workspaceId]/projects/[projectId]/settings/danger/_components/project-lifecycle.tsx";
+import { SectionHeader } from "#src/components/ui/section-header.tsx";
 
-export const metadata: Metadata = { title: "프로젝트 위험 영역" };
+export const metadata: Metadata = { title: "프로젝트 보관과 삭제" };
 
 export default async function DangerSettingsPage({ params }: { readonly params: Promise<{ projectId: string; workspaceId: string }> }) {
   const { projectId, workspaceId } = await params;
-  const { project, workspace, workspaces } = await loadProjectContext(workspaceId, projectId);
-  return <ProjectDashboard key={`${project.data.id}:${project.data.version}:danger`} detailSection="danger" initialProject={project.data} initialProjectEtag={project.etag} selectedScope={workspace.storageScopeId} workspaces={workspaces} />;
+  const { project } = await loadProjectContext(workspaceId, projectId);
+  return (
+    <>
+      <SectionHeader title="보관과 삭제" />
+      <ProjectLifecycle initialEtag={project.etag} initialProject={project.data} workspaceId={workspaceId} />
+    </>
+  );
 }

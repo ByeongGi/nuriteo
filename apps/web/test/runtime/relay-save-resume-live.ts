@@ -54,7 +54,7 @@ try {
   const uploadRequestPromise = firstPage.waitForRequest((request) =>
     request.method() === "PUT" && request.url().includes("/save-sessions/") && request.url().endsWith("/upload")
   );
-  await firstPage.getByRole("button", { name: "서버에 저장" }).click();
+  await firstPage.getByRole("button", { name: "서버에 저장", exact: true }).click();
   const [createResponse, uploadRequest] = await Promise.all([createResponsePromise, uploadRequestPromise]);
   await firstPage.getByText("서버 저장 v2 완료 · 로컬 초안과 일치", { exact: true }).waitFor({ timeout: 30_000 });
 

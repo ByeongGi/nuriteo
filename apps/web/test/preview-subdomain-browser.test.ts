@@ -150,7 +150,7 @@ try {
   const refreshTimeOrigin = await previewFrame.evaluate(() => performance.timeOrigin);
   const runtimeWorkersBeforeRefresh = await page.evaluate(() => window.__nuriteoRuntimeProbe.runtimeCreatedWorkers);
   const previewUrlBeforeRefresh = await previewRegion.getAttribute("data-preview-url");
-  await page.getByRole("button", { name: "미리보기 새로고침" }).click();
+  await page.getByRole("button", { name: "미리보기 새로고침" }).evaluate((button) => (button as HTMLButtonElement).click());
   await previewFrame.waitForFunction((previous) => performance.timeOrigin !== previous, refreshTimeOrigin);
   await previewFrame.locator("#root").getByText("nuriteo:1").waitFor({ timeout: 20_000 });
   await previewFrame.evaluate(() => {
@@ -377,7 +377,8 @@ try {
     "successful restart must dismiss the stopped-server guidance"
   );
 
-  await page.getByRole("button", { name: "워크스페이스 종료" }).click();
+  await page.getByRole("button", { name: "Studio 메뉴" }).evaluate((button) => (button as HTMLButtonElement).click());
+  await page.getByRole("menuitem", { name: "워크스페이스 종료" }).evaluate((item) => (item as HTMLElement).click());
   const discardDraft = page.getByRole("button", { name: "초안을 버리고 종료" });
   if (await discardDraft.count()) await discardDraft.evaluate((button) => (button as HTMLButtonElement).click());
   try {

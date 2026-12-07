@@ -4,12 +4,13 @@ import { getCurrentWorkspaces } from "@/services/workspaces/api.ts";
 import type { Metadata } from "next";
 import { redirect, unstable_rethrow } from "next/navigation";
 
-import { ProjectDashboard } from "@/projects/_components/project-dashboard.tsx";
 import { EntryUnavailable } from "#src/app/_components/entry-unavailable.tsx";
+import { canOfferOwnerActions } from "@/app/(workspace)/_utils/can-offer-owner-actions.ts";
+import { ProjectList } from "@/app/(workspace)/workspaces/[workspaceId]/_components/project-list.tsx";
 import { isExplicitlySignedOut, safeRequestReference } from "#src/lib/api/presentation-error.ts";
 import { createServerApiClient } from "#src/lib/api/server-client.ts";
 
-export const metadata: Metadata = { title: "워크스페이스 프로젝트" };
+export const metadata: Metadata = { title: "프로젝트" };
 
 interface WorkspacePageProps {
   readonly params: Promise<{ workspaceId: string }>;
@@ -25,19 +26,22 @@ export default async function WorkspacePage({ params, searchParams }: WorkspaceP
     const workspaces = (await getCurrentWorkspaces(client)).data.workspaces;
     const workspace = workspaces.find((item) => item.storageScopeId === workspaceId);
     if (workspace === undefined) redirect("/workspaces");
-    const collection = await listProjects(client, {
-      owner: { ownerType: workspace.ownerType, ownerId: workspace.ownerId },
-      pageSize: 50,
-      state
-    });
+    const [collection, canCreate] = await Promise.all([
+      listProjects(client, {
+        owner: { ownerType: workspace.ownerType, ownerId: workspace.ownerId },
+        pageSize: 50,
+        state
+      }),
+      workspace.ownerType === "user" || canOfferOwnerActions(client, workspace.ownerId)
+    ]);
 
     return (
-      <ProjectDashboard
-        key={`${workspace.storageScopeId}:${state}:workspace`}
+      <ProjectList
+        canCreate={canCreate}
         initialCollection={collection.data}
-        selectedScope={workspace.storageScopeId}
-        selectedState={state}
-        workspaces={workspaces}
+        key={`${workspace.storageScopeId}:${state}`}
+        state={state}
+        workspace={workspace}
       />
     );
   } catch (error) {
@@ -45,8 +49,8 @@ export default async function WorkspacePage({ params, searchParams }: WorkspaceP
     if (isExplicitlySignedOut(error)) redirect("/sign-in");
     return (
       <EntryUnavailable
-        title="워크스페이스 프로젝트를 열 수 없습니다"
-        description="이 워크스페이스의 프로젝트 목록을 불러오지 못했습니다. 잠시 후 다시 시도하세요."
+        title="프로젝트를 불러올 수 없습니다"
+        description="잠시 후 다시 시도하세요."
         reference={safeRequestReference(error)}
         retryHref={`/workspaces/${encodeURIComponent(workspaceId)}`}
       />

@@ -1,136 +1,87 @@
 "use client";
 
-import type { IntegrationCaCollection, IntegrationCaType } from "@nuriteo/api-client";
-import { tv } from "tailwind-variants";
+import type { IntegrationCaBundle, IntegrationCaCollection, IntegrationCaType } from "@nuriteo/api-client";
 
-import { AdminEmptyState, AdminForm, AdminFormActionNote, AdminFormActions, AdminFormFieldSpan, AdminFormSection } from "@/app/(admin)/admin/_components/admin-form-layout.tsx";
-import { AdminCollectionHeading } from "@/app/(admin)/admin/_components/admin-surface.tsx";
+import { AdminResultNotice } from "@/app/(admin)/admin/_components/admin-notice.tsx";
 import { useIntegrationCaConsole } from "@/app/(admin)/admin/_hooks/use-integration-ca-console.ts";
 import { Badge } from "@/components/ui/badge.tsx";
 import { Button } from "@/components/ui/button.tsx";
-import { CollapsibleContent, CollapsiblePanel, CollapsibleRoot, CollapsibleTrigger } from "@/components/ui/collapsible.tsx";
+import { CollapsibleContent, CollapsibleIndicator, CollapsiblePanel, CollapsibleRoot, CollapsibleTrigger } from "@/components/ui/collapsible.tsx";
 import { TextareaField } from "@/components/ui/field.tsx";
 
-interface IntegrationCaConsoleProps {
-  readonly appearance?: "detail" | "embedded" | "standalone";
-  readonly initialCollection?: IntegrationCaCollection | undefined;
-  readonly type: IntegrationCaType;
-  readonly integrationId: string;
-}
+type CaConsole = ReturnType<typeof useIntegrationCaConsole>;
 
-const integrationCaStyles = tv({
-  slots: {
-    root: "col-span-full min-w-0",
-    list: "mt-4 grid list-none gap-2 p-0",
-    item: "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-4 rounded-md border border-muted-border bg-subtle px-4 py-3 [content-visibility:auto] [contain-intrinsic-size:auto_5rem] max-[42rem]:grid-cols-1 max-[42rem]:items-stretch max-[42rem]:[&_[data-slot=button]]:w-full",
-    itemCopy: "grid min-w-0 gap-1",
-    itemHeading: "flex flex-wrap items-center gap-2",
-    itemMeta: "text-xs text-muted-foreground",
-    fingerprint: "m-0 font-mono text-[var(--n-font-size-2xs)] leading-5 text-subtle-foreground [overflow-wrap:anywhere]",
-    message: "mt-3 mb-0 rounded-md border border-muted-border bg-subtle px-3 py-2 text-sm"
-  },
-  variants: {
-    appearance: {
-      detail: { root: "" },
-      embedded: { root: "mt-4 border-t border-muted-border pt-4" },
-      standalone: { root: "rounded-lg border border-muted-border bg-surface p-5 max-[37.5rem]:p-4" }
-    }
-  },
-  defaultVariants: { appearance: "embedded" }
-});
-
-export function IntegrationCaConsole({ appearance = "embedded", initialCollection, type, integrationId }: IntegrationCaConsoleProps) {
-  const styles = integrationCaStyles({ appearance });
-  const { activate, items, load, message, pending, stage } = useIntegrationCaConsole(initialCollection, type, integrationId);
-
+/** Most integrations use a public certificate, so this stays closed and loads only when opened. */
+export function IntegrationCaDisclosure({ integrationId, type }: { readonly integrationId: string; readonly type: IntegrationCaType }) {
+  const certificates = useIntegrationCaConsole(undefined, type, integrationId);
   return (
-    <section className={styles.root()} aria-label="사설 인증 기관">
-      {items === undefined ? (
-        <Button onClick={() => void load()} disabled={pending}>
-          CA 신뢰 기록 불러오기
-        </Button>
-      ) : (
-        <>
-          <AdminCollectionHeading>
-            <h3>사설 인증 기관</h3>
-            <Badge>등록 {items.length}개</Badge>
-          </AdminCollectionHeading>
-          <CollapsibleRoot className="mt-4">
-            <CollapsibleTrigger>새 CA 후보 등록</CollapsibleTrigger>
-            <CollapsiblePanel><CollapsibleContent><AdminForm onSubmit={(event) => void stage(event)} aria-busy={pending}>
-              <AdminFormSection orientation="stacked" title="인증서 번들" description="연동 서버를 신뢰하는 데 필요한 PEM 형식의 사설 루트 또는 중간 인증서를 등록합니다.">
-                <AdminFormFieldSpan>
-                  <TextareaField label="PEM CA 번들" name="pem" required maxLength={1_048_576} rows={5} spellCheck={false} disabled={pending} />
-                </AdminFormFieldSpan>
-              </AdminFormSection>
-              <AdminFormActions>
-                <AdminFormActionNote>최대 1MiB, 유효한 CA 인증서 64개까지 등록할 수 있습니다. 엔드포인트는 연동 설정의 값을 그대로 사용합니다.</AdminFormActionNote>
-                <Button disabled={pending}>CA 후보 저장</Button>
-              </AdminFormActions>
-            </AdminForm></CollapsibleContent></CollapsiblePanel>
-          </CollapsibleRoot>
-          {(function () {
-    if (items.length === 0) {
-        return ((
-            <AdminEmptyState title="사용자 CA가 없습니다">현재 시스템 신뢰 저장소만 사용하고 있습니다.</AdminEmptyState>
-          ));
-    }
-    return ((
-            <ul className={styles.list()}>
-              {items.map((item) => (
-                <li className={styles.item()} key={item.id}>
-                  <div className={styles.itemCopy()}>
-                    <div className={styles.itemHeading()}>
-                      <strong>{(function () {
-    if (item.state === "active") {
-        return ("활성 인증서");
-    }
-    return ("검증 대기 후보");
-})()}</strong>
-                      <Badge size="sm" tone={(function () {
-    if (item.state === "active") {
-        return ("success");
-    }
-    return ("warning");
-})()} variant="status">
-                        {(function () {
-    if (item.state === "active") {
-        return ("사용 중");
-    }
-    return ("검증 필요");
-})()}
-                      </Badge>
-                    </div>
-                    <span className={styles.itemMeta()}>
-                      CA 버전 {item.version} · {new Date(item.earliestExpiry).toLocaleDateString("ko-KR")} 만료
-                    </span>
-                    <p className={styles.fingerprint()}>SHA-256 · {item.fingerprints.join(" · ")}</p>
-                  </div>
-                  {(function () {
-    if (item.state === "candidate") {
-        return ((
-                    <Button variant="primary" disabled={pending} onClick={() => void activate(item)}>
-                      사전 점검 후 활성화
-                    </Button>
-                  ));
-    }
-    return (null);
-})()}
-                </li>
-              ))}
-            </ul>
-          ));
-})()}
-        </>
-      )}
-      {message ? <p className={styles.message()} role={(function () {
-    if (message.error) {
-        return ("alert");
-    }
-    return ("status");
-})()}>{message.text}</p> : null}
+    <section aria-label="사설 인증서">
+      <CollapsibleRoot onOpenChange={(open) => { if (open && certificates.items === undefined) void certificates.load(); }}>
+        <CollapsibleTrigger>사설 인증서 (선택)<CollapsibleIndicator>⌄</CollapsibleIndicator></CollapsibleTrigger>
+        <CollapsiblePanel>
+          <CollapsibleContent className="grid gap-5 py-4">
+            <p className="m-0">서버가 회사 내부 인증 기관(CA)의 인증서를 쓸 때만 등록하세요. 공인 인증서를 쓰면 필요하지 않습니다.</p>
+            <CertificateManager {...certificates} />
+          </CollapsibleContent>
+        </CollapsiblePanel>
+      </CollapsibleRoot>
     </section>
   );
 }
 
+export function SmtpCertificates({ initialCollection }: { readonly initialCollection: IntegrationCaCollection }) {
+  return <CertificateManager {...useIntegrationCaConsole(initialCollection, "smtp", "default")} emphasizeNextStep />;
+}
 
+function CertificateManager({ activate, emphasizeNextStep = false, items, load, message, pending, stage }: CaConsole & { readonly emphasizeNextStep?: boolean }) {
+  if (items === undefined) {
+    return (
+      <div className="grid justify-items-start gap-3" aria-busy={pending}>
+        <AdminResultNotice result={message} />
+        {pending ? <p className="m-0" role="status">인증서를 불러오는 중…</p> : <Button onClick={() => void load()}>다시 불러오기</Button>}
+      </div>
+    );
+  }
+  const hasCandidate = items.some((item) => item.state === "candidate");
+  return (
+    <>
+      {items.length === 0 ? null : (
+        <ul aria-label="등록한 인증서" className="m-0 grid list-none divide-y divide-border p-0">
+          {items.map((item) => <CertificateRow item={item} key={item.id} pending={pending} emphasized={emphasizeNextStep} onActivate={() => void activate(item)} />)}
+        </ul>
+      )}
+      <form className="grid gap-4" onSubmit={(event) => void stage(event)} aria-busy={pending}>
+        <TextareaField
+          label={items.length === 0 ? "CA 인증서 (PEM)" : "새 CA 인증서 (PEM)"}
+          description="-----BEGIN CERTIFICATE-----로 시작하는 텍스트를 붙여 넣으세요. 최대 1MiB, 인증서 64개까지 등록할 수 있습니다."
+          name="pem" required maxLength={1_048_576} rows={5} spellCheck={false} disabled={pending}
+        />
+        <p className="m-0 text-sm text-muted-foreground">저장해도 바로 적용되지 않습니다. 실제 연결을 확인한 뒤 활성화해야 적용됩니다.</p>
+        <Button className="justify-self-start max-[40rem]:w-full" type="submit" variant={emphasizeNextStep && !hasCandidate ? "primary" : "secondary"} disabled={pending}>인증서 저장</Button>
+      </form>
+      <AdminResultNotice result={message} />
+    </>
+  );
+}
+
+function CertificateRow({ emphasized, item, onActivate, pending }: {
+  readonly emphasized: boolean;
+  readonly item: IntegrationCaBundle;
+  readonly onActivate: () => void;
+  readonly pending: boolean;
+}) {
+  const active = item.state === "active";
+  const activateVariant = emphasized ? "primary" : "secondary";
+  return (
+    <li className="flex flex-wrap items-center justify-between gap-3 py-3 first:pt-0">
+      <div className="grid min-w-0 flex-1 basis-64 gap-1">
+        <span className="flex flex-wrap items-center gap-2 text-sm font-medium text-foreground">
+          {new Date(item.earliestExpiry).toLocaleDateString("ko-KR")}까지 유효
+          <Badge size="sm" tone={active ? "success" : "warning"} variant="status">{active ? "적용 중" : "확인 필요"}</Badge>
+        </span>
+        <span className="font-mono text-xs text-muted-foreground [overflow-wrap:anywhere]">SHA-256 {item.fingerprints.join(", ")}</span>
+      </div>
+      {active ? null : <Button variant={activateVariant} disabled={pending} onClick={onActivate}>연결 확인 후 적용</Button>}
+    </li>
+  );
+}

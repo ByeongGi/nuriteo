@@ -378,10 +378,19 @@ function testUxSourceContracts() {
     read("src/app/(admin)/admin/access/invitations/_components/activation-invitations.tsx"),
     read("src/app/(admin)/admin/access/invitations/_hooks/use-activation-invitations.ts")
   ].join("\n");
-  const organizations = [
-    read("src/app/(authenticated)/organizations/_components/organization-console.tsx"),
-    read("src/app/(authenticated)/organizations/_hooks/use-organization.ts")
+  const workspaceCreation = read("src/app/(authenticated)/workspaces/new/organization/_hooks/use-workspace-create-form.ts");
+  const members = "src/app/(workspace)/workspaces/[workspaceId]/members";
+  const inviteForm = [
+    read(`${members}/invite/_components/member-invite-form.tsx`),
+    read(`${members}/invite/_hooks/use-member-invite-form.ts`)
   ].join("\n");
+  const invitationDirectory = read(`${members}/invitations/_hooks/use-invitation-directory.ts`);
+  const invitationLink = read(`${members}/_components/invitation-link.tsx`);
+  const invitePage = read(`${members}/invite/page.tsx`);
+  const invitationsPage = read(`${members}/invitations/page.tsx`);
+  const memberPage = read(`${members}/[userId]/page.tsx`);
+  const memberRemoval = read(`${members}/[userId]/_components/member-management.tsx`);
+  const organizations = [workspaceCreation, inviteForm, invitationDirectory, invitationLink].join("\n");
   const accept = read("src/app/(authenticated)/organization-invitations/accept/_hooks/use-accept-invitation.ts");
   const organizationPage = read("src/app/(authenticated)/organizations/page.tsx");
   const guard = read("src/lib/use-exclusive-mutation.ts");
@@ -390,17 +399,26 @@ function testUxSourceContracts() {
   assert.match(admin, /activationUrl\.consume\(\)/u);
   assert.match(admin, /delivery === "email_queued"/u);
   assert.match(admin, /전송 대기열에 추가했습니다/u);
-  assert.match(organizations, /acceptUrl\.consume\(\)/u);
-  assert.match(organizations, /delivery === "email_queued"/u);
-  assert.match(organizations, /name="email" type="text" inputMode="email"/u);
-  assert.match(organizations, /aria-describedby="organization-invitation-email-help"/u);
-  assert.doesNotMatch(organizations, /name="email"[^>]*maxLength/u);
+  for (const source of [inviteForm, invitationDirectory]) {
+    assert.match(source, /acceptUrl\.consume\(\)/u);
+    assert.match(source, /delivery === "email_queued"/u);
+  }
+  assert.match(invitationLink, /화면을 떠나면 다시 볼 수 없으니/u);
+  assert.match(inviteForm, /inputMode="email"/u);
+  assert.match(inviteForm, /name="email"[^/]*type="text"/u);
+  assert.match(inviteForm, /description="초대할 사람이 누리터 로그인에 쓰는 이메일을 입력하세요/u);
+  assert.doesNotMatch(inviteForm, /maxLength/u);
   assert.doesNotMatch(organizations, /name="inviteeUserId"|Invitee user ID/u);
+  for (const page of [invitePage, invitationsPage]) assert.match(page, /if \(!context\.canManage\) redirect\(/u);
+  assert.match(memberPage, /const canChange = context\.canManage && !isCurrentUser/u);
+  assert.match(memberRemoval, /<ConfirmationDialog/u);
+  assert.match(memberRemoval, /새 초대가 필요합니다/u);
+  assert.match(workspaceCreation, /readCsrfCredential\(\)/u);
+  assert.match(workspaceCreation, /router\.replace\(await createdWorkspaceHref\(created\.data\.id\)\)/u, "creating a workspace must open it");
   assert.match(accept, /\/workspaces\?joined=1/u);
   assert.match(accept, /\/workspaces\?invitation=declined/u);
   assert.match(organizationPage, /getCurrentWorkspaces\(await createServerApiClient\(\)\)/u);
   assert.match(organizationPage, /redirect\(`\/workspaces\/\$\{encodeURIComponent\(workspace\.storageScopeId\)\}\/members`\)/u);
-  assert.match(organizations, /canManage/u);
   assert.match(guard, /if \(locked\.current\) return false/u);
   assert.match(guard, /finally/u);
   assert.doesNotMatch(`${activation}\n${admin}\n${organizations}\n${accept}`, /localStorage|sessionStorage|console\./u);

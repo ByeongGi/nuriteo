@@ -182,7 +182,8 @@ try {
     const projectStudioPath = `${projectBasePath}/${projectId}/studio`;
     const projectsUrl = `${standalone.origin}${projectsPath}?state=active`;
     await Promise.all([admin.goto(projectsUrl, { waitUntil: "networkidle" }), member.goto(projectsUrl, { waitUntil: "networkidle" })]);
-    assert.equal(await member.getByText("프로젝트를 선택하세요").count(), 1);
+    assert.equal(await member.getByText("볼 수 있는 프로젝트가 없습니다").count(), 1);
+    assert.equal(await member.getByRole("link", { name: "새 프로젝트" }).count(), 0, "only owners can create organization Projects");
 
     await admin.goto(`${standalone.origin}/projects?workspace=${scopeId}&state=active`, { waitUntil: "networkidle" });
     assertCanonicalLocation(admin, projectsPath, "active");
@@ -190,8 +191,8 @@ try {
     assertCanonicalLocation(admin, projectsPath, "active");
 
     await admin.getByRole("link", { name: "새 프로젝트" }).click();
-    await admin.getByLabel("슬러그").fill("alpha-project");
     await admin.getByLabel("프로젝트 이름", { exact: true }).fill("Alpha Project");
+    assert.equal(await admin.getByLabel("프로젝트 주소").inputValue(), "alpha-project");
     const createResponse = admin.waitForResponse((response) => response.request().method() === "POST" && response.url().endsWith("/projects"));
     await admin.getByRole("button", { name: "프로젝트 만들기" }).click();
     assert.equal((await createResponse).status(), 201);
@@ -200,9 +201,11 @@ try {
     await admin.getByText("Alpha Project", { exact: true }).first().waitFor();
     assert.equal(await admin.getByLabel("프로젝트 이름", { exact: true }).count(), 0, "Studio must not expose project settings fields");
 
-    await admin.goto(`${standalone.origin}/projects/${projectId}/studio?workspace=${scopeId}`, { waitUntil: "networkidle" });
+    await admin.goto(`${standalone.origin}/projects/${projectId}/studio?workspace=${scopeId}`, { waitUntil: "domcontentloaded" });
+    await admin.waitForURL((url) => url.pathname === projectStudioPath, { waitUntil: "domcontentloaded" });
     assertCanonicalLocation(admin, projectStudioPath);
-    await admin.goto(`${standalone.origin}/workspaces/${scopeId}/projects/${projectId}/studio`, { waitUntil: "networkidle" });
+    await admin.goto(`${standalone.origin}/workspaces/${scopeId}/projects/${projectId}/studio`, { waitUntil: "domcontentloaded" });
+    await admin.waitForURL((url) => url.pathname === projectStudioPath, { waitUntil: "domcontentloaded" });
     assertCanonicalLocation(admin, projectStudioPath);
     await admin.goto(`${standalone.origin}${projectSettingsPath}`, { waitUntil: "networkidle" });
     assertCanonicalLocation(admin, projectSettingsPath);
@@ -213,12 +216,12 @@ try {
     assertCanonicalLocation(admin, projectSettingsPath);
     await admin.setViewportSize({ width: 390, height: 844 });
     assert.equal(await admin.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
-    const mobileStudioBounds = await admin.getByRole("link", { name: "Studio에서 열기" }).boundingBox();
+    const mobileStudioBounds = await admin.getByRole("link", { name: "Studio 열기" }).boundingBox();
     assert.ok(mobileStudioBounds, "the Project Studio action must remain available on mobile");
     await admin.setViewportSize({ width: 1600, height: 1100 });
 
     await admin.goto(`${standalone.origin}/workspaces/${personalScopeId}?state=active`, { waitUntil: "networkidle" });
-    assert.equal(await admin.getByRole("heading", { name: "Alpha Project", exact: true }).count(), 0);
+    assert.equal(await admin.getByText("Alpha Project", { exact: true }).count(), 0);
     await admin.goto(projectsUrl, { waitUntil: "networkidle" });
     await admin.getByText("Alpha Project", { exact: true }).click();
     await admin.waitForURL((url) => url.pathname === projectStudioPath);
@@ -227,15 +230,15 @@ try {
     assertCanonicalLocation(admin, projectSettingsPath);
     await admin.getByRole("heading", { name: "일반 설정", exact: true }).waitFor();
 
-    const projectNameInput = admin.getByLabel("프로젝트 이름");
+    const projectNameInput = admin.getByRole("textbox", { name: "프로젝트 이름" });
     await projectNameInput.fill("Stale attempt");
     await admin.getByRole("button", { name: "이름 저장" }).click();
     await admin.getByText(/프로젝트 정보가 변경되었습니다/u).waitFor();
     await projectNameInput.fill("Renamed Project");
     await admin.getByRole("button", { name: "이름 저장" }).click();
     await admin.getByRole("status").getByText("프로젝트 이름을 저장했습니다.").waitFor();
-    await admin.getByRole("link", { name: "위험 영역" }).click();
-    await admin.getByRole("heading", { level: 1, name: "위험 영역", exact: true }).waitFor();
+    await admin.getByRole("link", { name: "보관과 삭제" }).click();
+    await admin.getByRole("heading", { level: 2, name: "보관과 삭제", exact: true }).waitFor();
     await admin.getByRole("button", { name: "프로젝트 보관" }).click();
     await admin.getByRole("button", { name: "프로젝트 복원" }).waitFor();
     await admin.getByRole("button", { name: "프로젝트 복원" }).click();

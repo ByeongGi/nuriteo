@@ -1,22 +1,22 @@
 import type { ReactNode } from "react";
-import { tv } from "tailwind-variants";
 
-import { AccountNavigation } from "#src/app/(authenticated)/account/_components/account-navigation.tsx";
+import { PageHeader } from "#src/components/ui/page-header.tsx";
+import { PageTabs } from "#src/components/ui/page-tabs.tsx";
+import { Page } from "#src/components/ui/page.tsx";
 
-const accountLayoutStyles = tv({
-  slots: {
-    root: "mx-auto grid w-full max-w-[68rem] gap-4 px-6 py-6 max-[48rem]:px-4 max-[48rem]:py-4",
-    content: "min-w-0 [&_.workspace-page]:!w-full [&_.workspace-page]:!p-0"
-  }
-});
+const accountTabs = [
+  { href: "/account/security", label: "보안" },
+  { href: "/account/identities", label: "연결된 로그인" },
+  { href: "/account/tokens", label: "개인 토큰" },
+  { href: "/account/notifications", label: "알림 설정" }
+] as const;
 
 export default function AccountLayout({ children }: Readonly<{ children: ReactNode }>) {
-  const styles = accountLayoutStyles();
   return (
-    <div className={styles.root()} data-slot="account-layout">
-      <AccountNavigation />
-      <div className={styles.content()}>{children}</div>
-    </div>
+    <Page>
+      <PageHeader title="계정 설정" />
+      <PageTabs items={accountTabs} label="계정 설정" />
+      {children}
+    </Page>
   );
 }
-

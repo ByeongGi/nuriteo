@@ -1,7 +1,9 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useDeferredValue, useMemo, useState } from "react";
 
+import { notificationCopy } from "@/app/(authenticated)/notifications/_utils/notification-copy.ts";
 import { readCsrfCredential } from "@/lib/api/browser-security.ts";
 import { createBrowserApiClient } from "@/lib/api/browser-client.ts";
 import { useExclusiveMutation } from "@/lib/use-exclusive-mutation.ts";
@@ -13,7 +15,11 @@ import type { NotificationInbox, NotificationInboxItem, NotificationStatus } fro
 type View = "active" | "archived";
 type ClassificationFilter = "all" | NotificationInboxItem["classification"];
 
+// A shorter list is faster to read than to search.
+const FILTERABLE_ITEM_COUNT = 6;
+
 export function useNotificationCenter(initialActive: NotificationInbox, initialArchived: NotificationInbox) {
+  const router = useRouter();
   const mutation = useExclusiveMutation();
   const [view, setView] = useState<View>("active");
   const [active, setActive] = useState(initialActive);
@@ -24,10 +30,11 @@ export function useNotificationCenter(initialActive: NotificationInbox, initialA
   const [feedback, setFeedback] = useState<{ readonly error: boolean; readonly text: string }>();
   const collection = view === "active" ? active : archived;
   const normalizedQuery = deferredQuery.trim().toLocaleLowerCase("ko-KR");
-  const visibleItems = useMemo(() => collection.items.filter((item) => (
-    (classification === "all" || item.classification === classification)
-    && (normalizedQuery === "" || `${item.title} ${item.summary}`.toLocaleLowerCase("ko-KR").includes(normalizedQuery))
-  )), [classification, collection.items, normalizedQuery]);
+  const visibleItems = useMemo(() => collection.items.filter((item) => {
+    if (classification !== "all" && item.classification !== classification) return false;
+    const { summary, title } = notificationCopy(item);
+    return normalizedQuery === "" || `${title} ${summary}`.toLocaleLowerCase("ko-KR").includes(normalizedQuery);
+  }), [classification, collection.items, normalizedQuery]);
 
   function reconcileItem(item: NotificationInboxItem) {
     setActive((current) => ({
@@ -56,6 +63,8 @@ export function useNotificationCenter(initialActive: NotificationInbox, initialA
           { csrfToken: readCsrfCredential() }
         );
         reconcileItem(result.data);
+        // The unread count in the application shell is rendered on the server.
+        router.refresh();
       } catch (error) {
         setFeedback(notificationFailure(error));
       }
@@ -84,15 +93,25 @@ export function useNotificationCenter(initialActive: NotificationInbox, initialA
     });
   }
 
+  function clearFilters() {
+    setQuery("");
+    setClassification("all");
+  }
+
   function selectView(value: unknown) {
     setView(value as View);
+    setFeedback(undefined);
+    clearFilters();
   }
+
+  const hasFilters = query !== "" || classification !== "all";
 
   return {
     active,
     archived,
     changeStatus,
     classification,
+    clearFilters,
     collection,
     feedback,
     isFiltering: query !== deferredQuery,
@@ -102,6 +121,7 @@ export function useNotificationCenter(initialActive: NotificationInbox, initialA
     selectView,
     setClassification,
     setQuery,
+    showFilters: hasFilters || collection.nextCursor !== null || collection.items.length >= FILTERABLE_ITEM_COUNT,
     view,
     visibleItems
   };
@@ -133,10 +153,10 @@ function unreadAfter(current: NotificationInbox, item: NotificationInboxItem) {
 
 function notificationFailure(error: unknown): { readonly error: true; readonly text: string } {
   if (error instanceof ApiError && error.code === "COMMIT_OUTCOME_UNKNOWN") {
-    return { error: true, text: "서버가 변경사항을 저장했을 수 있습니다. 페이지를 새로고침해 최신 상태를 확인하세요." };
+    return { error: true, text: "변경이 저장되었을 수 있습니다. 페이지를 새로고침해 최신 상태를 확인하세요." };
   }
   if (error instanceof ApiError && (error.status === 412 || error.status === 428)) {
     return { error: true, text: "이 알림이 다른 곳에서 변경되었습니다. 페이지를 새로고침해 최신 상태를 확인하세요." };
   }
-  return { error: true, text: "알림 서비스를 일시적으로 사용할 수 없습니다. 이전 상태는 그대로 보존했습니다." };
+  return { error: true, text: "서버 문제로 완료하지 못했습니다. 알림은 그대로 있습니다. 잠시 후 다시 시도하세요." };
 }

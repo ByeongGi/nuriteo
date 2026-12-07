@@ -18,17 +18,15 @@ import {
 } from "#src/lib/api/presentation-error.ts";
 import { createServerApiClient } from "#src/lib/api/server-client.ts";
 import { parseThemeMode, THEME_COOKIE_NAME } from "#src/lib/theme.ts";
-import {
-  AuthenticatedShellFrame,
-  AuthenticatedShellLoading
-} from "@/app/(authenticated)/_components/authenticated-shell-frame.tsx";
+import { AppShell, AppShellLoading } from "#src/app/_components/app-shell.tsx";
+import { AuthenticatedNavigation } from "@/app/(authenticated)/_components/authenticated-navigation.tsx";
 import { signInHref } from "@/app/(public)/sign-in/_utils/return-to.ts";
 
 export default function AuthenticatedLayout({
   children
 }: Readonly<{ children: ReactNode }>) {
   return (
-    <Suspense fallback={<AuthenticatedShellLoading />}>
+    <Suspense fallback={<AppShellLoading label="워크스페이스를 불러오는 중" />}>
       <AuthenticatedSessionBoundary>{children}</AuthenticatedSessionBoundary>
     </Suspense>
   );
@@ -68,7 +66,7 @@ async function AuthenticatedSessionBoundary({ children }: Readonly<{ children: R
 
     return (
       <EntryUnavailable
-        description="세션을 확인하지 못했습니다. Core 서비스 상태를 확인한 뒤 다시 시도하세요."
+        description="서버와 연결하지 못했습니다. 저장된 작업은 그대로입니다. 잠시 후 다시 시도하세요."
         reference={safeRequestReference(error)}
         retryHref="/workspaces"
         title="워크스페이스를 일시적으로 사용할 수 없습니다"
@@ -81,16 +79,18 @@ async function AuthenticatedSessionBoundary({ children }: Readonly<{ children: R
   const themeMode = parseThemeMode(cookieStore.get(THEME_COOKIE_NAME)?.value);
   const unreadCount = notifications?.data.unreadCount ?? 0;
   return (
-    <AuthenticatedShellFrame
+    <AppShell
+      area="home"
       displayName={current.data.user.display_name}
       email={current.data.user.email}
       isInstanceAdmin={current.data.user.is_instance_admin}
       maintenanceReadOnly={maintenance?.readOnly}
+      navigation={<AuthenticatedNavigation />}
       themeMode={themeMode}
       unreadCount={unreadCount}
       workspaces={workspaces}
     >
       {children}
-    </AuthenticatedShellFrame>
+    </AppShell>
   );
 }

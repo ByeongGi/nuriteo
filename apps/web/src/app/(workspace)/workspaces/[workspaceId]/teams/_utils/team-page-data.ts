@@ -23,6 +23,7 @@ import type {
 import "server-only";
 
 import { redirect } from "next/navigation";
+import { cache } from "react";
 
 import { createServerApiClient } from "#src/lib/api/server-client.ts";
 
@@ -45,6 +46,7 @@ export async function loadTeamCollectionContext(workspaceId: string) {
 
   return {
     canCreateTeam: current.data.user.is_instance_admin || organizationRole === "owner",
+    canInviteMembers: organizationRole === "owner",
     client,
     currentUserId: current.data.user.id,
     organization: organization.data,
@@ -54,7 +56,8 @@ export async function loadTeamCollectionContext(workspaceId: string) {
   };
 }
 
-export async function loadTeamContext(workspaceId: string, teamId: string) {
+/** The team layout and its tab load the same data, so one request shares the result. */
+export const loadTeamContext = cache(async (workspaceId: string, teamId: string) => {
   const collection = await loadTeamCollectionContext(workspaceId);
   if (!collection.teams.some((team) => team.id === teamId)) redirect(`/workspaces/${encodeURIComponent(workspaceId)}/teams`);
 
@@ -81,7 +84,7 @@ export async function loadTeamContext(workspaceId: string, teamId: string) {
     team: team.data,
     teamEtag: team.etag
   };
-}
+});
 
 async function visibleGrantedProjects(
   client: Awaited<ReturnType<typeof createServerApiClient>>,

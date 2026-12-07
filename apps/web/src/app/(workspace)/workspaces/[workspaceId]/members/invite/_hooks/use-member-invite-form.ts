@@ -32,7 +32,7 @@ export function useMemberInviteForm(organizationId: string) {
       setError(undefined); setStatus(undefined); setOneTimeUrl(undefined);
       try {
         const result = await issueOrganizationInvitation(createBrowserApiClient(), { organizationId, email: parsed.data.email, role: parsed.data.role }, { csrfToken: readCsrfCredential() });
-        if (result.data.delivery === "email_queued") setStatus("초대 이메일을 전송 대기열에 추가했습니다.");
+        if (result.data.delivery === "email_queued") setStatus("초대 이메일을 보내도록 예약했습니다. 수락 여부는 초대 내역에서 확인하세요.");
         else setOneTimeUrl(result.data.acceptUrl.consume());
         form.reset();
       } catch (cause) { setError(collaborationError(cause, "organization-invitation-issue")); }

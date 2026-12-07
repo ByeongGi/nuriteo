@@ -54,7 +54,7 @@ export function useBackupConsole(initial: BackupState, initialOperations: AdminB
     event.preventDefault();
     const parsed = backupPolicySchema.safeParse(draft);
     if (!parsed.success) {
-      setFeedback({ error: true, text: parsed.error.issues[0]?.message ?? "일정, 시간대와 보존 한도를 확인해 주세요." });
+      setFeedback({ error: true, text: parsed.error.issues[0]?.message ?? "일정과 보관 개수가 허용 범위 안에 있는지 확인하세요." });
       return;
     }
     await mutation.run(async () => {
@@ -68,7 +68,7 @@ export function useBackupConsole(initial: BackupState, initialOperations: AdminB
         });
         setState(result.data);
         setDraft(result.data.policy);
-        setFeedback({ error: false, text: "백업 정책을 저장하고 감사 로그에 기록했습니다." });
+        setFeedback({ error: false, text: "백업 설정을 저장하고 감사 로그에 기록했습니다. 다음 자동 백업부터 적용됩니다." });
       } catch (error) {
         setFeedback({ error: true, text: backupError(error) });
       }
@@ -85,9 +85,11 @@ export function useBackupConsole(initial: BackupState, initialOperations: AdminB
           { headers: { "x-csrf-token": readCsrfCredential() } }
         );
         setState(result.data);
+        setOperationPages((current) => withLatestOperations(current, result.data.operations));
+        setOperationPageIndex(0);
         setFeedback({
           error: false,
-          text: `${backupActionLabel(kind)} 작업을 대기열에 추가했습니다. 장기 실행 작업은 브라우저 요청이 끝난 뒤에도 계속됩니다.`
+          text: `${backupActionLabel(kind)} 작업을 대기열에 추가했습니다. 이 화면을 닫아도 계속되며, 결과는 현황의 작업 기록에 나타납니다.`
         });
       } catch (error) {
         setFeedback({ error: true, text: backupError(error) });
@@ -112,17 +114,30 @@ export function useBackupConsole(initial: BackupState, initialOperations: AdminB
   };
 }
 
+function withLatestOperations(
+  pages: readonly AdminBackupOperationCollection[],
+  latest: AdminBackupOperationCollection["items"]
+): readonly AdminBackupOperationCollection[] {
+  const known = new Set(pages.flatMap((page) => page.items.map((operation) => operation.id)));
+  const updates = new Map(latest.map((operation) => [operation.id, operation]));
+  const added = latest.filter((operation) => !known.has(operation.id));
+  return pages.map((page, index) => ({
+    ...page,
+    items: [...(index === 0 ? added : []), ...page.items.map((operation) => updates.get(operation.id) ?? operation)]
+  }));
+}
+
 export function backupActionLabel(kind: AdminBackupOperationKind) {
-  return ({ create: "백업 생성", verify: "복구 지점 검증", drill: "복구 훈련", prune: "보존 대상 정리" })[kind];
+  return ({ create: "백업 만들기", verify: "백업 검증", drill: "복구 훈련", prune: "오래된 백업 삭제" })[kind];
 }
 
 function backupError(error: unknown) {
   if (error instanceof ApiError) {
-    if (error.code === "REAUTHENTICATION_REQUIRED") return "보안을 위해 다시 로그인한 뒤 백업 변경을 다시 시도하세요.";
-    if (error.status === 403) return "이 백업 변경을 수행할 관리자 권한이 없습니다.";
-    if (error.status === 409) return "다른 백업 작업이 이미 대기 중이거나 실행 중입니다.";
-    if (error.status === 412) return "다른 곳에서 백업 정책이 변경되었습니다. 페이지를 새로 고친 뒤 다시 시도하세요.";
-    if (error.status === 422) return "일정, 시간대와 보존 한도를 확인해 주세요.";
+    if (error.code === "REAUTHENTICATION_REQUIRED") return "보안을 위해 다시 로그인한 뒤 시도하세요.";
+    if (error.status === 403) return "백업을 관리할 권한이 없습니다.";
+    if (error.status === 409) return "다른 백업 작업이 진행 중입니다. 끝난 뒤 다시 시도하세요.";
+    if (error.status === 412) return "다른 곳에서 백업 설정이 변경되었습니다. 페이지를 새로 고친 뒤 다시 시도하세요.";
+    if (error.status === 422) return "일정과 보관 개수가 허용 범위 안에 있는지 확인하세요.";
   }
-  return "백업 요청을 완료하지 못했습니다. 현재 상태를 새로 고친 뒤 다시 시도하세요.";
+  return "요청을 완료하지 못했습니다. 페이지를 새로 고친 뒤 다시 시도하세요.";
 }

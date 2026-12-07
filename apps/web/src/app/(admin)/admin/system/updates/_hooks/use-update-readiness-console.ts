@@ -14,7 +14,7 @@ import type { AdminUpdateHistory, AdminUpdateReadiness } from "@/app/(admin)/adm
 export function useUpdateReadinessConsole(readiness: AdminUpdateReadiness) {
   const router = useRouter();
   const mutation = useExclusiveMutation();
-  const [acknowledged, setAcknowledged] = useState(false);
+  const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState<string>();
   const [notice, setNotice] = useState<string>();
 
@@ -28,16 +28,25 @@ export function useUpdateReadinessConsole(readiness: AdminUpdateReadiness) {
           { targetRelease: readiness.targetRelease, acknowledged: true },
           { headers: { "x-csrf-token": readCsrfCredential() } }
         );
-        setAcknowledged(false);
-        setNotice("업데이트 승인을 기록했습니다. 업데이트는 시작하지 않았습니다.");
+        setNotice("승인을 기록했습니다. 업데이트는 시작하지 않았습니다. 서버에서 직접 실행하세요.");
         router.refresh();
       } catch (cause) {
         setError(approvalError(cause));
+      } finally {
+        setConfirming(false);
       }
     });
   }
 
-  return { acknowledged, approve, error, mutation, notice, setAcknowledged };
+  return {
+    approve,
+    closeConfirmation: () => setConfirming(false),
+    confirming,
+    error,
+    mutation,
+    notice,
+    openConfirmation: () => setConfirming(true)
+  };
 }
 
 export function useUpdateApprovalHistory(history: AdminUpdateHistory) {
@@ -60,7 +69,7 @@ export function useUpdateApprovalHistory(history: AdminUpdateHistory) {
       setPages((current) => [...current, next]);
       setPageIndex((current) => current + 1);
     } catch {
-      setPageError("다음 승인 이력을 불러오지 못했습니다.");
+      setPageError("다음 페이지를 불러오지 못했습니다. 잠시 뒤 다시 시도하세요.");
     } finally {
       setLoading(false);
     }
@@ -82,10 +91,10 @@ function approvalError(error: unknown): string {
       return "업데이트를 승인할 관리자 권한이 없습니다.";
     }
     if (error.status === 409) {
-      return "준비 상태가 변경되어 승인을 기록하지 않았습니다. 최신 차단 요인을 검토하세요.";
+      return "준비 상태가 변경되어 승인을 기록하지 않았습니다. 페이지를 새로 고쳐 해결할 문제를 확인하세요.";
     }
     if (error.code === "COMMIT_OUTCOME_UNKNOWN") {
-      return "승인 결과를 확인할 수 없습니다. 기록을 새로 불러온 뒤 다시 시도하세요.";
+      return "승인 결과를 확인할 수 없습니다. 승인 이력을 확인한 뒤 다시 시도하세요.";
     }
   }
   return "승인을 기록하지 못했습니다. 업데이트는 시작되지 않았습니다.";

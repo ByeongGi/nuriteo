@@ -1,12 +1,12 @@
 import type { Metadata } from "next";
 
 import { loadMfaRoute } from "@/app/(public)/mfa/_utils/load-mfa-route.ts";
-import { MfaSecurity } from "@/app/(public)/mfa/_components/security.tsx";
+import { MfaSetup } from "@/app/(public)/mfa/_components/security.tsx";
 import { EntryUnavailable } from "@/app/_components/entry-unavailable.tsx";
 
 export const metadata: Metadata = {
   description: "인증 앱을 등록하고 일회용 복구 코드를 안전하게 보관합니다.",
-  title: "다단계 인증 설정"
+  title: "2단계 인증 설정"
 };
 
 export default async function MfaSetupPage() {
@@ -21,5 +21,5 @@ export default async function MfaSetupPage() {
       />
     );
   }
-  return <MfaSecurity displayName={route.displayName} status={route.status} view="setup" />;
+  return <MfaSetup displayName={route.displayName} status={route.status} />;
 }

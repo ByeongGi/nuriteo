@@ -3,6 +3,7 @@
 import { useState } from "react";
 
 import { SelectField } from "#src/components/ui/field.tsx";
+import { MenuGroupLabel, MenuRadioGroup, MenuRadioItem, MenuRadioItemIndicator } from "#src/components/ui/menu.tsx";
 import { parseThemeMode, THEME_COOKIE_NAME, THEME_MODES } from "#src/lib/theme.ts";
 import type { ThemeMode } from "#src/lib/theme.ts";
 
@@ -14,7 +15,7 @@ interface ThemeSelectorProps {
   triggerClassName?: string;
 }
 
-export function ThemeSelector({ className, initialMode, triggerClassName }: ThemeSelectorProps) {
+function useThemeMode(initialMode: ThemeMode) {
   const [mode, setMode] = useState(initialMode);
 
   function updateTheme(value: string) {
@@ -24,6 +25,26 @@ export function ThemeSelector({ className, initialMode, triggerClassName }: Them
     setMode(nextMode);
   }
 
+  return { mode, updateTheme };
+}
+
+export function ThemeMenuGroup({ initialMode }: Readonly<{ initialMode: ThemeMode }>) {
+  const { mode, updateTheme } = useThemeMode(initialMode);
+  return (
+    <MenuRadioGroup value={mode} onValueChange={updateTheme}>
+      <MenuGroupLabel>화면 테마</MenuGroupLabel>
+      {THEME_MODES.map((themeMode) => (
+        <MenuRadioItem key={themeMode} value={themeMode}>
+          <span className="grid size-4 place-items-center"><MenuRadioItemIndicator>✓</MenuRadioItemIndicator></span>
+          <span>{themeLabel(themeMode)}</span>
+        </MenuRadioItem>
+      ))}
+    </MenuRadioGroup>
+  );
+}
+
+export function ThemeSelector({ className, initialMode, triggerClassName }: ThemeSelectorProps) {
+  const { mode, updateTheme } = useThemeMode(initialMode);
   return (
     <SelectField
       {...(className === undefined ? {} : { className })}

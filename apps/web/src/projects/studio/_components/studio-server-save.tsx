@@ -1,10 +1,17 @@
 "use client";
 
+import { useState } from "react";
+
+import { getProject } from "@/services/projects/api.ts";
 import { Button } from "#src/components/ui/button.tsx";
 import { createBrowserApiClient } from "#src/lib/api/browser-client.ts";
 import { readCsrfCredential } from "#src/lib/api/browser-security.ts";
 import { createRetryableLazyFeature } from "#src/lib/retryable-lazy-feature.ts";
-import { recoveryActionLabel, serverSavePhaseLabel } from "@/projects/studio/_utils/studio-shell-labels.ts";
+import { ConfirmationDialog } from "#src/components/ui/confirmation-dialog.tsx";
+import { StudioIcon } from "@/projects/studio/_components/studio-icon.tsx";
+import { StudioIconButton } from "@/projects/studio/_components/studio-icon-button.tsx";
+import { noticeTones } from "@/projects/studio/_components/studio-ide-styles.ts";
+import { recoveryActionLabel, runtimeDiagnosticCopy, serverSaveFailureMessage, serverSavePhaseLabel } from "@/projects/studio/_utils/studio-shell-labels.ts";
 import type { StudioShellSession } from "@/projects/studio/_utils/studio-shell-session.ts";
 import type { RuntimeRecoveryActionKind } from "#src/runtime/runtime-adapter.ts";
 
@@ -71,7 +78,7 @@ export function bindStudioServerSave(session: StudioShellSession): void {
     }
   }
 
-  async function saveToServer() {
+  async function saveToServer({ replaceServerContent = false }: { readonly replaceServerContent?: boolean } = {}) {
     const adapter = adapterRef.current;
     if (!adapter || !projectEtag || isServerSaving || runtime.localDraftAccess !== "writer") return;
     const controller = new AbortController();
@@ -80,19 +87,24 @@ export function bindStudioServerSave(session: StudioShellSession): void {
     setError(undefined);
     setServerSaveFailure(undefined);
     setIsServerSaving(true);
-    setServerSaveStatus("서버 저장 계획을 준비하는 중…");
+    setServerSaveStatus("서버 저장을 준비하는 중…");
     try {
       const hadPendingDraft = editorDraftsRef.current.pending.size > 0;
       session.flushPendingDrafts(adapter);
       if (hadPendingDraft) setEditorStatus("서버 저장을 위해 로컬 초안에 적용됨");
       const { saveCurrentProject } = await saveFeature.load();
+      const client = createBrowserApiClient();
+      const owner = { ownerType: project.ownerType, ownerId: project.ownerId };
+      const baseEtag = replaceServerContent
+        ? (await getProject(client, { owner, projectId: project.id }, { signal: controller.signal })).etag
+        : projectEtag;
       const result = await saveCurrentProject({
-        client: createBrowserApiClient(),
+        client,
         csrfToken: readCsrfCredential(),
-        owner: { ownerType: project.ownerType, ownerId: project.ownerId },
+        owner,
         projectId: project.id,
         storageScopeId: project.storageScopeId,
-        projectEtag,
+        projectEtag: baseEtag,
         snapshotCurrentTree: () => adapter.workspace.snapshotBundleFiles(),
         currentRevision: () => adapter.workspace.currentRevision(),
         signal: controller.signal,
@@ -113,9 +125,7 @@ export function bindStudioServerSave(session: StudioShellSession): void {
       if (!controller.signal.aborted) {
         const stale = cause instanceof Error && "status" in cause && (cause as { status?: unknown }).status === 412;
         setServerSaveFailure(stale ? "stale" : "retry");
-        setError(stale
-          ? "저장 전에 서버 프로젝트가 변경되었습니다. 로컬 초안은 보존되므로 최신 프로젝트를 불러온 뒤 다시 시도하세요."
-          : "서버 저장을 완료하지 못했습니다. 로컬 초안은 보존되므로 서비스가 준비되면 다시 시도하세요.");
+        setError(serverSaveFailureMessage(stale ? "stale" : "retry"));
         setServerSaveStatus("서버 저장 실패 · 로컬 초안 보존됨");
       }
     } finally {
@@ -127,22 +137,86 @@ export function bindStudioServerSave(session: StudioShellSession): void {
   session.saveToServer = saveToServer;
 }
 
-export function StudioServerSaveFailure({ session }: { readonly session: StudioShellSession }) {
+export function StudioNotices({ session }: { readonly session: StudioShellSession }) {
   const {
     canWriteLocalDraft,
     css,
+    error,
     isServerSaving,
-    onProjectReload,
+    recoveryDiagnostics,
+    runtime,
     saveToServer,
-    serverSaveFailure
+    serverSaveFailure,
+    setError
   } = session;
-  function serverSaveRecovery() {
-    if (serverSaveFailure === "retry") return (<Button type="button" size="sm" disabled={isServerSaving || !canWriteLocalDraft} onClick={() => void saveToServer()}>서버 저장 다시 시도</Button>);
-    return (<Button type="button" size="sm" onClick={() => onProjectReload?.()}>최신 프로젝트 다시 불러오기</Button>);
-  }
+  const saveFailureMessage = serverSaveFailure ? serverSaveFailureMessage(serverSaveFailure) : undefined;
+  const isShownElsewhere = error === saveFailureMessage || recoveryDiagnostics.some((diagnostic) => diagnostic.message === error);
+  const errorDiagnostic = runtime.diagnostics.find((diagnostic) => diagnostic.message === error);
+  const errorMessage = errorDiagnostic ? runtimeDiagnosticCopy(errorDiagnostic).message : error;
   return (
     <>
-      {serverSaveFailure ? <div className={css.recoveryActions()} aria-label="서버 저장 복구">{serverSaveRecovery()}</div> : null}
+      {serverSaveFailure !== undefined && (
+        <div className={css.notice({ className: noticeTones.danger })}>
+          <StudioIcon name="error" />
+          <p role="alert">{saveFailureMessage}</p>
+          {serverSaveFailure === "retry"
+            ? <Button type="button" size="sm" disabled={isServerSaving || !canWriteLocalDraft} onClick={() => void saveToServer()}>서버 저장 다시 시도</Button>
+            : <SaveConflictActions session={session} />}
+        </div>
+      )}
+      {error && !isShownElsewhere ? (
+        <div className={css.notice({ className: noticeTones.danger })}>
+          <StudioIcon name="error" />
+          <p role="alert">{errorMessage}</p>
+          <StudioIconButton icon="close" label="알림 닫기" onClick={() => setError(undefined)} />
+        </div>
+      ) : null}
+    </>
+  );
+}
+
+function SaveConflictActions({ session }: { readonly session: StudioShellSession }) {
+  const { canWriteLocalDraft, isServerSaving, onProjectReload, saveToServer, setError } = session;
+  const [choice, setChoice] = useState<"discard" | "replace">();
+  const [isReopening, setIsReopening] = useState(false);
+
+  async function reopenServerProject() {
+    setIsReopening(true);
+    try {
+      await onProjectReload?.();
+    } catch {
+      setError("서버 최신본을 불러오지 못했습니다. 편집 중인 내용은 그대로 있습니다. 잠시 후 다시 시도하세요.");
+    } finally {
+      setIsReopening(false);
+      setChoice(undefined);
+    }
+  }
+
+  return (
+    <>
+      <Button type="button" size="sm" disabled={isServerSaving || isReopening || !canWriteLocalDraft} onClick={() => setChoice("replace")}>내 내용으로 저장</Button>
+      <Button type="button" size="sm" disabled={isServerSaving || isReopening} onClick={() => setChoice("discard")}>서버 최신본 열기</Button>
+      <ConfirmationDialog
+        confirmLabel="서버 내용을 바꿔 저장"
+        description="지금 편집 중인 내용이 서버 저장본이 됩니다. 다른 곳에서 저장한 파일 내용은 ‘버전과 복구’의 복구 지점에서 되돌릴 수 있습니다."
+        open={choice === "replace"}
+        title="내 내용으로 서버에 저장할까요?"
+        tone="primary"
+        onCancel={() => setChoice(undefined)}
+        onConfirm={() => {
+          setChoice(undefined);
+          void saveToServer({ replaceServerContent: true });
+        }}
+      />
+      <ConfirmationDialog
+        busy={isReopening}
+        confirmLabel="초안을 버리고 최신본 열기"
+        description="이 탭에서 서버에 저장하지 않은 변경이 모두 사라지고 되돌릴 수 없습니다."
+        open={choice === "discard"}
+        title="내 초안을 버리고 서버 최신본을 열까요?"
+        onCancel={() => setChoice(undefined)}
+        onConfirm={() => void reopenServerProject()}
+      />
     </>
   );
 }
@@ -156,52 +230,44 @@ export function StudioWorkspaceRecovery({ session }: { readonly session: StudioS
     recoveryDiagnostics,
     setConfirmingWriterTakeover
   } = session;
-  function writerTakeoverDialog() {
-    if (confirmingWriterTakeover) return ((
-            <div className="mt-3 rounded-md border border-danger p-3" role="alertdialog" aria-labelledby="writer-takeover-title">
-              <p id="writer-takeover-title" className="m-0 text-sm font-semibold">다른 탭의 편집 권한을 가져올까요?</p>
-              <p className="mb-3 mt-1 text-xs text-muted-foreground">다른 탭은 읽기 전용으로 전환됩니다. 저장하지 않은 편집 내용은 그대로 보이지만 이 탭에서만 로컬 초안을 쓸 수 있습니다.</p>
-              <div className="flex gap-2">
-                <Button type="button" size="sm" variant="primary" onClick={() => void executeRecovery("resolve-writer-conflict")}>이 탭에서 편집 시작</Button>
-                <Button type="button" size="sm" onClick={() => setConfirmingWriterTakeover(false)}>취소</Button>
-              </div>
-            </div>
-          ));
-    return (null);
-  }
   return (
     <>
-      {recoveryDiagnostics.length > 0 ? (
+      {recoveryDiagnostics.length > 0 && (
         <section className={css.recovery()} aria-label="워크스페이스 복구">
-          <h4 className="m-0 text-sm font-semibold">워크스페이스 확인이 필요합니다</h4>
-          {recoveryDiagnostics.map((diagnostic) => (
-            <div className="mt-2" key={diagnostic.code}>
-              <p className="m-0 text-sm"><span className="font-mono text-xs">{diagnostic.code}</span> · {diagnostic.message}</p>
-              <div className="mt-2 flex flex-wrap gap-2">
-                {diagnostic.actions.map((action) => {
-                  function recoveryButtonLabel(): string {
-                    if (recoveringAction === action.kind) return ("복구 중…");
-                    return (recoveryActionLabel(action.kind));
-                  }
-                  return (
+          {recoveryDiagnostics.map((diagnostic) => {
+            const copy = runtimeDiagnosticCopy(diagnostic);
+            return (
+              <div className={css.recoveryItem()} key={diagnostic.code}>
+                <StudioIcon className="size-4 shrink-0 text-warning" name="warning" />
+                <p role="alert">{copy.message} <span className="break-words font-mono text-xs text-muted-foreground">{copy.detail}</span></p>
+                {diagnostic.actions.map((action) => (
                   <Button
                     type="button"
                     size="sm"
-                    key={`${diagnostic.code}:${action.kind}`}
+                    key={action.kind}
                     disabled={recoveringAction !== undefined}
                     onClick={() => void executeRecovery(action.kind)}
                   >
-                    {recoveryButtonLabel()}
+                    {recoveringAction === action.kind ? "복구 중…" : recoveryActionLabel(action.kind)}
                   </Button>
-                );
-                })}
+                ))}
               </div>
-            </div>
-          ))}
-          {writerTakeoverDialog()}
+            );
+          })}
         </section>
-      ) : null}
+      )}
+      <ConfirmationDialog
+        confirmLabel="이 탭에서 편집 시작"
+        description="다른 탭은 읽기 전용으로 바뀝니다. 그 탭에서 편집하던 내용은 이 탭으로 옮겨지지 않으므로, 필요하면 먼저 그 탭에서 서버에 저장하세요."
+        open={confirmingWriterTakeover}
+        title="다른 탭의 편집 권한을 가져올까요?"
+        tone="primary"
+        onCancel={() => setConfirmingWriterTakeover(false)}
+        onConfirm={() => {
+          setConfirmingWriterTakeover(false);
+          void executeRecovery("resolve-writer-conflict");
+        }}
+      />
     </>
   );
 }
-

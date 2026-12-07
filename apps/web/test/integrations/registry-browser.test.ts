@@ -43,7 +43,6 @@ const core = http.createServer(async (request, response) => {
     const body = await bodyOf(request);
     assert.equal(body.token, "top-secret-registry-token");
     configured = true;
-    response.statusCode = 201;
     return json(response, registry());
   }
   if (request.method === "POST" && requestPath === `/api/v1/admin/registries/${registryId}/activate`) {
@@ -86,19 +85,19 @@ try {
     ]);
     const page = await context.newPage();
     await page.goto(`${origin}/admin/integrations/registries/new`, { waitUntil: "networkidle" });
-    await page.getByRole("heading", { name: "새 패키지 저장소" }).waitFor();
-    await page.getByLabel("표시 이름").first().fill("Company npm");
-    await page.getByLabel("HTTPS 기본 URL").fill("https://registry.example.test/npm");
+    await page.getByRole("heading", { name: "패키지 저장소 추가" }).waitFor();
+    await page.getByLabel("이름").fill("Company npm");
+    await page.getByLabel("저장소 주소").fill("https://registry.example.test/npm");
     await page.getByLabel("접근 토큰").fill("top-secret-registry-token");
     const [createResponse] = await Promise.all([
       page.waitForResponse((response) => response.request().method() === "POST" && response.url().endsWith("/api/v1/admin/registries")),
-      page.getByRole("button", { name: "저장소 등록" }).click()
+      page.getByRole("button", { name: "저장하고 계속" }).click()
     ]);
-    assert.equal(createResponse.status(), 201);
-    await page.waitForURL(/\/admin\/integrations\/registries\//u);
+    assert.equal(createResponse.status(), 200);
+    await page.waitForURL(`**/admin/integrations/registries/${registryId}`);
     assert.equal(await page.getByText("top-secret-registry-token").count(), 0);
-    await page.getByRole("button", { name: "검증 후 활성화" }).click();
-    await page.getByRole("status").filter({ hasText: "검증하고 활성화" }).waitFor();
+    await page.getByRole("button", { name: "연결 확인 후 활성화" }).click();
+    await page.getByRole("status").filter({ hasText: "연결을 확인하고 활성화했습니다" }).waitFor();
     assert.deepEqual(mutations.map(({ path }) => path), [
       "/api/v1/admin/registries",
       `/api/v1/admin/registries/${registryId}/activate`

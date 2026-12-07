@@ -1,27 +1,36 @@
 import type { Metadata } from "next";
 
-import { Badge } from "#src/components/ui/badge.tsx";
 import { loadProjectContext } from "@/app/(workspace)/workspaces/[workspaceId]/projects/[projectId]/_utils/project-context.ts";
-import { ProjectSettingsNotice, ProjectSettingsSection } from "@/app/(workspace)/workspaces/[workspaceId]/projects/[projectId]/settings/_components/project-settings-section.tsx";
-import { SettingsGroup, SettingsRow, SettingsValue } from "#src/components/ui/settings-group.tsx";
+import { PageForm } from "#src/components/ui/page.tsx";
+import { SectionHeader } from "#src/components/ui/section-header.tsx";
+import { Panel } from "#src/components/ui/panel.tsx";
+import { PROJECT_TEMPLATE_NAMES } from "#src/projects/_utils/project-templates.ts";
 
-export const metadata: Metadata = { title: "프로젝트 런타임" };
+export const metadata: Metadata = { title: "프로젝트 실행 환경" };
 
 export default async function RuntimeSettingsPage({ params }: { readonly params: Promise<{ projectId: string; workspaceId: string }> }) {
   const { projectId, workspaceId } = await params;
   const { project } = await loadProjectContext(workspaceId, projectId);
+  const facts = [
+    { detail: "프로젝트마다 분리되어 다른 프로젝트의 파일에 접근하지 않습니다.", label: "실행되는 곳", value: "Studio를 연 사람의 브라우저" },
+    { detail: "프로젝트를 만들 때 정해지며 바꿀 수 없습니다.", label: "템플릿", value: PROJECT_TEMPLATE_NAMES[project.data.templateId] },
+    { detail: "Studio에서 package.json을 고치고 Studio를 다시 시작하면 반영됩니다.", label: "Node.js 버전과 실행 명령", value: "package.json" }
+  ];
   return (
-    <ProjectSettingsSection projectName={project.data.name} title="런타임" description="브라우저 런타임에 적용되는 프로젝트 범위와 현재 상태입니다.">
-      <ProjectSettingsNotice>
-        <p>런타임 설정은 현재 읽기 전용입니다. 지원하지 않는 변경 동작을 제공하지 않습니다.</p>
-        <Badge size="sm" tone="neutral" variant="status">읽기 전용</Badge>
-      </ProjectSettingsNotice>
-      <SettingsGroup title="실행 환경" description="브라우저에서 프로젝트를 실행할 때 적용되는 범위입니다.">
-        <SettingsRow title="실행 범위" description="프로젝트마다 분리된 브라우저 런타임을 사용합니다."><SettingsValue>브라우저 격리 워크스페이스</SettingsValue></SettingsRow>
-        <SettingsRow title="프로젝트 상태"><SettingsValue>{project.data.state === "active" ? "실행 가능" : "보관됨"}</SettingsValue></SettingsRow>
-        <SettingsRow title="저장 버전"><SettingsValue>v{project.data.version}</SettingsValue></SettingsRow>
-        <SettingsRow title="설정 위치" description="Node.js 버전과 실행 명령은 프로젝트 파일에서 관리하며 Studio 재시작 후 반영됩니다."><SettingsValue>패키지 설정</SettingsValue></SettingsRow>
-      </SettingsGroup>
-    </ProjectSettingsSection>
+    <>
+      <SectionHeader description="코드가 어디에서 어떻게 실행되는지 확인합니다. 이 화면에서 바꿀 설정은 없습니다." title="실행 환경" />
+      <PageForm>
+        <Panel>
+          <dl className="m-0 grid gap-5">
+            {facts.map((fact) => (
+              <div className="grid gap-0.5" key={fact.label}>
+                <dt className="text-xs text-muted-foreground">{fact.label}</dt>
+                <dd className="m-0 grid gap-0.5 text-sm"><strong className="font-medium text-foreground">{fact.value}</strong><span className="text-muted-foreground">{fact.detail}</span></dd>
+              </div>
+            ))}
+          </dl>
+        </Panel>
+      </PageForm>
+    </>
   );
 }

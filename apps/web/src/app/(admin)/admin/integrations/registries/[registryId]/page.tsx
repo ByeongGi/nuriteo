@@ -2,7 +2,7 @@ import { listRegistries } from "@/services/registries/api.ts";
 
 import { notFound } from "next/navigation";
 
-import { RegistryConsole } from "@/app/(admin)/admin/integrations/registries/_components/registry-console.tsx";
+import { RegistryDetail } from "@/app/(admin)/admin/integrations/registries/_components/registry-console.tsx";
 import { createServerApiClient } from "#src/lib/api/server-client.ts";
 
 export default async function RegistryDetailPage({ params }: { readonly params: Promise<{ readonly registryId: string }> }) {
@@ -10,5 +10,5 @@ export default async function RegistryDetailPage({ params }: { readonly params: 
   const configuration = (await listRegistries(await createServerApiClient())).data;
   const registry = configuration.items.find((item) => item.id === registryId);
   if (!registry) notFound();
-  return <RegistryConsole detailMode initialConfiguration={{ items: [registry], scopes: configuration.scopes.filter((scope) => scope.connectionId === registryId) }} />;
+  return <RegistryDetail initialRegistry={registry} initialScopes={configuration.scopes.filter((scope) => scope.connectionId === registryId)} />;
 }

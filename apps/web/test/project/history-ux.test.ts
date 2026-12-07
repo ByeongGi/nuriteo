@@ -85,7 +85,8 @@ function testHistoryUiContract(): void {
   assert.match(panel, /reconcileProjectHistory/u);
   assert.match(panel, /`버전 \$\{VERSION_PAGE_SIZE\}개 더 보기`/u);
   assert.match(shell, /서버 저장 다시 시도/u);
-  assert.match(shell, /최신 프로젝트 다시 불러오기/u);
+  assert.match(shell, /서버 최신본 열기/u);
+  assert.match(shell, /open=\{choice === "discard"\}/u, "opening the server copy must confirm before dropping local edits");
 }
 
 function request(urlPath: string, method = "GET", headers: Record<string, string> = {}, body?: string): Request {

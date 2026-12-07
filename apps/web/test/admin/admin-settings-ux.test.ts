@@ -151,10 +151,13 @@ function sourceContracts(): void {
   const page = read("src/app/(admin)/admin/system/settings/page.tsx");
   const legacySettingsPage = read("src/app/(admin)/admin/settings/page.tsx");
   const adminHome = read("src/app/(admin)/admin/page.tsx");
-  const settings = read("src/app/(admin)/admin/system/settings/_components/admin-settings.tsx");
+  const settings = [
+    read("src/app/(admin)/admin/system/settings/_components/admin-settings.tsx"),
+    read("src/app/(admin)/admin/system/settings/_components/setting-editor.tsx")
+  ].join("\n");
   const navigation = read("src/app/(admin)/admin/_components/admin-navigation.tsx");
   const adminLayout = read("src/app/(admin)/admin/layout.tsx");
-  const adminShell = read("src/app/(admin)/admin/_components/admin-shell-frame.tsx");
+  const appShell = read("src/app/_components/app-shell.tsx");
   const operationsPage = read("src/app/(admin)/admin/operations/page.tsx");
   const operationsDashboard = read("src/app/(admin)/admin/operations/_components/operations-dashboard.tsx");
   const supportBundle = read("src/app/(admin)/admin/operations/_components/support-bundle-download.tsx");
@@ -162,7 +165,6 @@ function sourceContracts(): void {
   const settingsHook = read("src/app/(admin)/admin/system/settings/_hooks/use-admin-settings.ts");
   const storageCleanupPage = read("src/app/(admin)/admin/operations/storage-cleanup/page.tsx");
   const layout = read("src/app/(authenticated)/layout.tsx");
-  const authenticatedNavigation = read("src/app/(authenticated)/_components/authenticated-navigation.tsx");
 
   assert.match(page, /Promise\.all\(\[/u);
   assert.match(page, /listAdminSettings\(client\)/u);
@@ -176,7 +178,7 @@ function sourceContracts(): void {
   assert.match(settings, /웹 업데이트 필요/u);
   assert.match(settings, /최근 관리자 재인증이 필요/u);
   assert.match(settings, /aria-busy=\{mutation\.isPending\}/u);
-  assert.match(navigation, /activeDestination === destination\.href/u);
+  assert.match(navigation, /<AppNavigation/u);
   assert.match(navigation, /href: "\/admin\/operations"/u);
   assert.match(navigation, /label: "접근 관리"/u);
   assert.match(navigation, /label: "연동"/u);
@@ -207,19 +209,20 @@ function sourceContracts(): void {
   }
   assert.match(operationsPage, /getAdminOperations\(client\)/u);
   assert.match(operationsDashboard, /상세 엔드포인트, 자격 증명과 내부 오류 내용은 표시하지 않습니다/u);
-  assert.match(operationsDashboard, /aria-labelledby="dependency-health-title"/u);
+  assert.match(operationsDashboard, /<StatusSummary/u);
   assert.match(operationsDashboard, /SupportBundleDownload preview=\{operations\.supportBundle\}/u);
   assert.match(supportBundle, /어떤 정보도 자동으로 업로드되지 않습니다/u);
   assert.match(supportBundleHook, /bytes\.byteLength > preview\.maximumBytes/u);
   assert.doesNotMatch(`${supportBundle}\n${supportBundleHook}`, /localStorage|sessionStorage|dangerouslySetInnerHTML/u);
-  assert.match(layout, /<AuthenticatedShellFrame/u);
-  assert.match(authenticatedNavigation, /href: "\/admin\/operations"/u);
+  assert.match(layout, /<AppShell/u);
+  assert.match(layout, /isInstanceAdmin=\{[^}]*is_instance_admin/u);
+  assert.match(appShell, /area !== "admin" && isInstanceAdmin \? \(\s*<Link[^>]*href="\/admin\/operations"/u);
   assert.match(adminLayout, /is_instance_admin/u);
-  assert.match(adminLayout, /<AdminShellFrame/u);
-  assert.doesNotMatch(adminLayout, /AuthenticatedShellFrame/u);
-  assert.match(adminShell, /href="\/workspaces"/u);
-  assert.match(adminShell, /사용자 화면/u);
-  assert.match(adminShell, /<AdminNavigation/u);
+  assert.match(adminLayout, /if \(!current\.data\.user\.is_instance_admin\)/u);
+  assert.match(adminLayout, /area="admin"/u);
+  assert.match(adminLayout, /navigation=\{<AdminNavigation \/>\}/u);
+  assert.match(appShell, /area === "admin" \? \(\s*<Link[^>]*href="\/workspaces"/u);
+  assert.match(appShell, /워크스페이스로 돌아가기/u);
   assert.doesNotMatch(
     `${page}\n${settings}\n${settingsHook}\n${operationsPage}\n${operationsDashboard}`,
     /dangerouslySetInnerHTML|localStorage|sessionStorage/u

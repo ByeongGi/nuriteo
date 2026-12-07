@@ -157,7 +157,8 @@ try {
     assert.equal(staleAfterFailureResponse?.status(), 410, "failed Preview relay must not expose its stale signed host");
     await staleAfterFailure.close();
 
-    await page.getByRole("button", { name: "워크스페이스 종료" }).click();
+    await page.getByRole("button", { name: "Studio 메뉴" }).click();
+    await page.getByRole("menuitem", { name: "워크스페이스 종료" }).click();
     const firstDiscard = page.getByRole("button", { name: "초안을 버리고 종료" });
     await firstDiscard.waitFor();
     await firstDiscard.click();
@@ -177,7 +178,8 @@ try {
     await page.getByRole("button", { name: "로컬 초안에 적용" }).click();
     await recoveredFrame.getByRole("button", { name: "GATE003 recovered:1" }).waitFor({ timeout: 20_000 });
 
-    await page.getByRole("button", { name: "워크스페이스 종료" }).click();
+    await page.getByRole("button", { name: "Studio 메뉴" }).click();
+    await page.getByRole("menuitem", { name: "워크스페이스 종료" }).click();
     const secondDiscard = page.getByRole("button", { name: "초안을 버리고 종료" });
     await secondDiscard.waitFor();
     await secondDiscard.click();

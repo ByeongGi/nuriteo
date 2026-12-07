@@ -72,6 +72,7 @@ const core = http.createServer(async (request, response) => {
   if (request.method === "PATCH" && requestPath === `/api/v1/admin/git-providers/${providerId}`) {
     const body = await bodyOf(request);
     assert.equal(body.displayName, "Company Git updated");
+    assert.equal(body.apiBaseUrl, "https://git.internal.example/api");
     displayName = String(body.displayName);
     version = 2;
     response.setHeader("etag", '"git-provider-v2"');
@@ -131,27 +132,28 @@ try {
     ]);
     const page = await context.newPage();
     await page.goto(`${origin}/admin/integrations/git/new`, { waitUntil: "networkidle" });
-    await page.getByRole("heading", { name: "새 Git 제공자", exact: true }).waitFor();
-    await page.getByLabel("표시 이름").first().fill("Company Git");
-    await page.getByLabel("정확한 호스트").fill("git.internal.example");
-    await page.getByLabel("API 기본 URL").first().fill("https://git.internal.example/api");
-    await page.getByLabel("쓰기 허용").first().check();
+    await page.getByRole("heading", { name: "Git 제공자 추가", exact: true }).waitFor();
+    await page.getByLabel("이름").fill("Company Git");
+    await page.getByLabel("서버", { exact: true }).fill("git.internal.example");
+    await page.getByLabel("API 주소").fill("https://git.internal.example/api");
+    await page.getByRole("checkbox", { name: /쓰기 허용/u }).check();
     const invalidFields = await page.locator("form").first().locator(":invalid").evaluateAll((nodes) => nodes.map((node) => ({ name: (node as HTMLInputElement).name, message: (node as HTMLInputElement).validationMessage })));
     assert.deepEqual(invalidFields, []);
-    await page.getByRole("button", { name: "제공자 등록" }).click();
-    await page.waitForURL(/\/admin\/integrations\/git\//u);
-    assert.equal(await page.getByRole("region", { name: "사설 인증 기관" }).count() >= 1, true);
+    await page.getByRole("button", { name: "저장하고 계속" }).click();
+    await page.waitForURL(`**/admin/integrations/git/${providerId}`);
+    await page.getByRole("region", { name: "사설 인증서" }).waitFor();
 
-    await page.getByLabel("표시 이름").last().fill("Company Git updated");
-    await page.getByRole("button", { name: "제공자 정보 변경" }).click();
-    await page.getByRole("status").filter({ hasText: "제공자 정보를 변경" }).waitFor();
-    await page.getByRole("button", { name: "검증 후 활성화" }).click();
-    await page.getByRole("status").filter({ hasText: "검증하고 활성화" }).waitFor();
+    await page.getByLabel("이름").fill("Company Git updated");
+    await page.getByRole("button", { name: "연결 정보 저장" }).click();
+    await page.getByRole("status").filter({ hasText: "연결 정보를 저장" }).waitFor();
+    await page.getByRole("button", { name: "연결 확인 후 활성화" }).click();
+    await page.getByRole("status").filter({ hasText: "연결을 확인했습니다" }).waitFor();
     await page.getByRole("button", { name: "비활성화", exact: true }).click();
-    await page.getByRole("status").filter({ hasText: "즉시 비활성화" }).waitFor();
-    await page.getByRole("button", { name: "삭제" }).click();
-    await page.getByRole("button", { name: "제공자 삭제" }).click();
-    await page.getByText("등록된 Git 제공자가 없습니다.").waitFor();
+    await page.getByRole("alertdialog").getByRole("button", { name: "비활성화", exact: true }).click();
+    await page.getByRole("status").filter({ hasText: "비활성화했습니다" }).waitFor();
+    await page.getByRole("button", { name: "삭제", exact: true }).click();
+    await page.getByRole("button", { name: "Git 제공자 삭제" }).click();
+    await page.getByText("아직 연결한 Git 제공자가 없습니다").waitFor();
 
     assert.deepEqual(mutations.map(({ path }) => path), [
       "/api/v1/admin/git-providers",

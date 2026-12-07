@@ -1,43 +1,102 @@
 "use client";
 
-import type { OrganizationInvitation } from "@nuriteo/api-client";
+import type { OrganizationInvitation, OrganizationMember } from "@nuriteo/api-client";
 import Link from "next/link";
 
+import { Row, RowList } from "@/app/(workspace)/_components/row-list.tsx";
+import { InvitationLink } from "@/app/(workspace)/workspaces/[workspaceId]/members/_components/invitation-link.tsx";
+import { memberRoleLabel } from "@/app/(workspace)/workspaces/[workspaceId]/members/_utils/member-role.ts";
 import { useInvitationDirectory } from "@/app/(workspace)/workspaces/[workspaceId]/members/invitations/_hooks/use-invitation-directory.ts";
-import { memberManagementStyles } from "@/app/(workspace)/workspaces/[workspaceId]/members/_components/member-management.styles.ts";
-import { WorkspaceSection } from "@/app/(workspace)/workspaces/[workspaceId]/_components/workspace-section.tsx";
+import { Badge } from "@/components/ui/badge.tsx";
+import { buttonVariants } from "@/components/ui/button.styles.ts";
 import { Button } from "@/components/ui/button.tsx";
-import { SelectField } from "@/components/ui/field.tsx";
+import { EmptyState } from "@/components/ui/empty-state.tsx";
+import { Panel } from "@/components/ui/panel.tsx";
+import { SegmentedControl } from "@/components/ui/segmented-control.tsx";
+import { Feedback } from "@/projects/_components/feedback.tsx";
 
-export function InvitationDirectory({ invitations, organizationId, organizationName, workspaceId }: Readonly<{ invitations: readonly OrganizationInvitation[]; organizationId: string; organizationName: string; workspaceId: string }>) {
-  const styles = memberManagementStyles();
-  const { error, filter, isPending, oneTimeUrl, reissue, revoke, setFilter, status, visibleInvitations } = useInvitationDirectory(invitations, organizationId);
-  const base = `/workspaces/${encodeURIComponent(workspaceId)}/members`;
+const INVITATION_STATUS: Record<OrganizationInvitation["status"], { readonly label: string; readonly tone: "accent" | "neutral" | "success" }> = {
+  accepted: { label: "수락함", tone: "success" },
+  declined: { label: "거절함", tone: "neutral" },
+  expired: { label: "만료됨", tone: "neutral" },
+  pending: { label: "수락 대기", tone: "accent" },
+  revoked: { label: "취소됨", tone: "neutral" },
+  superseded: { label: "새 초대로 바뀜", tone: "neutral" }
+};
 
-  return <WorkspaceSection eyebrow={organizationName} title="초대 내역" description="발급된 워크스페이스 초대의 상태를 확인하고 관리합니다." actions={<><Button size="sm" render={<Link href={`${base}/invite`} />}>새 초대</Button><Button size="sm" render={<Link href={base} />}>멤버 목록</Button></>}>
-    {oneTimeUrl ? <section className={styles.panel()} aria-live="polite"><h2 className="m-0 text-base">새 초대 링크</h2><p className={styles.panelCopy()}>이 일회용 링크는 화면을 떠나면 다시 표시되지 않습니다.</p><output className="select-all break-all rounded-md bg-subtle p-3 font-mono text-xs">{oneTimeUrl}</output></section> : null}
-    {status ? <p className={styles.status()} role="status">{status}</p> : null}{error ? <p className={styles.error()} role="alert">{error}</p> : null}
-    <div className="flex justify-end"><SelectField className="w-full sm:max-w-52" label="표시 범위" labelHidden options={[{ value: "pending", label: "대기 중" }, { value: "all", label: `전체 ${invitations.length}` }]} value={filter} onValueChange={setFilter} /></div>
-    {visibleInvitations.length === 0 ? <div className={styles.empty()}>표시할 초대가 없습니다.</div> : <ul className={styles.list()} aria-label="워크스페이스 초대">{visibleInvitations.map((invitation) => <li className={styles.row()} key={invitation.id}><div className={styles.identity()}><span className={styles.name()}>{(function () {
-    if (invitation.proposedRole === "owner") {
-        return ("소유자 초대");
-    }
-    return ("멤버 초대");
-})()}</span><span className={styles.metadata()}>{invitationStatusLabel(invitation.status)} · {expirationLabel(invitation.expiresAt)}</span></div><span className={styles.role()}>{invitation.inviteeUserId.slice(-8)}</span>{(function () {
-    if (invitation.status === "pending") {
-        return (<div className={styles.actions()}><Button size="sm" disabled={isPending} onClick={() => void reissue(invitation)}>다시 발급</Button><Button size="sm" disabled={isPending} onClick={() => void revoke(invitation)}>취소</Button></div>);
-    }
-    return (<span />);
-})()}</li>)}</ul>}
-  </WorkspaceSection>;
+const dateFormatter = new Intl.DateTimeFormat("ko-KR", { dateStyle: "medium", timeStyle: "short" });
+
+export function InvitationDirectory({ invitations, members, organizationId, workspaceId }: Readonly<{
+  invitations: readonly OrganizationInvitation[];
+  members: readonly OrganizationMember[];
+  organizationId: string;
+  workspaceId: string;
+}>) {
+  const { error, filter, isPending, oneTimeUrl, pendingCount, reissue, revoke, setFilter, status, visibleInvitations } = useInvitationDirectory(invitations, organizationId);
+  const inviteHref = `/workspaces/${encodeURIComponent(workspaceId)}/members/invite`;
+  const nameByUserId = new Map(members.map((member) => [member.userId, member.displayName] as const));
+
+  return (
+    <>
+      {oneTimeUrl === undefined ? null : <InvitationLink key={oneTimeUrl} url={oneTimeUrl} />}
+      {status === undefined ? null : <Feedback tone="success">{status}</Feedback>}
+      {error === undefined ? null : <Feedback tone="error">{error}</Feedback>}
+      {invitations.length === pendingCount ? null : (
+        <SegmentedControl
+          aria-label="초대 표시 범위"
+          className="w-fit max-w-full"
+          options={[{ value: "pending", label: `수락 대기 ${pendingCount}` }, { value: "all", label: `전체 ${invitations.length}` }]}
+          value={filter}
+          onValueChange={setFilter}
+        />
+      )}
+      {visibleInvitations.length === 0 ? (
+        <Panel>
+          <EmptyState action={<Link className={buttonVariants()} href={inviteHref}>멤버 초대하기</Link>} title="수락을 기다리는 초대가 없습니다">
+            누리터 계정이 있는 사람을 이메일로 초대하면 수락할 때까지 여기에 표시됩니다.
+          </EmptyState>
+        </Panel>
+      ) : (
+        <Panel description="다시 발급하면 이전 링크는 쓸 수 없게 됩니다." flush title={`초대 ${visibleInvitations.length}건`}>
+          <RowList label="워크스페이스 초대">
+            {visibleInvitations.map((invitation) => (
+              <InvitationRow
+                invitation={invitation}
+                isPending={isPending}
+                key={invitation.id}
+                reissue={reissue}
+                revoke={revoke}
+                inviteeName={nameByUserId.get(invitation.inviteeUserId) ?? `계정 ${invitation.inviteeUserId.slice(-8)}`}
+              />
+            ))}
+          </RowList>
+        </Panel>
+      )}
+    </>
+  );
 }
 
-function expirationLabel(expiresAt: string): string { return `${new Intl.DateTimeFormat("ko-KR", { dateStyle: "medium", timeStyle: "short" }).format(new Date(expiresAt))} 만료`; }
-function invitationStatusLabel(status: OrganizationInvitation["status"]): string {
-  if (status === "pending") return "전달 대기";
-  if (status === "accepted") return "수락됨";
-  if (status === "declined") return "거절됨";
-  if (status === "revoked") return "취소됨";
-  if (status === "superseded") return "교체됨";
-  return "만료됨";
+function InvitationRow({ invitation, inviteeName, isPending, reissue, revoke }: Readonly<{
+  invitation: OrganizationInvitation;
+  inviteeName: string;
+  isPending: boolean;
+  reissue: (invitation: OrganizationInvitation) => Promise<void>;
+  revoke: (invitation: OrganizationInvitation) => Promise<void>;
+}>) {
+  const status = INVITATION_STATUS[invitation.status];
+  const actions = (
+    <>
+      <Button disabled={isPending} onClick={() => void reissue(invitation)}>다시 발급</Button>
+      <Button disabled={isPending} variant="ghost" onClick={() => void revoke(invitation)}>초대 취소</Button>
+    </>
+  );
+  return (
+    <Row
+      badges={<Badge size="sm" tone={status.tone} variant="status">{status.label}</Badge>}
+      end={invitation.status === "pending" ? actions : undefined}
+      meta={`${dateFormatter.format(new Date(invitation.createdAt))} 초대 · ${dateFormatter.format(new Date(invitation.expiresAt))} 만료`}
+      name={`${inviteeName} · ${memberRoleLabel(invitation.proposedRole)}로 초대`}
+      wide
+    />
+  );
 }

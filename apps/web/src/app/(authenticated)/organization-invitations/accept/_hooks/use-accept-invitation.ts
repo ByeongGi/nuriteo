@@ -42,6 +42,7 @@ export function useAcceptInvitation() {
 
   return {
     error,
+    hasToken: invitationTokenSchema.safeParse({ token: token ?? "" }).success,
     isPending: mutation.isPending,
     respond
   };

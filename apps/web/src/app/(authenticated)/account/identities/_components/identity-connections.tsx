@@ -4,9 +4,12 @@ import type { OidcIdentity } from "@nuriteo/api-client";
 
 import { identityConnectionsStyles } from "@/app/(authenticated)/account/identities/_components/identity-connections.styles.ts";
 import { useIdentityConnections } from "@/app/(authenticated)/account/identities/_hooks/use-identity-connections.ts";
+import { SystemStateFeedback } from "@/app/_components/system-state-message.tsx";
 import { Button } from "@/components/ui/button.tsx";
 import { ConfirmationDialog } from "@/components/ui/confirmation-dialog.tsx";
-import { PageHeader } from "@/components/ui/page-header.tsx";
+import { EmptyState } from "@/components/ui/empty-state.tsx";
+import { Panel } from "@/components/ui/panel.tsx";
+import { SectionHeader } from "@/components/ui/section-header.tsx";
 
 export function IdentityConnections({ initialIdentities }: { readonly initialIdentities: readonly OidcIdentity[] }) {
   const styles = identityConnectionsStyles();
@@ -20,57 +23,48 @@ export function IdentityConnections({ initialIdentities }: { readonly initialIde
     requestUnlink
   } = useIdentityConnections(initialIdentities);
 
-  return <main id="main-content" className={styles.root()}>
-    <PageHeader density="compact" eyebrow="계정" title="연결된 계정" description="누리터 로그인에 사용하는 회사 계정과 외부 인증 연결을 안전하게 관리하세요." />
-    <aside className={styles.callout()}><strong className={styles.calloutTitle()}>연결을 해제하기 전에 확인하세요</strong><p className={styles.calloutDescription()}>마지막 로그인 수단은 해제할 수 없습니다. 로컬 계정이나 다른 OIDC 계정을 먼저 준비하세요.</p></aside>
-    <section className={styles.panel()} aria-labelledby="identity-list-title"><header className={styles.panelHeader()}><div className={styles.panelHeading()}><h2 className={styles.panelTitle()} id="identity-list-title">로그인 계정</h2><p className={styles.panelDescription()}>조직의 인증 제공자를 통해 연결된 외부 계정입니다.</p></div><span className={styles.count()}>{identities.length}개</span></header>
-      <IdentityList identities={identities} isPending={isPending} requestUnlink={requestUnlink} styles={styles} />
-    </section>
-    {message ? <p className={styles.feedback({ className: (function () {
-    if (message.error) {
-        return (styles.feedbackError());
-    }
-    return (styles.feedbackSuccess());
-})() })} role={(function () {
-    if (message.error) {
-        return ("alert");
-    }
-    return ("status");
-})()}>{message.text}</p> : null}
-    <ConfirmationDialog
-      busy={isPending}
-      confirmLabel={isPending ? "해제 중…" : "연결 해제"}
-      description={`${pendingIdentity?.providerDisplayName ?? "선택한 계정"}으로 더 이상 로그인할 수 없습니다. 다른 로그인 수단이 있는지 확인하세요.`}
-      open={pendingIdentity !== undefined}
-      title="연결된 계정을 해제할까요?"
-      onCancel={cancelUnlink}
-      onConfirm={confirmUnlink}
-    />
-  </main>;
+  return (
+    <>
+      <SectionHeader title="연결된 로그인" description="NURITEO에 로그인할 때 쓰는 회사 계정입니다." />
+      <SystemStateFeedback feedback={message} />
+      {identities.length === 0 ? (
+        <Panel flush>
+          <EmptyState title="연결된 회사 계정이 없습니다">지금은 이메일과 비밀번호로 로그인합니다. 로그인 화면에 회사 계정 버튼이 있다면, 그 버튼으로 로그인한 뒤 여기에서 확인할 수 있습니다.</EmptyState>
+        </Panel>
+      ) : (
+        <Panel flush footer="마지막 남은 로그인 방법은 해제할 수 없습니다.">
+          <ul className={styles.list()}>
+            {identities.map((identity) => (
+              <li className={styles.item()} key={identity.providerId}>
+                <div className={styles.copy()}>
+                  <strong className={styles.name()}>{identity.providerDisplayName}</strong>
+                  <span className={styles.meta()}>{identityHistory(identity)}</span>
+                </div>
+                <Button aria-label={`${identity.providerDisplayName} 연결 해제`} disabled={isPending} onClick={() => requestUnlink(identity)}>연결 해제</Button>
+              </li>
+            ))}
+          </ul>
+        </Panel>
+      )}
+      <ConfirmationDialog
+        busy={isPending}
+        confirmLabel={isPending ? "해제 중…" : "연결 해제"}
+        description={`${pendingIdentity?.providerDisplayName ?? "이 회사"} 계정으로는 더 이상 로그인할 수 없습니다. 이메일과 비밀번호 같은 다른 로그인 방법이 있는지 먼저 확인하세요. 프로젝트와 파일은 그대로 남습니다.`}
+        open={pendingIdentity !== undefined}
+        title="회사 계정 연결을 해제할까요?"
+        onCancel={cancelUnlink}
+        onConfirm={confirmUnlink}
+      />
+    </>
+  );
 }
 
-function IdentityList({
-  identities,
-  isPending,
-  requestUnlink,
-  styles
-}: {
-  readonly identities: readonly OidcIdentity[];
-  readonly isPending: boolean;
-  readonly requestUnlink: (identity: OidcIdentity) => void;
-  readonly styles: ReturnType<typeof identityConnectionsStyles>;
-}) {
-  if (identities.length === 0) {
-    return <div className={styles.empty()}><strong className={styles.emptyTitle()}>연결된 외부 계정이 없습니다.</strong><span className={styles.emptyDescription()}>OIDC 계정으로 로그인하면 연결 정보가 이곳에 표시됩니다.</span></div>;
-  }
-  return <ul className={styles.list()}>{identities.map((identity) => {
-    const lastUsed = identity.lastAuthenticatedAt === null
-      ? "연결 후 사용 기록 없음"
-      : `최근 사용 ${formatDate(identity.lastAuthenticatedAt)}`;
-    return <li className={styles.item()} key={identity.providerId}><div className={styles.itemCopy()}><strong className={styles.itemTitle()}>{identity.providerDisplayName}</strong><span className={styles.itemMeta()}>{formatDate(identity.linkedAt)} 연결</span><small className={styles.itemDetail()}>{lastUsed}</small></div><Button className={styles.action()} size="sm" aria-label={`${identity.providerDisplayName} 연결 해제`} variant="danger" disabled={isPending} onClick={() => requestUnlink(identity)}>연결 해제</Button></li>;
-  })}</ul>;
+function identityHistory(identity: OidcIdentity): string {
+  const linked = `${formatDate(identity.linkedAt)} 연결`;
+  if (identity.lastAuthenticatedAt === null) return `${linked} · 아직 로그인에 쓰지 않음`;
+  return `${linked} · 마지막 로그인 ${formatDate(identity.lastAuthenticatedAt)}`;
 }
 
 function formatDate(value: string) {
-  return new Intl.DateTimeFormat("ko-KR", { dateStyle: "medium", timeStyle: "short" }).format(new Date(value));
+  return new Intl.DateTimeFormat("ko-KR", { dateStyle: "long" }).format(new Date(value));
 }

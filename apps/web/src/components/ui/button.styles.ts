@@ -5,7 +5,7 @@ const buttonVariants = tv({
   variants: {
     variant: {
       primary: "border-primary bg-primary text-on-primary shadow-xs hover:bg-primary-strong active:bg-primary-active",
-      secondary: "border-strong-border bg-surface text-foreground hover:bg-hover active:bg-active",
+      secondary: "border-border shadow-xs bg-surface text-foreground hover:bg-hover active:bg-active",
       ghost: "border-transparent bg-transparent text-foreground hover:bg-hover active:bg-active",
       danger: "border-danger bg-danger text-on-danger hover:brightness-110"
     },

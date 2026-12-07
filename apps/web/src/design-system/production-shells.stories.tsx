@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/nextjs-vite";
 
 import { AdminAccessRequired } from "#src/app/(admin)/admin/_components/admin-access-required.tsx";
-import { AuthenticatedShellLoading } from "@/app/(authenticated)/_components/authenticated-shell-frame.tsx";
+import { AppShellLoading } from "#src/app/_components/app-shell.tsx";
 import AdminUpdatesLoading from "#src/app/(admin)/admin/system/updates/loading.tsx";
 import ProjectsLoading from "#src/app/(authenticated)/projects/loading.tsx";
 import WorkspacesLoading from "#src/app/(authenticated)/workspaces/loading.tsx";
@@ -35,7 +35,7 @@ export const EntryLoading: Story = {
 };
 
 export const ApplicationLoading: Story = {
-  render: () => <AuthenticatedShellLoading />
+  render: () => <AppShellLoading label="워크스페이스를 불러오는 중" />
 };
 
 export const ProjectsLoadingState: Story = {

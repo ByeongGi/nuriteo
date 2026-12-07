@@ -14,7 +14,7 @@ const avatarStyles = tv({
   },
   variants: {
     size: {
-      sm: { root: "size-7", fallback: "text-[0.625rem]" },
+      sm: { root: "size-7", fallback: "text-xs" },
       md: { root: "size-9", fallback: "text-xs" },
       lg: { root: "size-12", fallback: "text-sm" }
     }

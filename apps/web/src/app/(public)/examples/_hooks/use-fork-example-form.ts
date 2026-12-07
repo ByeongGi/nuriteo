@@ -18,7 +18,7 @@ interface Attempt {
   readonly signature: string;
 }
 
-const forkInputError = "프로젝트 슬러그와 이름을 확인하고 다시 시도하세요.";
+const forkInputError = "프로젝트 이름과 주소를 확인하고 다시 시도하세요.";
 
 export function useForkExampleForm(
   example: PublicPublishedExample,
@@ -113,11 +113,11 @@ function forkError(error: unknown): string {
     if (error.code === "COMMIT_OUTCOME_UNKNOWN") {
       return "복제가 완료되었을 수 있습니다. 같은 값으로 다시 시도해 안전하게 결과를 확인하세요.";
     }
-    if (error.status === 401) return "세션이 종료되었습니다. 다시 로그인한 뒤 복제하세요.";
-    if (error.status === 403) return "해당 워크스페이스에 프로젝트를 만들 수 없습니다.";
-    if (error.status === 404) return "이 게시 버전을 더 이상 사용할 수 없습니다.";
-    if (error.status === 409) return "프로젝트 슬러그가 이미 사용 중이거나 워크스페이스 할당량에 도달했습니다.";
-    if (error.status === 400 || error.status === 422) return "프로젝트 슬러그와 이름을 확인하고 다시 시도하세요.";
+    if (error.status === 401) return "세션이 종료되어 로그아웃되었습니다. 다시 로그인한 뒤 복제하세요.";
+    if (error.status === 403) return "이 워크스페이스에 프로젝트를 만들 권한이 없습니다. 다른 워크스페이스를 고르세요.";
+    if (error.status === 404) return "이 예제는 더 이상 공개되어 있지 않습니다.";
+    if (error.status === 409) return "이미 있는 프로젝트 주소이거나 워크스페이스에 더 만들 수 없습니다. 주소를 바꾸거나 다른 워크스페이스를 고르세요.";
+    if (error.status === 400 || error.status === 422) return "프로젝트 이름과 주소를 확인하고 다시 시도하세요.";
   }
-  return "복제를 완료하지 못했습니다. 원본 예제는 변경되지 않았습니다.";
+  return "복제하지 못했습니다. 잠시 후 같은 값으로 다시 시도하세요.";
 }

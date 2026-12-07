@@ -1,22 +1,20 @@
 import Link from "next/link";
 
 import { homeEntryStyles } from "#src/app/_components/home-entry.styles.ts";
+import { buttonVariants } from "#src/components/ui/button.styles.ts";
 
-const productFoundations = [
+const features = [
   {
-    description: "설치 과정 없이 프로젝트를 열고 Node.js 실행 결과를 같은 화면에서 확인합니다.",
-    index: "01 · BUILD",
-    title: "브라우저에서 개발"
+    description: "Node.js나 편집기를 설치하지 않아도 됩니다. 프로젝트를 열면 코드와 실행 결과를 한 화면에서 봅니다.",
+    title: "브라우저만 있으면 됩니다"
   },
   {
-    description: "프로젝트와 실행 데이터가 조직의 인프라 경계를 벗어나지 않도록 운영합니다.",
-    index: "02 · CONTROL",
-    title: "자체 호스팅"
+    description: "코드와 계정은 조직이 직접 운영하는 서버에 저장됩니다. 외부 서비스에 가입할 필요가 없습니다.",
+    title: "우리 서버에 보관합니다"
   },
   {
-    description: "워크스페이스, 팀, 프로젝트 권한과 버전 기록을 하나의 흐름으로 연결합니다.",
-    index: "03 · COLLABORATE",
-    title: "팀 단위 협업"
+    description: "워크스페이스에 동료를 초대하고 프로젝트마다 볼 수 있는 사람과 고칠 수 있는 사람을 정합니다.",
+    title: "팀과 함께 씁니다"
   }
 ] as const;
 
@@ -25,44 +23,27 @@ export function HomeEntry() {
 
   return (
     <main className={styles.page()} id="main-content" tabIndex={-1}>
-      <div aria-hidden="true" className={styles.glow()} />
       <div className={styles.inner()}>
         <section className={styles.hero()} aria-labelledby="home-title">
           <div className={styles.copy()}>
-            <p className={styles.eyebrow()}><i className={styles.eyebrowDot()} aria-hidden="true" />브라우저 네이티브 Node.js 워크스페이스</p>
-            <h1 className={styles.title()} id="home-title">코드를 열고,<br />바로 실행하세요.</h1>
-            <p className={styles.lead()}>설치 없이 브라우저에서 Node.js 프로젝트를 개발하고 실행하세요. 팀의 코드와 실행 환경은 조직이 관리하는 인프라 안에 안전하게 유지됩니다.</p>
+            <h1 className={styles.title()} id="home-title">코드를 열고, 바로 실행하세요.</h1>
+            <p className={styles.lead()}>설치 없이 브라우저에서 Node.js 프로젝트를 개발하고 실행하는 우리 조직의 작업 공간입니다.</p>
             <div className={styles.actions()}>
-              <Link className={styles.primaryAction()} href="/sign-in">워크스페이스 로그인 <span aria-hidden="true">→</span></Link>
-              <Link className={styles.secondaryAction()} href="/examples">공개 예제 둘러보기</Link>
+              <Link className={buttonVariants({ className: styles.action(), size: "lg", variant: "primary" })} href="/sign-in">로그인하고 시작하기</Link>
+              <Link className={buttonVariants({ className: styles.action(), size: "lg" })} href="/examples">공개 예제 둘러보기</Link>
             </div>
-            <ul className={styles.evidence()} aria-label="누리터 핵심 특성">
-              <li className={styles.evidenceItem()}>Node.js 브라우저 런타임</li>
-              <li className={styles.evidenceItem()}>자체 호스팅</li>
-              <li className={styles.evidenceItem()}>격리된 미리보기</li>
-            </ul>
           </div>
-
           <ProductPreview />
         </section>
 
-        <section className={styles.foundation()} aria-labelledby="foundation-title">
-          <header className={styles.foundationHeader()}>
-            <h2 className={styles.foundationTitle()} id="foundation-title">개발 흐름은 가볍게,<br />운영 기준은 단단하게.</h2>
-            <p className={styles.foundationDescription()}>로컬 개발 도구의 즉각적인 피드백과 조직형 서비스의 통제력을 함께 제공합니다. 개발자는 작업에 집중하고, 운영자는 데이터 경계를 관리할 수 있습니다.</p>
-          </header>
-          <div className={styles.featureGrid()}>
-            {productFoundations.map((feature) => (
-              <article className={styles.feature()} key={feature.index}>
-                <span className={styles.featureIndex()}>{feature.index}</span>
-                <div>
-                  <h3 className={styles.featureTitle()}>{feature.title}</h3>
-                  <p className={styles.featureDescription()}>{feature.description}</p>
-                </div>
-              </article>
-            ))}
-          </div>
-        </section>
+        <ul className={styles.features()} aria-label="NURITEO의 특징">
+          {features.map((feature) => (
+            <li className={styles.feature()} key={feature.title}>
+              <h2 className={styles.featureTitle()}>{feature.title}</h2>
+              <p className={styles.featureDescription()}>{feature.description}</p>
+            </li>
+          ))}
+        </ul>
       </div>
     </main>
   );
@@ -73,30 +54,23 @@ function ProductPreview() {
 
   return (
     <figure className={styles.product()}>
-      <figcaption className="sr-only">누리터 Studio 화면 예시</figcaption>
-      <div className={styles.productBar()}>
-        <span className={styles.windowDots()} aria-hidden="true"><i /><i /><i /></span>
-        <span>런타임 편집기 / main</span>
-        <span className={styles.productStatus()}>저장됨</span>
-      </div>
-      <div className={styles.productBody()}>
-        <aside className={styles.explorer()} aria-hidden="true">
-          <div className={styles.explorerTitle()}><span>EXPLORER</span><span>+</span></div>
-          <div className={`${styles.file()} ${styles.activeFile()}`}>◇ App.tsx</div>
-          <div className={styles.file()}>◇ main.tsx</div>
-          <div className={styles.file()}># styles.css</div>
-          <div className={styles.file()}>▸ components</div>
-          <div className={styles.file()}>▸ lib</div>
-        </aside>
-        <section className={styles.editor()} aria-hidden="true">
-          <div className={styles.editorTab()}><span className={styles.syntaxLanguage()}>TSX</span><span>App.tsx</span></div>
-          <div className={styles.code()}>
-            <span className={styles.lineNumbers()}>1<br />2<br />3<br />4<br />5<br />6<br />7<br />8</span>
-            <code className={styles.codeText()}><span className={styles.codeKeyword()}>import</span> {`{ useState }`} <span className={styles.codeKeyword()}>from</span> <span className={styles.codeString()}>&quot;react&quot;</span>;<br /><br /><span className={styles.codeKeyword()}>export default function</span> App() {`{`}<br />&nbsp;&nbsp;<span className={styles.codeKeyword()}>const</span> [count, setCount] = useState(0);<br /><br />&nbsp;&nbsp;<span className={styles.codeKeyword()}>return</span> (<br />&nbsp;&nbsp;&nbsp;&nbsp;&lt;button&gt;<span className={styles.codeAccent()}>실행 {`{count}`}</span>&lt;/button&gt;<br />&nbsp;&nbsp;);</code>
+      <figcaption className="sr-only">Studio에서 코드를 고치고 실행 결과를 확인하는 화면 예시</figcaption>
+      <div aria-hidden="true">
+        <div className={styles.productBar()}><span className={styles.productName()}>고객 포털</span><span>저장됨</span></div>
+        <div className={styles.productBody()}>
+          <div className={styles.explorer()}>
+            <span className={styles.file({ className: styles.activeFile() })}>App.tsx</span>
+            <span className={styles.file()}>main.tsx</span>
+            <span className={styles.file()}>styles.css</span>
+            <span className={styles.file()}>package.json</span>
           </div>
-        </section>
+          <div className={styles.code()}>
+            <span className={styles.lineNumbers()}>1<br />2<br />3<br />4<br />5<br />6<br />7</span>
+            <code className={styles.codeText()}><span className={styles.codeKeyword()}>import</span> {"{ useState }"} <span className={styles.codeKeyword()}>from</span> <span className={styles.codeString()}>&quot;react&quot;</span>;<br /><br /><span className={styles.codeKeyword()}>export default function</span> App() {"{"}<br />{"  "}<span className={styles.codeKeyword()}>const</span> [count] = useState(3);<br />{"  "}<span className={styles.codeKeyword()}>return</span> &lt;b&gt;방문 {"{count}"}회&lt;/b&gt;;<br />{"}"}<br /></code>
+          </div>
+        </div>
+        <div className={styles.preview()}><span className={styles.previewStatus()}>실행 중</span><span className={styles.previewResult()}>방문 3회</span></div>
       </div>
-      <div className={styles.productFooter()}><span className={styles.live()}>개발 서버 실행 중</span><span>미리보기 · localhost:5173</span></div>
     </figure>
   );
 }
