@@ -96,11 +96,26 @@ const browser = await chromium.launch({ headless: true, executablePath: chromePa
 try {
   const baseline = await nodeMemoryBaseline();
   const page = await browser.newPage();
+  page.on("crash", () => console.error("bench page crashed"));
+  page.on("console", (message) => {
+    if (message.type() === "error") console.error(`page: ${message.text()}`);
+  });
   const serve = (pattern: string, body: Buffer | Uint8Array, type: string) =>
     page.route(pattern, (route) => route.fulfill({ body: Buffer.from(body), headers: { "Content-Type": type, "Cross-Origin-Resource-Policy": "same-origin" } }));
   await serve("**/system_storage_wasm.wasm", fs.readFileSync(wasmPath), "application/wasm");
-  await serve("**/bench-tree.bin", tree, "application/octet-stream");
-  await serve("**/bench-half-tree.bin", halfTree, "application/octet-stream");
+  // Playwright sends a fulfilled body over its pipe in one message, which a tree of a few hundred
+  // MB overflows; the page fetches the tree in pieces instead.
+  const PIECE = 32 << 20;
+  for (const [name, bytes] of [["bench-tree", tree], ["bench-half-tree", halfTree]] as const) {
+    await page.route(`**/${name}/*`, (route) => {
+      const piece = Number(new URL(route.request().url()).pathname.split("/").pop());
+      if (piece * PIECE >= bytes.length) return route.fulfill({ status: 404 });
+      return route.fulfill({
+        body: Buffer.from(bytes.subarray(piece * PIECE, (piece + 1) * PIECE)),
+        headers: { "Content-Type": "application/octet-stream", "Cross-Origin-Resource-Policy": "same-origin" }
+      });
+    });
+  }
   await page.goto(baseUrl, { waitUntil: "load" });
 
   const results = [];
@@ -110,7 +125,21 @@ try {
         const { StorageClient } = await import("/packages/browser-host/src/storage-opfs/storage-client.ts");
         const { removeOpfsProject } = await import("/packages/browser-host/src/storage-opfs/opfs-directory.ts");
         const wasm = await WebAssembly.compileStreaming(fetch("/system_storage_wasm.wasm"));
-        const bytes = async (url) => (await fetch(url)).arrayBuffer();
+        const bytes = async (name) => {
+          const pieces = [];
+          for (let i = 0; ; i += 1) {
+            const response = await fetch(`/${name}/${i}`);
+            if (response.status === 404) break;
+            pieces.push(new Uint8Array(await response.arrayBuffer()));
+          }
+          const out = new Uint8Array(pieces.reduce((sum, p) => sum + p.length, 0));
+          let at = 0;
+          for (const p of pieces) {
+            out.set(p, at);
+            at += p.length;
+          }
+          return out.buffer;
+        };
         const project = `bench-${Date.now()}-${run}`;
         const open = async () => {
           const started = performance.now();
@@ -121,7 +150,7 @@ try {
         await removeOpfsProject(project);
 
         let { client } = await open();
-        const tree = await bytes("/bench-tree.bin");
+        const tree = await bytes("bench-tree");
         const put = await client.timed({ op: "putTree", tree }, [tree]);
         const commit = await client.timed({ op: "commit" });
         const written = await client.call({ op: "manifest" });
@@ -138,7 +167,7 @@ try {
         const readAll = await client.timed({ op: "getMany", paths: filePaths });
         for (const path of halfPaths) await client.call({ op: "remove", path });
         await client.call({ op: "commit" });
-        const half = await bytes("/bench-half-tree.bin");
+        const half = await bytes("bench-half-tree");
         await client.call({ op: "putTree", tree: half }, [half]);
         await client.call({ op: "commit" });
         const packsBeforeCompact = (await client.call({ op: "stats" })).packs;
@@ -151,7 +180,7 @@ try {
         await removeOpfsProject(project);
 
         const ticked = await open();
-        const tickTree = await bytes("/bench-tree.bin");
+        const tickTree = await bytes("bench-tree");
         const tickPut = await ticked.client.timed({ op: "putTree", tree: tickTree, tick: true }, [tickTree]);
         const tickCommit = await ticked.client.timed({ op: "commit" });
         const tickedManifest = await ticked.client.call({ op: "manifest" });
