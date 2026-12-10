@@ -1,5 +1,6 @@
 // Every binding Node's lib/ asks for, as implemented or as a stub naming the unit that fills it.
 import type { BindingObject, BindingSpec } from "../registry.ts";
+import { requireBuiltin } from "../runtime.ts";
 import type { Runtime } from "../runtime.ts";
 import { bufferBinding, encodingBinding, stringDecoderBinding } from "./buffer.ts";
 import {
@@ -27,6 +28,7 @@ import { messagingBinding } from "./messaging.ts";
 import { contextifyBinding, moduleWrapBinding, modulesBinding } from "./modules.ts";
 import type { ResourceProbe } from "./process.ts";
 import { constantsBinding, osBinding, processMethodsBinding, signalWrapBinding, uvBinding } from "./process.ts";
+import { serdesBinding } from "./serdes.ts";
 import { streamBindings } from "./stream.ts";
 import { urlBinding } from "./url.ts";
 import { wasiBinding } from "./wasi.ts";
@@ -147,23 +149,7 @@ export function bindingSpecs(rt: Runtime, hooks: BindingHooks): ReadonlyMap<stri
     ["zlib", implemented(() => zlibBinding(rt, hooks.native))],
     ["http2", stub(LATER.net)],
     ["quic", stub(LATER.net)],
-    // node:test builds a DefaultSerializer at load and takes the V8 header from it (version 15:
-    // 0xFF 0x0F); every other method is a stub.
-    ["serdes", stub(LATER.engine, () => ({
-        Serializer: class Serializer {
-          #bytes: number[] = [];
-          _setTreatArrayBufferViewsAsHostObjects(): void {}
-          writeHeader(): void {
-            this.#bytes.push(0xff, 0x0f);
-          }
-          releaseBuffer(): Uint8Array {
-            const out = Uint8Array.from(this.#bytes);
-            this.#bytes = [];
-            return out;
-          }
-        },
-        Deserializer: class Deserializer {}
-      }))],
+    ["serdes", implemented(() => serdesBinding((id) => requireBuiltin(rt, id)))],
     ["heap_utils", stub(LATER.engine)],
     ["v8", stub(LATER.engine, () => ({ cachedDataVersionTag: () => 0, setFlagsFromString() {}, setHeapSnapshotNearHeapLimit() {} }))],
     ["internal_only_v8", stub(LATER.engine)],

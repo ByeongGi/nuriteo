@@ -128,6 +128,8 @@
     "test:storage-browser": "node tests/system/browser/storage-opfs.test.ts",
     "build:node-layer": "node packages/node-layer/scripts/build-lib.ts",
     "test:node-layer-constants": "node packages/node-layer/test/constants.test.ts",
+    "test:node-layer-serdes": "node packages/node-layer/test/serdes.test.ts",
+    "test:node-layer-serdes-guest": "node packages/node-layer/scripts/build-lib.ts && node packages/node-layer/test/serdes-guest.test.ts",
     "test:node-layer": "node packages/node-layer/scripts/build-lib.ts && node packages/node-layer/test/run.ts",
     "test:node-layer-packages": "node packages/node-layer/test/packages.test.ts",
     "test:node-layer-suite": "node packages/node-layer/test/node-suite.ts",

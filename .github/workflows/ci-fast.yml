@@ -38,6 +38,7 @@ jobs:
       - run: pnpm check:module-loader-builtins
       - run: pnpm test:module-loader
       - run: pnpm test:node-layer-constants
+      - run: pnpm test:node-layer-serdes
       - run: pnpm check:node-layer-native
       - run: pnpm test:node-runtime
       - run: pnpm test:preview
@@ -72,6 +73,7 @@ jobs:
       - run: pnpm test:module-loader-kernel
       - run: pnpm test:node-layer
       - run: pnpm test:node-layer-processes
+      - run: pnpm test:node-layer-serdes-guest
 
   rust:
     name: Rust
