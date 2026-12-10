@@ -185,7 +185,13 @@ export class KernelModule {
     const length = replyOutputLength(this.#bytes, view.getUint32(at + REPLY.frame, true), frameLength, ret);
     if (length === 0) return;
     const output = view.getUint32(at + REPLY.output, true);
-    target.set(this.#bytes.subarray(output, output + length), offset);
+    // Writing shared memory is byte by byte unless the target offset is a multiple of 8, so
+    // start at the aligned offset before the region: those bytes end the input region, which
+    // the kernel holds the same copy of and the caller never reads back.
+    const skew = (target.byteOffset + offset) & 7;
+    const aligned = skew !== 0 && offset >= skew && ((output - skew) & 7) === 0;
+    const from = aligned ? skew : 0;
+    target.set(this.#bytes.subarray(output - from, output + length), offset - from);
   }
 
   /** The reply `submit` or `nextCompletion` left in the header. */

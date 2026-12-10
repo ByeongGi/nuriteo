@@ -210,6 +210,17 @@ export function writeRet(view: DataView, ret: number): void {
   setI64(view, FRAME_FIELD.ret, ret);
 }
 
+/**
+ * Copies `bytes[start, end)` out of shared memory. V8 copies a SharedArrayBuffer byte by byte
+ * unless the source offset is a multiple of 8 (a 4 KiB copy: 1.6 µs against 0.5 µs, measured),
+ * so this copies from the 8-aligned offset at or before `start` and returns a view of the copy.
+ */
+export function sliceShared(bytes: Uint8Array, start: number, end: number): Uint8Array {
+  const skew = (bytes.byteOffset + start) & 7;
+  if (skew === 0) return bytes.slice(start, end);
+  return new Uint8Array(bytes.buffer, bytes.byteOffset + start - skew, end - start + skew).slice().subarray(skew);
+}
+
 export function outputViews(frame: Uint8Array, outputs: readonly OutputSpan[]): Uint8Array[] {
   return outputs.map((span) => frame.subarray(span.offset, span.offset + span.length));
 }

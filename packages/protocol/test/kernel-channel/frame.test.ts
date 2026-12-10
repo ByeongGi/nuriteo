@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 import { ERRNO, FrameError } from "../../src/kernel-channel/errors.ts";
-import { decodeRequest, encodeRequest, FRAME, inout, input, iovecIn, iovecOut, output } from "../../src/kernel-channel/frame.ts";
+import { decodeRequest, encodeRequest, FRAME, inout, input, iovecIn, iovecOut, output, sliceShared } from "../../src/kernel-channel/frame.ts";
 import type { FrameArg, FrameRequest } from "../../src/kernel-channel/frame.ts";
 
 function hex(digits: string): Uint8Array {
@@ -116,5 +116,14 @@ assertFrameErrno(
 );
 assertFrameErrno(() => encodeRequest({ nr: 1, tid: 1, args: [0, 0, 0, 0, 0, 0, 0] }), ERRNO.EINVAL, "seven arguments");
 assertFrameErrno(() => encodeRequest({ nr: 1, tid: 1, args: [2 ** 53] }), ERRNO.EINVAL, "unsafe number must be a bigint");
+
+const shared = new Uint8Array(new SharedArrayBuffer(64), 8, 40).map((_byte, at) => at + 1);
+for (const [start, end] of [[0, 40], [3, 40], [5, 5], [7, 21], [16, 17]] as const) {
+  const copy = sliceShared(shared, start, end);
+  assert.deepEqual([...copy], [...shared.subarray(start, end)], `sliceShared(${start}, ${end}) copies the same bytes`);
+  shared[start] = 0;
+  assert.notEqual(copy[0], 0, "and the copy does not alias shared memory");
+  shared[start] = start + 1;
+}
 
 console.log(`kernel-channel frame test ok (${GOLDEN.length} golden frames)`);

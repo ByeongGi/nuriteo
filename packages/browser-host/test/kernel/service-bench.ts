@@ -1,4 +1,4 @@
-import { attachChannel, FRAME, SLOT_STATE } from "../../../protocol/src/kernel-channel/index.ts";
+import { attachChannel, SLOT_STATE } from "../../../protocol/src/kernel-channel/index.ts";
 import { publish, takeResponse } from "../../../protocol/src/kernel-channel/client-slot.ts";
 import type { Decode } from "../../../protocol/src/kernel-channel/client-slot.ts";
 import { writeRet } from "../../../protocol/src/kernel-channel/frame.ts";
