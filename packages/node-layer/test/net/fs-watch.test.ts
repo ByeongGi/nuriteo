@@ -145,7 +145,7 @@ setTimeout(() => {
 process.on('exit', (code) => console.log('exit ' + code));
 `;
 
-export const SCRIPTS: Readonly<Record<string, string>> = { "main.js": MAIN, "lifetime.js": LIFETIME };
+const SCRIPTS: Readonly<Record<string, string>> = { "main.js": MAIN, "lifetime.js": LIFETIME };
 
 /**
  * Output of the scripts under the node:24.17.0 image (linux/aarch64) in podman, identical over
