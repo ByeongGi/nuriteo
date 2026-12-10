@@ -7,6 +7,7 @@ export const SYSTEM_UTILITIES: UtilityTable = {
   printenv: async () => (await import("./printenv.ts")).default,
   which: async () => (await import("./which.ts")).default,
   sleep: async () => (await import("./sleep.ts")).default,
+  date: async () => (await import("./date.ts")).default,
   md5sum: async () => (await import("./sums.ts")).md5sum,
   sha1sum: async () => (await import("./sums.ts")).sha1sum,
   sha256sum: async () => (await import("./sums.ts")).sha256sum
