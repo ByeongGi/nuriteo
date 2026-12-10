@@ -41,6 +41,8 @@ async function runners(config: RunnerConfig | undefined): Promise<RunnerFactory>
 
 const port = await workerPort();
 let host: ProcessHost | undefined;
+const watches = new Map<number, () => void>();
+let lastWatch = 0;
 
 function running(): ProcessHost {
   if (host === undefined) throw new Error("kernel is not booted");
@@ -54,7 +56,8 @@ async function execute(command: Exclude<KernelCommand, { kind: "panic" }>): Prom
       const booted = await ProcessHost.boot(command.wasm, {
         ...(command.cpuCount === undefined ? {} : { cpuCount: command.cpuCount }),
         factory: await runners(command.runner),
-        onDeath: (error, panic) => port.post({ kind: "died", message: panic ?? describe(error) })
+        onDeath: (error, panic) => port.post({ kind: "died", message: panic ?? describe(error) }),
+        onPortEvent: (event) => port.post({ kind: "port", ...event })
       });
       host = booted;
       booted.kernel.run().catch((error: unknown) => port.post({ kind: "died", message: describe(error) }));
@@ -75,6 +78,18 @@ async function execute(command: Exclude<KernelCommand, { kind: "panic" }>): Prom
     case "stop":
       running().kernel.server.stop();
       return null;
+    case "watch": {
+      lastWatch += 1;
+      const watch = lastWatch;
+      watches.set(watch, running().kernel.watch(command.path, command.mask, (event) => port.post({ kind: "watch", watch, event })));
+      return watch;
+    }
+    case "unwatch": {
+      const stop = watches.get(command.watch);
+      watches.delete(command.watch);
+      stop?.();
+      return stop !== undefined;
+    }
     default: {
       const exhaustive: never = command;
       throw new Error(`unhandled kernel command ${JSON.stringify(exhaustive)}`);

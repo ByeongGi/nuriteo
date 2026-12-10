@@ -1,6 +1,8 @@
 import type { KernelServerStats, OpenedChannel, TaskId } from "../../../protocol/src/kernel-channel/index.ts";
 import { parseCounts, parseEvent, parseOpened, parseSnapshot, parseStats } from "./kernel-worker-protocol.ts";
 import type { KernelCommand, KernelWasmSource, RunnerConfig } from "./kernel-worker-protocol.ts";
+import type { InotifyEvent } from "../../../protocol/src/sys/socket.ts";
+import type { PortEvent } from "./kernel-module.ts";
 import type { ProcessSnapshot } from "./process-host.ts";
 
 /** A browser `Worker` and a Node `worker_threads` `Worker` both adapt to this. */
@@ -26,6 +28,8 @@ export class KernelWorkerClient {
   readonly died: Promise<string>;
   readonly #port: KernelWorkerPort;
   readonly #pending = new Map<number, Pending>();
+  readonly #portListeners = new Set<(event: PortEvent) => void>();
+  readonly #watchListeners = new Map<number, (event: InotifyEvent) => void>();
   #nextId = 1;
 
   constructor(port: KernelWorkerPort) {
@@ -36,6 +40,15 @@ export class KernelWorkerClient {
       const event = parseEvent(data);
       if (event.kind === "died") {
         died.resolve(event.message);
+        return;
+      }
+      if (event.kind === "port") {
+        const { kind: _kind, ...portEvent } = event;
+        for (const listener of this.#portListeners) listener(portEvent);
+        return;
+      }
+      if (event.kind === "watch") {
+        this.#watchListeners.get(event.watch)?.(event.event);
         return;
       }
       const pending = this.#pending.get(event.id);
@@ -86,6 +99,23 @@ export class KernelWorkerClient {
 
   async stop(): Promise<void> {
     await this.#request({ kind: "stop" });
+  }
+
+  /** Calls `listener` whenever a TCP listener starts or stops; returns the function that stops listening. */
+  onPortEvent(listener: (event: PortEvent) => void): () => void {
+    this.#portListeners.add(listener);
+    return () => this.#portListeners.delete(listener);
+  }
+
+  /** inotify events on `path` whose bits are in `mask`, as `KernelHost.watch` delivers them; resolves to the function that ends it. */
+  async watch(path: string, mask: number, listener: (event: InotifyEvent) => void): Promise<() => Promise<void>> {
+    const watch = await this.#request({ kind: "watch", path, mask });
+    if (typeof watch !== "number") throw new KernelWorkerError("watch reply is not a subscription");
+    this.#watchListeners.set(watch, listener);
+    return async () => {
+      this.#watchListeners.delete(watch);
+      await this.#request({ kind: "unwatch", watch });
+    };
   }
 
   injectPanic(): void {

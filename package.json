@@ -106,6 +106,7 @@
     "test:processes-net": "node packages/process-runtime/test/net.test.ts",
     "bench:processes": "node packages/process-runtime/test/bench.ts",
     "test:processes-chrome": "node tests/system/browser/processes.test.ts",
+    "test:network-chrome": "node tests/system/browser/network.test.ts",
     "test:module-loader": "node packages/module-loader/test/run.ts",
     "test:module-loader-kernel": "node packages/module-loader/test/kernel/resolver-kernel.test.ts",
     "test:module-loader-browser": "node packages/module-loader/test/browser/semantics.test.ts",
