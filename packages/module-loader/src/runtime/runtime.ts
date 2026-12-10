@@ -197,7 +197,7 @@ export class EsmRuntime implements EsmLoader {
     const target = importTarget(outcome.resolution, attributes, null);
     if (target.kind === "failure") throw toError(target.failure);
     try {
-      return await import(/* @vite-ignore */ new URL(target.url, this.#origin).href);
+      return await import(new URL(target.url, this.#origin).href);
     } catch (error) {
       throw translateLinkError(error);
     }
@@ -206,7 +206,7 @@ export class EsmRuntime implements EsmLoader {
   async runMain(filename: Filename): Promise<object> {
     this.#main = filename;
     try {
-      return await import(/* @vite-ignore */ new URL(moduleUrl({ kind: "module", path: filename, search: "" }), this.#origin).href);
+      return await import(new URL(moduleUrl({ kind: "module", path: filename, search: "" }), this.#origin).href);
     } catch (error) {
       throw translateLinkError(error);
     }
