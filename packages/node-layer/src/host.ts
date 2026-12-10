@@ -121,3 +121,19 @@ function enginePorts(): HostPorts {
     clone: (value, transfer) => structuredClone(value, { transfer: transfer as Transferable[] })
   };
 }
+
+/**
+ * Members a dedicated worker's global has and Node's does not, which guest code writes or sniffs
+ * to tell a browser worker from Node: `Object.assign(globalThis, { self, postMessage })` throws on
+ * the read-only `self`, and `onmessage` would hand the host's messages to guest code.
+ */
+const WORKER_SCOPE_ONLY = ["self", "postMessage", "close", "importScripts", "onmessage", "onmessageerror"] as const;
+
+/** Removes WORKER_SCOPE_ONLY from the global's prototype chain; call after the runner captured what it posts with. */
+export function hideWorkerScope(): void {
+  for (let owner: object | null = globalThis; owner !== null && owner !== Object.prototype; owner = Object.getPrototypeOf(owner)) {
+    for (const name of WORKER_SCOPE_ONLY) {
+      if (Object.getOwnPropertyDescriptor(owner, name)?.configurable === true) Reflect.deleteProperty(owner, name);
+    }
+  }
+}

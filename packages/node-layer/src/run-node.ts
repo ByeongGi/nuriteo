@@ -7,6 +7,7 @@ import { Builtins, isCallable } from "./builtins.ts";
 import type { BuiltinSources } from "./builtins.ts";
 import { NodeCliError, parseNodeCommand } from "./cli.ts";
 import { NODE_RELEASE, NODE_VERSIONS, PRIVATE_SYMBOLS, PER_ISOLATE_SYMBOLS } from "./generated/node-data.ts";
+import { hideWorkerScope } from "./host.ts";
 import type { Host } from "./host.ts";
 import type { Kernel } from "./kernel.ts";
 import { Loop } from "./loop.ts";
@@ -190,6 +191,7 @@ export function runNode(options: RunNodeOptions): void {
 
   const loop = new Loop({ host, kernel, onUncaught: (error) => onFatal(error, false), onIdle: () => onIdle() });
   holdLoopForWasm(loop);
+  if (host.ports !== undefined) hideWorkerScope();
   const signals = new SignalRouter(context.signals, loop);
   if (worker === undefined) {
     signals.resetAll();
