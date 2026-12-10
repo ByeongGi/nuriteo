@@ -1,5 +1,5 @@
-import { MemoryDevice } from "../storage-opfs/device.ts";
-import type { StorageDevice } from "../storage-opfs/device.ts";
+import { MemoryDevice, timedDevice } from "../storage-opfs/device.ts";
+import type { DeviceTimings, StorageDevice } from "../storage-opfs/device.ts";
 import { opfsSlotDirectory } from "../storage-opfs/opfs-directory.ts";
 import { SlotDevice } from "../storage-opfs/slot-device.ts";
 import { KernelBootError } from "./kernel-module.ts";
@@ -95,6 +95,7 @@ async function openStorage(config: StorageConfig): Promise<OpenedStorage> {
 
 const port = await workerPort();
 let host: ProcessHost | undefined;
+let deviceTimings: DeviceTimings | undefined;
 const watches = new Map<number, () => void>();
 let lastWatch = 0;
 
@@ -108,11 +109,13 @@ async function execute(command: Exclude<KernelCommand, { kind: "panic" }>): Prom
     case "boot": {
       if (host !== undefined) throw new Error("kernel is already booted");
       const storage = command.storage === undefined ? undefined : await openStorage(command.storage);
+      const timed = storage === undefined ? undefined : timedDevice(storage.device);
+      deviceTimings = timed?.timings;
       let booted: ProcessHost;
       try {
         booted = await ProcessHost.boot(command.wasm, {
           ...(command.cpuCount === undefined ? {} : { cpuCount: command.cpuCount }),
-          ...(storage === undefined ? {} : { storage: storage.device }),
+          ...(timed === undefined ? {} : { storage: timed.device }),
           factory: await runners(command.runner),
           onDeath: (error, panic) => port.post({ kind: "died", message: panic ?? describe(error) }),
           onPortEvent: (event) => port.post({ kind: "port", ...event })
@@ -141,6 +144,8 @@ async function execute(command: Exclude<KernelCommand, { kind: "panic" }>): Prom
     case "sync":
       running().kernel.sync();
       return null;
+    case "storage":
+      return { heapBytes: running().kernel.heapBytes, device: deviceTimings ?? null };
     case "stop": {
       const { kernel } = running();
       try {

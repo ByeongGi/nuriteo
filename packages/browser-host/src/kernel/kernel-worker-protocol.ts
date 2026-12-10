@@ -1,6 +1,7 @@
 import { isTaskId } from "../../../protocol/src/kernel-channel/index.ts";
 import type { KernelServerStats, OpenedChannel, TaskId } from "../../../protocol/src/kernel-channel/index.ts";
 import type { InotifyEvent, SockAddr } from "../../../protocol/src/sys/socket.ts";
+import type { DeviceTimings } from "../storage-opfs/device.ts";
 import type { BootFailure, PortEvent } from "./kernel-module.ts";
 import type { ProcessSnapshot } from "./process-host.ts";
 
@@ -29,6 +30,7 @@ export type KernelCommand =
       readonly storage?: StorageConfig;
     }
   | { readonly kind: "sync"; readonly id: number }
+  | { readonly kind: "storage"; readonly id: number }
   | { readonly kind: "spawn"; readonly id: number; readonly parent?: number }
   | { readonly kind: "thread"; readonly id: number; readonly sibling: number }
   | { readonly kind: "release"; readonly id: number; readonly task: TaskId }
@@ -97,6 +99,7 @@ export function parseCommand(value: unknown): KernelCommand {
       };
     }
     case "sync":
+    case "storage":
       return { kind, id: integer(record, "id") };
     case "spawn": {
       const parent = optionalInteger(record, "parent");
@@ -207,6 +210,15 @@ export function parseOpened(value: unknown): OpenedChannel {
 export function parseStats(value: unknown): KernelServerStats {
   const record = fields(value);
   return { calls: integer(record, "calls"), parks: integer(record, "parks"), spinHits: integer(record, "spinHits"), yields: integer(record, "yields") };
+}
+
+/** The kernel's live heap and, when `/` persists, every device call it made so far. */
+export type StorageStats = { readonly heapBytes: number; readonly device: DeviceTimings | undefined };
+
+export function parseStorageStats(value: unknown): StorageStats {
+  const record = fields(value);
+  const device = record["device"];
+  return { heapBytes: integer(record, "heapBytes"), device: device === null || device === undefined ? undefined : (fields(device) as DeviceTimings) };
 }
 
 export function parseCounts(value: unknown): Map<number, number> {

@@ -1,6 +1,6 @@
 import type { KernelServerStats, OpenedChannel, TaskId } from "../../../protocol/src/kernel-channel/index.ts";
-import { parseCounts, parseEvent, parseOpened, parseSnapshot, parseStats } from "./kernel-worker-protocol.ts";
-import type { KernelCommand, KernelWasmSource, RunnerConfig, StorageConfig } from "./kernel-worker-protocol.ts";
+import { parseCounts, parseEvent, parseOpened, parseSnapshot, parseStats, parseStorageStats } from "./kernel-worker-protocol.ts";
+import type { KernelCommand, KernelWasmSource, RunnerConfig, StorageConfig, StorageStats } from "./kernel-worker-protocol.ts";
 import type { InotifyEvent } from "../../../protocol/src/sys/socket.ts";
 import { KernelBootError } from "./kernel-module.ts";
 import type { PortEvent } from "./kernel-module.ts";
@@ -126,6 +126,11 @@ export class KernelWorkerClient {
 
   async stats(): Promise<KernelServerStats> {
     return parseStats(await this.#request({ kind: "stats" }));
+  }
+
+  /** The kernel's live heap and the device calls `/` made so far. */
+  async storageStats(): Promise<StorageStats> {
+    return parseStorageStats(await this.#request({ kind: "storage" }));
   }
 
   async stop(): Promise<void> {
