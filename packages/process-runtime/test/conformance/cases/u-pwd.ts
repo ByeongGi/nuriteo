@@ -1,4 +1,4 @@
-import type { Case, Deviations } from "../cases.ts";
+import type { Case } from "../cases.ts";
 
 export const CASES: readonly Case[] = [
   { name: "plain", script: "env pwd" },
@@ -15,7 +15,3 @@ export const CASES: readonly Case[] = [
   { name: "bad-option", script: "env pwd -z; echo status $?", stderr: "exact" }
 ];
 
-export const DEVIATIONS: Deviations = {
-  "logical-through-symlink": "the kernel shell's cd sets PWD to the physical directory and does not export it; dash keeps the logical path (the shell rewrite owns cd)",
-  "last-wins": "the kernel shell's cd sets PWD to the physical directory and does not export it; dash keeps the logical path (the shell rewrite owns cd)"
-};

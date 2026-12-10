@@ -791,7 +791,9 @@ export class Shell implements ExpandHost {
     }
     const program = this.inProcessProgram(path);
     if (program !== undefined) return this.runProgram(program, path, argv, this.environment(assignments));
-    const pid = this.spawn(path, argv, this.environment(assignments));
+    let pid = this.spawn(path, argv, this.environment(assignments));
+    // A file with no format the kernel knows is a shell script, as execvp's ENOEXEC fallback runs it.
+    if (pid === "ENOEXEC") pid = this.spawn(SH_PATH, [this.bash ? "bash" : "sh", path, ...argv.slice(1)], this.environment(assignments));
     if (typeof pid === "string") {
       if (pid === "ENOENT") {
         this.forget(name);
