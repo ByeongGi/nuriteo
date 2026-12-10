@@ -957,6 +957,27 @@ pub mod sys {
     pub fn uname() -> Call {
         call(nr::UNAME, [Arg::Out(system_core::abi::Utsname::SIZE)])
     }
+    /// `times`; `out` of false passes a null buffer. `after` names an earlier `times` step
+    /// whose ticks this one must not fall below: it rides in the unused second register, and
+    /// the comparison reads it from there.
+    #[must_use]
+    pub fn times(out: bool, after: Option<Arg>) -> Call {
+        let buf = if out {
+            Arg::Out(system_core::abi::Tms::SIZE)
+        } else {
+            Arg::Null
+        };
+        call(nr::TIMES, [buf, after.unwrap_or(Arg::Int(0))])
+    }
+    /// `getgroups` with room for `size` groups; `size` of 0 passes a null list.
+    #[must_use]
+    pub fn getgroups(size: i64) -> Call {
+        let list = usize::try_from(size)
+            .ok()
+            .filter(|size| *size > 0)
+            .map_or(Arg::Null, |size| Arg::Out(size * 4));
+        call(nr::GETGROUPS, [int(size), list])
+    }
     /// `sysinfo`.
     #[must_use]
     pub fn sysinfo() -> Call {

@@ -4,7 +4,7 @@ use std::fmt::Write;
 
 use system_core::abi::{
     EpollEvent, Errno, InotifyEvent, LinuxDirent64, Pollfd, Rlimit, Sigaction, Siginfo, StackT,
-    Stat, Statfs, Statx, Timespec, Utsname, ioctl, mode, nr, socket, syscall_info,
+    Stat, Statfs, Statx, Timespec, Tms, Utsname, ioctl, mode, nr, socket, syscall_info,
 };
 
 use crate::outcome::{Outcome, Run, Timing};
@@ -148,6 +148,35 @@ fn render_returned(step: &Step, outcome: &Outcome, run: &Run, normalizer: Normal
             )
         }
         nr::GETUID | nr::GETEUID => format!("uid {}", owner(outcome.ret, run.uid)),
+        nr::TIMES => {
+            let after = match step.call.args.get(1) {
+                Some(Arg::Ret(earlier)) => run.outcomes[*earlier].ret,
+                _ => 0,
+            };
+            let fields = (!out.is_empty()).then(|| {
+                let tms = Tms::decode(out);
+                [tms.tms_utime, tms.tms_stime, tms.tms_cutime, tms.tms_cstime]
+                    .iter()
+                    .all(|ticks| *ticks >= 0)
+            });
+            format!(
+                "ticks nondecreasing {} fields nonnegative {fields:?}",
+                outcome.ret >= after
+            )
+        }
+        nr::GETGROUPS => {
+            let groups: Vec<String> = out
+                .chunks_exact(4)
+                .take(len)
+                .map(|gid| {
+                    owner(
+                        u32::from_le_bytes(gid.try_into().expect("4 bytes")),
+                        run.gid,
+                    )
+                })
+                .collect();
+            format!("ret {} groups {groups:?}", outcome.ret)
+        }
         nr::GETGID | nr::GETEGID => format!("gid {}", owner(outcome.ret, run.gid)),
         nr::CLOCK_GETRES | nr::GETTIMEOFDAY | nr::PRLIMIT64 | nr::GETRLIMIT if out.is_empty() => {
             format!("ret {}", outcome.ret)

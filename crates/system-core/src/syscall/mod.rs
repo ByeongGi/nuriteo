@@ -189,6 +189,8 @@ impl Cx<'_> {
             Syscall::SchedGetaffinity(a) => cx.sched_getaffinity(a.pid, a.mask),
             Syscall::Uname(a) => cx.uname(a.buf),
             Syscall::Sysinfo(a) => cx.sysinfo(a.info),
+            Syscall::Times(a) => cx.times(a.buf),
+            Syscall::Getgroups(a) => cx.getgroups(a.size, a.list),
             Syscall::Getrandom(a) => cx.getrandom(a.buf),
             Syscall::ClockGettime(a) => cx.clock_gettime(a.clockid, a.tp),
             Syscall::ClockGetres(a) => cx.clock_getres(a.clockid, a.res),

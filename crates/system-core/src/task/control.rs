@@ -457,6 +457,7 @@ impl Sys<'_> {
         }
         let tasks = std::mem::take(&mut process.tasks);
         let fds = std::mem::take(&mut process.fds);
+        process.exited = Some(self.host.monotonic());
         process.life = Life::Zombie(status);
         process.report = None;
         process.shared = super::signal::Pending::default();

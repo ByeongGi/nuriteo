@@ -10,10 +10,11 @@ use std::rc::Rc;
 
 use common::{Record, RecordingHost, Session, SharedDevice, errno};
 use system_core::abi::{
-    Errno, FrameBuilder, Rlimit, Sysinfo, Timespec, Utsname, clock, nr, open, random, rlimit,
+    Errno, FrameBuilder, Rlimit, Sysinfo, Timespec, Tms, Utsname, clock, nr, open, random, rlimit,
 };
 use system_core::host::TestHost;
 use system_core::storage::MemDevice;
+use system_core::wait::Slot;
 use system_core::{Pid, ProcessImage};
 
 fn c_field(field: &[u8]) -> &str {
@@ -307,4 +308,73 @@ fn a_process_exit_commits_what_it_wrote() {
         Session::on_device(&device.copy()).read_file("/home/user/exit"),
         Ok(b"written before exit".to_vec())
     );
+}
+
+fn times(session: &mut Session) -> (i64, Tms) {
+    let mut builder = FrameBuilder::new(nr::TIMES, 1);
+    builder.output(0, Tms::SIZE);
+    let (ret, out) = session.run(&builder);
+    assert!(ret >= 0, "times returned {ret}");
+    (ret, Tms::decode(&out))
+}
+
+#[test]
+fn times_counts_ticks_since_boot_and_the_cpu_time_of_waited_children() {
+    let mut session = Session::new();
+    let (boot, before) = times(&mut session);
+    assert_eq!(
+        (before.tms_stime, before.tms_cutime, before.tms_cstime),
+        (0, 0, 0)
+    );
+    session.advance(2_000_000_000);
+    let (later, after) = times(&mut session);
+    assert_eq!(later - boot, 200, "ticks advance at USER_HZ 100");
+    assert_eq!(
+        after.tms_utime - before.tms_utime,
+        200,
+        "user time is the process's age"
+    );
+
+    let parent = session.kernel.pid_of(session.task).expect("live");
+    let child = session
+        .kernel
+        .create_process(parent, ProcessImage::default())
+        .expect("live parent");
+    session.advance(1_500_000_000);
+    let mut exit = FrameBuilder::new(nr::EXIT_GROUP, 1);
+    exit.arg(0, 0);
+    session.kernel.submit(child, Slot::Sync, exit.build());
+    session.advance(3_000_000_000);
+    let (_, unwaited) = times(&mut session);
+    assert_eq!(
+        unwaited.tms_cutime, 0,
+        "a zombie's time counts once it is waited for"
+    );
+    let mut wait = FrameBuilder::new(nr::WAIT4, 1);
+    wait.arg(0, -1).arg(2, 0);
+    assert_eq!(session.ret(&wait), i64::from(child.as_u32()));
+    let (_, waited) = times(&mut session);
+    assert_eq!(waited.tms_cutime, 150, "the child's time ends at its exit");
+    assert_eq!(waited.tms_cstime, 0);
+
+    let mut null = FrameBuilder::new(nr::TIMES, 1);
+    null.arg(0, 0);
+    assert!(
+        session.ret(&null) >= later,
+        "a null buffer still returns the ticks"
+    );
+}
+
+#[test]
+fn getgroups_reports_no_supplementary_groups() {
+    let mut session = Session::new();
+    let mut count = FrameBuilder::new(nr::GETGROUPS, 1);
+    count.arg(0, 0).arg(1, 0);
+    assert_eq!(session.ret(&count), 0);
+    let mut list = FrameBuilder::new(nr::GETGROUPS, 1);
+    list.arg(0, 4).output(1, 16);
+    assert_eq!(session.ret(&list), 0);
+    let mut negative = FrameBuilder::new(nr::GETGROUPS, 1);
+    negative.arg(0, -1).arg(1, 0);
+    assert_eq!(session.ret(&negative), errno(Errno::EINVAL));
 }

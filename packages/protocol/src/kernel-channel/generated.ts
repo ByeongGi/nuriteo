@@ -40,6 +40,7 @@ export const RET_SIZED_TAIL: ReadonlyMap<number, RetSizedTail> = new Map([
   [67, { prefix: 0, pointer: 1, length: 2, unit: 1 }],
   [78, { prefix: 0, pointer: 2, length: 3, unit: 1 }],
   [123, { prefix: 0, pointer: 2, length: 1, unit: 1 }],
+  [158, { prefix: 0, pointer: 1, length: 0, unit: 4 }],
   [278, { prefix: 0, pointer: 0, length: 1, unit: 1 }],
   [441, { prefix: 0, pointer: 1, length: 2, unit: 16 }],
   [32768, { prefix: 128, pointer: 4, length: 5, unit: 1 }]

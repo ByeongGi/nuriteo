@@ -884,6 +884,40 @@ export const NuriteoFutexWord: StructCodec<NuriteoFutexWord> = {
   }
 };
 
+export type Tms = {
+  readonly tms_utime: number;
+  readonly tms_stime: number;
+  readonly tms_cutime: number;
+  readonly tms_cstime: number;
+};
+
+export const Tms: StructDecoder<Tms> = {
+  size: 32,
+  decode(bytes) {
+    const view = fields(bytes);
+    return {
+      tms_utime: i64(view, 0),
+      tms_stime: i64(view, 8),
+      tms_cutime: i64(view, 16),
+      tms_cstime: i64(view, 24)
+    };
+  }
+};
+
+export type Gid = {
+  readonly gid: number;
+};
+
+export const Gid: StructDecoder<Gid> = {
+  size: 4,
+  decode(bytes) {
+    const view = fields(bytes);
+    return {
+      gid: view.getUint32(0, true)
+    };
+  }
+};
+
 const LinuxDirent64Offsets = { d_reclen: 16 } as const;
 
 const SIGNAL_INFO_OFFSET = 32;
@@ -992,7 +1026,7 @@ function ioctlArg(request: IoctlRequest): FrameArg {
   return shape.dir === "out" ? output(shape.size) : 0;
 }
 
-/** The 111 implemented syscalls, named as in Linux, with typed arguments and results. */
+/** The 113 implemented syscalls, named as in Linux, with typed arguments and results. */
 export type Sys = {
   getcwd(size: number): string;
   getcwd_bytes(size: number): Uint8Array;
@@ -1061,10 +1095,12 @@ export type Sys = {
   rt_sigprocmask(how: number, set: bigint | null): bigint;
   rt_sigpending(): bigint;
   rt_sigtimedwait(set: bigint | null, timeout: Timespec | null): { readonly sig: number; readonly info: Siginfo | null };
+  times(): { readonly ticks: number; readonly buf: Tms };
   setpgid(pid: number, pgid: number): void;
   getpgid(pid: number): number;
   getsid(pid: number): number;
   setsid(): number;
+  getgroups(size: number): Gid[];
   uname(): Utsname;
   getrlimit(resource: number): Rlimit;
   setrlimit(resource: number, rlim: Rlimit): void;
@@ -1603,6 +1639,11 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
     },
     (result) => ({ sig: result.value, info: result.value > 0 ? Siginfo.decode(outputAt(result, 0)) : null })
   ),
+  times: spec<Sys["times"]>(
+    153,
+    (_room) => [output(Tms.size)],
+    (result) => ({ ticks: result.value, buf: Tms.decode(outputAt(result, 0)) })
+  ),
   setpgid: spec<Sys["setpgid"]>(
     154,
     (_room, [pid, pgid]) => [pid, pgid],
@@ -1622,6 +1663,14 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
     157,
     (_room) => [],
     (result) => result.value
+  ),
+  getgroups: spec<Sys["getgroups"]>(
+    158,
+    (room, [size]) => {
+      const size_ = fit(size, (room) / Gid.size);
+      return [size_, output(Math.max(size_, 0) * Gid.size)];
+    },
+    (result) => structs(outputAt(result, 0), result.value, Gid)
   ),
   uname: spec<Sys["uname"]>(
     160,
