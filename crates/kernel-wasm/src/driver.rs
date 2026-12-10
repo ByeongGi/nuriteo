@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
-use system_core::abi::{Errno, FRAME_HEADER_LENGTH, FRAME_MAX_DATA_LENGTH};
+use system_core::abi::{Errno, FRAME_HEADER_LENGTH, FRAME_MAX_DATA_LENGTH, frame_output};
 use system_core::host::Host;
 use system_core::wait::{Reply, Slot, SysOutcome};
 use system_core::{Kernel, ProcessImage, TaskId};
@@ -41,13 +41,31 @@ pub fn slot_to_raw(slot: Slot) -> u32 {
     }
 }
 
+/// The byte length a frame's header claims, or `usize::MAX` when the header is cut short.
+fn claimed_length(frame: &[u8]) -> usize {
+    let field = |at: usize| {
+        frame
+            .get(at..at + 4)
+            .and_then(|bytes| bytes.try_into().ok())
+            .map_or(usize::MAX, |bytes| {
+                usize::try_from(u32::from_le_bytes(bytes)).unwrap_or(usize::MAX)
+            })
+    };
+    FRAME_HEADER_LENGTH
+        .saturating_add(field(FRAME_IN_LEN))
+        .saturating_add(field(FRAME_OUT_LEN))
+}
+
+const FRAME_IN_LEN: usize = 72;
+const FRAME_OUT_LEN: usize = 76;
+
 /// A finished call the host copies back into the caller's slot.
 #[derive(Debug)]
 struct Finished {
     task: u32,
     slot: u32,
     ret: i64,
-    frame: Option<Reply>,
+    frame: Option<Vec<u8>>,
 }
 
 impl Finished {
@@ -56,7 +74,7 @@ impl Finished {
             task: reply.task.as_u32(),
             slot: slot_to_raw(reply.slot),
             ret: reply.ret,
-            frame: Some(reply),
+            frame: Some(reply.into_frame()),
         }
     }
 
@@ -81,6 +99,8 @@ pub struct ReplyView<'a> {
     pub ret: i64,
     /// The output region of the request frame, written by the handler.
     pub output: &'a [u8],
+    /// The whole request frame the output region belongs to; empty for a rejected call.
+    pub frame: &'a [u8],
 }
 
 /// One kernel, the task ids the host may name, and the request and reply buffers.
@@ -113,7 +133,11 @@ impl Driver {
         }
     }
 
-    /// The request buffer resized to `len` bytes, or `None` above [`MAX_FRAME_LENGTH`].
+    /// A request buffer of `len` bytes, or `None` above [`MAX_FRAME_LENGTH`].
+    ///
+    /// The bytes are whatever earlier frames left there: the host writes every byte the kernel
+    /// reads and may skip an output tail the kernel only writes. The buffer keeps its longest
+    /// length, so a short request between long ones costs no refill.
     ///
     /// Its address can change after every [`Driver::submit`], so the host asks again before
     /// each request. The last reply's output stays readable until this call, which reuses that
@@ -123,15 +147,17 @@ impl Driver {
             return None;
         }
         if self.request.capacity() == 0
-            && let Some(reply) = self
+            && let Some(frame) = self
                 .current
                 .as_mut()
                 .and_then(|current| current.frame.take())
         {
-            self.request = reply.into_frame();
+            self.request = frame;
         }
-        self.request.resize(len, 0);
-        Some(&mut self.request)
+        if self.request.len() < len {
+            self.request.resize(len, 0);
+        }
+        Some(&mut self.request[..len])
     }
 
     /// Runs the first `len` bytes of the request buffer for `task` through `slot`.
@@ -148,7 +174,10 @@ impl Driver {
             self.current = Some(Finished::rejected(task, slot, errno));
             return Outcome::Done;
         };
-        self.request.truncate(len);
+        // The kernel reads as far as the header claims; past `len` lie bytes of older frames.
+        if claimed_length(&self.request) > len {
+            self.request.truncate(len);
+        }
         let frame = std::mem::take(&mut self.request);
         let outcome = self.kernel.submit(id, slot_id, frame);
         self.collect();
@@ -167,11 +196,17 @@ impl Driver {
     #[must_use]
     pub fn reply(&self) -> Option<ReplyView<'_>> {
         let finished = self.current.as_ref()?;
+        let frame = finished.frame.as_deref().unwrap_or_default();
         Some(ReplyView {
             task: finished.task,
             slot: finished.slot,
             ret: finished.ret,
-            output: finished.frame.as_ref().map_or(&[], Reply::output),
+            output: if frame.is_empty() {
+                frame
+            } else {
+                frame_output(frame)
+            },
+            frame,
         })
     }
 

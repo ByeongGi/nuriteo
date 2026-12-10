@@ -1,7 +1,7 @@
 import { ERRNO, FrameError } from "./errors.ts";
-import { FRAME, FRAME_FIELD } from "./generated.ts";
+import { FRAME, FRAME_FIELD, RET_SIZED_TAIL } from "./generated.ts";
 
-export { FRAME, FRAME_FIELD };
+export { FRAME, FRAME_FIELD, RET_SIZED_TAIL };
 
 const I64_BYTES = 8;
 const IOVEC_BYTES = 16;
@@ -267,6 +267,46 @@ export function outputRegion(frame: Uint8Array): { readonly offset: number; read
   const view = new DataView(frame.buffer, frame.byteOffset, frame.byteLength);
   const inLen = view.getUint32(FRAME_FIELD.inLen, true);
   return { offset: FRAME.headerLength + inLen, length: view.getUint32(FRAME_FIELD.outLen, true) };
+}
+
+function u32At(bytes: Uint8Array, at: number): number {
+  return ((bytes[at] ?? 0) | ((bytes[at + 1] ?? 0) << 8) | ((bytes[at + 2] ?? 0) << 16) | ((bytes[at + 3] ?? 0) << 24)) >>> 0;
+}
+
+/** An argument as a non-negative number below 2^32, or -1. */
+function smallArgAt(bytes: Uint8Array, at: number, index: number): number {
+  const base = at + FRAME_FIELD.args + index * I64_BYTES;
+  return u32At(bytes, base + 4) === 0 ? u32At(bytes, base) : -1;
+}
+
+/**
+ * Where the ret-sized tail of the frame at `at` starts, relative to the frame, or -1. Only a frame
+ * that fits its `length` bytes and points its tail argument at the end of the output region, the
+ * way `encodeRequestInto` lays it out, has one: the kernel writes nothing else there.
+ */
+export function retSizedTailStart(bytes: Uint8Array, at: number, length: number): number {
+  const tail = RET_SIZED_TAIL.get(u32At(bytes, at + FRAME_FIELD.nr));
+  if (tail === undefined) return -1;
+  const outStart = FRAME.headerLength + u32At(bytes, at + FRAME_FIELD.inLen);
+  const outLen = u32At(bytes, at + FRAME_FIELD.outLen);
+  const start = outStart + tail.prefix;
+  if (outStart + outLen > length || tail.prefix > outLen || smallArgAt(bytes, at, tail.pointer) !== start) return -1;
+  return smallArgAt(bytes, at, tail.length) * tail.unit === outLen - tail.prefix ? start : -1;
+}
+
+/**
+ * Output bytes, from the start of the output region, that carry a reply of `ret` back to the
+ * caller: none for an error, which the client discards, and only the written part of a
+ * ret-sized tail.
+ */
+export function replyOutputLength(bytes: Uint8Array, at: number, length: number, ret: number): number {
+  if (ret < 0) return 0;
+  const outStart = FRAME.headerLength + u32At(bytes, at + FRAME_FIELD.inLen);
+  const outLen = u32At(bytes, at + FRAME_FIELD.outLen);
+  const start = retSizedTailStart(bytes, at, length);
+  if (start < 0) return outLen;
+  const unit = RET_SIZED_TAIL.get(u32At(bytes, at + FRAME_FIELD.nr))?.unit ?? 1;
+  return Math.min(start - outStart + ret * unit, outLen);
 }
 
 function setI64(view: DataView, at: number, value: number): void {

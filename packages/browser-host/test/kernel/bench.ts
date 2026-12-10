@@ -115,7 +115,11 @@ async function micro(): Promise<void> {
   await shutdown(kernel);
 }
 
-type ProfileNode = { readonly id: number; readonly callFrame: { readonly functionName: string; readonly url: string }; readonly children?: readonly number[] };
+type ProfileNode = {
+  readonly id: number;
+  readonly callFrame: { readonly functionName: string; readonly url: string; readonly lineNumber: number };
+  readonly children?: readonly number[];
+};
 type Profile = { readonly nodes: readonly ProfileNode[]; readonly samples: readonly number[] };
 
 function isProfile(value: unknown): value is Profile {
@@ -170,6 +174,15 @@ async function profiled(op: Op, clients: number): Promise<void> {
   const total = profile.samples.length;
   console.log(`\nkernel-thread profile, ${op} x ${clients} clients (${total} samples at 100 µs, one unreported run):`);
   for (const [bucket, count] of buckets.slice(0, 12)) console.log(`  ${((count / total) * 100).toFixed(1).padStart(5)}%  ${bucket}`);
+  const byId = new Map(profile.nodes.map((node) => [node.id, node]));
+  const self = new Map<string, number>();
+  for (const sample of profile.samples) {
+    const frame = byId.get(sample)?.callFrame;
+    const name = frame === undefined ? "?" : `${frame.functionName || "(anonymous)"} ${frame.url.split("/").slice(-1)[0] ?? ""}:${frame.lineNumber + 1}`;
+    self.set(name, (self.get(name) ?? 0) + 1);
+  }
+  console.log("  top self time:");
+  for (const [name, count] of [...self].sort((a, b) => b[1] - a[1]).slice(0, 20)) console.log(`  ${((count / total) * 100).toFixed(1).padStart(5)}%  ${name}`);
   port1.close();
   await shutdown(kernel);
 }

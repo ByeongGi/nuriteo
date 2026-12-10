@@ -2,9 +2,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { parentPort, workerData } from "node:worker_threads";
 
-import { attachChannel, ERRNO, ParkClient, SyncClient, SyscallError } from "../../../protocol/src/kernel-channel/index.ts";
+import { attachChannel, ERRNO, FRAME, output, ParkClient, SyncClient, SyscallError } from "../../../protocol/src/kernel-channel/index.ts";
 import { SYSCALL_FLAGS } from "../../../protocol/src/syscall-abi.ts";
-import { parkSys, syncSys } from "../../../protocol/src/sys/index.ts";
+import { parkSys, SYSCALLS, syncSys } from "../../../protocol/src/sys/index.ts";
 import { endpoint, message, num, str } from "../../../protocol/test/kernel-channel/harness.ts";
 import type { Message } from "../../../protocol/test/kernel-channel/harness.ts";
 
@@ -15,7 +15,8 @@ const { open: O, at: AT, epoll: EPOLL } = SYSCALL_FLAGS;
 const data = message(workerData);
 const params = message(data["params"]);
 const channel = attachChannel(endpoint(data["endpoint"]));
-const sys = syncSys(new SyncClient(channel));
+const client = new SyncClient(channel);
+const sys = syncSys(client);
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
@@ -141,6 +142,28 @@ function files(): Message {
 function readText(): Message {
   const read = sys.nuriteo_readfile(AT.AT_FDCWD, str(params, "path"), 0, 65_536);
   return { text: decoder.decode(read.buf), size: read.statbuf.st_size };
+}
+
+/**
+ * Reads a short file into a large `read` buffer, once laid out as the encoder lays it out and
+ * once with a second output after the buffer, and reports whether `marker` reached this slot.
+ */
+function tails(): Message {
+  const marker = num(params, "marker");
+  const frame = channel.slots.sync.frame.bytes;
+  const fd = sys.openat(AT.AT_FDCWD, str(params, "path"), O.O_RDONLY, 0);
+  const probe = (args: Parameters<typeof client.call>[1]) => {
+    frame.fill(0, FRAME.headerLength);
+    sys.lseek(fd, 0, 0);
+    const result = client.call(SYSCALLS.read.nr, args);
+    const first = result.outputs[0] ?? new Uint8Array();
+    return { text: decoder.decode(first.subarray(0, result.value)), leaked: frame.includes(marker, FRAME.headerLength) };
+  };
+  const size = num(params, "size");
+  const honest = probe([fd, output(size), size]);
+  const shifted = probe([fd, output(size / 2), size / 2, output(size / 2)]);
+  sys.close(fd);
+  return { honest, shifted };
 }
 
 function writeText(): Message {
@@ -450,6 +473,7 @@ const scripts: Readonly<Record<string, () => Message | Promise<Message>>> = {
   hostWalk,
   files,
   readText,
+  tails,
   writeText,
   pipeRead,
   pipeWrite,

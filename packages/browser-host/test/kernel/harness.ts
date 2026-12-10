@@ -48,6 +48,7 @@ export type GuestScript =
   | "hostWalk"
   | "files"
   | "readText"
+  | "tails"
   | "writeText"
   | "pipeCreate"
   | "pipeRead"

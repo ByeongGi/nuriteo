@@ -1,5 +1,7 @@
 /** One instance of `kernel_wasm.wasm`: frames in, replies out, host services through imports. */
 
+import { replyOutputLength } from "../../../protocol/src/kernel-channel/index.ts";
+
 export const SLOT_NUMBER = Object.freeze({ sync: 0, park: 1 });
 
 export type SlotNumber = (typeof SLOT_NUMBER)[keyof typeof SLOT_NUMBER];
@@ -14,7 +16,10 @@ export type KernelServices = {
   readonly memoryBytes: bigint;
 };
 
-/** A reply as the module left it: `output` is a view into wasm memory, valid until the next call. */
+/**
+ * A reply as the module left it: `output` is a view into wasm memory, valid until the next call,
+ * over the output bytes that carry the reply back (see `replyOutputLength`).
+ */
 export type Reply = {
   readonly task: number;
   readonly slot: number;
@@ -63,7 +68,7 @@ const EXPORTED_FUNCTIONS = [
 ] as const;
 
 /** Byte offsets of `ReplyHeader` in crates/kernel-wasm/src/lib.rs. */
-const REPLY = Object.freeze({ ret: 0, task: 8, slot: 12, output: 16, outputLen: 20, pending: 24 });
+const REPLY = Object.freeze({ ret: 0, task: 8, slot: 12, output: 16, outputLen: 20, pending: 24, frame: 28, frameLen: 32 });
 const ENOSYS_RECORD_BYTES = 16;
 const RANDOM_CHUNK = 65_536;
 const TWO_POW_32 = 2 ** 32;
@@ -136,12 +141,16 @@ export class KernelModule {
     return this.#panic.message;
   }
 
-  /** Copies `frame` into the module and submits it. On `done`, read the reply with `reply()`. */
-  submit(task: number, slot: SlotNumber, frame: Uint8Array): number {
-    const address = this.#exports.kernel_request(frame.byteLength);
-    if (address === 0) throw new KernelModuleError(`frame of ${frame.byteLength} bytes exceeds the kernel's request buffer`);
-    this.#memory().set(frame, address);
-    return this.#exports.kernel_submit(task, slot, frame.byteLength);
+  /**
+   * Submits a frame of `length` bytes whose first `head.byteLength` bytes are `head`; the rest is
+   * an output tail the kernel only writes, left as earlier frames left it. On `done`, read the
+   * reply with `reply()`.
+   */
+  submit(task: number, slot: SlotNumber, head: Uint8Array, length: number): number {
+    const address = this.#exports.kernel_request(length);
+    if (address === 0) throw new KernelModuleError(`frame of ${length} bytes exceeds the kernel's request buffer`);
+    this.#memory().set(head, address);
+    return this.#exports.kernel_submit(task, slot, length);
   }
 
   /** The reply `submit` or `nextCompletion` left in the header. */
@@ -149,11 +158,14 @@ export class KernelModule {
     const view = this.#refresh();
     const at = this.#replyAddress;
     const output = view.getUint32(at + REPLY.output, true);
+    const ret = view.getInt32(at + REPLY.ret + 4, true) * TWO_POW_32 + view.getUint32(at + REPLY.ret, true);
+    const frameLength = view.getUint32(at + REPLY.frameLen, true);
+    const outputLength = frameLength === 0 ? 0 : replyOutputLength(this.#bytes, view.getUint32(at + REPLY.frame, true), frameLength, ret);
     return {
       task: view.getUint32(at + REPLY.task, true),
       slot: view.getUint32(at + REPLY.slot, true),
-      ret: view.getInt32(at + REPLY.ret + 4, true) * TWO_POW_32 + view.getUint32(at + REPLY.ret, true),
-      output: this.#bytes.subarray(output, output + view.getUint32(at + REPLY.outputLen, true))
+      ret,
+      output: this.#bytes.subarray(output, output + outputLength)
     };
   }
 
