@@ -2,12 +2,13 @@ import { SyscallError } from "../../protocol/src/kernel-channel/index.ts";
 import { SYSCALL_FLAGS } from "../../protocol/src/syscall-abi.ts";
 import { Termios, Winsize } from "../../protocol/src/sys/index.ts";
 import type { Sys } from "../../protocol/src/sys/index.ts";
+import { BIN } from "../src/index.ts";
 import type { Program, ProgramContext } from "../src/index.ts";
+
+export { BIN };
 
 const { at: AT, open: O, signal: SIG, termios: T } = SYSCALL_FLAGS;
 
-/** User-owned: the kernel seeds `/` as root's, and no host path writes there (see the report). */
-export const BIN = "/home/user/.local/bin";
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();

@@ -3,3 +3,4 @@ export type { Program, ProgramContext, Programs } from "./runner.ts";
 export { Signals } from "./signals.ts";
 export type { HandlerOptions, SignalHandler } from "./signals.ts";
 export { parseLaunch, runWorker } from "./worker.ts";
+export { BIN, ENV_PATH, NODE_PATH, SH_PATH, STANDARD_PATHS, searchPath, spawnProgram } from "./exec.ts";
