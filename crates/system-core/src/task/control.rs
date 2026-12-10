@@ -434,7 +434,8 @@ impl Sys<'_> {
                 self.release(pinned);
             }
         }
-        if self.tasks.remove_task(task) {
+        let now = self.host.monotonic();
+        if self.tasks.remove_task(task, now) {
             self.exit(pid, ExitStatus::Exited(code));
         }
     }
@@ -460,13 +461,14 @@ impl Sys<'_> {
         process.report = None;
         process.shared = super::signal::Pending::default();
         let cwd = process.cwd;
+        let now = self.host.monotonic();
         for task in tasks {
             for parked in self.waits.cancel_task(task) {
                 for (_, pinned) in parked.state.pins {
                     self.release(pinned);
                 }
             }
-            self.tasks.remove_task(task);
+            self.tasks.remove_task(task, now);
         }
         for (_, entry) in fds.into_entries() {
             self.release(entry.file);

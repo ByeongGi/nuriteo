@@ -63,9 +63,8 @@ impl Cx<'_> {
             | ClockId::MonotonicRaw
             | ClockId::MonotonicCoarse
             | ClockId::Boottime => self.host.monotonic(),
-            ClockId::ProcessCputime | ClockId::ThreadCputime => {
-                elapsed(self.host.monotonic(), self.proc().start)
-            }
+            ClockId::ProcessCputime => self.tasks.cpu_time(self.proc(), self.host.monotonic()),
+            ClockId::ThreadCputime => self.me().cpu.used(self.host.monotonic()),
         }
     }
 
@@ -110,13 +109,4 @@ fn uts_field(text: &str) -> [u8; 65] {
     let mut field = [0; 65];
     field[..text.len()].copy_from_slice(text.as_bytes());
     field
-}
-
-fn elapsed(now: Timespec, since: Timespec) -> Timespec {
-    let nanos = (now.tv_sec - since.tv_sec) * 1_000_000_000 + (now.tv_nsec - since.tv_nsec);
-    let nanos = nanos.max(0);
-    Timespec {
-        tv_sec: nanos / 1_000_000_000,
-        tv_nsec: nanos % 1_000_000_000,
-    }
 }

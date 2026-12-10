@@ -222,7 +222,8 @@ impl Cx<'_> {
             self.release(entry);
         }
         self.vfs.release(cwd);
-        self.tasks.remove_task(task);
+        let now = self.host.monotonic();
+        self.tasks.remove_task(task, now);
         self.tasks.remove(pid);
     }
 }

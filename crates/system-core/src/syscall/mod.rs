@@ -327,16 +327,6 @@ impl Cx<'_> {
             used: self.memory_used(),
             uptime: self.host.monotonic(),
             processes: self.tasks.count(),
-            sleeping: self
-                .waits
-                .parked_in(crate::wait::Slot::Sync)
-                .filter(|task| {
-                    self.tasks
-                        .pid_of(*task)
-                        .is_some_and(|pid| pid.as_u32() == task.as_u32())
-                })
-                .map(|task| Pid::from_raw(task.as_u32()))
-                .collect(),
         }
     }
 

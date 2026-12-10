@@ -1,6 +1,7 @@
 //! Processes, tasks, process groups, sessions, and signal state.
 
 pub(crate) mod control;
+pub(crate) mod cpu;
 pub(crate) mod signal;
 
 use std::cell::RefCell;
@@ -11,6 +12,7 @@ use crate::abi::{Mode, RLIM_INFINITY, Rlimit, StackT, Timespec, rlimit, signal a
 use crate::file::FdTable;
 use crate::file::pty::Pty;
 use crate::vfs::Vnode;
+use cpu::CpuClock;
 use signal::{Actions, Pending, SigSet, Signal};
 
 /// A process id.
@@ -245,6 +247,10 @@ pub(crate) struct Process {
     pub(crate) shared: Pending,
     /// The controlling terminal, shared by the session.
     pub(crate) ctty: Option<Rc<RefCell<Pty>>>,
+    /// CPU time of the threads that ended.
+    pub(crate) ended_cpu: Timespec,
+    /// CPU time of the children this process waited for, and of theirs: `cutime`.
+    pub(crate) children_cpu: Timespec,
 }
 
 impl Process {
@@ -277,10 +283,11 @@ pub(crate) struct Task {
     pub(crate) altstack: StackT,
     /// Whether the host was told the task has a signal for its runner.
     pub(crate) flagged: bool,
+    pub(crate) cpu: CpuClock,
 }
 
 impl Task {
-    fn new(pid: Pid, mask: SigSet) -> Self {
+    fn new(pid: Pid, mask: SigSet, now: Timespec) -> Self {
         Self {
             pid,
             mask,
@@ -292,6 +299,7 @@ impl Task {
                 ..StackT::default()
             },
             flagged: false,
+            cpu: CpuClock::started(now),
         }
     }
 }
@@ -333,6 +341,8 @@ impl Tasks {
                 actions: Actions::default(),
                 shared: Pending::default(),
                 ctty: None,
+                ended_cpu: Timespec::default(),
+                children_cpu: Timespec::default(),
             },
         );
         tasks
@@ -373,16 +383,19 @@ impl Tasks {
             actions: child.actions,
             shared: Pending::default(),
             ctty: from.ctty.clone(),
+            ended_cpu: Timespec::default(),
+            children_cpu: Timespec::default(),
         };
         self.processes.insert(pid, process);
-        self.tasks.insert(TaskId(pid.0), Task::new(pid, child.mask));
+        self.tasks
+            .insert(TaskId(pid.0), Task::new(pid, child.mask, child.start));
         TaskId(pid.0)
     }
 
     /// Adds a task to the process `pid` with `mask`; task ids and pids share one number space.
-    pub(crate) fn add_task(&mut self, pid: Pid, mask: SigSet) -> TaskId {
+    pub(crate) fn add_task(&mut self, pid: Pid, mask: SigSet, now: Timespec) -> TaskId {
         let id = TaskId(self.allocate().0);
-        self.tasks.insert(id, Task::new(pid, mask));
+        self.tasks.insert(id, Task::new(pid, mask, now));
         self.processes
             .get_mut(&pid)
             .expect("the process exists")
@@ -391,14 +404,16 @@ impl Tasks {
         id
     }
 
-    /// Removes a task; returns whether its process has no task left.
-    pub(crate) fn remove_task(&mut self, task: TaskId) -> bool {
+    /// Removes a task, keeping its CPU time in its process; returns whether the process has no
+    /// task left.
+    pub(crate) fn remove_task(&mut self, task: TaskId, now: Timespec) -> bool {
         let Some(removed) = self.tasks.remove(&task) else {
             return false;
         };
         let process = self
             .get_mut(removed.pid)
             .expect("tasks belong to processes");
+        process.ended_cpu = crate::time::add(process.ended_cpu, removed.cpu.used(now));
         process.tasks.retain(|other| *other != task);
         process.tasks.is_empty()
     }
@@ -460,6 +475,26 @@ impl Tasks {
 
     pub(crate) fn count(&self) -> usize {
         self.processes.len()
+    }
+
+    pub(crate) fn threads(&self) -> impl Iterator<Item = &Task> {
+        self.tasks.values()
+    }
+
+    /// The pid or task id allocated last.
+    pub(crate) fn last_id(&self) -> u32 {
+        self.next - 1
+    }
+
+    /// CPU time of every thread of `process`, the ended ones included.
+    pub(crate) fn cpu_time(&self, process: &Process, now: Timespec) -> Timespec {
+        process
+            .tasks
+            .iter()
+            .filter_map(|task| self.task(*task))
+            .fold(process.ended_cpu, |sum, task| {
+                crate::time::add(sum, task.cpu.used(now))
+            })
     }
 }
 

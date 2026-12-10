@@ -293,6 +293,11 @@ pub(crate) struct Pending {
 }
 
 impl Pending {
+    /// Instances queued, as `RLIMIT_SIGPENDING` counts them.
+    pub(crate) fn len(&self) -> usize {
+        self.queue.len()
+    }
+
     pub(crate) fn set(&self) -> SigSet {
         self.queue
             .iter()
