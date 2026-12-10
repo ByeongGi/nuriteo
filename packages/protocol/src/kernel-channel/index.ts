@@ -1,7 +1,19 @@
 export { AsyncClient } from "./async-client.ts";
-export type { CallResult } from "./client-slot.ts";
+export type { CallResult, Decode } from "./client-slot.ts";
 export { ERRNO, FrameError, KernelDiedError, SyscallError } from "./errors.ts";
-export { decodeRequest, encodeRequest, FRAME, FRAME_FIELD, inout, input, iovecIn, iovecOut, output } from "./frame.ts";
+export {
+  decodeRequest,
+  encodeRequest,
+  FRAME,
+  FRAME_FIELD,
+  inout,
+  input,
+  iovecIn,
+  iovecOut,
+  output,
+  replyOutputLength,
+  retSizedTailStart
+} from "./frame.ts";
 export type {
   DecodedRequest,
   FrameArg,
@@ -17,6 +29,7 @@ export {
   CHANNEL_LAYOUT_VERSION,
   ChannelLayoutError,
   DEFAULT_CAPACITY,
+  DEFAULT_PENDING_BITS,
   DOORBELL_WORD,
   isTaskId,
   markEndpointDead,

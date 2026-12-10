@@ -16,7 +16,60 @@ function magicAsU32(magic: string): number {
   return new DataView(bytes.buffer).getUint32(0, true);
 }
 
-export function kernelChannelTs(table: { readonly frame: Frame }): string {
+type Arg = {
+  readonly name: string;
+  readonly type: string;
+  readonly dir: string;
+  readonly size?: unknown;
+  readonly count?: unknown;
+  readonly struct?: string;
+  readonly written?: string;
+};
+
+type Syscall = { readonly name: string; readonly nr: number; readonly status: string; readonly args?: readonly Arg[] };
+
+type Table = {
+  readonly frame: Frame;
+  readonly structs: Readonly<Record<string, { readonly size: number }>>;
+  readonly syscalls: readonly Syscall[];
+};
+
+function sizeArg(call: Syscall, source: unknown): number {
+  const name = typeof source === "object" && source !== null && "arg" in source ? source.arg : undefined;
+  const index = (call.args ?? []).findIndex((arg) => arg.name === name);
+  if (index < 0) throw new Error(`${call.name}: ret-sized output has no length argument`);
+  return index;
+}
+
+/**
+ * The ret-sized tail of every syscall whose last output holds only the first `ret` units the
+ * kernel wrote, behind fixed-size outputs. Outputs follow argument order in the frame, so the
+ * tail ends the output region. iovec outputs are left out: their pointers live in the input.
+ */
+function retSizedTails(table: Table): string[] {
+  const rows: string[] = [];
+  for (const call of table.syscalls) {
+    if (call.status !== "implemented") continue;
+    const args = call.args ?? [];
+    const outputs = args.flatMap((arg, index) => (arg.dir === "out" || arg.dir === "inout" ? [{ arg, index }] : []));
+    const last = outputs.at(-1);
+    if (last === undefined || last.arg.written !== "ret" || last.arg.dir !== "out") continue;
+    if (last.arg.type !== "bytes" && last.arg.type !== "struct_array") continue;
+    let prefix = 0;
+    for (const { arg } of outputs.slice(0, -1)) {
+      const struct = arg.struct === undefined ? undefined : table.structs[arg.struct];
+      if (arg.dir !== "out" || arg.type !== "struct" || struct === undefined) throw new Error(`${call.name}: ${arg.name} precedes a ret-sized output without a fixed size`);
+      prefix += struct.size;
+    }
+    const unit = last.arg.type === "bytes" ? 1 : table.structs[last.arg.struct ?? ""]?.size;
+    if (unit === undefined) throw new Error(`${call.name}: ${last.arg.name} names no struct`);
+    const length = sizeArg(call, last.arg.type === "bytes" ? last.arg.size : last.arg.count);
+    rows.push(`  [${call.nr}, { prefix: ${prefix}, pointer: ${last.index}, length: ${length}, unit: ${unit} }]`);
+  }
+  return rows;
+}
+
+export function kernelChannelTs(table: Table): string {
   const { frame } = table;
   const fields = Object.entries(frame.fields)
     .map(([name, offset]) => `  ${name}: ${offset}`)
@@ -34,5 +87,21 @@ export const FRAME = Object.freeze({
 export const FRAME_FIELD = Object.freeze({
 ${fields}
 });
+
+export type RetSizedTail = {
+  /** Bytes of fixed-size outputs before the tail. */
+  readonly prefix: number;
+  /** Argument holding the tail's address. */
+  readonly pointer: number;
+  /** Argument holding the tail's length in units. */
+  readonly length: number;
+  /** Bytes per unit of \`ret\`. */
+  readonly unit: number;
+};
+
+/** By syscall number: the output region ends with a tail of which only the first \`ret\` units are written. */
+export const RET_SIZED_TAIL: ReadonlyMap<number, RetSizedTail> = new Map([
+${retSizedTails(table).join(",\n")}
+]);
 `;
 }

@@ -555,7 +555,7 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
   ioctl: spec<Sys["ioctl"]>(
     29,
     (_room, [fd, ...request]) => [fd, IOCTL[request[0]].request, ioctlArg(request)],
-    (result) => result.outputs[0] ?? new Uint8Array()
+    (result) => result.outputs[0]?.slice() ?? new Uint8Array()
   ),
   mkdirat: spec<Sys["mkdirat"]>(
     34,

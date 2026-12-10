@@ -32,6 +32,10 @@ pub struct ReplyHeader {
     pub output_len: u32,
     /// Replies of parked calls waiting for [`kernel_next_completion`].
     pub pending: u32,
+    /// Address of the whole request frame, so the host can read its header.
+    pub frame: u32,
+    /// Byte length of the request frame.
+    pub frame_len: u32,
     /// Keeps the struct size a multiple of eight.
     pub reserved: u32,
 }
@@ -75,6 +79,8 @@ fn publish_reply(driver: &Driver) -> bool {
             header.slot = reply.slot;
             header.output = address(reply.output.as_ptr());
             header.output_len = count(reply.output.len());
+            header.frame = address(reply.frame.as_ptr());
+            header.frame_len = count(reply.frame.len());
         }
     });
     reply.is_some()

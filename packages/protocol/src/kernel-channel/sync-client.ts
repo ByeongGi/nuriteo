@@ -1,5 +1,5 @@
-import { isPending, publish, settle, takeResponse } from "./client-slot.ts";
-import type { CallResult } from "./client-slot.ts";
+import { copyResult, isPending, publish, takeResponse } from "./client-slot.ts";
+import type { CallResult, Decode } from "./client-slot.ts";
 import type { FrameArg } from "./frame.ts";
 import { CHANNEL_WORD, SLOT_STATE } from "./layout.ts";
 import type { Channel } from "./layout.ts";
@@ -32,6 +32,11 @@ export class SyncClient {
   }
 
   call(nr: number, args: readonly FrameArg[]): CallResult {
+    return this.invoke(nr, args, copyResult);
+  }
+
+  /** Like `call`, but reads the reply in place with `decode` instead of copying it. */
+  invoke<T>(nr: number, args: readonly FrameArg[], decode: Decode<T>): T {
     const { channel } = this;
     this.#deliverSignal();
     const call = publish(channel, channel.slots.sync, nr, args);
@@ -41,9 +46,11 @@ export class SyncClient {
     while (Atomics.load(words, index) === SLOT_STATE.request) {
       Atomics.wait(words, index, SLOT_STATE.request);
     }
-    const completion = takeResponse(channel, call);
-    this.#deliverSignal();
-    return settle(completion);
+    try {
+      return takeResponse(channel, call, decode);
+    } finally {
+      this.#deliverSignal();
+    }
   }
 
   #deliverSignal(): void {

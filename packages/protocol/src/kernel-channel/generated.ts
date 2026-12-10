@@ -19,3 +19,28 @@ export const FRAME_FIELD = Object.freeze({
   inLen: 72,
   outLen: 76
 });
+
+export type RetSizedTail = {
+  /** Bytes of fixed-size outputs before the tail. */
+  readonly prefix: number;
+  /** Argument holding the tail's address. */
+  readonly pointer: number;
+  /** Argument holding the tail's length in units. */
+  readonly length: number;
+  /** Bytes per unit of `ret`. */
+  readonly unit: number;
+};
+
+/** By syscall number: the output region ends with a tail of which only the first `ret` units are written. */
+export const RET_SIZED_TAIL: ReadonlyMap<number, RetSizedTail> = new Map([
+  [17, { prefix: 0, pointer: 0, length: 1, unit: 1 }],
+  [22, { prefix: 0, pointer: 1, length: 2, unit: 16 }],
+  [61, { prefix: 0, pointer: 1, length: 2, unit: 1 }],
+  [63, { prefix: 0, pointer: 1, length: 2, unit: 1 }],
+  [67, { prefix: 0, pointer: 1, length: 2, unit: 1 }],
+  [78, { prefix: 0, pointer: 2, length: 3, unit: 1 }],
+  [123, { prefix: 0, pointer: 2, length: 1, unit: 1 }],
+  [278, { prefix: 0, pointer: 0, length: 1, unit: 1 }],
+  [441, { prefix: 0, pointer: 1, length: 2, unit: 16 }],
+  [32768, { prefix: 128, pointer: 4, length: 5, unit: 1 }]
+]);

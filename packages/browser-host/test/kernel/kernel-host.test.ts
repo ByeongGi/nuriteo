@@ -65,6 +65,26 @@ function field(record: Message, key: string): Message {
   assert.equal(new TextDecoder().decode(back.buf), "from a worker", "main thread reads what a worker wrote");
   await assert.rejects(main.openat(AT.AT_FDCWD, "/workspace/none", O.O_RDONLY, 0), (error) => error instanceof SyscallError && error.errno === ERRNO.ENOENT);
   check("main-thread async client and a worker see the same file");
+
+  const marker = 0x5a;
+  const secret = await main.openat(AT.AT_FDCWD, "/workspace/secret", O.O_CREAT | O.O_RDWR, 0o600);
+  await main.write(secret, new Uint8Array(64 * 1024).fill(marker));
+  await main.lseek(secret, 0, 0);
+  assert.equal((await main.read(secret, 64 * 1024)).byteLength, 64 * 1024, "another process reads its secret through the kernel");
+  await main.close(secret);
+  const prober = new Guest("tails", await kernel.client.spawn(), { path: "/workspace/shared.txt", size: 64 * 1024, marker });
+  const probed = await prober.result();
+  assert.deepEqual(probed["honest"], { text: "from a worker", leaked: false }, "a read leaves no byte of an earlier frame in the unwritten part of its buffer");
+  assert.deepEqual(probed["shifted"], { text: "from a worker", leaked: false }, "a frame laid out unlike the encoder's is copied whole and leaks nothing either");
+  await prober.terminate();
+  check("a large read of a short file returns its bytes and nothing an earlier call left in the kernel");
+
+  const overclaimer = new Guest("overclaim", await kernel.client.spawn());
+  const claimed = await overclaimer.result();
+  assert.equal(claimed["ret"], -ERRNO.EINVAL, "a header claiming more than the slot holds is rejected");
+  assert.equal(claimed["pidAfter"], overclaimer.task, "and the kernel keeps serving");
+  await overclaimer.terminate();
+  check("a frame whose header claims more than its slot is answered with EINVAL, not kernel death");
   await Promise.all([guest, reader, writer].map((done) => done.terminate()));
   await shutdown(kernel);
 }

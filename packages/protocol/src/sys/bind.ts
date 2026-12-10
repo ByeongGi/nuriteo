@@ -1,4 +1,4 @@
-import type { CallResult } from "../kernel-channel/client-slot.ts";
+import type { Decode } from "../kernel-channel/client-slot.ts";
 import { FRAME } from "../kernel-channel/frame.ts";
 import type { FrameArg } from "../kernel-channel/frame.ts";
 import type { Channel, Slot } from "../kernel-channel/layout.ts";
@@ -13,19 +13,19 @@ export type AsyncSys = {
 /** What `syncSys` needs from a client; a `SyncClient` is one. */
 export type SyncInvoker = {
   readonly channel: Channel;
-  call(nr: number, args: readonly FrameArg[]): CallResult;
+  invoke<T>(nr: number, args: readonly FrameArg[], decode: Decode<T>): T;
 };
 
 /** What `asyncSys` needs from a client; an `AsyncClient` is one. */
 export type AsyncInvoker = {
   readonly channel: Channel;
-  call(nr: number, args: readonly FrameArg[]): Promise<CallResult>;
+  invoke<T>(nr: number, args: readonly FrameArg[], decode: Decode<T>): Promise<T>;
 };
 
-/** What `parkSys` needs from a client; a `ParkClient` or an `AsyncClient` is one. */
+/** What `parkSys` needs from a client; a `ParkClient` is one. */
 export type ParkInvoker = {
   readonly channel: Channel;
-  park(nr: number, args: readonly FrameArg[]): Promise<CallResult>;
+  invoke<T>(nr: number, args: readonly FrameArg[], decode: Decode<T>): Promise<T>;
 };
 
 type Method = (...args: never[]) => unknown;
@@ -43,17 +43,17 @@ function bind(run: (spec: CallSpec, args: readonly unknown[]) => unknown): Recor
 /** Blocking syscalls on the `sync` slot, for a process worker. */
 export function syncSys(client: SyncInvoker): Sys {
   const room = dataRoom(client.channel.slots.sync);
-  return bind((spec, args) => spec.decode(client.call(spec.nr, spec.encode(room, args)))) as Sys;
+  return bind((spec, args) => client.invoke(spec.nr, spec.encode(room, args), spec.decode)) as Sys;
 }
 
 /** Syscalls from the main thread on the `sync` slot, one at a time in call order. */
 export function asyncSys(client: AsyncInvoker): AsyncSys {
   const room = dataRoom(client.channel.slots.sync);
-  return bind(async (spec, args) => spec.decode(await client.call(spec.nr, spec.encode(room, args)))) as AsyncSys;
+  return bind(async (spec, args) => client.invoke(spec.nr, spec.encode(room, args), spec.decode)) as AsyncSys;
 }
 
 /** Syscalls on the `park` slot, for `epoll_pwait` or `ppoll` held open on the event loop. */
 export function parkSys(client: ParkInvoker): AsyncSys {
   const room = dataRoom(client.channel.slots.park);
-  return bind(async (spec, args) => spec.decode(await client.park(spec.nr, spec.encode(room, args)))) as AsyncSys;
+  return bind(async (spec, args) => client.invoke(spec.nr, spec.encode(room, args), spec.decode)) as AsyncSys;
 }

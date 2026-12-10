@@ -1,5 +1,5 @@
-import { publish, settle, takeResponse, waitAsyncWhilePending } from "./client-slot.ts";
-import type { CallResult } from "./client-slot.ts";
+import { copyResult, publish, takeResponse, waitAsyncWhilePending } from "./client-slot.ts";
+import type { CallResult, Decode } from "./client-slot.ts";
 import type { FrameArg } from "./frame.ts";
 import type { Channel } from "./layout.ts";
 
@@ -32,7 +32,12 @@ export class ParkClient {
     return this.#state.kind === "parked";
   }
 
-  async park(nr: number, args: readonly FrameArg[]): Promise<CallResult> {
+  park(nr: number, args: readonly FrameArg[]): Promise<CallResult> {
+    return this.invoke(nr, args, copyResult);
+  }
+
+  /** Like `park`, but reads the reply in place with `decode`. */
+  async invoke<T>(nr: number, args: readonly FrameArg[], decode: Decode<T>): Promise<T> {
     if (this.#state.kind === "closed") throw new ParkClosedError();
     if (this.#state.kind === "parked") throw new Error("park slot already has a request in flight");
     const call = publish(this.channel, this.channel.slots.park, nr, args);
@@ -44,7 +49,7 @@ export class ParkClient {
     } finally {
       if (this.#state === parked) this.#state = { kind: "idle" };
     }
-    return settle(takeResponse(this.channel, call));
+    return takeResponse(this.channel, call, decode);
   }
 
   close(): void {

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 
-import { publish, settle, takeResponse } from "../../src/kernel-channel/client-slot.ts";
-import type { CallResult } from "../../src/kernel-channel/client-slot.ts";
+import { publish, takeResponse } from "../../src/kernel-channel/client-slot.ts";
+import type { Decode } from "../../src/kernel-channel/client-slot.ts";
 import { ERRNO, SyscallError } from "../../src/kernel-channel/errors.ts";
 import { decodeRequest, FRAME, writeRet } from "../../src/kernel-channel/frame.ts";
 import type { DecodedRequest, FrameArg } from "../../src/kernel-channel/frame.ts";
@@ -25,14 +25,14 @@ class FakeKernel {
     this.channel = createChannel(task, createDoorbell(), { sync: capacity, park: capacity });
   }
 
-  invoke(slotName: SlotName, nr: number, args: readonly FrameArg[]): CallResult {
+  invoke<T>(slotName: SlotName, nr: number, args: readonly FrameArg[], decode: Decode<T>): T {
     const call = publish(this.channel, this.channel.slots[slotName], nr, args);
     const frame = call.slot.frame.bytes.subarray(0, call.encoded.length);
     const request = decodeRequest(frame);
     this.frames.push(request);
     writeRet(call.slot.frame.view, this.handler(request));
     Atomics.store(this.channel.words, call.slot.stateIndex, SLOT_STATE.response);
-    return settle(takeResponse(this.channel, call));
+    return takeResponse(this.channel, call, decode);
   }
 
   get last(): DecodedRequest {
@@ -42,7 +42,7 @@ class FakeKernel {
   }
 
   sys(): Sys {
-    return syncSys({ channel: this.channel, call: (nr, args) => this.invoke("sync", nr, args) });
+    return syncSys({ channel: this.channel, invoke: (nr, args, decode) => this.invoke("sync", nr, args, decode) });
   }
 }
 
@@ -66,6 +66,12 @@ const text = new TextDecoder();
   assert.equal(request.nr, 56);
   assert.deepEqual([arg(request, 0), arg(request, 2), arg(request, 3)], [-100n, 0o102n, 0o644n]);
   assert.deepEqual([...request.input(arg(request, 1), 7)], [...utf8.encode("/tmp/a"), 0], "path is sent NUL-terminated");
+
+  for (const path of ["/tmp/\u00e9", "/tmp/\u{1f600}x", "/\u007f"]) {
+    sys.openat(-100, path, 0, 0);
+    const bytes = [...utf8.encode(path), 0];
+    assert.deepEqual([...kernel.last.input(arg(kernel.last, 1), bytes.length)], bytes, `${JSON.stringify(path)} is sent as UTF-8`);
+  }
 
   sys.openat(-100, new Uint8Array([0x2f, 0x62]), 0, 0);
   assert.equal(kernel.last.inLen, 3, "a byte path gets a NUL too");
@@ -214,6 +220,14 @@ const text = new TextDecoder();
   assert.equal(sys.read(0, 1000).byteLength, room, "read is clamped to the slot");
   assert.equal(arg(kernel.last, 2), BigInt(room));
 
+  const kept = sys.read(0, 8);
+  kernel.handler = (request) => {
+    request.output(arg(request, 1), Number(arg(request, 2))).fill(0x7a);
+    return Number(arg(request, 2));
+  };
+  sys.read(0, room);
+  assert.deepEqual([...kept], Array(8).fill(0x61), "bytes a call returned outlive the next call on the slot");
+
   kernel.handler = (request) => Number(arg(request, 2));
   assert.equal(sys.write(1, new Uint8Array(1000).fill(0x62)), room, "write returns a short count");
   assert.equal(kernel.last.inLen, room);
@@ -301,14 +315,14 @@ const text = new TextDecoder();
     request.output(arg(request, 1), Number(arg(request, 2))).set(utf8.encode("abc"));
     return 3;
   };
-  const sys = asyncSys({ channel: kernel.channel, call: async (nr, args) => kernel.invoke("sync", nr, args) });
+  const sys = asyncSys({ channel: kernel.channel, invoke: async (nr, args, decode) => kernel.invoke("sync", nr, args, decode) });
   assert.equal(await sys.getpid(), 42);
   assert.equal(text.decode(await sys.read(0, 16)), "abc", "the async flavor decodes like the sync one");
 
   kernel.handler = () => -ERRNO.EBADF;
   await assert.rejects(sys.close(9), (error) => error instanceof SyscallError && error.message === "close failed: EBADF (9)");
 
-  const parked = parkSys({ channel: kernel.channel, park: async (nr, args) => kernel.invoke("park", nr, args) });
+  const parked = parkSys({ channel: kernel.channel, invoke: async (nr, args, decode) => kernel.invoke("park", nr, args, decode) });
   kernel.handler = (request) => {
     view(request.output(arg(request, 1), EpollEvent.size).fill(0)).setUint32(0, 1, true);
     return 1;
