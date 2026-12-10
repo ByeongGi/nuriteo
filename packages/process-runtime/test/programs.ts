@@ -2,12 +2,13 @@ import { SyscallError } from "../../protocol/src/kernel-channel/index.ts";
 import { SYSCALL_FLAGS } from "../../protocol/src/syscall-abi.ts";
 import { Termios, Winsize } from "../../protocol/src/sys/index.ts";
 import type { Sys } from "../../protocol/src/sys/index.ts";
+import { BIN, systemPrograms } from "../src/index.ts";
 import type { Program, ProgramContext } from "../src/index.ts";
+
+export { BIN };
 
 const { at: AT, open: O, signal: SIG, termios: T } = SYSCALL_FLAGS;
 
-/** Where the kernel worker installs the runner's programs at boot. */
-export const BIN = "/bin";
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -193,6 +194,6 @@ const tty: Program = ({ sys, argv, signals }: ProgramContext) => {
 };
 
 /** Built-ins by the path the kernel resolves them to. */
-export const PROGRAMS: ReadonlyMap<string, Program> = new Map(
-  Object.entries({ echo, cat, yes, sleep, args, fail, vanish, block, survive, interrupted, tree, orphan, clock, quit, tty }).map(([name, program]) => [`${BIN}/${name}`, program])
+export const PROGRAMS: ReadonlyMap<string, Program> = systemPrograms(
+  new Map(Object.entries({ echo, cat, yes, sleep, args, fail, vanish, block, survive, interrupted, tree, orphan, clock, quit, tty }).map(([name, program]) => [`${BIN}/${name}`, program]))
 );

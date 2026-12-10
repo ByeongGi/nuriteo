@@ -1,45 +1,23 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { NODE_PATH } from "../../process-runtime/src/index.ts";
+import { assertMatchesHost, runOnHost, runOnLayer } from "./compare.ts";
 import { openSession } from "./harness.ts";
-import type { GuestRun, Session } from "./harness.ts";
+import type { GuestRun } from "./harness.ts";
 import { SCENARIOS } from "./scenarios.ts";
-import type { Scenario } from "./scenarios.ts";
 
 const only = process.env["SCENARIO"];
 const hostRoot = fs.mkdtempSync(path.join(os.tmpdir(), "node-layer-host-"));
-
-function runOnHost(scenario: Scenario): { code: number; stdout: string; stderr: string } {
-  const dir = path.join(hostRoot, scenario.name);
-  for (const [file, text] of Object.entries(scenario.files)) {
-    fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
-    fs.writeFileSync(path.join(dir, file), text);
-  }
-  const result = spawnSync(process.execPath, [scenario.main, ...(scenario.args ?? [])], {
-    cwd: dir,
-    input: scenario.stdin ?? "",
-    encoding: "utf8",
-    maxBuffer: 64 * 1024 * 1024,
-    env: { PATH: process.env["PATH"] ?? "", HOME: "/home/user" }
-  });
-  return { code: result.status ?? -1, stdout: result.stdout, stderr: result.stderr };
-}
-
-async function runOnLayer(session: Session, scenario: Scenario): Promise<GuestRun> {
-  const dir = `/workspace/${scenario.name}`;
-  await session.plumber.writeFiles(Object.fromEntries(Object.entries(scenario.files).map(([file, text]) => [`${dir}/${file}`, text])));
-  return session.run({ argv: [`${dir}/${scenario.main}`, ...(scenario.args ?? [])], cwd: dir, ...(scenario.stdin === undefined ? {} : { stdin: scenario.stdin }) });
-}
 
 /** Checks for scenarios whose output is specific to the layer rather than compared with host Node. */
 const LAYER_EXPECTATIONS: Readonly<Record<string, (run: GuestRun) => void>> = {
   "process-identity": (run) => {
     const lines = run.stdout.split("\n");
     assert.equal(lines[0], "linux wasm32 v24.17.0 24.17.0 false string", "identity per design 5.1");
-    assert.equal(lines[1], "3 /usr/local/bin/node extra-arg /usr/local/bin/node /usr/local/bin/node");
+    assert.equal(lines[1], `3 ${NODE_PATH} extra-arg ${NODE_PATH} node`, "execPath is the image the kernel ran; argv0 is as spawned");
     assert.match(lines[2] ?? "", /^\/workspace\/process-identity \/home\/user number true node node$/);
     assert.equal(lines[3], "wasm32 false bigint true true");
     assert.equal(lines[4], "/tmp");
@@ -82,17 +60,7 @@ try {
         expectation(layer);
         assert.equal(layer.code, scenario.expectCode ?? 0, "exit code");
       } else {
-        const host = runOnHost(scenario);
-        assert.equal(host.code, scenario.expectCode ?? 0, `host exit code (host stderr: ${host.stderr})`);
-        assert.equal(layer.code, host.code, `exit code matches host Node (layer stderr: ${layer.stderr})`);
-        if (scenario.compare === "code-only") {
-          const firstErrorLine = host.stderr.split("\n").find((line) => /^\w*Error/.test(line));
-          assert.ok(firstErrorLine !== undefined && layer.stderr.includes(firstErrorLine), `stderr names the error: ${layer.stderr}`);
-          assert.match(layer.stderr, /Node\.js v24\.17\.0/);
-          assert.equal(layer.stdout, host.stdout, "stdout before the crash matches host Node");
-        } else {
-          assert.equal(layer.stdout, host.stdout, "stdout matches host Node");
-        }
+        assertMatchesHost(scenario, layer, runOnHost(hostRoot, scenario));
       }
       passed += 1;
       console.log(`  ok ${scenario.name}`);

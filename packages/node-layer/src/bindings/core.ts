@@ -235,8 +235,14 @@ export function utilBinding(rt: Runtime): BindingObject {
 /** lib/internal/util.js `handleTypes`: the binding answers with an index into it. */
 const HANDLE_TYPE = { TCP: 0, TTY: 1, UDP: 2, FILE: 3, PIPE: 4, UNKNOWN: 5 } as const;
 
-/** libuv's uv_guess_handle over `fstat`. There is no tty in the kernel yet. */
+/** libuv's uv_guess_handle: a terminal first (isatty), then by `fstat`'s file type. */
 export function guessHandleType(rt: Runtime, fd: number): number {
+  try {
+    rt.kernel.sys.ioctl(fd, "TCGETS");
+    return HANDLE_TYPE.TTY;
+  } catch {
+    // Not a terminal; fall through to the file type.
+  }
   let mode: number;
   try {
     mode = rt.kernel.sys.fstat(fd).st_mode & 0o170000;
@@ -401,7 +407,7 @@ const TYPE_CODE: Record<string, number> = {
 };
 
 /** Values as GetCLIOptionsValues serializes them: booleans also get their `--no-` form. */
-function optionValues(): Record<string, unknown> {
+function optionValues(overrides: ReadonlyMap<string, CliOptionValue>): Record<string, unknown> {
   const values: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
   const copy = (value: CliOptionValue): unknown =>
     Array.isArray(value) ? [...value] : typeof value === "object" && value !== null ? { __proto__: null, ...value } : value;
@@ -409,14 +415,18 @@ function optionValues(): Record<string, unknown> {
     values[option.name] = option.name === "--abort-on-uncaught-exception" ? false : copy(option.value);
     if (option.type === "boolean") values[`--no${option.name.slice(1)}`] = option.value !== true;
   }
+  for (const [name, value] of overrides) {
+    values[name] = copy(value);
+    if (typeof value === "boolean") values[`--no${name.slice(1)}`] = !value;
+  }
   return values;
 }
 
-export function optionsBinding(): BindingObject {
+export function optionsBinding(rt: Runtime): BindingObject {
   return {
     envSettings: { kAllowedInEnvvar: 0, kDisallowedInEnvvar: 1 },
     types: OPTION_TYPES,
-    getCLIOptionsValues: optionValues,
+    getCLIOptionsValues: () => optionValues(rt.config.options),
     getCLIOptionsInfo: () => ({
       options: new Map(
         CLI_OPTIONS.map((option) => [

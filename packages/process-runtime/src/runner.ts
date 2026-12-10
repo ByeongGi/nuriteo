@@ -8,6 +8,17 @@ import type { Launch } from "../../browser-host/src/kernel/process-host.ts";
 import type { ProcessImage } from "../../browser-host/src/kernel/process-image.ts";
 import { Signals } from "./signals.ts";
 
+/**
+ * Where errors and promise rejections that escaped the program go. By default each is reported on
+ * fd 2 and ends the process with status 1; a program with its own semantics (Node's
+ * `uncaughtException` and `unhandledRejection`) takes them with `trapFaults`.
+ */
+export type Faults = {
+  readonly error: (error: unknown) => void;
+  readonly unhandledRejection: (promise: Promise<unknown>, reason: unknown) => void;
+  readonly rejectionHandled: (promise: Promise<unknown>) => void;
+};
+
 /** Everything a program gets. `sys` blocks the thread; `park` holds one call open on the event loop. */
 export type ProgramContext = {
   readonly sys: Sys;
@@ -15,9 +26,13 @@ export type ProgramContext = {
   readonly argv: readonly string[];
   readonly env: Readonly<Record<string, string>>;
   readonly image: ProcessImage;
+  /** What the host gave every runner, such as a module compiled once; parse it before use. */
+  readonly shared: unknown;
   readonly signals: Signals;
   /** Ends the process with `exit_group(code)`; never returns. */
   readonly exit: (code: number) => never;
+  /** Routes escaped errors and rejections to the program from now on. */
+  readonly trapFaults: (faults: Faults) => void;
 };
 
 /** A program's entry; its result is the exit code. */
@@ -148,7 +163,12 @@ export class Process {
  * Runs `launch.image` from `programs` to its exit code. `running` is called once the channel is
  * attached, before the program starts. Never returns: the process ends with `exit_group`.
  */
-export async function runProcess(launch: Launch, programs: Programs, running: (process: Process) => void): Promise<never> {
+export async function runProcess(
+  launch: Launch,
+  programs: Programs,
+  running: (process: Process) => void,
+  trapFaults: (faults: Faults) => void
+): Promise<never> {
   const process = new Process(launch);
   running(process);
   // Node lets a worker whose only work is a pending Atomics.waitAsync exit; this keeps it alive.
@@ -165,8 +185,10 @@ export async function runProcess(launch: Launch, programs: Programs, running: (p
     argv: launch.image.argv,
     env: environment(launch.image.envp),
     image: launch.image,
+    shared: launch.shared,
     signals: process.signals,
-    exit: (code) => process.exit(code)
+    exit: (code) => process.exit(code),
+    trapFaults
   };
   let code: number;
   try {

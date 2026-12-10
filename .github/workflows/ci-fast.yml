@@ -71,6 +71,7 @@ jobs:
       - run: pnpm test:storage
       - run: pnpm test:module-loader-kernel
       - run: pnpm test:node-layer
+      - run: pnpm test:node-layer-processes
 
   rust:
     name: Rust

@@ -14,6 +14,8 @@ export type WorkerRunnerOptions = {
   readonly entry: string;
   /** Image paths the entry can run; any other image fails `nuriteo_spawn` with `ENOEXEC`. */
   readonly programs: ReadonlySet<string>;
+  /** Sent with every launch. */
+  readonly shared?: unknown;
 };
 
 function refuseUnknown(options: WorkerRunnerOptions, launch: Launch): void {
@@ -31,7 +33,7 @@ export async function nodeWorkerRunners(options: WorkerRunnerOptions): Promise<R
   const { Worker } = await import("node:worker_threads");
   return (launch) => {
     refuseUnknown(options, launch);
-    const worker = new Worker(new URL(options.entry), { workerData: launch });
+    const worker = new Worker(new URL(options.entry), { workerData: { ...launch, shared: options.shared } });
     let running = false;
     worker.on("message", (data: unknown) => {
       if (isKind(data, RUNNER_RUNNING)) running = true;
@@ -55,7 +57,7 @@ export function browserWorkerRunners(options: WorkerRunnerOptions): RunnerFactor
     const gone = Promise.withResolvers<RunnerEnd>();
     let running = false;
     worker.addEventListener("message", (event: MessageEvent<unknown>) => {
-      if (isKind(event.data, RUNNER_WAITING)) worker.postMessage(launch);
+      if (isKind(event.data, RUNNER_WAITING)) worker.postMessage({ ...launch, shared: options.shared });
       if (isKind(event.data, RUNNER_RUNNING)) running = true;
     });
     worker.addEventListener("error", () => {

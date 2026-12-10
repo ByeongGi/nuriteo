@@ -1,5 +1,5 @@
-// Chrome smoke for packages/node-layer: Node's lib/ boots in a module worker against the wasm
-// kernel and runs CommonJS programs whose stdio are kernel pipes the page reads.
+// Chrome smoke for packages/node-layer: the page spawns `node` as a kernel process; Node's lib/
+// boots in its process worker and runs CommonJS programs whose stdio are kernel pipes the page reads.
 import { chromium } from "@playwright/test";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
@@ -31,20 +31,14 @@ try {
   await page.route("**/node-native.wasm", (route) =>
     route.fulfill({ body: fs.readFileSync(nativePath), headers: { "Content-Type": "application/wasm", "Cross-Origin-Resource-Policy": "same-origin" } })
   );
-  // A process worker evaluates guest JavaScript, so its CSP must allow eval; the page's does not.
-  await page.route("**/packages/node-layer/src/browser-worker.ts", async (route) => {
-    const response = await route.fetch();
-    route.fulfill({
-      response,
-      headers: { ...response.headers(), "content-security-policy": "default-src 'self'; script-src 'self' 'unsafe-eval' 'wasm-unsafe-eval'; connect-src 'self'" }
-    });
-  });
   await page.goto(baseUrl, { waitUntil: "load" });
   const result = await page.evaluate(async (runCount) => {
     const { KernelWorkerClient } = await import("/packages/browser-host/src/kernel/kernel-worker-client.ts");
     const { AsyncClient, attachChannel } = await import("/packages/protocol/src/kernel-channel/index.ts");
-    const { asyncSys } = await import("/packages/protocol/src/sys/index.ts");
+    const { asyncSys, waitStatus } = await import("/packages/protocol/src/sys/index.ts");
     const { SYSCALL_FLAGS } = await import("/packages/protocol/src/syscall-abi.ts");
+    const { NODE_PATH } = await import("/packages/process-runtime/src/exec.ts");
+    const { PROGRAM_PATHS } = await import("/packages/node-layer/test/programs.ts");
     const { open: O, at: AT } = SYSCALL_FLAGS;
     const encoder = new TextEncoder();
     const decoder = new TextDecoder();
@@ -54,60 +48,68 @@ try {
       postMessage: (command) => kernelWorker.postMessage(command),
       onMessage: (listener) => kernelWorker.addEventListener("message", (event) => listener(event.data))
     });
-    await kernel.boot(await WebAssembly.compileStreaming(fetch("/kernel_wasm.wasm")));
+    // Compiled once by the page and shared with every process worker.
     const native = await WebAssembly.compileStreaming(fetch("/packages/node-layer/native/node-native.wasm"));
-    const main = asyncSys(new AsyncClient(attachChannel((await kernel.spawn()).endpoint)));
-    const mainPid = await main.getpid();
+    await kernel.boot(await WebAssembly.compileStreaming(fetch("/kernel_wasm.wasm")), {
+      runner: { entry: new URL("/packages/node-layer/test/process-worker.ts", location.href).href, programs: [...PROGRAM_PATHS], shared: { native } }
+    });
+    const opened = await kernel.spawn();
+    const main = asyncSys(new AsyncClient(attachChannel(opened.endpoint)));
+    const reader = asyncSys(new AsyncClient(attachChannel((await kernel.thread(opened.task)).endpoint)));
+    for (let fd = 0; fd < 3; fd += 1) await main.openat(AT.AT_FDCWD, "/dev/null", O.O_RDWR, 0);
 
-    const write = async (path, text) => {
+    const write = async (path, text, mode = 0o644) => {
       const parts = path.split("/").filter(Boolean);
       for (let i = 1; i < parts.length; i += 1) {
         try {
           await main.mkdirat(AT.AT_FDCWD, `/${parts.slice(0, i).join("/")}`, 0o755);
         } catch {}
       }
-      const fd = await main.openat(AT.AT_FDCWD, path, O.O_CREAT | O.O_WRONLY | O.O_TRUNC, 0o644);
+      const fd = await main.openat(AT.AT_FDCWD, path, O.O_CREAT | O.O_WRONLY | O.O_TRUNC, mode);
       await main.write(fd, encoder.encode(text));
       await main.close(fd);
     };
+    const readText = async (path) => {
+      try {
+        const fd = await main.openat(AT.AT_FDCWD, path, O.O_RDONLY, 0);
+        let text = "";
+        for (let part = await main.read(fd, 65536); part.byteLength > 0; part = await main.read(fd, 65536)) text += decoder.decode(part.slice(), { stream: true });
+        await main.close(fd);
+        return text;
+      } catch {
+        return "";
+      }
+    };
     const drain = async (fd) => {
       let text = "";
-      for (let part = await main.read(fd, 65536); part.byteLength > 0; part = await main.read(fd, 65536)) text += decoder.decode(part, { stream: true });
+      for (let part = await reader.read(fd, 65536); part.byteLength > 0; part = await reader.read(fd, 65536)) text += decoder.decode(part.slice(), { stream: true });
       await main.close(fd);
       return text;
     };
 
-    const runGuest = async (script) => {
-      const [inRead, inWrite] = await main.pipe2(0);
-      const [outRead, outWrite] = await main.pipe2(0);
-      const [errRead, errWrite] = await main.pipe2(0);
-      const opened = await kernel.spawn();
-      const created = performance.timeOrigin + performance.now();
-      const worker = new Worker("/packages/node-layer/src/browser-worker.ts", { type: "module" });
-      const events = [];
-      const exited = new Promise((resolve) =>
-        worker.addEventListener("message", (event) => {
-          events.push(event.data);
-          if (event.data.kind === "exit") resolve(event.data.code);
-        })
-      );
-      const started = new Promise((resolve) => worker.addEventListener("message", (event) => (event.data.kind === "started" || event.data.kind === "exit") && resolve()));
-      worker.postMessage({
-        kind: "start",
-        endpoint: opened.endpoint,
-        argv: ["/usr/local/bin/node", script],
-        env: { HOME: "/home/user", PATH: "/usr/bin:/bin" },
-        cwd: "/workspace/chrome",
-        stdio: [`/proc/${mainPid}/fd/${inRead}`, `/proc/${mainPid}/fd/${outWrite}`, `/proc/${mainPid}/fd/${errWrite}`],
-        libUrl: "/packages/node-layer/dist/node-lib.json",
-        native
+    let runs = 0;
+    const runGuest = async (argv) => {
+      const [outRead, outWrite] = await main.pipe2(O.O_CLOEXEC);
+      const [errRead, errWrite] = await main.pipe2(O.O_CLOEXEC);
+      runs += 1;
+      const report = `/tmp/report-${runs}.json`;
+      const spawned = performance.timeOrigin + performance.now();
+      const pid = await main.nuriteo_spawn(AT.AT_FDCWD, NODE_PATH, {
+        argv: ["node", ...argv],
+        envp: ["HOME=/home/user", "PATH=/usr/local/bin:/usr/bin:/bin", `NURITEO_NODE_LAYER_REPORT=${report}`],
+        actions: [
+          { kind: "dup2", from: outWrite, to: 1 },
+          { kind: "dup2", from: errWrite, to: 2 },
+          { kind: "chdir", path: "/workspace/chrome" }
+        ]
       });
-      await started;
-      for (const fd of [inRead, outWrite, errWrite, inWrite]) await main.close(fd);
-      const [stdout, stderr, code] = await Promise.all([drain(outRead), drain(errRead), exited]);
-      worker.terminate();
-      await kernel.release(opened.task);
-      return { code, stdout, stderr, created, events };
+      await main.close(outWrite);
+      await main.close(errWrite);
+      const stdout = await drain(outRead);
+      const stderr = await drain(errRead);
+      const status = waitStatus((await reader.wait4(pid, 0)).wstatus);
+      const reported = await readText(report);
+      return { status, stdout, stderr, spawned, report: reported === "" ? undefined : JSON.parse(reported) };
     };
 
     await write("/workspace/chrome/hello.js", "console.log(Date.now(), process.platform, process.arch, process.version, typeof require('os').cpus);");
@@ -140,59 +142,70 @@ try {
 
     const hello = [];
     for (let i = 0; i < runCount; i += 1) {
-      const run = await runGuest("/workspace/chrome/hello.js");
+      const run = await runGuest(["/workspace/chrome/hello.js"]);
       const firstLine = Number(run.stdout.split(" ")[0]);
-      const boot = run.events.find((event) => event.kind === "bootstrapped");
-      const loaded = run.events.find((event) => event.kind === "loaded");
-      hello.push({ ...run, firstLineMs: firstLine - run.created, workerLoadMs: loaded.at - run.created, libLoadMs: boot?.libLoadMs, bootMs: boot?.bootMs, mainMs: firstLine - boot.at });
+      hello.push({ ...run, firstLineMs: firstLine - run.spawned, libLoadMs: run.report?.timings.libLoadMs, bootMs: run.report?.timings.bootMs });
     }
-    const work = await runGuest("/workspace/chrome/work.js");
-    const fail = await runGuest("/workspace/chrome/fail.js");
-    const zlibRun = await runGuest("/workspace/chrome/zlib.js");
-    const hashRun = await runGuest("/workspace/chrome/hash.js");
+    const work = await runGuest(["/workspace/chrome/work.js"]);
+    const fail = await runGuest(["/workspace/chrome/fail.js"]);
+    await write(
+      "/workspace/chrome/parent.js",
+      `const { spawn, execSync } = require('child_process');
+       const child = spawn(process.execPath, ['-e', 'process.stdin.pipe(process.stdout)']);
+       let out = '';
+       child.stdout.on('data', (d) => (out += d));
+       child.on('close', (code, signal) => console.log(JSON.stringify(out), code, signal, String(execSync('echo via sh | cat && ./tool.js')).trim()));
+       child.stdin.end('through a pipe');`
+    );
+    await write(
+      "/workspace/chrome/zlib.js",
+      `const zlib = require('zlib');
+       const input = Buffer.from('chrome zlib '.repeat(5000));
+       const gz = zlib.gzipSync(input, { level: 9 }); gz[9] = 3;
+       zlib.gunzip(gz, (error, back) => console.log(error, back.equals(input), gz.length, zlib.crc32(gz).toString(16), zlib.brotliCompressSync(input).length, zlib.zstdCompressSync(input).length));`
+    );
+    const zlibRun = await runGuest(["/workspace/chrome/zlib.js"]);
+    await write("/workspace/chrome/tool.js", "#!/usr/bin/env node\nconsole.log('and a #! script');\n", 0o755);
+    const parent = await runGuest(["/workspace/chrome/parent.js"]);
+    const processes = await kernel.processes();
     kernelWorker.terminate();
     return {
       isolated: globalThis.crossOriginIsolated,
-      hello: hello.map(({ code, stdout, stderr, firstLineMs, workerLoadMs, libLoadMs, bootMs, mainMs }) => ({ code, stdout: stdout.split(" ").slice(1).join(" "), stderr, firstLineMs, workerLoadMs, libLoadMs, bootMs, mainMs })),
-      work: { code: work.code, stdout: work.stdout, stderr: work.stderr },
-      fail: { code: fail.code, stdout: fail.stdout, stderr: fail.stderr },
-      zlib: { code: zlibRun.code, stdout: zlibRun.stdout, stderr: zlibRun.stderr },
-      hash: { code: hashRun.code, stdout: hashRun.stdout, stderr: hashRun.stderr }
+      hello: hello.map(({ status, stdout, stderr, firstLineMs, libLoadMs, bootMs }) => ({ status, stdout: stdout.split(" ").slice(1).join(" "), stderr, firstLineMs, libLoadMs, bootMs })),
+      work: { status: work.status, stdout: work.stdout, stderr: work.stderr },
+      fail: { status: fail.status, stdout: fail.stdout, stderr: fail.stderr },
+      parent: { status: parent.status, stdout: parent.stdout, stderr: parent.stderr },
+      zlib: { status: zlibRun.status, stdout: zlibRun.stdout, stderr: zlibRun.stderr },
+      processes
     };
   }, runs);
 
   assert.equal(result.isolated, true, "page is cross-origin isolated");
   for (const run of result.hello) {
-    assert.equal(run.code, 0, `hello exits 0: ${run.stderr}`);
+    assert.deepEqual(run.status, { kind: "exited", code: 0 }, `hello exits 0: ${run.stderr}`);
     assert.equal(run.stdout, "linux wasm32 v24.17.0 function\n", "identity per design 5.1");
   }
-  assert.equal(result.work.code, 0, `work exits 0: ${result.work.stderr}`);
+  assert.deepEqual(result.work.status, { kind: "exited", code: 0 }, `work exits 0: ${result.work.stderr}`);
   // A main-module setTimeout(1) against setImmediate is a race in Node too, so the two are sorted.
   assert.equal(result.work.stdout, "undefined 400000 ABC deep,in.txt tick,promise immediate,timeout\nexit 0\n", "fs, streams, timers in Chrome");
-  assert.equal(result.fail.code, 1, "uncaught exception exits 1");
+  assert.deepEqual(result.fail.status, { kind: "exited", code: 1 }, "uncaught exception exits 1");
   assert.equal(result.fail.stdout, "exit 1\n");
   assert.match(result.fail.stderr, /Error: boom in chrome[\s\S]*Node\.js v24\.17\.0/);
-  // Host Node v24.17.0 prints these lines for the same programs.
-  assert.equal(result.zlib.code, 0, `zlib exits 0: ${result.zlib.stderr}`);
+  assert.deepEqual(result.zlib.status, { kind: "exited", code: 0 }, `zlib exits 0: ${result.zlib.stderr}`);
   assert.equal(result.zlib.stdout, "null true 167 4033d52d 26 30\n", "gzip, gunzip, brotli, and zstd through node-native.wasm in Chrome");
-  assert.equal(result.hash.code, 0, `hash exits 0: ${result.hash.stderr}`);
-  assert.equal(
-    result.hash.stdout,
-    "de35bc93ae33b14acf75afa413c00237b8541417425ceff74786d89260b13f6d qpD1BEnZsHBfp5wbsvnZcU18 36 4 function\n",
-    "sha256, HMAC-SHA512, and the kernel's getrandom in Chrome"
-  );
+  assert.deepEqual(result.parent.status, { kind: "exited", code: 0 }, `parent exits 0: ${result.parent.stderr}`);
+  assert.equal(result.parent.stdout, '"through a pipe" 0 null via sh\nand a #! script\n', "parent Node spawned child Node through a pipe, then sh | cat and a #!/usr/bin/env node script");
+  assert.deepEqual(result.processes.processes.map((process) => process.runner), [false], "only the page's own process is left");
+  assert.equal(result.processes.runners, 0, "every process worker was terminated");
   const sorted = (values: number[]): number[] => [...values].sort((a, b) => a - b);
+  const median = (values: number[]): number => values[Math.floor(values.length / 2)] ?? Number.NaN;
+  const range = (values: number[]): string => `median ${median(values).toFixed(1)} ms (${values[0]?.toFixed(1)}-${values.at(-1)?.toFixed(1)})`;
   const firstLine = sorted(result.hello.map((run) => run.firstLineMs));
   const boot = sorted(result.hello.map((run) => Number(run.bootMs)));
   const lib = sorted(result.hello.map((run) => Number(run.libLoadMs)));
-  const median = (values: number[]): number => values[Math.floor(values.length / 2)] ?? Number.NaN;
-  const workerLoad = sorted(result.hello.map((run) => Number(run.workerLoadMs)));
-  const mainPhase = sorted(result.hello.map((run) => Number(run.mainMs)));
   console.log(
-    `node-layer chrome smoke ok: ${result.hello.length} cold boots, worker creation to first user line median ${median(firstLine).toFixed(1)} ms (${firstLine[0]?.toFixed(1)}-${firstLine.at(-1)?.toFixed(1)}), ` +
-      `worker start and module graph median ${median(workerLoad).toFixed(1)} ms (${workerLoad[0]?.toFixed(1)}-${workerLoad.at(-1)?.toFixed(1)}), ` +
-      `lib fetch+parse median ${median(lib).toFixed(1)} ms, bootstrap median ${median(boot).toFixed(1)} ms (${boot[0]?.toFixed(1)}-${boot.at(-1)?.toFixed(1)}), ` +
-      `pre-execution and main module to first line median ${median(mainPhase).toFixed(1)} ms (${mainPhase[0]?.toFixed(1)}-${mainPhase.at(-1)?.toFixed(1)})`
+    `node-layer chrome smoke ok: ${result.hello.length} cold spawns of node, nuriteo_spawn to first user line ${range(firstLine)}, ` +
+      `lib fetch+parse ${range(lib)}, bootstrap ${range(boot)}`
   );
 } finally {
   await browser.close();

@@ -154,13 +154,17 @@ export function contextifyBinding(rt: Runtime): BindingObject {
     }
   }
 
+  const hostDefinedOption = rt.privateSymbols["host_defined_option_symbol"];
+
   class ContextifyScript {
     readonly #code: string;
     readonly #filename: string;
     readonly sourceMapURL = undefined;
-    constructor(code: string, filename: string) {
+    constructor(code: string, filename: string, ...rest: unknown[]) {
       this.#code = code;
       this.#filename = filename;
+      // V8 keeps the id of the script's dynamic-import registry where lib/internal/vm.js looks it up.
+      if (hostDefinedOption !== undefined) Object.defineProperty(this, hostDefinedOption, { value: rest[5] });
     }
     runInContext(context: unknown): unknown {
       if (context !== null && context !== undefined) notImplemented("contextify", "ContextifyScript.runInContext", "a worker cannot create a second realm (design 8.5)")();

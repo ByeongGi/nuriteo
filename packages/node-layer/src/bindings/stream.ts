@@ -1,15 +1,19 @@
-// stream_wrap, pipe_wrap, and tty_wrap over kernel pipes: non-blocking descriptors whose
-// readiness comes from the loop's parked epoll_pwait.
+// stream_wrap, pipe_wrap, and tty_wrap over kernel pipes and terminals: non-blocking descriptors
+// whose readiness comes from the loop's parked epoll_pwait.
 import { SyscallError } from "../../../protocol/src/kernel-channel/index.ts";
-import { SYSCALL_FLAGS } from "../../../protocol/src/syscall-abi.ts";
+import { ERRNO, SYSCALL_FLAGS } from "../../../protocol/src/syscall-abi.ts";
+import { Termios, Winsize } from "../../../protocol/src/sys/index.ts";
 
 import { isCallable } from "../builtins.ts";
+import { UV_ERRORS } from "../generated/node-data.ts";
 import type { BindingObject } from "../registry.ts";
-import { notImplemented } from "../registry.ts";
+import { BindingNotImplementedError } from "../registry.ts";
 import type { Runtime } from "../runtime.ts";
 import { bytesOf, encodeString, encodingNamed } from "./buffer.ts";
+import { negativeErrno } from "./process.ts";
 
-const { epoll: EPOLL, fcntl: F, open: O } = SYSCALL_FLAGS;
+const { at: AT, epoll: EPOLL, fcntl: F, open: O, termios: T } = SYSCALL_FLAGS;
+const PTS = "/dev/pts/";
 const READ_SIZE = 65536;
 const EAGAIN = 11;
 const UV_EOF = -4095;
@@ -125,7 +129,11 @@ export function streamBindings(rt: Runtime): { stream_wrap: BindingObject; pipe_
       return this.#write(request, joined);
     }
 
-    writeUtf8String(request: StreamRequest, value: string): number {
+    /** On an IPC channel lib passes a handle to send with the message; that needs SCM_RIGHTS, which this layer does not send yet. */
+    writeUtf8String(request: StreamRequest, value: string, sendHandle?: unknown): number {
+      if (sendHandle !== undefined && sendHandle !== null) {
+        throw new BindingNotImplementedError("pipe_wrap", "writeUtf8String with a handle", "sending a handle over IPC needs SCM_RIGHTS in the layer; the kernel has it");
+      }
       return this.#write(request, encodeString(value, "utf8"));
     }
 
@@ -295,6 +303,98 @@ export function streamBindings(rt: Runtime): { stream_wrap: BindingObject; pipe_
     }
   }
 
+  const isTerminal = (fd: number): boolean => {
+    try {
+      sys.ioctl(fd, "TCGETS");
+      return true;
+    } catch (error) {
+      if (error instanceof SyscallError) return false;
+      throw error;
+    }
+  };
+
+  /** The termios uv_tty_set_mode saved before the first mode change; restored as the process exits. */
+  let saved: { readonly fd: number; readonly termios: Uint8Array } | undefined;
+  rt.onExit(() => {
+    const original = saved;
+    if (original !== undefined) negativeErrno(() => sys.ioctl(original.fd, "TCSETSW", original.termios));
+  });
+
+  /** uv_tty_t: a stream over a terminal, with its window size and line discipline mode. */
+  class TTY extends Pipe {
+    constructor(fd: number, context: Record<string, unknown>) {
+      super();
+      if (!isTerminal(fd)) {
+        const [code, errno, message] = UV_ERRORS.find(([, uv]) => uv === -ERRNO.ENOTTY) ?? ["ENOTTY", -ERRNO.ENOTTY, "inappropriate ioctl for device"];
+        Object.assign(context, { errno, code, message, syscall: "uv_tty_init" });
+        return;
+      }
+      reopen(fd);
+      this.open(fd);
+    }
+
+    getWindowSize(size: number[]): number {
+      return negativeErrno(() => {
+        const window = Winsize.decode(sys.ioctl(this.fd, "TIOCGWINSZ"));
+        size[0] = window.ws_col;
+        size[1] = window.ws_row;
+      });
+    }
+
+    /** uv_tty_set_mode: raw is cfmakeraw's flags with VMIN 1, VTIME 0; normal restores the saved termios. */
+    setRawMode(raw: boolean): number {
+      return negativeErrno(() => {
+        const current = sys.ioctl(this.fd, "TCGETS");
+        saved ??= { fd: this.fd, termios: current.slice() };
+        if (!raw) {
+          sys.ioctl(this.fd, "TCSETSW", saved.termios);
+          return;
+        }
+        const termios = Termios.decode(current);
+        const cc = termios.c_cc.slice();
+        cc[T.VMIN] = 1;
+        cc[T.VTIME] = 0;
+        sys.ioctl(
+          this.fd,
+          "TCSETSW",
+          Termios.encode({
+            ...termios,
+            c_iflag: termios.c_iflag & ~(T.BRKINT | T.ICRNL | T.INPCK | T.ISTRIP | T.IXON),
+            c_oflag: termios.c_oflag | T.ONLCR,
+            c_cflag: termios.c_cflag | T.CS8,
+            c_lflag: termios.c_lflag & ~(T.ECHO | T.ICANON | T.IEXTEN | T.ISIG),
+            c_cc: cc
+          })
+        );
+      });
+    }
+  }
+
+  /**
+   * As uv_tty_init: a pty slave is opened again so this handle's O_NONBLOCK does not reach other
+   * processes sharing the description; the new description takes the original descriptor number.
+   */
+  function reopen(fd: number): void {
+    let path: string;
+    try {
+      path = new TextDecoder().decode(sys.readlinkat(AT.AT_FDCWD, `/proc/self/fd/${fd}`, 4096));
+    } catch (error) {
+      if (error instanceof SyscallError) return;
+      throw error;
+    }
+    if (!path.startsWith(PTS)) return;
+    const flags = sys.fcntl(fd, F.F_GETFL, 0) & O.O_ACCMODE;
+    let fresh: number;
+    try {
+      fresh = sys.openat(AT.AT_FDCWD, path, flags | O.O_NOCTTY | O.O_CLOEXEC, 0);
+    } catch (error) {
+      if (error instanceof SyscallError) return;
+      throw error;
+    }
+    sys.dup3(fresh, fd, 0);
+    sys.close(fresh);
+  }
+
   return {
     stream_wrap: {
       ...STREAM_STATE,
@@ -308,13 +408,6 @@ export function streamBindings(rt: Runtime): { stream_wrap: BindingObject; pipe_
       PipeConnectWrap: class PipeConnectWrap {},
       constants: { SOCKET: 0, SERVER: 1, IPC: 2, UV_READABLE: 1, UV_WRITABLE: 2 }
     },
-    tty_wrap: {
-      isTTY: () => false,
-      TTY: class TTY {
-        constructor() {
-          notImplemented("tty_wrap", "TTY", "the kernel has no pty yet")();
-        }
-      }
-    }
+    tty_wrap: { isTTY: (fd: number) => isTerminal(fd), TTY }
   };
 }
