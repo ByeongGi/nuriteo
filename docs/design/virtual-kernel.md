@@ -1,0 +1,842 @@
+# 가상 커널 설계
+
+상태: 3차 초안. 작성일 2026-12-10. 독립 검토, 실험 다섯 개, 단계 1a의 첫 구현 결과를 반영했다. 바뀐 곳은 19절과 20절에 모았다.
+
+이 문서는 NURITEO의 가상 OS 계층을 Linux 시스템 콜 모양의 Rust 가상 커널로 다시 세우는 설계다. 각 주장에는 근거의 종류를 붙였다. "확인"은 이 저장소의 코드를 읽어 확인한 것, "실측"은 실행해서 잰 것, "추론"과 "추측"은 검증하지 않은 판단이다.
+
+## 1. 문제
+
+NURITEO는 브라우저 안에서 개발 환경을 돌린다. 지금 구조에서는 실제 npm, Vite, Next가 돌지 않는다. 원인은 OS 상태의 주인이 없다는 것이다.
+
+- 파일 저장소가 최소 다섯 군데다. `MemoryPackageManagerWorkspace`, 시스템 워커의 JS `Map`, `ShellRuntime.files`, `MemoryOpfs`, Rust `SystemFs`가 각자 파일을 가진다(확인).
+- Rust 커널은 프로세스 워커마다 따로 뜨고 PTY를 만들 때마다 초기화된다. 공유되는 커널 상태가 없다(확인, `packages/workers/process-worker.ts:53-66`, `packages/browser-host/src/process/virtual-pty.ts:29-33`).
+- 프로세스가 가짜다. `child_process`는 대상 스크립트에서 `console.log`를 정규식으로 찾아 결과를 흉내 낸다(확인, `packages/node-runtime/src/package-managers/cli-evaluator-run.ts:610-655`).
+- 네트워크가 소켓이 아니다. `net.Socket.connect`는 실패하고 미리보기는 함수 호출로 끝난다(확인, `builtins/net.ts:25`, `packages/workspace-runtime/src/controller-files.ts:46`).
+- 그래서 Vite와 Next는 훅을 호출하는 가짜 패키지로 대체돼 있다(확인, `frameworks/vite-workflow-install.ts:244-268`).
+
+설계가 지켜야 하는 제약은 다음과 같다.
+
+- JS는 브라우저의 JS 엔진에서 실행한다. unkernel 실측에서 에뮬레이션된 JS는 네이티브보다 10~70배 느렸다(실측, 이전 벤치마크).
+- 라이선스는 Apache-2.0을 유지한다. Linux 코드를 가져오지 않는다.
+- 나중에 다시 빌드한 네이티브 프로그램과 CPU 번역기를 같은 커널에 붙일 수 있어야 한다.
+- 같은 커널이 브라우저(wasm)와 서버(네이티브)에서 돌아야 한다.
+- 앱은 Chrome 전용이고 교차 출처 격리 헤더를 이미 쓴다(확인, `apps/web/next.config.ts:13-18`).
+
+## 2. 목표와 범위
+
+"Linux처럼 동작한다"를 통과 기준으로 정의한다. 커널의 시스템 콜은 이 기준이 요구하는 순서대로만 구현한다.
+
+| 단계 | 통과 기준 |
+|---|---|
+| G1 | 실제 npm CLI와 실제 Vite가 수정 없이 동작한다 |
+| G2 | 실제 Next dev와 build가 동작한다 |
+| G3 | 다시 빌드한 C, Rust 프로그램(git 등)이 동작한다 |
+| G4 | CPU 번역기를 통해 받은 Linux 바이너리가 동작한다 |
+
+이 문서는 G1까지를 구체적으로 설계하고, G2~G4는 커널이 미리 남겨 둘 자리만 정한다.
+
+G1에는 눈에 덜 띄는 요구가 들어 있다. Vite 8은 Rolldown을 쓰고, 이 저장소의 호환성 기록에 `@rolldown/binding-wasm32-wasi`가 나온다(확인, `compat/ecosystem-fixture-actual-product-results.json`). 그 바인딩은 `node:wasi`와 `worker_threads`를 쓴다(검토 에이전트의 보고, 패키지 이름으로 미루어 타당). 그래서 G1의 범위에 `worker_threads`와 WASI가 들어간다.
+
+하지 않는 것은 다음과 같다. 네임스페이스와 cgroup, 커널 모듈, io_uring, 여러 사용자와 권한 상승, 장치 드라이버.
+
+## 3. 사용하는 쪽에서 본 모습
+
+타입 설계는 아래 세 사용처에서 거꾸로 끌어냈다.
+
+### 3.1 프로세스 안의 Node 계층
+
+프로세스 워커 안에서 Node 계층은 동기 시스템 콜을 부른다. 호출자는 전송 방식을 모른다.
+
+```ts
+import { sys } from "@nuriteo/syscall";
+
+const fd = sys.openat(AT_FDCWD, "/workspace/package.json", O_RDONLY, 0);
+const st = sys.fstat(fd);
+const bytes = sys.read(fd, st.size);
+sys.close(fd);
+```
+
+실패는 `SyscallError`로 던져지고 `errno`가 Linux 값이다. Node 계층은 이를 `ENOENT` 같은 Node 오류로 그대로 옮긴다.
+
+### 3.2 메인 스레드의 에디터와 SDK
+
+메인 스레드는 멈출 수 없으므로 같은 시스템 콜을 비동기로 부른다.
+
+```ts
+const kernel = await bootKernel({ storage: opfsStorage("project-1") });
+
+await kernel.fs.writeFile("/workspace/src/App.tsx", text);
+const proc = await kernel.spawn("npm", ["run", "dev"], { cwd: "/workspace", pty: term });
+const status = await proc.wait();
+for await (const ev of kernel.fs.watch("/workspace/src")) refreshTree(ev);
+```
+
+에디터, 터미널, dev 서버가 같은 커널의 같은 파일을 본다.
+
+### 3.3 커널 안의 시스템 콜 처리기
+
+처리기는 타입이 붙은 인자를 받고 결과를 돌려주는 함수다. 전송, 바이트 해석, 대기 재시도는 처리기 밖에서 끝난다.
+
+```rust
+fn sys_read(k: &mut Kernel, task: TaskId, a: ReadArgs) -> SysResult {
+    let file = k.task(task).fds.get(a.fd)?;
+    file.read(k, a.len)
+}
+```
+
+`file.read`가 `Err(Errno::EAGAIN)` 대신 `Blocked(WaitKey)`를 돌려주면, 커널이 그 태스크를 대기열에 넣고 조건이 풀릴 때 같은 호출을 다시 실행한다.
+
+## 4. 구조
+
+### 4.1 전체 그림
+
+```
+메인 스레드            커널 워커                    프로세스 워커 (프로세스마다 하나)
+에디터, 터미널 UI       system_wasm (Rust)           실행기 (JS, 나중에 wasm과 번역기)
+SDK 비동기 클라이언트   채널 서버, 백엔드 구현         동기 시스템 콜 클라이언트
+      |                  |        |                         |
+      +--- 채널 --------+        +-------- 채널 ----------+
+                         |
+                   OPFS, 시계, 네트워크 중계 (주입되는 백엔드)
+```
+
+- **커널 워커는 하나다.** Rust 커널 인스턴스 하나가 모든 OS 상태를 가진다. 상태를 쓰는 곳이 하나라서 잠금이 없다.
+- **프로세스는 워커 하나다.** 무한 루프가 탭을 멈추지 않고, 브라우저가 코어를 배분한다.
+- **채널은 프로세스마다 하나다.** 커널은 채널로 호출자를 식별한다. 지금은 헤더의 pid를 그대로 믿는다(확인, `crates/system-wasm/src/dispatch.rs`). 새 설계에서는 프로세스가 pid를 속일 수 없다.
+
+### 4.2 계층과 소유
+
+| 계층 | 가진 것 | 모르는 것 |
+|---|---|---|
+| `system-core` (Rust) | 파일, 프로세스, 디스크립터, 파이프, 소켓, PTY, 시그널, 대기열 | 브라우저, 전송 방식, 워커 |
+| `system-wasm` (Rust) | wasm 내보내기, 요청 바이트를 `Syscall`로 해석 | OS 규칙 |
+| 커널 호스트 (TS, 커널 워커) | 채널 서버, 백엔드 구현(OPFS, 시계, 네트워크), 프로세스 워커 생성 | OS 규칙 |
+| 실행기 (TS, 프로세스 워커) | 프로그램 실행, Node API를 시스템 콜로 번역 | 다른 프로세스의 상태 |
+| SDK (TS, 메인 스레드) | 비동기 클라이언트, 편의 함수 | 커널 내부 |
+
+OS 규칙은 `system-core` 한 곳에만 있다. 나머지 계층은 얇고 기계적이다.
+
+## 5. 시스템 콜 ABI
+
+### 5.1 번호, 구조체, 오류는 Linux aarch64를 따른다
+
+- **번호.** Linux의 범용 시스템 콜 표(aarch64가 쓰는 표)를 쓴다. 예를 들면 `openat`, `read`, `write`, `close`, `epoll_pwait`이 그 표의 번호 그대로다. 나중에 aarch64 번역기가 시스템 콜을 변환 없이 넘길 수 있다.
+- **구조체.** `stat`, `dirent64`, `termios`, `sockaddr`, `epoll_event`, `timespec`의 바이트 배치가 aarch64 Linux와 같다.
+- **오류.** 반환값이 음수이면 `-errno`이고 값은 Linux와 같다. 지금도 오류 번호는 Linux 값이지만 대부분을 `EINVAL`로 뭉갠다(확인, `dispatch.rs:44-83`). 새 설계에서는 처리기가 `Errno`를 직접 돌려준다.
+- **확장.** Linux에 없는 동작은 `0x8000` 이상의 번호에 둔다. 처음에는 `nuriteo_spawn` 하나뿐이다. 이유는 8.2절에 있다.
+
+번호와 구조체 배치의 기준은 Linux 커널 헤더다. 구현은 `libc` 크레이트의 aarch64 Linux 정의와 하나씩 대조하는 테스트를 둔다(구현됨, `crates/system-conformance/tests/abi_matches_libc.rs`). libc와 커널이 다른 값은 커널을 따른다. `O_LARGEFILE`이 그런 예다(실측, 대조 테스트).
+
+**플랫폼 정체성은 ABI와 따로 정한다.** 커널 ABI의 구조체 배치는 aarch64이고, Node가 보고하는 아키텍처는 `wasm32`다. P6 실험이 정했다(에이전트가 호스트 Node 24.17과 npm 11.13에서 실행).
+
+| 값 | 보고할 것 | 근거 |
+|---|---|---|
+| `process.platform`, `os.platform()` | `linux` | Vite와 Rolldown이 동작. darwin이면 네이티브 `fsevents`가 끌려온다 |
+| `process.arch`, `os.arch()` | `wasm32` | npm이 설정 없이 `@rolldown/binding-wasm32-wasi`를 설치 |
+| libc 보고값 | 없음 | npm이 `-gnu`, `-musl` 네이티브 패키지를 전부 거부 |
+| `uname`의 machine | `wasm32` | 시험하지 않은 추론. 번역기 단계에서 다시 본다 |
+| `process.versions.webcontainer` | 제거 | 필요 없고, 있으면 Rolldown이 실행 중 `pnpm`으로 바인딩을 받으려 한다 |
+
+지금의 `x64`는 가장 나쁜 값이다. libc 정보가 없어서 npm이 Rolldown 바인딩을 하나도 설치하지 않았다(실행 결과).
+
+### 5.2 표 하나에서 전부 생성한다
+
+지금 `packages/protocol/schema.json`과 `tooling/generators/generate-protocol.ts`가 TS와 Rust 상수를 함께 생성한다(확인). 이 장치를 확장한다. 시스템 콜 표 하나가 아래를 모두 만든다.
+
+- Rust의 `Syscall` 열거형과 바이트 해석기
+- TS의 `sys.*` 함수와 구조체 인코더, 디코더
+- 구현 상태표(구현됨, `ENOSYS`, 계획 없음)
+- 대조 테스트의 스크립트 형식
+
+표는 번호와 이름만 담지 않는다. 인자마다 방향(입력, 출력, 양방향), 크기의 출처(다른 인자, 반환값, `ioctl` 요청 번호), 중첩 포인터(`iovec` 배열, `msghdr`, `argv`)를 기술한다. 5.3절의 "포인터는 오프셋" 규칙만으로는 중첩 구조를 옮길 수 없기 때문이다. 이 기술이 표에 있어야 JS 클라이언트, wasm libc, 번역기가 같은 정보에서 변환 코드를 생성한다.
+
+새 시스템 콜을 추가하는 사람은 표에 한 줄을 넣고 처리기 함수 하나를 쓴다. 생성물이 표와 어긋나면 CI가 실패하게 한다. 지금은 그 검사가 없다(확인).
+
+### 5.3 프레임
+
+요청 하나는 고정 헤더와 인자 영역으로 이루어진다.
+
+```
+u32 magic   u16 abi(=2)   u16 flags
+u32 nr      u32 tid
+i64 args[6]
+i64 ret                       // 응답에서 커널이 채움
+u32 in_len  u32 out_len       // 인자 영역 뒤에 붙는 바이트 길이
+... in 바이트 ... out 바이트 ...
+```
+
+Linux에서 포인터인 인자는 프레임 시작을 기준으로 한 바이트 오프셋이고, 0은 `NULL`이다. 데이터 영역 기준으로 하면 `NULL`을 표현할 수 없고 `utimensat`이 `NULL`을 쓴다(구현에서 발견). 출력이 여러 개인 호출(`wait4`, `recvmsg`)은 출력 인자마다 자기 오프셋과 크기를 갖는다(구현됨). 출력끼리 겹치면 `EFAULT`다. 해석이 디스크립터 조회보다 먼저 일어나므로, 디스크립터와 포인터가 둘 다 잘못된 호출은 Linux의 `EBADF` 대신 `EFAULT`나 `EINVAL`을 돌려준다. 받아들인 차이다. 실행기의 종류와 무관하게 같은 규칙을 쓴다. JS 실행기는 처음부터 채널에 쓰고, wasm 실행기와 번역기는 자기 메모리에서 채널로 복사한다.
+
+지금의 JSON 페이로드(`data: [...bytes]`, 확인 `packages/node-runtime/src/bindings/fs.ts:30-36`)는 없앤다.
+
+데이터 영역은 채널마다 기본 1 MiB다. 더 큰 읽기와 쓰기는 Linux처럼 짧은 결과를 돌려주고 호출자가 반복한다.
+
+### 5.4 경계에서 한 번 해석한다
+
+```rust
+pub enum Syscall {
+    Openat(OpenatArgs),
+    Read(ReadArgs),
+    Write(WriteArgs),
+    // 표에서 생성
+}
+
+pub struct OpenatArgs { pub dirfd: DirFd, pub path: PathArg, pub flags: OpenFlags, pub mode: Mode }
+pub struct Fd(u32);
+pub enum DirFd { Cwd, Fd(Fd) }
+pub struct OpenFlags(u32);     // 알 수 없는 비트의 처리는 Linux의 해당 호출을 따른다
+```
+
+해석기는 `system-core`의 `abi` 모듈에 있는 순수 함수이고 표에서 생성된다. `system-wasm`과 대조 테스트가 같은 함수를 쓴다. 해석에 실패하면 처리기를 부르지 않고 `EINVAL`이나 `EFAULT`를 돌려준다. 어떤 입력이 실패인지는 Linux가 기준이다. `openat`은 알 수 없는 플래그 비트를 무시하므로 해석기도 무시한다. 1차 구현은 이를 `EINVAL`로 거부하는데, 초안의 잘못된 지시를 따른 것이라 고친다. `system-core` 안에서는 타입을 믿고 다시 검사하지 않는다.
+
+## 6. 커널 내부 모델
+
+### 6.1 태스크와 프로세스
+
+```rust
+pub struct Kernel {
+    tasks: Tasks,
+    vfs: Vfs,
+    net: Net,
+    waits: WaitQueues,
+    timers: Timers,
+    host: Box<dyn Host>,
+}
+
+pub struct Process {
+    pid: Pid, parent: Pid, pgid: Pgid, sid: Sid,
+    cwd: DirRef, umask: Mode,
+    fds: FdTable,
+    signals: SignalState,
+    children: BTreeSet<Pid>,
+    state: ProcessState,
+}
+
+pub enum ProcessState {
+    Running,
+    Zombie { status: WaitStatus },   // 부모가 wait로 거둘 때까지 남는다
+}
+```
+
+지금 프로세스 표는 종료된 항목을 영원히 두고 `wait`, 자식 목록, `SIGCHLD`가 없다(확인, `process/table.rs:322-340`). 새 모델은 Linux의 생명주기를 따른다. 종료하면 좀비가 되고, 부모가 `wait4`로 거두면 사라지고, 부모가 먼저 죽으면 pid 1이 물려받는다.
+
+시그널은 Linux 번호 전체를 쓴다. 지금은 네 가지뿐이다(확인, `process/state.rs:38-47`). 시그널 전달은 8.4절에서 다룬다.
+
+### 6.2 디스크립터는 한 겹이다
+
+```rust
+pub struct FdTable { slots: Vec<Option<FdEntry>> }      // 가장 낮은 빈 번호를 재사용
+pub struct FdEntry { file: FileRef, cloexec: bool }
+pub struct FileRef(Rc<OpenFile>);                       // dup과 상속이 같은 열린 파일을 공유
+
+pub struct OpenFile { flags: Cell<OpenFlags>, offset: Cell<u64>, kind: FileKind }
+
+pub enum FileKind {
+    Regular(InodeRef),
+    Directory(InodeRef),
+    PipeRead(PipeRef), PipeWrite(PipeRef),
+    PtyMaster(PtyRef), PtySlave(PtyRef),
+    Socket(SocketRef),
+    Epoll(EpollRef),
+    EventFd(EventFdRef),
+    Inotify(InotifyRef),
+}
+```
+
+지금은 `SystemFs`와 `KernelIo`가 각자 디스크립터 표를 가져 어긋날 수 있고, 파이프와 소켓은 표에 들어가지 않는다(확인). 새 모델에서는 프로세스당 표가 하나이고 모든 종류가 `FileKind` 하나로 들어온다. `read`, `write`, `poll`, `ioctl`, `close`는 `FileKind`에 대한 한 번의 분기다.
+
+`FileKind`를 트레이트 객체가 아니라 열거형으로 둔 이유는 두 가지다. 스냅샷이 모든 종류를 알아야 하고, 종류가 커널 안에서 닫힌 집합이기 때문이다.
+
+### 6.3 파일 시스템
+
+```rust
+pub struct Vfs { mounts: MountTable, inodes: InodeTable, watches: Watches }
+
+pub struct Inode {
+    kind: InodeKind,                 // File, Dir, Symlink, CharDev, Fifo, Socket
+    mode: Mode, uid: u32, gid: u32,
+    nlink: u32,
+    atime: Timespec, mtime: Timespec, ctime: Timespec,
+    open_count: u32,                 // nlink와 함께 0이 되면 해제
+}
+```
+
+Linux 의미를 처음부터 넣는다. 지금 코드에 없는 것은 상대 경로와 `..`, `O_APPEND`와 `O_EXCL` 같은 플래그, `lseek`, `getdents64`, `rmdir`, 권한 비트와 시간이다(확인). 읽어서 찾은 결함(`rename`의 비원자성, 심볼릭 링크 순환 한도 없음, 비어 있지 않은 디렉터리 삭제)은 재작성 범위 안에서 사라진다.
+
+경로 해석은 한 함수가 맡는다. `dirfd`, 현재 디렉터리, 심볼릭 링크 한도(40회, 넘으면 `ELOOP`), 마운트 경계를 그 함수가 처리한다.
+
+마운트는 네 종류로 시작한다.
+
+| 마운트 | 내용 | 저장 |
+|---|---|---|
+| `/` | 프로젝트와 `node_modules` | 저장소 백엔드 |
+| `/tmp` | 임시 파일 | 메모리 |
+| `/dev` | `null`, `zero`, `urandom`, `tty`, `ptmx`, `pts/*` | 없음 |
+| `/proc` | `self`, `<pid>/cmdline` 등 도구가 읽는 최소 집합 | 없음 |
+
+파일 감시는 inotify 디스크립터로 제공한다. 지금의 감시는 같은 객체를 통한 쓰기만 알린다(확인, `cli-fs.ts:643-670`). 커널이 모든 쓰기를 보므로 에디터가 고친 파일을 dev 서버가 알게 된다. Vite의 HMR이 여기에 의존한다.
+
+### 6.4 저장소 백엔드
+
+```rust
+pub trait Storage {
+    fn read(&mut self, blob: BlobId, off: u64, buf: &mut [u8]) -> Result<usize, StorageError>;
+    fn append(&mut self, bytes: &[u8]) -> Result<Extent, StorageError>;
+    fn commit(&mut self, journal: &[u8]) -> Result<(), StorageError>;
+    fn load(&mut self) -> Result<StorageImage, StorageError>;
+}
+```
+
+백엔드는 동기다. 브라우저의 전용 워커에서는 OPFS 동기 접근 핸들을 쓸 수 있으므로 커널 워커가 동기로 읽고 쓴다(제 지식, 구현 전 P2 실험으로 확인).
+
+배치는 로그 구조로 한다. 파일 내용은 큰 팩 파일 몇 개에 이어 쓰고, inode 표와 디렉터리는 메모리에 두며 변경을 저널에 기록한다. `npm install`은 작은 파일 수만 개를 쓰는데, 이를 OPFS 파일 수만 개가 아니라 순차 쓰기로 바꾸기 위해서다(추론).
+
+구현은 세 가지를 둔다. 메모리 백엔드(테스트와 임시 세션), OPFS 백엔드(브라우저), 디렉터리 백엔드(네이티브 서버).
+
+P2 실험이 이 배치를 지지한다(에이전트가 Chrome 158에서 실행, 파일 2만 개, 읽은 바이트 전부 체크섬 일치).
+
+| 작업 | 팩 하나에 이어 쓰기 | 파일마다 OPFS 파일 |
+|---|---|---|
+| 2만 개 쓰기 (실제 패키지 저장소의 크기 분포, 355 MB) | 0.19초 | 6.3~9.7초 |
+| 전부 읽기 | 0.05초 | 4.3~8.2초 |
+| 무작위 읽기 1만 회 | 0.02초 | 2.3~4.2초 |
+
+파일마다 두는 방식은 파일당 핸들 열기 0.3~0.5 ms가 한계였다. 1초 간격 `flush`의 비용은 거의 없었다.
+
+이 배치가 요구하는 규칙이 네 가지 있다.
+
+- **커밋 시점.** 저널은 `fsync`, 프로세스 종료, 그리고 정해진 간격(기본 1초)에 커밋한다. 커밋 사이에 커널이 죽으면 그 구간의 변경을 잃는다. 저널 항목은 순서대로 적용하면 같은 상태가 되도록 만든다. `rename`은 항목 하나다.
+- **압축.** 지워지거나 덮어쓴 내용이 팩에 남는다. 죽은 공간이 정한 비율을 넘으면 살아 있는 구간을 새 팩으로 옮긴다. 스냅샷이 가리키는 구간은 옮기거나 지우지 않는다.
+- **탭 하나가 프로젝트 하나를 연다.** OPFS 동기 접근 핸들은 기본이 배타 잠금이고, 첫 탭이 잡고 있으면 두 번째 탭은 어떤 모드로도 열지 못했다(P2 실측). 프로젝트마다 Web Lock을 잡는다. 두 번째 탭은 팩을 열지 않고 안내만 보여 준다. 읽기가 필요하면 `getFile()` 스냅샷으로 읽는다.
+- **복구는 저널을 믿는다.** 워커 종료, 렌더러 충돌, 브라우저 강제 종료 시험에서 `flush`하지 않은 팩 바이트도 남아 있었지만 저널에는 `flush`한 항목만 있었다(P2 실측). 저널의 마지막 항목 뒤에 있는 팩 바이트는 버린다. macOS에서 `flush`는 전원 손실에 대한 보장이 아닌 것으로 보인다(추론). 지금도 작성자 임대에 Web Lock을 쓴다(확인, `apps/web/src/runtime/local-draft-writer.ts:51-59`).
+- **큰 입출력은 나눈다.** 커널 워커가 하나이므로 큰 읽기나 커밋 동안 모든 프로세스가 멈춘다. 한 번의 저장소 호출이 다루는 크기에 상한을 둔다.
+
+### 6.5 대기와 깨움
+
+지금 커널에는 대기열이 없고 호출자가 `EAGAIN`을 받아 다시 묻는다(확인). 프로세스를 워커로 옮기면 `read`나 `wait4`가 실제로 멈춰야 한다. 이 설계에서 가장 큰 신규 부분이다.
+
+```rust
+pub enum SysOutcome {
+    Done(i64),                       // 응답을 채널에 쓰고 태스크를 깨운다
+    Blocked(Parked),                 // 태스크를 재우고, 깨면 resume과 함께 다시 실행한다
+    Exited,                          // exit류. 응답을 쓰지 않는다
+}
+
+pub struct Parked { wait: WaitSet, resume: Resume }
+pub struct WaitSet { keys: SmallVec<WaitKey>, deadline: Option<Instant> }   // 절대 시각
+
+pub enum Resume {
+    Fresh,                           // 진행한 것이 없다
+    Written { done: usize },         // write, writev, send가 이미 옮긴 바이트 수
+    Connecting,                      // 호스트에 연결을 이미 요청했다
+}
+
+pub enum WaitKey {
+    Readable(FileId), Writable(FileId),
+    ChildOf(Pid), Signal(TaskId), Futex(FutexKey), Timer,
+}
+```
+
+- **커널은 멈추지 않는다.** 처리기는 끝까지 실행되어 `Done`이나 `Blocked`를 돌려준다.
+- **멈추는 것은 호출자다.** 프로세스 워커는 응답이 올 때까지 `Atomics.wait`으로 기다린다.
+- **깨우면 이어서 실행한다.** 파이프에 데이터가 쓰이면 `Readable(id)`를 기다리던 태스크의 호출을 저장해 둔 `Resume`과 함께 다시 실행한다.
+- **부분 진행은 `Resume`에 남긴다.** 처음부터 다시 실행하는 것만으로는 틀리는 호출이 있다. 64 KiB 파이프에 1 MiB를 쓰는 `write`는 Linux에서 일부를 쓰고 계속 기다렸다가 전체 길이를 돌려준다. 처리기는 옮긴 만큼을 확정하고 `Written { done }`으로 재운다. 바깥으로의 `connect`는 호스트 요청을 한 번만 보내야 하므로 `Connecting`으로 표시한다.
+- **기한은 첫 실행에서 정한다.** `epoll_pwait`, `ppoll`, `nanosleep`, `futex`의 상대 시간 제한은 첫 실행 때 절대 시각으로 바꿔 `WaitSet.deadline`에 둔다. 다시 실행할 때 새로 계산하지 않는다.
+- **시그널이 대기를 끊는다.** 처리기가 등록된 시그널이면 `EINTR`로 돌려보내고, 이미 옮긴 바이트가 있으면 그 수를 돌려준다. 기본 동작이 종료인 시그널이면 프로세스를 끝낸다.
+- **깨움을 잃지 않는다.** 커널이 단일 스레드이므로 준비 상태 확인과 대기열 등록 사이에 다른 처리기가 끼어들지 않는다.
+- **시간 제한.** 커널이 타이머 큐를 갖고, 호스트에 "이 시각에 깨워 달라"고 요청한다.
+
+`epoll_pwait`도 같은 방식이다. 관심 목록의 준비 상태를 확인하고, 준비된 것이 없으면 관련된 모든 키로 `Blocked`를 돌려준다.
+
+### 6.6 호스트 경계
+
+커널이 바깥에 요구하는 것은 트레이트 하나로 모인다.
+
+```rust
+pub trait Host {
+    fn now(&self) -> Timespec;
+    fn monotonic(&self) -> Timespec;
+    fn random(&mut self, buf: &mut [u8]);
+    fn wake_at(&mut self, deadline: Timespec);
+    fn storage(&mut self) -> &mut dyn Storage;
+    fn start_process(&mut self, pid: Pid, image: ProcessImage) -> Result<(), Errno>;
+    fn stop_process(&mut self, pid: Pid);
+    fn net_connect(&mut self, sock: SocketId, addr: SockAddr) -> Result<(), Errno>;
+}
+```
+
+브라우저에서는 wasm 가져오기 함수로, 네이티브에서는 일반 Rust 구현으로 채운다. 테스트는 가짜 호스트를 넣어 시계와 난수를 고정한다.
+
+비동기로 끝나는 일(외부 연결 완료, 프로세스 워커 시작 완료)은 호스트가 나중에 커널의 `host_event` 진입점을 불러 알린다. 그 진입점이 대기열을 깨운다.
+
+## 7. 전송
+
+### 7.1 채널 배치
+
+프로세스마다 `SharedArrayBuffer` 하나를 쓴다. 앞쪽은 제어 영역, 뒤쪽은 데이터 영역이다.
+
+```
+Int32[0] signal       전달 대기 중인 시그널이 있으면 0이 아님
+Int32[1] fatal        커널이 죽었으면 0이 아님
+슬롯 sync:  Int32 state (idle, request, response) + 5.3절의 프레임
+슬롯 park:  Int32 state + 프레임
+```
+
+채널에는 슬롯이 둘이다. 지금의 채널은 요청 하나만 받는다(확인, `packages/protocol/src/sync-client.ts:59-61`). 그 구조로는 이벤트 루프가 `epoll_pwait`에 걸려 있는 동안 다른 시스템 콜을 보낼 수 없다.
+
+- **`sync` 슬롯.** 곧 끝나는 호출과, 호출자가 일부러 멈추는 호출(`readFileSync`, `spawnSync`의 대기)이 쓴다. 호출자는 `Atomics.wait`으로 기다린다. 기다리는 동안 그 워커에서 다른 JS가 돌지 않으므로 겹치지 않는다.
+- **`park` 슬롯.** 이벤트 루프의 `epoll_pwait` 하나만 쓴다. `Atomics.waitAsync`로 기다린다. 걸려 있는 동안에도 `sync` 슬롯은 자유롭다.
+
+클라이언트는 모든 디스크립터를 논블로킹으로 열고, 기다림은 `park` 슬롯의 `epoll_pwait` 하나로 모은다. 메인 스레드의 SDK도 같은 방식이다. 그래서 끝나지 않는 미리보기 소켓 읽기가 에디터의 파일 저장을 막지 않는다. 메인 스레드는 `Atomics.wait`을 쓸 수 없으므로 `sync` 슬롯도 `waitAsync`로 기다리고, 요청을 큐로 직렬화한다. 메인 스레드가 보내는 호출은 논블로킹이라 큐가 막히지 않는다.
+
+`worker_threads`의 스레드는 커널에서 같은 프로세스의 다른 태스크이고 자기 채널을 가진다.
+
+커널 워커에는 공용 초인종 `Int32` 하나가 있다. 커널은 잠들기 전에 "잠듦" 표시를 세우고 채널을 한 번 더 훑은 뒤 `waitAsync`를 건다. 클라이언트는 그 표시가 서 있을 때만 초인종을 울린다. 매 호출마다 울리는 방식보다 처리량이 높았다(P1 실측, 클라이언트 8개에서 초당 390만 회가 528만 회로). 표시를 세운 뒤 다시 훑으므로 깨움을 잃지 않는다.
+
+커널이 함정에 빠지거나 패닉하면 커널 호스트가 모든 채널의 `fatal`을 세우고 깨운다. 클라이언트는 `EIO`로 끝난다. 이 장치가 없으면 시간 제한이 없는 대기가 영원히 걸린다.
+
+### 7.2 돌다가 기다린다
+
+워커 사이의 동기 왕복 비용을 Chrome 158에서 쟀다(P1, 에이전트 실행, M2 Max 12코어, 493회 실행에서 23억 8천만 호출, 체크섬 불일치와 잃은 깨움 0). 값은 호출당 중앙값이다.
+
+| 조건 | 기다리기만 | 2,000회 돌다가 기다리기 |
+|---|---|---|
+| 클라이언트 1개, 페이로드 0 | 6.3 µs | 0.13 µs |
+| 클라이언트 1개, 256바이트 | 6.5 µs | 0.22 µs |
+| 클라이언트 1개, 64 KiB | 12.0 µs | 3.6 µs (복사 두 번이 3.0 µs) |
+
+설계대로 만든 커널 루프(채널 N개, 공용 초인종, 256바이트)에서는 다음과 같았다.
+
+| 동시에 바쁜 클라이언트 | 호출당 중앙값 | p99 | 전체 처리량 |
+|---|---|---|---|
+| 1 | 0.26 µs | 0.83 µs | 초당 343만 |
+| 2 | 0.28 µs | 0.91 µs | 초당 617만 |
+| 4 | 0.84 µs | 1.5 µs | 초당 385만 |
+| 8 | 2.4 µs | 3.6 µs | 초당 329만 |
+| 16 | 4.4 µs | 18.7 µs | 초당 280만 |
+
+- **돌다가 기다리는 방식을 쓴다.** 기다리기만 하면 8개에서 35 µs다. 돌기 횟수는 1,000~2,000이 맞다. 200 이하는 무너지고 10,000 이상은 CPU만 더 쓴다. 코어보다 바쁜 워커가 많을 때도 이 범위에서 완만하게 느려졌다.
+- **초안의 기대는 틀렸다.** "8개에서 1 µs 미만"은 성립하지 않는다. 커널 워커 하나가 호출을 차례로 처리하므로 대기 시간이 바쁜 클라이언트 수에 비례한다. 이 조건은 모든 클라이언트가 호출만 반복하는 최악의 경우다.
+- **그래도 구조는 유지한다.** 파일 호출 50만 번이 8개 경쟁 상태에서도 전송 비용 1.2초다. 실제 프로세스는 호출 사이에 일을 한다. 실제 처리기의 시간이 전송 0.3 µs보다 클 것으로 보이며(추론) 아직 재지 않았다.
+- **묶음 호출을 하나 둔다.** 결정 규칙에 따라 확장 시스템 콜 `nuriteo_readfile`을 추가한다. `openat`, `fstat`, `read`, `close`를 한 번의 왕복으로 한다. 의미는 그 네 호출의 합성으로 정의한다. Linux에는 없는 호출이라 대조 대신 무작위 파일 시스템 상태에서 합성과 결과가 같은지 속성 테스트로 확인한다(구현됨, 10,800회 비교). 반환값이 버퍼 크기보다 작으면 파일 끝까지 읽은 것이고, 같으면 잘렸을 수 있으며 `st_size`로 구분한다.
+- **쉬는 프로세스는 비용이 없다.** 커널과 클라이언트 16개가 `waitAsync`로 쉬고 있을 때 CPU 사용은 측정되지 않았다.
+- **메인 스레드.** `waitAsync` 경로의 왕복은 256바이트에서 0.5~3.5 µs였다.
+
+지금 서버는 25ms마다 확인하고 기본 시간 제한이 1초다(확인, `packages/workers/system-worker.ts:78-95`, `sync-client.ts:55`). 둘 다 없앤다. 멈추는 호출에는 시간 제한이 없고, 끝내는 수단은 시그널과 프로세스 종료다.
+
+### 7.3 커널 워커의 루프
+
+```
+반복:
+  요청이 있는 채널을 모두 처리한다
+  만료된 타이머와 호스트 이벤트를 처리한다
+  잠깐 돌며 초인종을 확인한다
+  없으면 Atomics.waitAsync(초인종)으로 브라우저 이벤트 루프에 돌아간다
+```
+
+`waitAsync`를 쓰는 이유는 커널 워커가 브라우저의 비동기 결과(네트워크 중계, 워커 시작)를 받아야 하기 때문이다. 저장소는 동기이므로 이 루프를 떠나지 않는다.
+
+### 7.4 메인 스레드의 비동기 경로
+
+메인 스레드는 `Atomics.wait`을 쓸 수 없다. 같은 프레임을 같은 종류의 채널에 쓰고 `Atomics.waitAsync`로 응답을 기다린다. 지금의 `requestAsync`는 동기 호출을 감싼 것이라 동작하지 않는다(확인, `packages/protocol/src/async-client.ts:4-6`).
+
+메인 스레드도 커널에게는 프로세스 하나다(pid를 가진 "호스트 프로세스"). 그래서 에디터의 파일 접근이 별도 경로가 아니라 같은 시스템 콜을 탄다.
+
+## 8. 프로세스와 실행기
+
+### 8.1 실행기 인터페이스
+
+```ts
+interface Runner {
+  run(image: ProcessImage, sys: SyscallClient): never;
+}
+
+type ProcessImage = {
+  path: string; argv: string[]; envp: string[];
+  kind: "script" | "wasm" | "elf";
+};
+```
+
+커널이 실행 파일의 앞부분을 읽어 종류를 정한다. `#!` 줄이 있으면 그 해석기, wasm 매직이면 wasm 실행기, ELF이면 번역기다. `node_modules/.bin`의 실행 파일은 `#!/usr/bin/env node`로 시작하고, npm의 수명 주기 스크립트는 `sh -c`로 실행된다. 그래서 G1은 내장 프로그램 세 개를 가진다. `node`(JS 실행기), `sh`(지금의 셸을 커널 프로세스로 옮긴 것), `env`(인자를 `PATH`에서 찾아 다시 해석하는 작은 프로그램)다. 해석기 사슬은 네 단계까지 따라간다. 그 밖의 실행 파일은 `ENOEXEC`를 돌려준다.
+
+`PATH` 탐색은 Linux처럼 호출하는 쪽(libc에 해당하는 Node 계층과 셸)이 한다. 커널은 절대 경로나 `dirfd` 기준 경로만 받는다.
+
+### 8.2 프로세스 생성은 `spawn`이다
+
+JS 실행기는 `fork`를 할 수 없다. 실행 중인 JS 스택을 복제할 방법이 없기 때문이다. 그래서 확장 시스템 콜 `nuriteo_spawn`을 둔다. 의미는 `posix_spawn`과 같다. 자식의 디스크립터 조작 목록, 프로세스 그룹, 시그널 설정을 인자로 받는다.
+
+`clone`과 `execve`의 번호는 비워 두고 `ENOSYS`를 돌려준다. 번역기 실행기가 생기면 거기서 구현한다. 번역기는 CPU 상태를 복제할 수 있다.
+
+`O_CLOEXEC`가 붙은 디스크립터는 `nuriteo_spawn`에서 닫힌다. `execve`와 같은 규칙이다.
+
+pid 1은 커널 안의 초기 태스크다. 워커가 없고, 고아가 된 프로세스를 물려받아 좀비를 거둔다.
+
+`spawnSync`는 부모가 `sync` 슬롯에서 자식의 파이프들을 `ppoll`로 지켜보며 읽는 루프다. 종료만 기다리면 파이프가 찼을 때 자식이 멈춘다.
+
+`child_process.fork`의 IPC는 `socketpair(AF_UNIX)`와 `NODE_CHANNEL_FD` 환경 변수로 구현한다. jest-worker와 Next가 쓴다(검토 에이전트의 보고). 소켓 쌍은 단계 4에 들어간다.
+
+Node의 `child_process.spawn`은 `nuriteo_spawn` 한 번이 된다. 흐름은 다음과 같다.
+
+1. 부모가 `pipe2`로 표준 입출력용 파이프를 만든다.
+2. 부모가 `nuriteo_spawn`을 부른다. 커널이 프로세스 항목과 디스크립터 표를 만든다.
+3. 커널이 `Host::start_process`를 부른다. 호스트가 워커와 채널을 만든다.
+4. 자식 실행기가 시작해 프로그램을 돌린다.
+5. 자식이 `exit_group`을 부르면 좀비가 되고 부모에게 `SIGCHLD`가 간다.
+6. 부모가 `wait4`로 상태를 거둔다.
+
+### 8.3 JS 실행기의 이벤트 루프
+
+Node의 이벤트 루프를 `epoll`로 구현한다. Node 자신이 그렇게 한다.
+
+```
+반복:
+  park 슬롯에 epoll_pwait을 시간 제한 없이 건다
+  waitAsync의 프로미스로 브라우저 이벤트 루프에 돌아간다
+  깨어나면 준비된 디스크립터마다 콜백을 하나씩 부르고, 부를 때마다 스택을 비운다
+  살아 있는 핸들, 타이머, 호스트 작업이 없으면 종료 코드를 정해 exit_group을 부른다
+```
+
+- **타이머는 브라우저의 것을 쓴다.** `setTimeout`은 워커의 타이머로 구현한다. 그래서 걸어 둔 `epoll_pwait`을 취소하고 다시 거는 일이 없다.
+- **콜백마다 스택을 비운다.** 마이크로태스크는 JS 스택이 비어야 돈다. Node는 콜백 사이에 `nextTick`과 마이크로태스크를 처리하므로 같은 순서를 지킨다.
+- **호스트 작업도 살아 있는 핸들이다.** 바깥 `fetch`처럼 커널이 모르는 비동기 작업은 실행기가 개수를 센다. 세지 않으면 npm이 레지스트리 응답을 기다리는 중에 프로세스가 끝난다.
+- **처리되지 않은 거부.** `unhandledrejection`을 Node의 기본 동작(오류 출력과 종료 코드 1)으로 옮긴다.
+
+지금은 "마이크로태스크 8번과 `setTimeout` 한 번"으로 끝났는지를 추정한다(확인, `cli-evaluator-process.ts:560-567`). 새 루프에서는 프로세스가 끝나는 조건이 Node와 같다.
+
+`epoll_pwait`을 `waitAsync`로 기다리는 이유는 프로세스 워커가 브라우저 이벤트 루프로 돌아가야 네이티브 `import()`와 `WebAssembly` 비동기 컴파일을 쓸 수 있기 때문이다. 그 결과로 실행된 JS가 `readFileSync`를 불러도 `sync` 슬롯이 비어 있다.
+
+### 8.4 시그널 전달
+
+JS는 실행 중에 끊을 수 없다. 그래서 시그널은 두 지점에서 전달된다.
+
+- **시스템 콜 경계.** 채널의 `signal` 칸이 0이 아니면 클라이언트가 시스템 콜 전후에 처리기를 부른다.
+- **대기 중.** 커널이 대기를 `EINTR`로 끊는다.
+
+시스템 콜 없이 도는 무한 루프는 `SIGINT`를 받지 못한다. `SIGKILL`은 다르다. 호스트가 워커를 강제 종료하고 커널이 좀비로 만든다. 터미널의 Ctrl+C는 먼저 `SIGINT`를 보내고, 정해진 시간 안에 반응이 없으면 UI가 강제 종료를 제안한다.
+
+### 8.5 Node 계층은 Node 자신의 JS 라이브러리를 쓴다
+
+조사 결과 지금의 `node-runtime`은 얕다(확인). ESM을 정규식으로 다시 써서 실행하고, `net`, `tls`, `child_process`, `worker_threads`가 껍데기다. 직접 다시 쓰는 길(N1)과 Node의 `lib/`를 가져오는 길(N2)을 P3 실험으로 비교했고 N2를 택한다.
+
+- **Node v24.17.0의 `lib/`가 수정 없이 Chrome 워커에서 떴다.** 직접 쓴 바인딩 약 940줄 위에서 Node의 모듈 170개, 약 8만 줄이 돌았다(P3, 에이전트 실행). 부트스트랩, `stream`, `fs`, `net`, 실제 `http` 서버와 클라이언트, CommonJS 로더가 동작했고 `child_process.spawn`과 `fork`가 바인딩까지 도달했다.
+- **일의 모양이 바뀐다.** Node API를 흉내 내는 대신 `internalBinding`을 시스템 콜 위에 구현한다. npm과 Vite가 필요로 하는 바인딩은 54개, 멤버는 약 850~900개다. 약 600개는 시스템 콜이나 웹 API를 얇게 감싸고, 약 270개는 wasm 라이브러리가 필요하다(에이전트의 추정).
+- **wasm 라이브러리.** HTTP 해석은 Node가 이미 갖고 있는 llhttp wasm(52.7 KB)으로 동작했다. 압축, 암호, TLS는 따로 넣어야 한다. 브라우저의 암호와 압축 API는 비동기뿐이라 Node의 동기 API를 채울 수 없다(추론).
+- **상수는 표에서 생성한다.** 실험에서 호스트(macOS)의 값이 섞여 `O_CREAT`가 깨졌다. 5.2절의 표가 유일한 출처다.
+- **라이선스.** Node는 MIT이고 저작권 고지를 함께 배포한다. 함께 넣는 의존성도 각자의 고지를 따른다.
+
+**ESM은 브라우저의 모듈 연결을 쓴다.** Node의 ESM 연결 부분은 V8의 모듈 API에 묶여 있어 그대로 쓸 수 없다. 해석과 로드는 Node의 코드를 유지하고, 연결은 P4 실험에서 검증한 방식으로 바꾼다.
+
+- 서비스 워커가 `/__vfs/<실제 경로>`를 커널의 파일로 응답한다. 프로세스 워커는 네이티브 `import()`를 쓴다.
+- 순환 가져오기, 살아 있는 바인딩, 최상위 `await`가 호스트 Node와 같은 결과를 냈다(P4, Chrome 158).
+- 실제 Vite 8의 진입 그래프가 이 방식으로 연결됐다. 로드 시간은 중앙값 85 ms였다(7회, 81~96 ms).
+- 모듈 해석은 서비스 워커가 아니라 커널 옆에서 한다. 파일 읽기는 순수하고 반복 가능해야 한다. 서비스 워커가 재시작하면 같은 요청이 다시 온다.
+- 제공 시점에 소스를 변환한다. 지정자를 가상 URL로, `import.meta.url`을 `file://`로, 계산된 `import()`를 실행 시 해석 함수로 바꾸고, CommonJS를 ESM 겉모습으로 내보낸다. 목록은 P4 산출물에 있다.
+- 아직 `import`하지 않은 ESM을 `require`로 동기 로드하는 것은 이 방식으로 안 된다. 그 경우에만 지금의 변환 방식 로더를 대체 경로로 쓴다.
+
+**엔진의 한계는 어느 길로 가도 남는다.**
+
+| 한계 | 영향 | 대응 |
+|---|---|---|
+| `AsyncLocalStorage`가 `await`를 넘지 못한다. 엔진 기능이 없고 `Promise.prototype.then`을 바꿔쳐도 `await`는 그것을 부르지 않는다(P3, Chrome 158과 Node에서 시험) | Next가 의존한다. npm은 의존하지 않는다(추론) | G2의 가장 큰 위험. 비동기 함수를 변환하는 방법을 G2 설계에서 실험한다 |
+| 워커 안에 두 번째 실행 영역을 만들 수 없다 | `vm` 컨텍스트 | 같은 영역에서 전역을 바꿔 흉내 낸다. 격리는 없다 |
+| 마이크로태스크 큐를 동기로 비울 수 없다 | 프로미스 작업 안에서 예약한 `nextTick`의 순서가 Node와 다르다 | 받아들인다 |
+| 프로미스 상태, 프록시 대상을 JS에서 읽을 수 없다 | `util.inspect` 출력이 다르다 | 받아들인다 |
+
+### 8.6 네이티브 패키지는 wasm 판으로 바꾼다
+
+`process.arch`가 `wasm32`이면 npm이 wasm 바인딩을 스스로 고르지만, 그렇지 않은 패키지가 있다(P6, 실행 결과).
+
+| 패키지 | 문제 | 동작이 확인된 대체 |
+|---|---|---|
+| lightningcss | wasm 대체 경로가 없고 Vite 8이 CSS 압축에 기본으로 쓴다. 없으면 `vite build`가 실패한다 | `lightningcss-wasm` 별칭. 결과물이 네이티브와 바이트 단위로 같았다 |
+| esbuild | `wasm32`에서 설치 스크립트가 실패해 `npm install` 전체가 실패한다. Vite 5~7과 tsx가 해당한다 | `esbuild-wasm` 별칭, 또는 버전이 맞는 `ESBUILD_BINARY_PATH` |
+| rollup (네이티브) | 바인딩을 찾지 못한다 | `@rollup/wasm-node` |
+| `@swc/core` | wasm 대체 전에 네이티브를 먼저 불러 실패한다 | `@swc/wasm` |
+
+npm에는 전역 별칭 설정이 없다. 그래서 환경이 대체표를 갖고 모듈 해석 단계에서 적용한다. 해석이 커널 옆 한 곳에서 일어나므로(8.5절) 적용 지점도 한 곳이다. 대체표는 데이터 파일이고, 목록에 없는 네이티브 패키지는 실패 원인을 알려 주는 오류를 낸다.
+
+Rolldown의 wasm 바인딩이 Node 계층에 요구하는 것은 `node:wasi`(파일 접근이 커널에 닿아야 한다), `worker_threads`(빌드에서 2개, dev에서 5개), 공유 메모리(인스턴스마다 1 GiB 예약), 13 MB wasm의 동기 컴파일이다(P6, 추적 결과).
+
+wasm 바인딩은 네이티브보다 느리다. 3,014개 모듈 빌드가 호스트 Node에서 네이티브 0.6~1.2초, wasm 2.6~5.7초였다(P6). 측정 중 기기 부하가 커서 에이전트가 미확정으로 표시한 값이고 브라우저에서는 재지 않았다.
+
+## 9. 네트워크와 미리보기
+
+### 9.1 소켓
+
+- **루프백.** `AF_INET`과 `AF_INET6`의 `127.0.0.1`과 `::1`, 그리고 `AF_UNIX`를 커널 안에서 처리한다. 지금의 `PortTable`을 소켓 객체로 다시 만든다. 지금은 연결이 해제되지 않고 EOF와 빈 버퍼를 구분하지 못한다(확인, `net/port_table.rs:194-207`).
+- **바깥 TCP.** 브라우저는 임의의 TCP 연결을 열 수 없다. `Host::net_connect`가 중계 서버를 통해 연결하고, 중계가 없으면 `ENETUNREACH`를 돌려준다. 중계는 선택 사항이다.
+- **바깥 HTTP.** 초안은 "Node의 `https` 클라이언트가 브라우저 `fetch`를 쓴다"고 했는데 성립하지 않는다. npm은 요청마다 `tls.connect`로 실제 TLS 소켓을 연다(P3, npm 11.21.3 소스). 레지스트리는 단순 `GET`에는 응답하지만 사전 요청(`OPTIONS`)에는 404를 돌려주므로 npm 전용 헤더가 붙은 요청은 브라우저에서 실패한다(P3, curl과 Chrome에서 확인).
+- **대응은 TLS 자리의 다리다.** P7 실험이 이 방식을 확인했다. 실제 npm 11이 `vite@8`과 React를 중계 없이 설치했고, 모든 요청을 실제 Chrome 158의 `fetch`가 수행했으며, 결과 `node_modules`와 `package-lock.json`이 일반 설치와 바이트 단위로 같았다(에이전트 실행, 프로젝트 9개 비교에서 차이 0).
+  - **넘어가는 것은 바이트 스트림이다.** `tls` 바인딩이 `open {conn, host, port, servername}`, 양방향 `data`, `end`를 호스트로 넘긴다. 열자마자 `secureConnect`를 내고 `authorized`는 참, `alpnProtocol`은 거짓으로 보고한다. DNS와 인증서는 쓰이지 않았다.
+  - **호스트가 HTTP/1.1을 해석하고 헤더 정책을 적용한다.** 정책은 표 하나다. `accept`는 보내고, 사전 요청을 유발하는 `npm-command`, `npm-auth-type`, `pacote-*`, `if-modified-since`, `authorization`은 뗀다. 응답은 `content-encoding` 없이 길이를 다시 계산해 돌려준다. 연결 유지가 필요하다. 요청 254개 중 163개가 연결을 재사용했다.
+  - **브라우저가 막은 요청은 403으로 답한다.** 연결을 끊으면 npm이 71초 동안 재시도했고, 403과 JSON 오류로 답하면 0.42초 만에 URL과 함께 실패했다.
+  - **응답은 흘려보낸다.** npm은 설치에서 전체 메타데이터를 받도록 고정돼 있어 이 작은 프로젝트에서도 86 MB였다.
+  - **기본 npm 설정.** `audit=false`, 프록시 설정 없음.
+  - **Node의 내장 `fetch`도 같은 `tls.connect`를 거친다.** 다리 하나가 둘을 덮는다.
+- **중계가 필요한 것.** `npm audit`, 로그인과 배포, 사설 레지스트리, git 의존성과 GitHub 타르볼, `node-gyp`의 헤더 내려받기다. 선택 기능으로 둔다.
+- **이 길의 위험.** 레지스트리의 CORS 동작은 공개된 약속이 아니다. 속도는 실험 장치의 비용이 섞여 아직 주장할 수 없다.
+- **루프백 주소는 반드시 커널 소켓으로 간다.**
+
+### 9.2 미리보기
+
+지금의 경로는 서비스 워커, 메인 스레드, `PreviewRelay`, `workflow.preview()` 함수 호출이다(확인). 마지막 단계만 바꾼다.
+
+1. 서비스 워커가 `/__preview/*` 요청을 가로채 메인 스레드로 보낸다. 지금과 같다.
+2. 메인 스레드의 SDK가 그 포트의 리스너가 실제로 묶인 주소로 `connect`한다. Vite는 `localhost`에 묶고 Node는 이를 `::1`로 풀 수 있으므로(검토 에이전트의 추론) `127.0.0.1`로 고정하지 않는다. 커널이 리스너의 주소를 알고 있고, `listen` 때 포트 준비 이벤트를 낸다.
+3. HTTP 요청 바이트를 소켓에 쓰고, 응답을 다 읽지 않고 `ReadableStream`으로 흘려 `Response`를 만든다.
+
+격리 출처 체계(`r-...-p<port>` 호스트 이름과 서명)는 그대로 쓴다(확인, `apps/web/src/runtime/preview-origin-contract.ts`).
+
+서비스 워커는 WebSocket을 가로챌 수 없다. Vite의 HMR은 WebSocket을 쓴다. 미리보기 페이지에 `WebSocket`을 감싸는 스크립트를 넣어 `MessagePort`로 커널 소켓에 연결한다. 미리보기 출처에는 이미 주입되는 스크립트가 있다(확인, `apps/web/public/runtime-preview/bootstrap.js`와 `hmr.js`). 다만 지금의 `hmr.js`는 서비스 워커 메시지를 듣는 방식이고 `WebSocket`을 감싸지 않는다(검토 에이전트의 보고). 감싸는 부분은 새로 만든다.
+
+## 10. 스냅샷
+
+커널 상태 중 파일 시스템만 스냅샷 대상이다. 실행 중인 프로세스는 JS 힙을 저장할 수 없으므로 대상이 아니다.
+
+지금의 `FsSnapshot`은 메모리 구조체이고 바이트 형식이 없다(확인, `fs/snapshot.rs`). 저장소 백엔드의 저널과 팩이 곧 영속 형식이 되므로 별도의 스냅샷 형식은 만들지 않는다. "스냅샷을 뜬다"는 저널을 커밋하고 그 위치를 기록하는 것이다. 환경 복제는 팩과 저널을 복사하는 것이다.
+
+## 11. 검증
+
+### 11.1 실제 Linux와 대조한다
+
+`system-core`는 외부 의존이 없는 순수 Rust다(확인). 그래서 네이티브로 빌드해 같은 시스템 콜 열을 실제 Linux와 비교할 수 있다.
+
+```rust
+pub struct Script { steps: Vec<Step> }
+pub struct Step { task: TaskLabel, call: RawCall, expect: Expect }   // 번호와 원시 인자. 가상 커널 쪽은 해석기를 거친다
+pub enum Expect { Same, Ignore, Normalize(Normalizer) }   // inode 번호, 시간은 정규화
+```
+
+- **가상 커널 쪽 실행기.** `Kernel`을 직접 불러 결과 열을 낸다.
+- **Linux 쪽 실행기.** 같은 스크립트를 실제 시스템 콜로 실행하는 작은 Rust 프로그램이다. Linux CI 러너의 임시 디렉터리에서 돈다.
+- **비교.** 두 결과 열의 반환값, 오류 번호, 읽은 바이트를 대조한다.
+
+스크립트는 손으로 쓴 것과 무작위 생성한 것을 함께 쓴다. 차이가 나면 그 스크립트가 회귀 테스트가 된다.
+
+대조가 거짓 확신을 주지 않도록 다섯 가지를 지킨다.
+
+- **aarch64 러너에서 돌린다.** `epoll_event`와 `stat`의 배치, 시스템 콜 번호가 x86-64와 다르다. Linux 쪽 실행기는 arm64 러너에서 돌리고, 비교는 바이트가 아니라 해석한 필드로 한다.
+- **멈추는 단계를 표현한다.** `Step`에 "이 호출은 N번째 단계가 끝날 때까지 돌아오지 않는다"는 기대를 둔다. Linux 쪽 실행기는 태스크마다 스레드나 프로세스를 띄운다. 이것이 없으면 파이프, `epoll`, `wait4`의 대조를 할 수 없다.
+- **root가 아닌 사용자로 돌린다.** root는 권한 검사를 건너뛰어 `EACCES` 경우가 검사 없이 통과한다. 기준 기기의 보안 모듈도 결과를 바꾼다. SELinux가 켜진 VM에서 `faccessat2`의 한 조합이 달랐다(구현에서 실측).
+- **기준 파일 시스템은 tmpfs다.** 메모리 파일 시스템과 가장 가깝다. 파일 시스템마다 다른 값은 정규화한다. `getdents64`의 순서와 `d_off`, `st_blocks`, 접근 시간, 구멍이 있는 파일의 `SEEK_DATA`다. 비어 있지 않은 디렉터리로의 `rename`은 tmpfs가 `ENOTEMPTY`, overlayfs가 `EEXIST`를 돌려주므로 둘을 같게 본다(구현에서 실측).
+- **덮지 못하는 범위를 적어 둔다.** 전송, 시간, 워커 간 경쟁, JS 실행기는 이 대조의 밖이다. 11.2절이 맡는다.
+
+이 장치가 "Linux처럼 동작한다"를 사람의 주장에서 CI의 결과로 바꾼다. 새 시스템 콜은 대조 스크립트와 함께 들어온다.
+
+### 11.2 실제 도구로 확인한다
+
+- **G1 기준.** 브라우저에서 실제 `npm install`과 `vite`를 돌려 페이지가 뜨고 파일 수정이 반영되는지를 Playwright로 확인한다.
+- **속도.** unkernel 벤치마크의 항목(설치, 기동, 수정 반영, 빌드)을 같은 프로젝트로 재서 나란히 둔다.
+- **Node 자체 테스트.** Node 저장소의 `fs`, `net`, `child_process`, `stream` 테스트를 돌려 통과율을 추적한다.
+
+### 11.3 구현 상태표
+
+5.2절의 표에서 "구현됨, `ENOSYS`, 계획 없음"을 생성한다. 실행 중 `ENOSYS`가 나면 커널이 번호와 호출 횟수를 기록한다. 다음에 무엇을 구현할지를 이 기록으로 정한다.
+
+## 12. 모듈 지도
+
+크레이트 이름은 바꾸지 않는다. 자산 이름과 해시 검사가 지금 이름에 묶여 있다(확인, `tooling/checks/check-system-wasm-terminal.ts`).
+
+```
+crates/system-core/src/
+  lib.rs            Kernel, Syscall 진입점 하나
+  abi/              표에서 생성. 번호, Errno, 구조체 배치
+  syscall/          처리기. 영역별 파일
+  task/             Process, Task, 시그널, wait
+  file/             FdTable, OpenFile, FileKind
+  vfs/              경로 해석, 마운트, inode
+  fs/               memfs, packfs, devfs, procfs
+  io/               pipe, pty (지금 것을 유지하고 termios를 Linux 배치로), epoll, eventfd, inotify
+  net/              소켓, 루프백
+  wait.rs           WaitKey, WaitQueues
+  time.rs           타이머
+  host.rs           Host, Storage 트레이트
+crates/system-wasm/src/
+  lib.rs            내보내기, 채널에서 Syscall 해석, host 가져오기
+crates/system-conformance/
+  script, 가상 커널 실행기, Linux 실행기, 비교기
+
+packages/protocol/          프레임, 채널, 생성된 sys.* (동기와 비동기)
+packages/workers/
+  kernel-worker.ts          system-worker.ts를 대체
+  process-worker.ts         실행기 부트스트랩으로 축소
+packages/browser-host/      커널 호스트. OPFS 저장소, 프로세스 워커 생성
+packages/node-runtime/      Node 계층. OS 상태를 갖지 않음
+packages/sdk/               비동기 클라이언트 위의 공개 API
+```
+
+`system-core`의 공개 진입점은 `Kernel::new(host)`, `Kernel::syscall(task, Syscall)`, `Kernel::host_event(event)` 세 개다. 내부 모듈은 `pub(crate)`로 두어 밖에서 가져올 수 없게 한다.
+
+## 13. 단계
+
+각 단계는 검증할 수 있는 상태로 끝난다. 앞 단계가 통과하기 전에 다음으로 넘어가지 않는다. 옛 경로는 호출자를 옮긴 같은 단계에서 지운다.
+
+### 단계 0. 실험
+
+갈림길을 실행해서 정한다. P1, P2, P3, P4, P6은 끝났고 결과는 해당 절에 반영했다.
+
+| 실험 | 결과 | 반영된 곳 |
+|---|---|---|
+| P1 | 구조 유지. 초인종 방식 변경, `nuriteo_readfile` 추가 | 7.1, 7.2 |
+| P2 | 통과. 팩 쓰기 0.19초 | 6.4 |
+| P3 | Node의 `lib/` 채택. npm은 TLS 소켓을 요구 | 8.5, 9.1 |
+| P4 | 채택. Vite의 그래프가 네이티브로 연결됨 | 8.5 |
+| P6 | `process.arch`는 `wasm32`. 패키지 대체표 필요 | 5.1, 8.6 |
+| P7 | 통과. 실제 npm이 중계 없이 설치를 끝냄 | 9.1 |
+
+남은 실험은 P5 하나다.
+
+| 실험 | 질문 | 결정 규칙 |
+|---|---|---|
+| P5 | WebContainers에서 같은 Vite, Next 프로젝트의 속도 | 이 구조의 현실적 상한으로 기록. unkernel 수치와 비교 |
+
+### 단계 1a. 네이티브에서 도는 커널의 뼈대
+
+브라우저를 건드리지 않는다. 제품은 그대로 동작한다.
+
+- 시스템 콜 표와 생성기, `Syscall` 해석, `Kernel` 진입점 세 개
+- 한 겹 디스크립터 표, Linux 의미의 VFS와 memfs, `/dev`와 `/proc`의 최소 집합
+- 대조 테스트 장치와 Linux 실행기, arm64 CI 작업
+- 18절의 명세 항목 확정
+
+통과 기준: 파일 시스템 콜 집합의 대조 테스트가 Linux와 일치한다. `cargo test --workspace`가 통과한다. `pnpm build:wasm`의 결과 바이트가 작업 전과 같다.
+
+진행 상태: 단계 1a가 끝났고 통과 기준을 확인했다(2026-12-10). arm64 Linux 컨테이너에서 손으로 쓴 스크립트 39개와 무작위 스크립트 300개가 일치했고, `cargo test --workspace`가 521개 통과했으며, wasm 바이트가 작업 전과 같다. 시스템 콜 60개와 `nuriteo_readfile`이 구현돼 있다. 마운트 표, `/dev`, `/proc`, `/etc`의 기본 파일이 있다. 일부러 심은 버그 다섯 개를 테스트가 모두 잡았다(에이전트 실행).
+
+1a에서 정한 값은 다음과 같다. 모든 프로세스는 uid와 gid 1000, umask 022다. `uname`은 `Linux`, `nuriteo`, `6.12.0-nuriteo`, `wasm32`를 보고한다. `RLIMIT_NOFILE`은 1024와 4096이다. `/dev`의 `tty`, `ptmx`, `pts`는 PTY를 옮기는 단계 1b와 2에서 넣는다. 프로젝트 디렉터리 `/workspace`는 uid 1000 소유로 미리 만든다(1b에서 추가).
+
+새 커널 코드는 `system-core`의 `kernel` 기능 플래그 뒤에 있다. 쓰이지 않는 모듈을 더하는 것만으로 디버그 wasm의 바이트가 달라졌기 때문이다(구현에서 실측). 단계 1b에서 `system-wasm`이 `Kernel`을 쓰게 되면 플래그를 지운다. 저장소에 있는 wasm 산출물은 이 작업 전부터 소스와 어긋나 있어 `pnpm check:system-wasm-terminal`이 실패한다(구현에서 실측). 별도로 갱신해야 한다.
+
+### 단계 1b. 커널 워커와 채널
+
+- 커널 워커, 슬롯 두 개짜리 채널, 동기와 비동기 클라이언트, 커널 충돌 처리
+- PTY 호출자를 커널 워커로 이전
+- 지금의 `fs` 바인딩(`packages/node-runtime/src/bindings/fs.ts`)을 새 시스템 콜 위의 얇은 덧댐으로 유지한다. 출시된 Node 계층이 이 바인딩으로 `fs`를 만든다(확인, `packages/node-runtime/src/bootstrap.ts`). 여기서 지우면 단계 3의 일을 앞당기게 된다.
+- 삭제: 시스템 워커의 JS 파일 시스템, 프로세스 워커별 커널 인스턴스
+
+통과 기준: 브라우저에서 터미널이 전과 같이 동작한다. 메인 스레드와 워커가 같은 파일을 읽는다. 커널을 강제로 죽이면 걸려 있던 호출이 `EIO`로 끝난다. P1의 전송 수치가 Chrome에서 재현된다.
+
+### 단계 2. 대기, 파이프, 프로세스
+
+- `SysOutcome::Blocked`와 대기열, 타이머
+- `pipe2`, `epoll`, `eventfd`, `dup`, `fcntl`
+- `nuriteo_spawn`, `wait4`, `kill`, 시그널, 프로세스 그룹, PTY의 작업 제어
+- 프로세스당 워커, 실행기 부트스트랩
+- 셸을 커널 프로세스로 이전
+
+통과 기준: `a | b`가 두 워커에서 파이프로 연결되어 동작한다. Ctrl+C가 포그라운드 그룹을 끝낸다. 부모가 자식의 종료 코드를 받는다. 해당 시스템 콜의 대조 테스트가 통과한다.
+
+### 단계 3. Node 계층을 커널 위로
+
+- Node v24의 `lib/`를 들여오고 부트스트랩을 프로세스 워커에서 돌림
+- 바인딩을 시스템 콜 위에 구현. 순서는 P3의 사용 기록(`used-members.json`)을 따른다. `fs`, `buffer`, `util`, `process_methods`, `timers`, `task_queue`, `stream_wrap`과 `pipe_wrap`, `process_wrap`, `spawn_sync`
+- ESM 로더와 서비스 워커의 `/__vfs/` 응답, 커널 옆의 모듈 해석과 패키지 대체표
+- inotify 기반 `fs.watch`
+- 저장소 백엔드(packfs와 OPFS)
+- `worker_threads`를 태스크와 채널로, `node:wasi`를 커널 시스템 콜 위로
+- 삭제: `MemoryPackageManagerWorkspace`, 작업 공간 스냅샷 복사, 정규식 `child_process`, `ShellRuntime.files`, `MemoryOpfs`, 병렬 스케줄러 모델, 단계 1b의 `fs` 덧댐과 JSON 페이로드 바인딩
+
+통과 기준: Node 스크립트가 파일을 쓰면 에디터가 inotify로 알게 된다. 새로고침 뒤에 파일이 남아 있다. `tests/compatibility`의 패키지 관리자 테스트가 새 경로에서 통과하거나 대체 테스트로 교체된다.
+
+### 단계 4. 소켓과 실제 Vite
+
+- 루프백 소켓과 `socketpair`, `net`과 `http` 서버를 스트림 소켓 위로
+- 미리보기를 커널 소켓 경유로, WebSocket 연결
+- `tcp_wrap`, `cares_wrap`, `http_parser`(llhttp wasm) 바인딩
+- 삭제: `frameworks/vite-*`, `net/loopback.ts`, 가짜 Vite 패키지
+
+통과 기준 (G1의 절반): 실제 Vite dev 서버가 뜨고, 미리보기에 페이지가 보이고, 파일 수정이 HMR로 반영된다.
+
+### 단계 5. 실제 npm
+
+- npm CLI가 요구하는 나머지. `crypto`와 `zlib` 바인딩(wasm 라이브러리), TLS 자리의 다리(P7), 수명 주기 스크립트의 `spawn`
+- 삭제: `registry-installer`, 설치 계획 파일들, `cli-registry`
+
+통과 기준 (G1): 빈 프로젝트에서 실제 `npm install`과 `npm run dev`가 동작한다. unkernel 수치와 나란히 잰 결과를 기록한다.
+
+### 단계 6 이후
+
+G2(Next), G3(wasm 실행기와 libc), G4(번역기)는 G1의 결과를 본 뒤 각각 설계한다.
+
+## 14. 받아들인 절충
+
+- 커널 워커 하나가 모든 시스템 콜을 직렬로 처리한다. 프로세스가 많아지면 커널이 병목이 될 수 있다. 대신 잠금이 없고 상태 손상 경로가 없다. 전송 실측(7.2절)이 이 절충을 지지한다.
+- JS 실행기는 `fork`를 지원하지 않는다. `fork`에 의존하는 JS 도구는 드물다(제 지식, G1 대상에서 확인 필요).
+- 시스템 콜 없이 도는 JS 루프는 `SIGINT`에 반응하지 않는다. 강제 종료로 보완한다.
+- Linux 구조체 배치를 JS에서도 쓴다. JS 쪽에 인코딩 비용이 생긴다. 대신 ABI가 하나다.
+- 파일 메타데이터 전체를 메모리에 둔다. 파일 10만 개에서 수십 MB로 본다(추측). 대신 `stat`이 저장소에 가지 않는다.
+- 프로세스는 스냅샷하지 않는다.
+
+## 15. 고려했다가 택하지 않은 구조
+
+**커널을 공유 메모리로 각 워커에 올리기.** wasm 스레드로 빌드한 커널을 모든 프로세스 워커가 같은 메모리 위에 인스턴스화하고, 시스템 콜을 함수 호출로 부른다. 전송 비용이 0에 가깝다. 택하지 않은 이유는 세 가지다. 커널 전체에 잠금이 필요해진다. wasm 스레드용 표준 라이브러리 빌드가 지금의 안정 툴체인(1.97.1, 확인)으로 되지 않는다(제 지식). 프로세스 워커가 커널 메모리를 직접 볼 수 있어 격리가 약해진다. 전송 실측에서 왕복이 0.2 µs 미만이라 얻는 것도 작다. `Kernel::syscall` 진입점이 하나이므로 나중에 이 구조로 옮기는 길은 막히지 않는다.
+
+**자체 모양의 ABI 유지하기.** 지금의 `fs.open`, `pty.read` 같은 고수준 명령을 늘려 간다. 구현은 더 빠르다. 택하지 않은 이유는 wasm 실행기와 번역기를 붙일 때 Linux 시스템 콜을 이 명령들로 번역하는 계층이 따로 필요해지고, 의미의 기준이 없어 대조 테스트를 할 수 없기 때문이다.
+
+**unkernel을 주 경로로 쓰기.** 모든 것이 수정 없이 돌지만 JS가 10~70배 느리고 커널이 GPL-2.0이다(실측과 확인, 이전 벤치마크).
+
+**실제 Node를 wasm으로 컴파일하기.** BrowserPod의 방식이다. 호환성이 가장 높지만 그들은 자체 컴파일러를 썼고(문서 조사), 공개 도구로 V8 없는 Node를 빌드하는 길을 확인하지 못했다.
+
+## 16. 미결 사항과 위험
+
+- **`AsyncLocalStorage`.** 엔진 지원 없이는 `await`를 넘지 못한다(P3 실측). G2(Next)의 가장 큰 위험이다. G1에는 영향이 없다고 보지만 npm과 Vite에서 확인하지는 않았다.
+- **npm의 네트워크 경로.** 레지스트리의 CORS 동작에 의존한다(P7). 바뀌면 중계가 필수가 된다.
+- **암호, 압축, TLS의 wasm 라이브러리.** 바인딩 약 270개 멤버가 여기에 걸려 있다. 크기와 동기 API 충족 여부를 확인하지 않았다.
+- **wasm 바인딩의 속도와 메모리.** Rolldown이 인스턴스마다 1 GiB를 예약한다. 브라우저에서의 빌드 속도를 재지 않았다.
+- **커널 처리기의 실제 시간.** 전송만 쟀다. 바쁜 프로세스가 많을 때 커널 워커 하나가 한계가 된다(P1 실측).
+- **서비스 워커의 수명.** 강제 종료 뒤 복구는 확인했지만 Chrome의 실제 유휴 종료와 요청당 5분 제한은 시험하지 못했다(P4).
+- **미리보기의 WebSocket.** 주입 스크립트가 Vite 클라이언트의 연결 방식을 모두 덮는지 확인이 필요하다.
+- **`tests/compatibility` 55개 파일.** 대부분 지울 내부 타입에 묶여 있다(확인). 단계 3에서 무엇을 옮기고 무엇을 지울지 정해야 한다.
+- **기존 저장소 문제 두 가지.** wasm 산출물이 소스와 어긋나 있다(실측). CI가 부르는 스크립트 세 개가 `package.json`에 없다는 조사 보고가 있다(미확인).
+
+## 17. 첫 구현 단위
+
+단계 1a의 첫 단위는 끝났다. 다음은 1a의 남은 부분이고, 그다음이 1b다. 1b의 전송 계층(TypeScript)은 Rust 쪽과 파일이 겹치지 않아 병렬로 진행한다.
+
+## 18. 단계 1a에서 확정할 명세 항목
+
+처리기를 쓰기 전에 값이 정해져야 하는 것들이다. 각 항목은 대조 테스트나 Node의 실제 동작으로 확인한다.
+
+| 항목 | 정할 것 |
+|---|---|
+| 정체성 | `uname`의 각 필드, `process.arch`, libc 보고값 (P6) |
+| 사용자 | uid와 gid의 기본값, `umask`, `HOME` |
+| `/etc` | `passwd`, `hosts`, `resolv.conf`의 내용 |
+| `/proc` | `self/exe`, `self/fd`, `self/stat`, `cpuinfo`, `stat`, `meminfo` |
+| CPU와 메모리 | `sched_getaffinity`, `sysinfo`. `os.cpus()`와 `os.totalmem()`이 읽는다 |
+| TTY | `TCGETS`, `TCSETS`, `TIOCGWINSZ`, `TIOCSWINSZ`, `TIOCSPGRP`, `FIONBIO`. 지금의 termios는 플래그 네 개뿐이다(확인, `io/termios.rs`) |
+| 시계 | 워커마다 `performance.timeOrigin`이 다르다. 단조 시계는 커널 호스트 하나가 제공한다 |
+| 난수 | `getrandom`. 브라우저의 `getRandomValues`는 호출당 65,536바이트 상한이 있어 나눠 부른다 |
+| 한도 | `prlimit`과 `RLIMIT_NOFILE` |
+| 현재 디렉터리 | 디렉터리가 옮겨지거나 지워졌을 때의 동작. `cwd`는 경로가 아니라 inode 참조다 |
+| 상속 | `O_CLOEXEC`와 `nuriteo_spawn`, 시그널 설정의 상속 |
+
+## 19. 검토에서 바뀐 것
+
+독립 검토가 찾은 문제와 그에 따른 변경이다. 검토의 지적 중 코드로 확인할 수 있는 것은 확인했다.
+
+| 지적 | 변경 |
+|---|---|
+| 채널이 요청 하나만 받으면 걸어 둔 `epoll_pwait` 동안 다른 호출을 못 보낸다 | 슬롯 둘(`sync`, `park`), 논블로킹 디스크립터와 단일 `epoll` 대기 (7.1) |
+| 실제 Vite 8은 wasm 바인딩, WASI, `worker_threads`를 쓴다 | G1 범위에 추가, 플랫폼 정체성 실험 P6 (2, 5.1) |
+| 처음부터 다시 실행하면 큰 `write`, `connect`, 상대 시간 제한이 틀린다 | `Resume` 상태와 절대 기한 (6.5) |
+| 바깥 `fetch`는 `epoll`이 보지 못한다 | 호스트 작업을 살아 있는 핸들로 계산, npm 경로를 P3에 추가 (8.3, 9.1) |
+| 단계 1이 출시된 경로를 지우고 너무 크다 | 1a와 1b로 분리, `fs` 덧댐 유지, 삭제는 단계 3 (13) |
+| 커널이 죽으면 모든 대기가 영원히 걸린다 | `fatal` 표시와 `EIO`, 저널 커밋 규칙 (7.1, 6.4) |
+| 대조 테스트가 x86-64, root, 순차 스크립트에서 거짓 확신을 준다 | arm64 러너, 필드 비교, 멈춤 단계, 비 root (11.1) |
+| 포인터를 오프셋으로 바꾸는 규칙만으로는 중첩 구조를 못 옮긴다 | 표가 인자의 방향, 크기, 중첩을 기술 (5.2) |
+| OPFS 배타 잠금, 팩의 무한 증가 | 프로젝트별 Web Lock, 압축, 스냅샷의 구간 고정 (6.4) |
+| `.bin`의 `env` 셔뱅, `sh -c`, `fork` IPC, pid 1, `spawnSync` | 내장 `env`와 `sh`, `socketpair`, 커널 안의 초기 태스크, `ppoll` 루프 (8.1, 8.2) |
+| `localhost`가 `::1`로 풀릴 수 있다, 응답은 흘려보내야 한다 | 리스너의 실제 주소로 연결, 스트림 응답 (9.2) |
+| WebSocket 주입 지점에 대한 근거가 틀렸다 | 근거를 `runtime-preview/hmr.js`로 고치고 새로 만들 부분을 명시 (9.2) |
+
+## 20. 실험과 구현에서 바뀐 것
+
+| 출처 | 발견 | 변경 |
+|---|---|---|
+| P1 | 바쁜 클라이언트 8개에서 호출당 2.4 µs. 초인종을 매번 울리면 처리량이 떨어진다 | 기대치 수정, 초인종은 커널이 잠들었을 때만, `nuriteo_readfile` 추가 (7.1, 7.2) |
+| P2 | 팩 쓰기 0.19초. 두 번째 탭은 동기 핸들을 열 수 없다. 충돌 뒤 저널에는 `flush`한 항목만 남는다 | 배치 유지, 두 번째 탭 처리와 복구 규칙 수정 (6.4) |
+| P3 | Node의 `lib/`가 수정 없이 브라우저 워커에서 돈다. npm은 TLS 소켓을 연다. `AsyncLocalStorage`는 엔진 없이 안 된다 | Node 계층을 바인딩 구현으로 전환, 바깥 HTTP 경로 수정, P7 추가 (8.5, 9.1, 13, 16) |
+| P4 | 서비스 워커 경유 네이티브 ESM으로 Vite의 그래프가 연결된다 | ESM 방식 확정, 해석 위치와 변환 목록 (8.5) |
+| P6 | `wasm32`로 보고하면 npm이 wasm 바인딩을 고른다. lightningcss와 esbuild는 따로 손봐야 한다 | 플랫폼 보고값 확정, 패키지 대체표 (5.1, 8.6) |
+| 1a 구현 | `openat`은 알 수 없는 플래그를 무시한다. 오프셋 0이 `NULL`이어야 한다. libc와 커널의 값이 다른 경우가 있다. 오류 값 일부가 파일 시스템마다 다르다. 쓰이지 않는 코드도 wasm 바이트를 바꾼다 | 해석 규칙, 포인터 규칙, 기준 출처, 기준 파일 시스템, 기능 플래그 (5.1, 5.3, 5.4, 11.1, 13) |
