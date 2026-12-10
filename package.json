@@ -98,6 +98,8 @@
     "check:tool-types": "tsc -p tsconfig.tools.json",
     "check:migrated-syntax": "tsc -p tsconfig.migrated.json",
     "test:protocol": "node packages/protocol/test/run.ts",
+    "test:kernel-channel": "node packages/protocol/test/kernel-channel/run.ts",
+    "bench:kernel-channel": "node packages/protocol/test/kernel-channel/bench.ts",
     "test:node-runtime": "node packages/node-runtime/test/run.ts",
     "test:browser-host": "node packages/browser-host/test/run.ts",
     "test:package-managers": "node tests/compatibility/package-managers/run.ts",
