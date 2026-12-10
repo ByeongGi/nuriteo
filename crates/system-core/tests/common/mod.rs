@@ -6,7 +6,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use system_core::abi::{Errno, FrameBuilder, Sigaction, Timespec, at, nr, open};
-use system_core::host::{Host, TestHost};
+use system_core::host::{Host, TestClock, TestHost};
 use system_core::storage::{Device, DeviceError, MemDevice, Policy, Store};
 use system_core::wait::{Slot, SysOutcome};
 use system_core::{Kernel, Pid, ProcessImage, TaskId};
@@ -143,20 +143,29 @@ impl Host for RecordingHost {
     }
 }
 
-/// A memory device that outlives the kernel using it, so a test can reopen what a kernel left,
-/// and that fails every call once told to.
+/// A device that outlives the kernel using it, so a test can reopen what a kernel left, and
+/// that fails every call once told to.
 #[derive(Debug, Clone, Default)]
-pub struct SharedDevice {
-    pub files: Rc<RefCell<MemDevice>>,
+pub struct SharedDevice<D = MemDevice> {
+    pub files: Rc<RefCell<D>>,
     pub failing: Rc<Cell<bool>>,
 }
 
-impl SharedDevice {
+impl<D> SharedDevice<D> {
     fn check(&self) -> Result<(), DeviceError> {
         if self.failing.get() {
             return Err(DeviceError::new(-5, "device failed"));
         }
         Ok(())
+    }
+}
+
+impl<D: Device + Clone> SharedDevice<D> {
+    pub fn new(device: D) -> Self {
+        Self {
+            files: Rc::new(RefCell::new(device)),
+            failing: Rc::new(Cell::new(false)),
+        }
     }
 
     /// A copy of what the device holds now, for a reboot that must not disturb the kernel still
@@ -170,11 +179,15 @@ impl SharedDevice {
 
     /// Opens the store the device holds, as a boot does.
     pub fn open(&self) -> Store<Self> {
-        Store::open(self.clone(), Policy::default()).expect("the store opens")
+        self.open_with(Policy::default())
+    }
+
+    pub fn open_with(&self, policy: Policy) -> Store<Self> {
+        Store::open(self.clone(), policy).expect("the store opens")
     }
 }
 
-impl Device for SharedDevice {
+impl<D: Device> Device for SharedDevice<D> {
     fn list(&mut self) -> Result<Vec<String>, DeviceError> {
         self.check()?;
         self.files.borrow_mut().list()
@@ -209,27 +222,48 @@ impl Device for SharedDevice {
 pub struct Session {
     pub kernel: Kernel,
     pub task: TaskId,
+    clock: Option<TestClock>,
 }
 
 impl Session {
     pub fn new() -> Self {
-        Self::with_host(TestHost::default())
+        let host = TestHost::default();
+        let clock = host.clock();
+        Self::booted(Kernel::new(host), Some(clock))
     }
 
     pub fn with_host(host: impl Host + 'static) -> Self {
-        Self::booted(Kernel::new(host))
+        Self::booted(Kernel::new(host), None)
+    }
+
+    /// Moves the [`TestHost`] clock forward.
+    pub fn advance(&self, nanos: i64) {
+        self.clock
+            .as_ref()
+            .expect("the session owns its test clock")
+            .advance(nanos);
     }
 
     /// A kernel whose `/` is the store on `device`.
-    pub fn on_device(device: &SharedDevice) -> Self {
-        let kernel =
-            Kernel::with_root(TestHost::default(), Box::new(device.open())).expect("the seeds fit");
-        Self::booted(kernel)
+    pub fn on_device<D: Device + Clone + 'static>(device: &SharedDevice<D>) -> Self {
+        Self::on_store(device.open())
     }
 
-    fn booted(mut kernel: Kernel) -> Self {
+    /// A kernel whose `/` is `store`.
+    pub fn on_store(store: impl system_core::storage::FileStore + 'static) -> Self {
+        let host = TestHost::default();
+        let clock = host.clock();
+        let kernel = Kernel::with_root(host, Box::new(store)).expect("the seeds fit");
+        Self::booted(kernel, Some(clock))
+    }
+
+    fn booted(mut kernel: Kernel, clock: Option<TestClock>) -> Self {
         let task = first(&mut kernel);
-        Self { kernel, task }
+        Self {
+            kernel,
+            task,
+            clock,
+        }
     }
 
     pub fn run(&mut self, builder: &FrameBuilder) -> (i64, Vec<u8>) {
