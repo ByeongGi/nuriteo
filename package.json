@@ -116,6 +116,7 @@
     "test:module-loader-browser": "node packages/module-loader/test/browser/semantics.test.ts",
     "test:module-loader-vite": "node packages/module-loader/test/browser/vite.test.ts",
     "test:node-esm-chrome": "node packages/module-loader/test/browser/node-esm.test.ts",
+    "test:node-suite-chrome": "node packages/module-loader/test/browser/node-suite.test.ts",
     "bench:module-loader": "node packages/module-loader/test/browser/bench.ts",
     "bench:node-startup": "node packages/module-loader/test/browser/startup-bench.ts",
     "check:module-loader-builtins": "node packages/module-loader/scripts/generate-builtins.ts --check",

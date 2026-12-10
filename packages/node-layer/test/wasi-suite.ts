@@ -22,7 +22,7 @@ const SKIP_MARKER = /^1\.\.0 # Skipped:?\s*(.*)$/m;
 
 const vendoredTest = path.resolve(import.meta.dirname, "../third_party/node/test");
 /** Empty directories in Node's tarball, which git cannot keep in the vendored tree. */
-const EMPTY_DIRS = ["fixtures/wasi/subdir"];
+export const EMPTY_DIRS = ["fixtures/wasi/subdir"];
 
 export function wasiTests(): string[] {
   return fs.readdirSync(path.join(vendoredTest, "wasi")).filter((name) => /^test-.*\.js$/.test(name)).sort();
