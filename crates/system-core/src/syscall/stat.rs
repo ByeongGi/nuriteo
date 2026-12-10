@@ -2,8 +2,8 @@
 
 use super::{Cx, Require, SysResult, follow_unless};
 use crate::abi::{
-    DirFd, Errno, Mode, NewfstatatArgs, Stat, Statfs, Statx, StatxArgs, Timespec, at, magic, mode,
-    statfs, statx,
+    DirFd, Errno, Mode, NewfstatatArgs, Stat, Statfs, Statx, StatxArgs, Timespec, at, inotify,
+    magic, mode, statfs, statx,
 };
 use crate::vfs::{AnonNode, Backing, Follow, Fs, Vnode};
 
@@ -173,6 +173,7 @@ impl Cx<'_> {
         }
         *meta.perm = mode.bits();
         *meta.ctime = now;
+        self.vfs.notify_path(node, inotify::IN_ATTRIB);
         Ok(0)
     }
 
@@ -208,6 +209,9 @@ impl Cx<'_> {
             *meta.gid = gid;
         }
         *meta.ctime = now;
+        if owner.is_some() || group.is_some() {
+            self.vfs.notify_path(node, inotify::IN_ATTRIB);
+        }
         Ok(0)
     }
 

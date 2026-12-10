@@ -47,6 +47,7 @@ impl Cx<'_> {
             FileKind::PipeRead(pipe) => pipe,
             FileKind::EventFd(_) if bufs.is_empty() => return Ok(self.readv(fd, bufs, None)?),
             FileKind::EventFd(eventfd) => return self.eventfd_read(fd, &file, eventfd, bufs),
+            FileKind::Inotify(inotify) => return self.inotify_read(fd, &file, inotify, bufs),
             FileKind::PtyMaster(..) | FileKind::PtySlave(..) if bufs.is_empty() => return Ok(0),
             FileKind::PtyMaster(..) | FileKind::PtySlave(..) => {
                 if !file.access().readable() {

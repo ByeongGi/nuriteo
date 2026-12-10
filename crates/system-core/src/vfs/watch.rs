@@ -1,0 +1,352 @@
+//! Watches on namespace nodes: inotify marks and host subscriptions share one table, and every
+//! event the namespace reports passes through [`Vfs::deliver`].
+//!
+//! Events follow Linux `fsnotify`: a name event goes to the directory's marks, a path event
+//! goes to the marks of every directory naming the node (with the name) and then to the node's
+//! own marks, and an inode event goes to the node's own marks only. A node is watched by inode,
+//! so a rename keeps its marks.
+
+use std::cell::RefCell;
+use std::collections::{BTreeMap, VecDeque};
+use std::rc::{Rc, Weak};
+
+use super::{InodeId, Vfs, Vnode};
+use crate::abi::inotify;
+use crate::file::inotify::Inotify;
+use crate::wait::WaitKey;
+
+/// Events an inotify instance or the host queue holds before it reports overflow, as Linux
+/// `fs.inotify.max_queued_events`.
+pub(crate) const MAX_QUEUED: usize = 16_384;
+
+/// Bits a mark can ask for, besides the flags that change how it reports.
+const EVENTS: u32 = inotify::IN_ALL_EVENTS;
+
+/// One event as an inotify read returns it; `name` is set for events about a directory's child.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Event {
+    pub(crate) wd: i32,
+    pub(crate) mask: u32,
+    pub(crate) cookie: u32,
+    pub(crate) name: Option<Vec<u8>>,
+}
+
+/// Identifies a host subscription made with `Kernel::watch`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct WatchId(pub u32);
+
+/// An event for the host: the subscription, inotify mask bits, the move cookie, and the child
+/// name for events about a watched directory's entries.
+///
+/// An overflow is reported once with `watch` of `None` and `mask` of `IN_Q_OVERFLOW`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WatchEvent {
+    /// The subscription, or `None` for an overflow.
+    pub watch: Option<WatchId>,
+    /// inotify event bits, with `IN_ISDIR` when the subject is a directory.
+    pub mask: u32,
+    /// Pairs `IN_MOVED_FROM` with `IN_MOVED_TO`; zero for other events.
+    pub cookie: u32,
+    /// The entry name for events about a watched directory's child.
+    pub name: Option<Vec<u8>>,
+}
+
+/// Who receives a mark's events.
+#[derive(Debug, Clone)]
+pub(crate) enum Owner {
+    Inotify(Weak<RefCell<Inotify>>),
+    Host,
+}
+
+impl Owner {
+    fn same(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Inotify(a), Self::Inotify(b)) => Weak::ptr_eq(a, b),
+            (Self::Host, Self::Host) => true,
+            (Self::Inotify(_), Self::Host) | (Self::Host, Self::Inotify(_)) => false,
+        }
+    }
+
+    fn alive(&self) -> bool {
+        match self {
+            Self::Inotify(inotify) => inotify.strong_count() > 0,
+            Self::Host => true,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+struct Mark {
+    owner: Owner,
+    wd: i32,
+    /// Requested events plus `IN_ONESHOT` and `IN_EXCL_UNLINK`.
+    mask: u32,
+}
+
+/// Every mark by node, the move cookie counter, and what the kernel must do after a call.
+#[derive(Debug, Default)]
+pub(crate) struct Watches {
+    marks: BTreeMap<Vnode, Vec<Mark>>,
+    cookie: u32,
+    host: VecDeque<WatchEvent>,
+    /// The host queue went from empty to non-empty since the kernel last told the host.
+    pub(crate) host_ready: bool,
+    /// Readable keys of inotify instances that got events, for the kernel to fire.
+    pub(crate) wakes: Vec<WaitKey>,
+}
+
+impl Watches {
+    /// Takes every event queued for the host, oldest first.
+    pub(crate) fn drain_host(&mut self) -> std::collections::vec_deque::Drain<'_, WatchEvent> {
+        self.host.drain(..)
+    }
+
+    /// Removes the marks `owner` has, without reporting `IN_IGNORED`.
+    pub(crate) fn forget(&mut self, owner: &Owner) {
+        self.marks.retain(|_, marks| {
+            marks.retain(|mark| !mark.owner.same(owner));
+            !marks.is_empty()
+        });
+    }
+
+    fn push_host(&mut self, event: WatchEvent) {
+        if self.host.len() > MAX_QUEUED {
+            return;
+        }
+        self.host_ready |= self.host.is_empty();
+        if self.host.len() == MAX_QUEUED {
+            self.host.push_back(WatchEvent {
+                watch: None,
+                mask: inotify::IN_Q_OVERFLOW,
+                cookie: 0,
+                name: None,
+            });
+        } else if self.host.back() != Some(&event) {
+            self.host.push_back(event);
+        }
+    }
+
+    fn send(&mut self, owner: &Owner, event: Event) {
+        match owner {
+            Owner::Inotify(inotify) => {
+                if let Some(inotify) = inotify.upgrade() {
+                    inotify.borrow_mut().push(event, &mut self.wakes);
+                }
+            }
+            Owner::Host => self.push_host(WatchEvent {
+                watch: Some(WatchId(event.wd.cast_unsigned())),
+                mask: event.mask,
+                cookie: event.cookie,
+                name: event.name,
+            }),
+        }
+    }
+}
+
+/// How an existing mark's mask changes when its owner adds a watch on the node again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Update {
+    Replace,
+    /// `IN_MASK_ADD`.
+    Add,
+    /// `IN_MASK_CREATE`: an existing mark is an error.
+    Create,
+}
+
+impl Vfs {
+    /// Adds or updates `owner`'s mark on `node`; `new_wd` names a new mark. Returns the mark's
+    /// descriptor, or `None` for an existing mark with [`Update::Create`].
+    pub(crate) fn add_mark(
+        &mut self,
+        node: Vnode,
+        owner: Owner,
+        mask: u32,
+        update: Update,
+        new_wd: impl FnOnce() -> i32,
+    ) -> Option<i32> {
+        let marks = self.watches.marks.entry(node).or_default();
+        if let Some(mark) = marks.iter_mut().find(|mark| mark.owner.same(&owner)) {
+            match update {
+                Update::Create => return None,
+                Update::Add => mark.mask |= mask,
+                Update::Replace => mark.mask = mask,
+            }
+            return Some(mark.wd);
+        }
+        let wd = new_wd();
+        marks.push(Mark { owner, wd, mask });
+        Some(wd)
+    }
+
+    /// Removes `owner`'s mark `wd` and reports `IN_IGNORED` for it; `false` when none exists.
+    pub(crate) fn remove_mark(&mut self, owner: &Owner, wd: i32) -> bool {
+        let found = self.watches.marks.iter().find_map(|(node, marks)| {
+            marks
+                .iter()
+                .position(|mark| mark.wd == wd && mark.owner.same(owner))
+                .map(|index| (*node, index))
+        });
+        let Some((node, index)) = found else {
+            return false;
+        };
+        self.drop_mark(node, index);
+        true
+    }
+
+    fn drop_mark(&mut self, node: Vnode, index: usize) {
+        let marks = self.watches.marks.get_mut(&node).expect("the mark exists");
+        let mark = marks.remove(index);
+        if marks.is_empty() {
+            self.watches.marks.remove(&node);
+        }
+        self.watches.send(
+            &mark.owner,
+            Event {
+                wd: mark.wd,
+                mask: inotify::IN_IGNORED,
+                cookie: 0,
+                name: None,
+            },
+        );
+    }
+
+    /// `IN_ISDIR` when `id` is a directory.
+    pub(super) fn isdir(&self, id: InodeId) -> u32 {
+        if self.inode(id).is_dir() {
+            inotify::IN_ISDIR
+        } else {
+            0
+        }
+    }
+
+    fn node_isdir(&self, node: Vnode) -> u32 {
+        match node {
+            Vnode::Inode(id) if self.inodes.contains(id) => self.isdir(id),
+            Vnode::Inode(_) | Vnode::Proc(_) | Vnode::Anon(_) => 0,
+        }
+    }
+
+    /// An event about the entry `name` of `dir`, such as `IN_CREATE`.
+    pub(super) fn notify_name(&mut self, dir: InodeId, name: &[u8], mask: u32, cookie: u32) {
+        self.deliver(Vnode::Inode(dir), mask, cookie, Some(name), false);
+    }
+
+    /// An event only the node's own marks see, such as `IN_MOVE_SELF`.
+    pub(super) fn notify_inode(&mut self, node: Vnode, mask: u32) {
+        self.deliver(node, mask, 0, None, false);
+    }
+
+    /// An event about a node reached through a path or an open file, such as `IN_MODIFY`: the
+    /// marks of each directory naming it see it with the name, then its own marks.
+    pub(crate) fn notify_path(&mut self, node: Vnode, mask: u32) {
+        if self.watches.marks.is_empty() {
+            return;
+        }
+        let mask = mask | self.node_isdir(node);
+        if let Vnode::Inode(id) = node {
+            let inode = self.inode(id);
+            let unlinked = inode.links.is_empty();
+            let links: Vec<(InodeId, Vec<u8>)> = if unlinked {
+                inode.last_link.iter().cloned().collect()
+            } else {
+                inode.links.clone()
+            };
+            for (dir, name) in links {
+                self.deliver(Vnode::Inode(dir), mask, 0, Some(&name), unlinked);
+            }
+            self.deliver(node, mask, 0, None, unlinked);
+        } else {
+            self.deliver(node, mask, 0, None, false);
+        }
+    }
+
+    /// Stamps a change of `id`'s data and reports `IN_MODIFY`.
+    pub(crate) fn modified(&mut self, id: InodeId, now: crate::abi::Timespec) {
+        let inode = self.inode_mut(id);
+        inode.mtime = now;
+        inode.ctime = now;
+        self.notify_path(Vnode::Inode(id), inotify::IN_MODIFY);
+    }
+
+    /// `IN_MOVED_FROM` and `IN_MOVED_TO` with one fresh cookie.
+    pub(super) fn notify_move(
+        &mut self,
+        id: InodeId,
+        from: (InodeId, &[u8]),
+        to: (InodeId, &[u8]),
+    ) {
+        self.watches.cookie = self.watches.cookie.wrapping_add(1);
+        let cookie = self.watches.cookie;
+        let isdir = self.isdir(id);
+        self.notify_name(from.0, from.1, inotify::IN_MOVED_FROM | isdir, cookie);
+        self.notify_name(to.0, to.1, inotify::IN_MOVED_TO | isdir, cookie);
+    }
+
+    /// Reports inodes freed since the last call: `IN_DELETE_SELF`, then `IN_IGNORED` as their
+    /// marks go away.
+    pub(super) fn reap(&mut self) {
+        let freed = std::mem::take(&mut self.inodes.freed);
+        for id in freed {
+            let node = Vnode::Inode(id);
+            if !self.watches.marks.contains_key(&node) {
+                continue;
+            }
+            self.deliver(node, inotify::IN_DELETE_SELF, 0, None, false);
+            while self.watches.marks.contains_key(&node) {
+                self.drop_mark(node, 0);
+            }
+        }
+    }
+
+    /// The one place events leave the namespace: sends an event to the marks on `node` that
+    /// ask for it; `unlinked` skips marks with `IN_EXCL_UNLINK`, which Linux applies to path
+    /// events on unlinked files.
+    fn deliver(
+        &mut self,
+        node: Vnode,
+        mask: u32,
+        cookie: u32,
+        name: Option<&[u8]>,
+        unlinked: bool,
+    ) {
+        let Some(marks) = self.watches.marks.get_mut(&node) else {
+            return;
+        };
+        marks.retain(|mark| mark.owner.alive());
+        if marks.is_empty() {
+            self.watches.marks.remove(&node);
+            return;
+        }
+        let chosen: Vec<Mark> = marks
+            .iter()
+            .filter(|mark| mark.mask & mask & EVENTS != 0)
+            .filter(|mark| !(unlinked && mark.mask & inotify::IN_EXCL_UNLINK != 0))
+            .cloned()
+            .collect();
+        for mark in chosen {
+            self.watches.send(
+                &mark.owner,
+                Event {
+                    wd: mark.wd,
+                    mask,
+                    cookie,
+                    name: name.map(<[u8]>::to_vec),
+                },
+            );
+            if mark.mask & inotify::IN_ONESHOT != 0
+                && let Some(index) = self.watches.marks.get(&node).and_then(|marks| {
+                    marks
+                        .iter()
+                        .position(|other| other.wd == mark.wd && other.owner.same(&mark.owner))
+                })
+            {
+                self.drop_mark(node, index);
+            }
+        }
+    }
+}
+
+/// The owner of an inotify instance's marks.
+pub(crate) fn inotify_owner(inotify: &Rc<RefCell<Inotify>>) -> Owner {
+    Owner::Inotify(Rc::downgrade(inotify))
+}

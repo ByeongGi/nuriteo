@@ -5,6 +5,7 @@ use system_core::abi::{Timespec, access, at, fcntl, open, rename, seek, utime};
 mod blocking;
 mod io;
 mod metadata;
+mod notify;
 mod process;
 mod pty;
 mod readiness;
@@ -118,6 +119,15 @@ const SCRIPTS: &[(&str, Builder)] = &[
     ("pty_line_discipline", pty::pty_line_discipline),
     ("pty_job_control", pty::pty_job_control),
     ("pty_session_hangup", pty::pty_session_hangup),
+    ("inotify_watches", notify::inotify_watches),
+    ("inotify_file_events", notify::inotify_file_events),
+    (
+        "inotify_moves_and_deletes",
+        notify::inotify_moves_and_deletes,
+    ),
+    ("inotify_watch_flags", notify::inotify_watch_flags),
+    ("inotify_overflow", notify::inotify_overflow),
+    ("inotify_blocking_read", notify::inotify_blocking_read),
 ];
 
 /// Names of every hand-written script.

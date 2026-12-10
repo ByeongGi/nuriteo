@@ -2,14 +2,16 @@
 
 pub(crate) mod epoll;
 pub(crate) mod eventfd;
+pub(crate) mod inotify;
 pub(crate) mod pipe;
 pub(crate) mod pty;
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+use crate::abi::inotify::{IN_CLOSE_NOWRITE, IN_CLOSE_WRITE};
 use crate::abi::{Access, Cloexec, Errno, Fd, OpenFlags, epoll as bits, open};
-use crate::vfs::{AnonClass, AnonNode, DevNumber, InodeId, ProcNode, Vfs, Vnode};
+use crate::vfs::{AnonClass, AnonNode, DevNumber, InodeId, ProcNode, Vfs, Vnode, watch};
 use crate::wait::{Queues, WaitKey};
 use epoll::Epoll;
 use eventfd::EventFd;
@@ -57,6 +59,7 @@ pub(crate) enum FileKind {
     PipeWrite(Rc<RefCell<Pipe>>),
     Epoll(Rc<RefCell<Epoll>>),
     EventFd(Rc<RefCell<EventFd>>),
+    Inotify(Rc<RefCell<inotify::Inotify>>),
     /// A pty master, opened through the `/dev/ptmx` inode.
     PtyMaster(Rc<RefCell<Pty>>, InodeId),
     /// A pty slave, opened through `/dev/pts/N` or `/dev/tty`.
@@ -77,6 +80,7 @@ impl FileKind {
             }
             Self::Epoll(_) => Vnode::Anon(AnonNode::Inode(AnonClass::Eventpoll)),
             Self::EventFd(_) => Vnode::Anon(AnonNode::Inode(AnonClass::Eventfd)),
+            Self::Inotify(_) => Vnode::Anon(AnonNode::Inode(AnonClass::Inotify)),
         }
     }
 
@@ -86,6 +90,7 @@ impl FileKind {
             Self::PipeRead(pipe) => pipe.borrow().poll(End::Read),
             Self::PipeWrite(pipe) => pipe.borrow().poll(End::Write),
             Self::EventFd(eventfd) => eventfd.borrow().poll(),
+            Self::Inotify(inotify) => inotify.borrow().poll(),
             Self::PtyMaster(pty, _) => pty.borrow().master_poll(),
             Self::PtySlave(pty, _) => pty.borrow().slave_poll(),
             Self::Epoll(epoll) if epoll.borrow().ready() => bits::EPOLLIN | bits::EPOLLRDNORM,
@@ -125,6 +130,7 @@ impl FileKind {
         match self {
             Self::PipeRead(pipe) | Self::PipeWrite(pipe) => Some(pipe.borrow().queues),
             Self::EventFd(eventfd) => Some(eventfd.borrow().queues),
+            Self::Inotify(inotify) => Some(inotify.borrow().queues),
             Self::Epoll(epoll) => Some(epoll.borrow().queues),
             Self::PtyMaster(pty, _) => Some(pty.borrow().master_queues),
             Self::PtySlave(pty, _) => Some(pty.borrow().slave_queues),
@@ -145,6 +151,7 @@ impl FileKind {
                 | Self::PipeWrite(_)
                 | Self::Epoll(_)
                 | Self::EventFd(_)
+                | Self::Inotify(_)
                 | Self::PtyMaster(..)
                 | Self::PtySlave(..)
         )
@@ -181,6 +188,14 @@ pub(crate) fn release(
     let Ok(file) = Rc::try_unwrap(file) else {
         return None;
     };
+    if !matches!(file.kind, FileKind::Path(_)) {
+        let mask = if file.access().writable() {
+            IN_CLOSE_WRITE
+        } else {
+            IN_CLOSE_NOWRITE
+        };
+        vfs.notify_path(file.kind.vnode(), mask);
+    }
     let mut hangup = None;
     match &file.kind {
         FileKind::PipeRead(pipe) => {
@@ -211,6 +226,7 @@ pub(crate) fn release(
                 inner.master_queues.wake_all(woken);
             }
         }
+        FileKind::Inotify(inotify) => vfs.watches.forget(&watch::inotify_owner(inotify)),
         FileKind::Regular(_)
         | FileKind::Directory(_)
         | FileKind::Device(..)

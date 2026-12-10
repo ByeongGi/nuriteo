@@ -1,5 +1,5 @@
-//! Inodes outside the namespace: one per pipe on pipefs, and the single anon inode that epoll
-//! and eventfd files share.
+//! Inodes outside the namespace: one per pipe on pipefs, and the single anon inode that epoll,
+//! eventfd, and inotify files share.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -26,6 +26,7 @@ pub(crate) enum AnonNode {
 pub(crate) enum AnonClass {
     Eventpoll,
     Eventfd,
+    Inotify,
 }
 
 impl AnonNode {
@@ -35,6 +36,7 @@ impl AnonNode {
             Self::Pipe(ino) => format!("pipe:[{ino}]").into_bytes(),
             Self::Inode(AnonClass::Eventpoll) => b"anon_inode:[eventpoll]".to_vec(),
             Self::Inode(AnonClass::Eventfd) => b"anon_inode:[eventfd]".to_vec(),
+            Self::Inode(AnonClass::Inotify) => b"anon_inode:inotify".to_vec(),
             Self::Root => b"/".to_vec(),
         }
     }

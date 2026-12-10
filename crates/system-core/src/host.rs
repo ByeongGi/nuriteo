@@ -36,6 +36,9 @@ pub trait Host {
     /// Raises or lowers the signal word of `task`: whether it has a signal whose handler the
     /// runner must run, taken with `nuriteo_sigtake`.
     fn signal_pending(&mut self, task: TaskId, pending: bool);
+    /// Events for the host's watch subscriptions arrived in an empty queue; the host takes
+    /// them with `Kernel::watch_events`.
+    fn watch_ready(&mut self) {}
 }
 
 /// An event a host reports after asynchronous work finishes.
@@ -165,6 +168,26 @@ pub struct TestHost {
     state: u64,
     storage: MemoryStorage,
     runners: TestRunners,
+    notices: TestNotices,
+}
+
+/// Notifications a [`TestHost`] received, shared with the test that drives the kernel.
+#[derive(Debug, Clone, Default)]
+pub struct TestNotices {
+    inner: Rc<RefCell<NoticeLog>>,
+}
+
+#[derive(Debug, Default)]
+struct NoticeLog {
+    watch_ready: u32,
+}
+
+impl TestNotices {
+    /// How many times the kernel said watch events arrived in an empty queue.
+    #[must_use]
+    pub fn watch_ready(&self) -> u32 {
+        self.inner.borrow().watch_ready
+    }
 }
 
 /// What a [`TestHost`] did with processes, shared with the test that drives the kernel.
@@ -263,6 +286,7 @@ impl TestHost {
             state: seed | 1,
             storage: MemoryStorage::default(),
             runners: TestRunners::default(),
+            notices: TestNotices::default(),
         }
     }
 
@@ -276,6 +300,12 @@ impl TestHost {
     #[must_use]
     pub fn runners(&self) -> TestRunners {
         self.runners.clone()
+    }
+
+    /// A handle to the notifications this host received.
+    #[must_use]
+    pub fn notices(&self) -> TestNotices {
+        self.notices.clone()
     }
 }
 
@@ -344,5 +374,9 @@ impl Host for TestHost {
             flagged.push(task);
             flagged.sort();
         }
+    }
+
+    fn watch_ready(&mut self) {
+        self.notices.inner.borrow_mut().watch_ready += 1;
     }
 }

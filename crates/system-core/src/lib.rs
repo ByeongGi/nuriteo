@@ -33,6 +33,8 @@ pub mod wait;
 pub use kernel::Kernel;
 #[cfg(feature = "kernel")]
 pub use task::{ImageKind, Pid, ProcessImage, TaskId};
+#[cfg(feature = "kernel")]
+pub use vfs::watch::{WatchEvent, WatchId};
 
 /// In-memory filesystem shared by guest processes.
 pub mod fs;

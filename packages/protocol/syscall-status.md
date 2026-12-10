@@ -6,8 +6,8 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 
 | Status | Count |
 |---|---|
-| implemented | 89 |
-| enosys | 205 |
+| implemented | 92 |
+| enosys | 202 |
 | not_planned | 15 |
 
 ## Extension calls
@@ -48,9 +48,9 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 23 | `dup` | implemented |
 | 24 | `dup3` | implemented |
 | 25 | `fcntl` | implemented |
-| 26 | `inotify_init1` | enosys |
-| 27 | `inotify_add_watch` | enosys |
-| 28 | `inotify_rm_watch` | enosys |
+| 26 | `inotify_init1` | implemented |
+| 27 | `inotify_add_watch` | implemented |
+| 28 | `inotify_rm_watch` | implemented |
 | 29 | `ioctl` | implemented |
 | 30 | `ioprio_set` | enosys |
 | 31 | `ioprio_get` | enosys |

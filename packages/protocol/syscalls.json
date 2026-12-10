@@ -2202,17 +2202,57 @@
     {
       "name": "inotify_init1",
       "nr": 26,
-      "status": "enosys"
+      "status": "implemented",
+      "args": [
+        {
+          "name": "flags",
+          "type": "int",
+          "dir": "in"
+        }
+      ],
+      "ret": "fd"
     },
     {
       "name": "inotify_add_watch",
       "nr": 27,
-      "status": "enosys"
+      "status": "implemented",
+      "args": [
+        {
+          "name": "fd",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "path",
+          "type": "path",
+          "dir": "in",
+          "size": "nul"
+        },
+        {
+          "name": "mask",
+          "type": "uint",
+          "dir": "in"
+        }
+      ],
+      "ret": "id"
     },
     {
       "name": "inotify_rm_watch",
       "nr": 28,
-      "status": "enosys"
+      "status": "implemented",
+      "args": [
+        {
+          "name": "fd",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "wd",
+          "type": "int",
+          "dir": "in"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "ioctl",

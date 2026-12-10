@@ -5,6 +5,7 @@ mod anon;
 mod memfs;
 mod procfs;
 mod seed;
+pub(crate) mod watch;
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -15,8 +16,9 @@ use crate::file::pty::Pty;
 pub(crate) use anon::{AnonClass, AnonNode};
 pub(crate) use memfs::{DevNumber, Dir, Inode, InodeId, Inodes, Node};
 pub(crate) use procfs::{ProcNode, SystemInfo};
+pub(crate) use watch::{Update, Watches};
 
-use crate::abi::{Errno, Stat, Timespec, dirent, limits, mode};
+use crate::abi::{Errno, Stat, Timespec, dirent, inotify, limits, mode};
 use crate::task::{Cred, Pid, Tasks};
 
 /// Symlinks followed during one resolution before `ELOOP`, as in Linux `MAXSYMLINKS`.
@@ -267,6 +269,8 @@ pub(crate) struct Vfs {
     anonfs: MountId,
     /// Open ptys by index, for `/dev/pts/N`.
     ptys: BTreeMap<u32, Weak<RefCell<Pty>>>,
+    /// inotify watches and host subscriptions, and the events waiting for the kernel.
+    pub(crate) watches: Watches,
 }
 
 /// Major number of pty slaves (`UNIX98_PTY_SLAVE_MAJOR`).
@@ -289,6 +293,7 @@ impl Vfs {
             pipefs: Self::ROOT_MOUNT,
             anonfs: Self::ROOT_MOUNT,
             ptys: BTreeMap::new(),
+            watches: Watches::default(),
         };
         let root = vfs.new_root(Fs::Memfs(Backing::Storage), 0o755, now);
         vfs.inodes.acquire(root);
@@ -503,7 +508,10 @@ impl Vfs {
     /// Drops a reference taken with [`Vfs::acquire`].
     pub(crate) fn release(&mut self, node: Vnode) {
         match node {
-            Vnode::Inode(id) => self.inodes.release(id),
+            Vnode::Inode(id) => {
+                self.inodes.release(id);
+                self.reap();
+            }
             Vnode::Anon(anon) => self.release_anon(anon),
             Vnode::Proc(_) => {}
         }
@@ -563,7 +571,8 @@ impl Vfs {
             Kind::CharDev(number) => leaf(Node::CharDev(number), mount, perm, cred, now),
         };
         let id = self.inodes.alloc(inode);
-        self.insert_entry(parent, name, id, now);
+        self.insert_entry(parent, name.clone(), id, now);
+        self.notify_name(parent, &name, inotify::IN_CREATE | self.isdir(id), 0);
         id
     }
 
@@ -572,7 +581,12 @@ impl Vfs {
         let inode = self.inode_mut(target);
         inode.nlink += 1;
         inode.ctime = now;
-        self.insert_entry(parent, name, target, now);
+        self.insert_entry(parent, name.clone(), target, now);
+        self.notify_inode(
+            Vnode::Inode(target),
+            inotify::IN_ATTRIB | self.isdir(target),
+        );
+        self.notify_name(parent, &name, inotify::IN_CREATE, 0);
     }
 
     fn insert_entry(&mut self, parent: InodeId, name: Vec<u8>, id: InodeId, now: Timespec) {
@@ -582,7 +596,10 @@ impl Vfs {
         dir.dir_mut()
             .expect("entries live in directories")
             .entries
-            .insert(name, id);
+            .insert(name.clone(), id);
+        let inode = self.inode_mut(id);
+        inode.links.push((parent, name));
+        inode.last_link = None;
     }
 
     fn take_entry(&mut self, parent: InodeId, name: &[u8], now: Timespec) -> InodeId {
@@ -595,13 +612,35 @@ impl Vfs {
             .entries
             .remove(name)
             .expect("entry exists");
-        self.inode_mut(id).ctime = now;
+        let inode = self.inode_mut(id);
+        inode.ctime = now;
+        let at = inode
+            .links
+            .iter()
+            .position(|(dir, link)| *dir == parent && link == name)
+            .expect("entries are recorded as links");
+        let link = inode.links.swap_remove(at);
+        if inode.links.is_empty() {
+            inode.last_link = Some(link);
+        }
         id
     }
 
     /// Removes the entry `name` from `parent`, dropping the link it held.
     pub(crate) fn remove_entry(&mut self, parent: InodeId, name: &[u8], now: Timespec) {
         let id = self.take_entry(parent, name, now);
+        let isdir = self.isdir(id);
+        if isdir == 0 {
+            self.notify_inode(Vnode::Inode(id), inotify::IN_ATTRIB);
+        }
+        self.drop_link(parent, id);
+        self.inodes.free_if_unused(id);
+        self.reap();
+        self.notify_name(parent, name, inotify::IN_DELETE | isdir, 0);
+    }
+
+    /// Drops the link count an entry of `id` in `parent` held.
+    fn drop_link(&mut self, parent: InodeId, id: InodeId) {
         let inode = self.inode_mut(id);
         if inode.is_dir() {
             inode.nlink = 0;
@@ -609,7 +648,6 @@ impl Vfs {
         } else {
             inode.nlink -= 1;
         }
-        self.inodes.free_if_unused(id);
     }
 
     /// Moves a directory's `..` from `from` to `to`, adjusting both link counts.
@@ -622,6 +660,7 @@ impl Vfs {
         self.inodes.acquire(to);
         self.inode_mut(id).dir_mut().expect("checked above").parent = to;
         self.inodes.release(from);
+        self.reap();
     }
 
     /// Moves `old_name` in `old_parent` to `new_name` in `new_parent`, replacing any target the
@@ -634,12 +673,26 @@ impl Vfs {
         new_name: Vec<u8>,
         now: Timespec,
     ) {
-        if self.entry(new_parent, &new_name).is_some() {
-            self.remove_entry(new_parent, &new_name, now);
+        let target = self.entry(new_parent, &new_name);
+        if let Some(target) = target {
+            self.take_entry(new_parent, &new_name, now);
+            self.drop_link(new_parent, target);
         }
         let id = self.take_entry(old_parent, old_name, now);
         self.reparent(id, old_parent, new_parent);
-        self.insert_entry(new_parent, new_name, id, now);
+        self.insert_entry(new_parent, new_name.clone(), id, now);
+        self.notify_move(id, (old_parent, old_name), (new_parent, &new_name));
+        if let Some(target) = target {
+            self.notify_inode(
+                Vnode::Inode(target),
+                inotify::IN_ATTRIB | self.isdir(target),
+            );
+        }
+        self.notify_inode(Vnode::Inode(id), inotify::IN_MOVE_SELF);
+        if let Some(target) = target {
+            self.inodes.free_if_unused(target);
+            self.reap();
+        }
     }
 
     /// Swaps two existing entries the caller already checked.
@@ -657,6 +710,10 @@ impl Vfs {
         self.reparent(new, new_parent, old_parent);
         self.insert_entry(old_parent, old_name.to_vec(), new, now);
         self.insert_entry(new_parent, new_name.to_vec(), old, now);
+        self.notify_move(old, (old_parent, old_name), (new_parent, new_name));
+        self.notify_inode(Vnode::Inode(old), inotify::IN_MOVE_SELF);
+        self.notify_move(new, (new_parent, new_name), (old_parent, old_name));
+        self.notify_inode(Vnode::Inode(new), inotify::IN_MOVE_SELF);
     }
 
     /// Returns the name `id` has in `parent`.
@@ -734,6 +791,8 @@ fn dir_inode(parent: InodeId, mount: MountId, perm: u32, cred: Cred, now: Timesp
         ctime: now,
         btime: now,
         refs: 0,
+        links: Vec::new(),
+        last_link: None,
     }
 }
 
@@ -750,6 +809,8 @@ fn leaf(node: Node, mount: MountId, perm: u32, cred: Cred, now: Timespec) -> Ino
         ctime: now,
         btime: now,
         refs: 0,
+        links: Vec::new(),
+        last_link: None,
     }
 }
 

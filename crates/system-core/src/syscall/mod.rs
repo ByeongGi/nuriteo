@@ -1,6 +1,7 @@
 //! Syscall handlers, grouped by what they operate on.
 
 mod fd;
+mod inotify;
 mod io;
 mod path;
 mod pipe;
@@ -178,6 +179,9 @@ impl Cx<'_> {
             Syscall::Eventfd2(a) => cx.eventfd2(a.initval, a.flags),
             Syscall::EpollCreate1(a) => cx.epoll_create1(a.flags),
             Syscall::EpollCtl(a) => cx.epoll_ctl(a.epfd, a.op, a.fd, a.event),
+            Syscall::InotifyInit1(a) => cx.inotify_init1(a.flags),
+            Syscall::InotifyAddWatch(a) => cx.inotify_add_watch(a.fd, a.path.as_bytes(), a.mask),
+            Syscall::InotifyRmWatch(a) => cx.inotify_rm_watch(a.fd, a.wd),
             Syscall::Exit(a) => cx.exit_thread(a.status),
             Syscall::ExitGroup(a) => cx.exit_group(a.status),
             Syscall::SetTidAddress => Ok(i64::from(cx.task.as_u32())),

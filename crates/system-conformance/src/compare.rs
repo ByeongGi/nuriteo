@@ -3,8 +3,8 @@
 use std::fmt::Write;
 
 use system_core::abi::{
-    EpollEvent, Errno, LinuxDirent64, Pollfd, Rlimit, Sigaction, Siginfo, StackT, Stat, Statfs,
-    Statx, Timespec, Utsname, ioctl, mode, nr, syscall_info,
+    EpollEvent, Errno, InotifyEvent, LinuxDirent64, Pollfd, Rlimit, Sigaction, Siginfo, StackT,
+    Stat, Statfs, Statx, Timespec, Utsname, ioctl, mode, nr, syscall_info,
 };
 
 use crate::outcome::{Outcome, Run, Timing};
@@ -125,14 +125,15 @@ fn render_returned(step: &Step, outcome: &Outcome, run: &Run, normalizer: Normal
             |errno| format!("-{}", errno.name()),
         );
     }
+    let len = usize::try_from(outcome.ret)
+        .unwrap_or(0)
+        .min(outcome.out.len());
     match normalizer.detail {
         Detail::Full => {}
         Detail::Return => return format!("ret {}", outcome.ret),
         Detail::Success => return "ok".to_string(),
+        Detail::Inotify => return render_inotify(&outcome.out[..len]),
     }
-    let len = usize::try_from(outcome.ret)
-        .unwrap_or(0)
-        .min(outcome.out.len());
     let out = &outcome.out;
     match step.call.nr {
         nr::FSTAT | nr::NEWFSTATAT => render_stat(&Stat::decode(out), run, normalizer),
@@ -260,6 +261,34 @@ fn render_returned(step: &Step, outcome: &Outcome, run: &Run, normalizer: Normal
         }
         _ => format!("ret {}", outcome.ret),
     }
+}
+
+/// Renders `inotify_event` records; nonzero cookies become their order of first appearance.
+fn render_inotify(mut bytes: &[u8]) -> String {
+    let mut cookies: Vec<u32> = Vec::new();
+    let mut events = Vec::new();
+    while bytes.len() >= InotifyEvent::SIZE {
+        let event = InotifyEvent::decode(bytes);
+        let end = (InotifyEvent::SIZE + event.len as usize).min(bytes.len());
+        let name = c_string(&bytes[InotifyEvent::SIZE..end]);
+        let cookie = if event.cookie == 0 {
+            0
+        } else if let Some(seen) = cookies.iter().position(|cookie| *cookie == event.cookie) {
+            seen + 1
+        } else {
+            cookies.push(event.cookie);
+            cookies.len()
+        };
+        events.push(format!(
+            "wd{} {:#x} c{cookie} len{} {:?}",
+            event.wd,
+            event.mask,
+            event.len,
+            String::from_utf8_lossy(name)
+        ));
+        bytes = &bytes[end..];
+    }
+    format!("{} events [{}]", events.len(), events.join(", "))
 }
 
 /// Renders the fields of a `siginfo` a signal or child report carries, with ids by label.

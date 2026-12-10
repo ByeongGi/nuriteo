@@ -346,6 +346,8 @@ pub enum Detail {
     Return,
     /// Only that the call succeeded, for opaque values such as directory offsets.
     Success,
+    /// The return value and `inotify_event` records, with move cookies renumbered.
+    Inotify,
 }
 
 impl Normalizer {
@@ -363,6 +365,11 @@ impl Normalizer {
     pub const RETURN_ONLY: Self = Self {
         times: true,
         detail: Detail::Return,
+    };
+    /// Decodes `inotify_event` records and renumbers move cookies by first appearance.
+    pub const INOTIFY: Self = Self {
+        times: true,
+        detail: Detail::Inotify,
     };
     /// Compares only success or the errno.
     pub const SUCCESS_ONLY: Self = Self {
@@ -1143,6 +1150,21 @@ pub mod sys {
             fields: vec![(0, value)],
             inout: false,
         }
+    }
+    /// `inotify_init1`.
+    #[must_use]
+    pub fn inotify_init1(flags: u32) -> Call {
+        call(nr::INOTIFY_INIT1, [int(flags)])
+    }
+    /// `inotify_add_watch`.
+    #[must_use]
+    pub fn inotify_add_watch(fd: Arg, path: Arg, mask: u32) -> Call {
+        call(nr::INOTIFY_ADD_WATCH, [fd, path, int(mask)])
+    }
+    /// `inotify_rm_watch`.
+    #[must_use]
+    pub fn inotify_rm_watch(fd: Arg, wd: Arg) -> Call {
+        call(nr::INOTIFY_RM_WATCH, [fd, wd])
     }
     /// Any syscall by number with integer arguments.
     #[must_use]

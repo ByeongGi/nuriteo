@@ -4,14 +4,15 @@ use std::collections::BTreeMap;
 
 use std::rc::Rc;
 
-use crate::abi::{Errno, Fd, Request, Syscall, decode_request, set_frame_ret, signal};
+use crate::abi::{Errno, Fd, Request, Syscall, decode_request, inotify, set_frame_ret, signal};
 use crate::file::{FdTable, OpenFile};
 use crate::host::{Host, HostEvent};
 use crate::syscall::{self, Stop};
 use crate::task::control::{Started, Sys};
 use crate::task::signal::{Actions, SigSet};
 use crate::task::{Child, ExitStatus, Life, Pid, ProcessImage, TaskId, Tasks};
-use crate::vfs::Vfs;
+use crate::vfs::watch::{Owner, WatchEvent, WatchId};
+use crate::vfs::{Follow, Update, Vfs, Walker};
 use crate::wait::{CallState, Reply, Resume, Slot, SysOutcome, WaitQueues};
 
 /// A virtual Linux kernel driven by request frames, one call at a time.
@@ -25,6 +26,8 @@ pub struct Kernel {
     pub(crate) next_id: u64,
     pub(crate) waits: WaitQueues,
     enosys: BTreeMap<u32, u64>,
+    /// The last host watch id handed out.
+    last_watch: u32,
 }
 
 impl std::fmt::Debug for Kernel {
@@ -52,6 +55,7 @@ impl Kernel {
             next_id: 1,
             waits: WaitQueues::default(),
             enosys: BTreeMap::new(),
+            last_watch: 0,
         }
     }
 
@@ -146,6 +150,53 @@ impl Kernel {
     #[must_use]
     pub fn pid_of(&self, task: TaskId) -> Option<Pid> {
         self.tasks.pid_of(task)
+    }
+
+    /// Subscribes the host to inotify events on the node at the absolute `path`, resolved as
+    /// init with its final symlink followed. Adding a watch on a node the host already watches
+    /// replaces its mask and returns the same id.
+    ///
+    /// Events wait in [`Kernel::watch_events`]; [`Host::watch_ready`] says when some arrived.
+    ///
+    /// # Errors
+    ///
+    /// The errno path resolution fails with, or `EINVAL` for a mask without event bits.
+    pub fn watch(&mut self, path: &[u8], mask: u32) -> Result<WatchId, Errno> {
+        let mask = mask & (inotify::IN_ALL_EVENTS | inotify::IN_EXCL_UNLINK);
+        if mask == 0 {
+            return Err(Errno::EINVAL);
+        }
+        let walker = Walker {
+            vfs: &self.vfs,
+            tasks: &self.tasks,
+            pid: Pid::INIT,
+            cred: self.tasks.get(Pid::INIT).expect("init lives").cred,
+        };
+        let mut hops = 0;
+        let parent = walker.walk(self.vfs.root(), path, &mut hops)?;
+        let node = walker.lookup(&parent, Follow::Yes, &mut hops)?;
+        let last = &mut self.last_watch;
+        let wd = self
+            .vfs
+            .add_mark(node, Owner::Host, mask, Update::Replace, || {
+                *last += 1;
+                last.cast_signed()
+            })
+            .expect("replacing never refuses");
+        Ok(WatchId(wd.cast_unsigned()))
+    }
+
+    /// Ends a host subscription; its last event is `IN_IGNORED`. Returns whether it existed.
+    pub fn unwatch(&mut self, watch: WatchId) -> bool {
+        let removed = self.vfs.remove_mark(&Owner::Host, watch.0.cast_signed());
+        self.settle();
+        removed
+    }
+
+    /// Events for host subscriptions, oldest first; identical consecutive events are merged and
+    /// a full queue reports one overflow, as an inotify instance does.
+    pub fn watch_events(&mut self) -> impl Iterator<Item = WatchEvent> + '_ {
+        self.vfs.watches.drain_host()
     }
 
     /// Counts of `ENOSYS` calls by syscall number, in ascending number order.
@@ -275,7 +326,13 @@ impl Kernel {
 
     /// Reruns woken calls until none is runnable, then asks the host for the next deadline.
     fn settle(&mut self) {
-        while let Some((task, slot)) = self.waits.next_runnable() {
+        loop {
+            for key in std::mem::take(&mut self.vfs.watches.wakes) {
+                self.waits.fire(key);
+            }
+            let Some((task, slot)) = self.waits.next_runnable() else {
+                break;
+            };
             let parked = self
                 .waits
                 .take(task, slot)
@@ -283,6 +340,9 @@ impl Kernel {
             if let Ran::Reply(reply) = self.run(task, slot, parked.frame, parked.state) {
                 self.waits.completions.push_back(reply);
             }
+        }
+        if std::mem::take(&mut self.vfs.watches.host_ready) {
+            self.host.watch_ready();
         }
         let next = self.waits.earliest_deadline();
         if let Some(at) = next

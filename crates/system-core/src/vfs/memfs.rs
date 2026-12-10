@@ -64,6 +64,11 @@ pub(crate) struct Inode {
     pub(crate) btime: Timespec,
     /// Open file descriptions and working directories that keep the inode alive.
     pub(crate) refs: u32,
+    /// The directory entries naming the inode, as `(parent, name)`.
+    pub(crate) links: Vec<(InodeId, Vec<u8>)>,
+    /// The last entry that named the inode once none does, which an open file still reports
+    /// events under, as a Linux dentry keeps its parent after unlink.
+    pub(crate) last_link: Option<(InodeId, Vec<u8>)>,
 }
 
 impl Inode {
@@ -102,6 +107,8 @@ const DIR_ENTRY_SIZE: usize = 20;
 pub(crate) struct Inodes {
     map: BTreeMap<InodeId, Inode>,
     next: u64,
+    /// Inodes freed since the namespace last reported them to watches.
+    pub(crate) freed: Vec<InodeId>,
 }
 
 impl Inodes {
@@ -141,11 +148,9 @@ impl Inodes {
         if inode.nlink != 0 || inode.refs != 0 {
             return;
         }
-        if let Some(Inode {
-            node: Node::Dir(dir),
-            ..
-        }) = self.map.remove(&id)
-        {
+        let removed = self.map.remove(&id).expect("checked above");
+        self.freed.push(id);
+        if let Node::Dir(dir) = removed.node {
             self.release(dir.parent);
         }
     }
@@ -154,7 +159,6 @@ impl Inodes {
         self.map.values()
     }
 
-    #[cfg(test)]
     pub(crate) fn contains(&self, id: InodeId) -> bool {
         self.map.contains_key(&id)
     }

@@ -688,9 +688,9 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::DUP => ("dup", Status::Implemented, false),
         nr::DUP3 => ("dup3", Status::Implemented, false),
         nr::FCNTL => ("fcntl", Status::Implemented, false),
-        nr::INOTIFY_INIT1 => ("inotify_init1", Status::Enosys, false),
-        nr::INOTIFY_ADD_WATCH => ("inotify_add_watch", Status::Enosys, false),
-        nr::INOTIFY_RM_WATCH => ("inotify_rm_watch", Status::Enosys, false),
+        nr::INOTIFY_INIT1 => ("inotify_init1", Status::Implemented, false),
+        nr::INOTIFY_ADD_WATCH => ("inotify_add_watch", Status::Implemented, false),
+        nr::INOTIFY_RM_WATCH => ("inotify_rm_watch", Status::Implemented, false),
         nr::IOCTL => ("ioctl", Status::Implemented, false),
         nr::IOPRIO_SET => ("ioprio_set", Status::Enosys, false),
         nr::IOPRIO_GET => ("ioprio_get", Status::Enosys, false),
@@ -4566,6 +4566,33 @@ pub struct FcntlArgs {
     pub cmd: FcntlCmd,
 }
 
+/// Arguments of `inotify_init1`.
+#[derive(Debug)]
+pub struct InotifyInit1Args {
+    /// `flags` argument.
+    pub flags: i32,
+}
+
+/// Arguments of `inotify_add_watch`.
+#[derive(Debug)]
+pub struct InotifyAddWatchArgs<'f> {
+    /// `fd` argument.
+    pub fd: Fd,
+    /// `path` argument.
+    pub path: PathArg<'f>,
+    /// `mask` argument.
+    pub mask: u32,
+}
+
+/// Arguments of `inotify_rm_watch`.
+#[derive(Debug)]
+pub struct InotifyRmWatchArgs {
+    /// `fd` argument.
+    pub fd: Fd,
+    /// `wd` argument.
+    pub wd: i32,
+}
+
 /// Arguments of `ioctl`.
 #[derive(Debug)]
 pub struct IoctlArgs<'f> {
@@ -5383,6 +5410,12 @@ pub enum Syscall<'f> {
     Dup3(Dup3Args),
     /// `fcntl` (25).
     Fcntl(FcntlArgs),
+    /// `inotify_init1` (26).
+    InotifyInit1(InotifyInit1Args),
+    /// `inotify_add_watch` (27).
+    InotifyAddWatch(InotifyAddWatchArgs<'f>),
+    /// `inotify_rm_watch` (28).
+    InotifyRmWatch(InotifyRmWatchArgs),
     /// `ioctl` (29).
     Ioctl(IoctlArgs<'f>),
     /// `mkdirat` (34).
@@ -5562,6 +5595,9 @@ impl Syscall<'_> {
             Self::Dup(_) => nr::DUP,
             Self::Dup3(_) => nr::DUP3,
             Self::Fcntl(_) => nr::FCNTL,
+            Self::InotifyInit1(_) => nr::INOTIFY_INIT1,
+            Self::InotifyAddWatch(_) => nr::INOTIFY_ADD_WATCH,
+            Self::InotifyRmWatch(_) => nr::INOTIFY_RM_WATCH,
             Self::Ioctl(_) => nr::IOCTL,
             Self::Mkdirat(_) => nr::MKDIRAT,
             Self::Unlinkat(_) => nr::UNLINKAT,
@@ -5689,6 +5725,18 @@ pub(super) fn decode_args<'f>(
         nr::FCNTL => Syscall::Fcntl(FcntlArgs {
             fd: Fd::from_raw(a[0]),
             cmd: FcntlCmd::decode(a[1], a[2])?,
+        }),
+        nr::INOTIFY_INIT1 => Syscall::InotifyInit1(InotifyInit1Args {
+            flags: sint(a[0]),
+        }),
+        nr::INOTIFY_ADD_WATCH => Syscall::InotifyAddWatch(InotifyAddWatchArgs {
+            fd: Fd::from_raw(a[0]),
+            path: r.path(a[1])?,
+            mask: uint(a[2]),
+        }),
+        nr::INOTIFY_RM_WATCH => Syscall::InotifyRmWatch(InotifyRmWatchArgs {
+            fd: Fd::from_raw(a[0]),
+            wd: sint(a[1]),
         }),
         nr::IOCTL => Syscall::Ioctl(IoctlArgs {
             fd: Fd::from_raw(a[0]),
