@@ -498,7 +498,9 @@ export const SYSCALL_FLAGS = Object.freeze({
     "F_GETFL": 3,
     "F_SETFL": 4,
     "F_DUPFD_CLOEXEC": 1030,
-    "FD_CLOEXEC": 1
+    "FD_CLOEXEC": 1,
+    "F_SETPIPE_SZ": 1031,
+    "F_GETPIPE_SZ": 1032
   }),
   "seek": Object.freeze({
     "SEEK_SET": 0,
@@ -548,7 +550,8 @@ export const SYSCALL_FLAGS = Object.freeze({
   "limits": Object.freeze({
     "PATH_MAX": 4096,
     "NAME_MAX": 255,
-    "UIO_MAXIOV": 1024
+    "UIO_MAXIOV": 1024,
+    "PIPE_BUF": 4096
   }),
   "statx": Object.freeze({
     "STATX_TYPE": 1,
@@ -624,7 +627,9 @@ export const SYSCALL_FLAGS = Object.freeze({
   }),
   "magic": Object.freeze({
     "TMPFS_MAGIC": 16914836,
-    "PROC_SUPER_MAGIC": 40864
+    "PROC_SUPER_MAGIC": 40864,
+    "PIPEFS_MAGIC": 1346981957,
+    "ANON_INODE_FS_MAGIC": 151263540
   }),
   "statfs": Object.freeze({
     "ST_RDONLY": 1,
@@ -632,5 +637,47 @@ export const SYSCALL_FLAGS = Object.freeze({
     "ST_NODEV": 4,
     "ST_NOEXEC": 8,
     "ST_RELATIME": 4096
+  }),
+  "poll": Object.freeze({
+    "POLLIN": 1,
+    "POLLPRI": 2,
+    "POLLOUT": 4,
+    "POLLERR": 8,
+    "POLLHUP": 16,
+    "POLLNVAL": 32,
+    "POLLRDNORM": 64,
+    "POLLRDBAND": 128,
+    "POLLWRNORM": 256,
+    "POLLWRBAND": 512,
+    "POLLRDHUP": 8192
+  }),
+  "epoll": Object.freeze({
+    "EPOLLIN": 1,
+    "EPOLLPRI": 2,
+    "EPOLLOUT": 4,
+    "EPOLLERR": 8,
+    "EPOLLHUP": 16,
+    "EPOLLRDNORM": 64,
+    "EPOLLRDBAND": 128,
+    "EPOLLWRNORM": 256,
+    "EPOLLWRBAND": 512,
+    "EPOLLMSG": 1024,
+    "EPOLLRDHUP": 8192,
+    "EPOLLEXCLUSIVE": 268435456,
+    "EPOLLWAKEUP": 536870912,
+    "EPOLLONESHOT": 1073741824,
+    "EPOLLET": 2147483648,
+    "EPOLL_CTL_ADD": 1,
+    "EPOLL_CTL_DEL": 2,
+    "EPOLL_CTL_MOD": 3,
+    "EPOLL_CLOEXEC": 524288
+  }),
+  "eventfd": Object.freeze({
+    "EFD_SEMAPHORE": 1,
+    "EFD_CLOEXEC": 524288,
+    "EFD_NONBLOCK": 2048
+  }),
+  "timer": Object.freeze({
+    "TIMER_ABSTIME": 1
   })
 });

@@ -1,35 +1,56 @@
-//! Syscall outcomes and the wait conditions a blocked call parks on.
+//! Request slots, replies, wait keys, and the queues that hold parked calls until a key fires.
 
-use crate::abi::Timespec;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::rc::Rc;
+
+use crate::abi::{Fd, Timespec, frame_output};
+use crate::file::OpenFile;
 use crate::task::{Pid, TaskId};
 
-/// What a syscall did: finished, parked until a condition holds, or ended the caller.
+/// One of a task's two request slots.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Slot {
+    /// Calls the caller waits on synchronously.
+    Sync,
+    /// The event loop's long wait, such as `epoll_pwait`.
+    Park,
+}
+
+/// What submitting a request did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SysOutcome {
-    /// The call finished; a negative value is `-errno`.
-    Done(i64),
-    /// The caller sleeps; the kernel reruns the call with `resume` when a key fires.
-    Blocked(Parked),
+    /// The call finished; the reply carries the return value and the output bytes.
+    Done(Reply),
+    /// The call is parked; its reply comes later from [`crate::Kernel::completions`].
+    Blocked,
     /// The caller exited; no reply is written.
     Exited,
 }
 
-/// A parked call: what wakes it and how far it already got.
+/// A finished call: the return value and the frame whose output region the handler filled.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Parked {
-    /// Conditions that wake the call.
-    pub wait: WaitSet,
-    /// Progress to carry into the rerun.
-    pub resume: Resume,
+pub struct Reply {
+    /// The calling task.
+    pub task: TaskId,
+    /// The slot the request came through.
+    pub slot: Slot,
+    /// Return value; a negative value is `-errno`.
+    pub ret: i64,
+    frame: Vec<u8>,
 }
 
-/// Any of these keys, or the deadline, wakes a parked call.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WaitSet {
-    /// Keys that wake the call.
-    pub keys: Vec<WaitKey>,
-    /// Absolute monotonic deadline fixed on the first run.
-    pub deadline: Option<Timespec>,
+impl Reply {
+    /// The output region of the request frame, to copy back to the caller.
+    #[must_use]
+    pub fn output(&self) -> &[u8] {
+        frame_output(&self.frame)
+    }
+
+    /// The whole request frame with its output region filled.
+    #[must_use]
+    pub fn into_frame(self) -> Vec<u8> {
+        self.frame
+    }
 }
 
 /// Progress a blocked call already made.
@@ -37,7 +58,7 @@ pub struct WaitSet {
 pub enum Resume {
     /// Nothing happened yet.
     Fresh,
-    /// `write`, `writev`, or `send` already moved `done` bytes.
+    /// `write` or `writev` already moved `done` bytes and has passed its first attempt.
     Written {
         /// Bytes already transferred.
         done: usize,
@@ -46,7 +67,7 @@ pub enum Resume {
     Connecting,
 }
 
-/// Identifies an open file description for readiness keys.
+/// Identifies a pollable kernel object: a pipe, an eventfd, or an epoll instance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct FileId(pub u64);
 
@@ -62,9 +83,9 @@ pub struct FutexKey {
 /// One condition a parked call waits for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum WaitKey {
-    /// The file became readable.
+    /// The object may have become readable.
     Readable(FileId),
-    /// The file became writable.
+    /// The object may have become writable.
     Writable(FileId),
     /// A child of the process changed state.
     ChildOf(Pid),
@@ -72,6 +93,194 @@ pub enum WaitKey {
     Signal(TaskId),
     /// The futex word was woken.
     Futex(FutexKey),
-    /// The deadline passed.
-    Timer,
+}
+
+/// The two wait queues of a pollable object, with the count of wakeups each has seen.
+///
+/// Edge-triggered epoll compares the counts with the ones it saw at its last report.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(dead_code, reason = "pipes use it in the next commit")]
+pub(crate) struct Queues {
+    pub(crate) id: FileId,
+    pub(crate) readable: u64,
+    pub(crate) writable: u64,
+}
+
+#[expect(dead_code, reason = "pipes use it in the next commit")]
+impl Queues {
+    pub(crate) fn new(id: FileId) -> Self {
+        Self {
+            id,
+            readable: 0,
+            writable: 0,
+        }
+    }
+
+    pub(crate) fn wake_readers(&mut self, woken: &mut Vec<WaitKey>) {
+        self.readable += 1;
+        woken.push(WaitKey::Readable(self.id));
+    }
+
+    pub(crate) fn wake_writers(&mut self, woken: &mut Vec<WaitKey>) {
+        self.writable += 1;
+        woken.push(WaitKey::Writable(self.id));
+    }
+
+    pub(crate) fn wake_all(&mut self, woken: &mut Vec<WaitKey>) {
+        self.wake_readers(woken);
+        self.wake_writers(woken);
+    }
+
+    pub(crate) fn keys(&self) -> [WaitKey; 2] {
+        [WaitKey::Readable(self.id), WaitKey::Writable(self.id)]
+    }
+}
+
+/// Per-call state that survives parking: progress, the fixed deadline, and pinned files.
+#[derive(Debug)]
+pub(crate) struct CallState {
+    pub(crate) resume: Resume,
+    /// Absolute monotonic deadline, fixed on the first run.
+    pub(crate) deadline: Option<Timespec>,
+    /// Files the call looked up; a retry keeps using them even after `close`, as Linux does.
+    pub(crate) pins: Vec<(Fd, Rc<OpenFile>)>,
+    /// The call is rerun because a signal interrupted its wait.
+    pub(crate) interrupted: bool,
+}
+
+impl CallState {
+    pub(crate) fn fresh() -> Self {
+        Self {
+            resume: Resume::Fresh,
+            deadline: None,
+            pins: Vec::new(),
+            interrupted: false,
+        }
+    }
+}
+
+/// A call waiting in a slot.
+#[derive(Debug)]
+pub(crate) struct Parked {
+    pub(crate) frame: Vec<u8>,
+    pub(crate) state: CallState,
+    keys: Vec<WaitKey>,
+    seq: u64,
+}
+
+/// Orders wakeups: earlier parks run first.
+type Ticket = (u64, TaskId, Slot);
+
+/// Parked calls indexed by slot, by wait key, and by deadline, plus finished replies.
+#[derive(Debug, Default)]
+pub(crate) struct WaitQueues {
+    parked: BTreeMap<(TaskId, Slot), Parked>,
+    waiters: BTreeMap<WaitKey, BTreeSet<Ticket>>,
+    timers: BTreeSet<(Timespec, Ticket)>,
+    runnable: BTreeSet<Ticket>,
+    next_seq: u64,
+    pub(crate) completions: VecDeque<Reply>,
+    /// The deadline the host was last asked to wake the kernel at.
+    pub(crate) armed: Option<Timespec>,
+}
+
+impl WaitQueues {
+    pub(crate) fn is_parked(&self, task: TaskId, slot: Slot) -> bool {
+        self.parked.contains_key(&(task, slot))
+    }
+
+    pub(crate) fn park(
+        &mut self,
+        task: TaskId,
+        slot: Slot,
+        frame: Vec<u8>,
+        state: CallState,
+        keys: Vec<WaitKey>,
+    ) {
+        let seq = self.next_seq;
+        self.next_seq += 1;
+        let ticket = (seq, task, slot);
+        for key in &keys {
+            self.waiters.entry(*key).or_default().insert(ticket);
+        }
+        if let Some(deadline) = state.deadline {
+            self.timers.insert((deadline, ticket));
+        }
+        let previous = self.parked.insert(
+            (task, slot),
+            Parked {
+                frame,
+                state,
+                keys,
+                seq,
+            },
+        );
+        assert!(previous.is_none(), "{task:?} {slot:?} parked twice");
+    }
+
+    /// Removes a parked call from every index.
+    pub(crate) fn take(&mut self, task: TaskId, slot: Slot) -> Option<Parked> {
+        let parked = self.parked.remove(&(task, slot))?;
+        let ticket = (parked.seq, task, slot);
+        for key in &parked.keys {
+            if let Some(tickets) = self.waiters.get_mut(key) {
+                tickets.remove(&ticket);
+                if tickets.is_empty() {
+                    self.waiters.remove(key);
+                }
+            }
+        }
+        if let Some(deadline) = parked.state.deadline {
+            self.timers.remove(&(deadline, ticket));
+        }
+        self.runnable.remove(&ticket);
+        Some(parked)
+    }
+
+    /// Slots of `task` holding a parked call.
+    pub(crate) fn slots_of(&self, task: TaskId) -> Vec<Slot> {
+        self.parked
+            .range((task, Slot::Sync)..=(task, Slot::Park))
+            .map(|((_, slot), _)| *slot)
+            .collect()
+    }
+
+    /// Marks every call waiting on `key` runnable.
+    pub(crate) fn fire(&mut self, key: WaitKey) {
+        if let Some(tickets) = self.waiters.get(&key) {
+            self.runnable.extend(tickets.iter().copied());
+        }
+    }
+
+    /// Marks every call whose deadline is not after `now` runnable.
+    pub(crate) fn expire(&mut self, now: Timespec) {
+        let due: Vec<Ticket> = self
+            .timers
+            .iter()
+            .take_while(|(deadline, _)| *deadline <= now)
+            .map(|(_, ticket)| *ticket)
+            .collect();
+        self.runnable.extend(due);
+    }
+
+    /// The earliest runnable call, in park order.
+    pub(crate) fn next_runnable(&mut self) -> Option<(TaskId, Slot)> {
+        let (_, task, slot) = self.runnable.pop_first()?;
+        Some((task, slot))
+    }
+
+    pub(crate) fn earliest_deadline(&self) -> Option<Timespec> {
+        self.timers.first().map(|(deadline, _)| *deadline)
+    }
+}
+
+impl Reply {
+    pub(crate) fn new(task: TaskId, slot: Slot, ret: i64, frame: Vec<u8>) -> Self {
+        Self {
+            task,
+            slot,
+            ret,
+            frame,
+        }
+    }
 }

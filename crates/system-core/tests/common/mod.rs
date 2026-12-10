@@ -5,22 +5,17 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use system_core::abi::{Errno, FrameBuilder, Timespec, at, decode_request, frame_output, nr, open};
+use system_core::abi::{Errno, FrameBuilder, Timespec, at, nr, open};
 use system_core::host::{BlobId, Extent, Host, Storage, StorageError, StorageImage, TestHost};
-use system_core::wait::SysOutcome;
+use system_core::wait::{Slot, SysOutcome};
 use system_core::{Kernel, TaskId};
 
 /// Decodes and runs one frame; decode failures come back as `-errno` like handler failures.
 pub fn call(kernel: &mut Kernel, task: TaskId, builder: &FrameBuilder) -> (i64, Vec<u8>) {
-    let mut frame = builder.build();
-    let ret = match decode_request(&mut frame) {
-        Ok(request) => match kernel.syscall(task, request.call) {
-            SysOutcome::Done(ret) => ret,
-            other => panic!("unexpected outcome {other:?}"),
-        },
-        Err(errno) => -i64::from(errno.as_raw()),
-    };
-    (ret, frame_output(&frame).to_vec())
+    match kernel.submit(task, Slot::Sync, builder.build()) {
+        SysOutcome::Done(reply) => (reply.ret, reply.output().to_vec()),
+        other => panic!("unexpected outcome {other:?}"),
+    }
 }
 
 pub fn errno(errno: Errno) -> i64 {

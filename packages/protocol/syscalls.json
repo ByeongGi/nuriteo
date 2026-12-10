@@ -8,7 +8,9 @@
   },
   "libcExceptions": {
     "open.O_LARGEFILE": "glibc defines 0 on 64-bit targets; the kernel bit is checked by the F_GETFL differential scripts",
-    "rlimit.RLIM_NLIMITS": "libc deprecates RLIM_NLIMITS as unstable across OS versions; the kernel value 16 is checked by the getrlimit differential scripts"
+    "rlimit.RLIM_NLIMITS": "libc deprecates RLIM_NLIMITS as unstable across OS versions; the kernel value 16 is checked by the getrlimit differential scripts",
+    "magic.PIPEFS_MAGIC": "libc does not define it; the pipe fstatfs differential script checks f_type",
+    "magic.ANON_INODE_FS_MAGIC": "libc does not define it; the eventfd fstatfs differential script checks f_type"
   },
   "frame": {
     "magic": "CCON",
@@ -195,7 +197,9 @@
       "F_GETFL": 3,
       "F_SETFL": 4,
       "F_DUPFD_CLOEXEC": 1030,
-      "FD_CLOEXEC": 1
+      "FD_CLOEXEC": 1,
+      "F_SETPIPE_SZ": 1031,
+      "F_GETPIPE_SZ": 1032
     },
     "seek": {
       "SEEK_SET": 0,
@@ -245,7 +249,8 @@
     "limits": {
       "PATH_MAX": 4096,
       "NAME_MAX": 255,
-      "UIO_MAXIOV": 1024
+      "UIO_MAXIOV": 1024,
+      "PIPE_BUF": 4096
     },
     "statx": {
       "STATX_TYPE": 1,
@@ -321,7 +326,9 @@
     },
     "magic": {
       "TMPFS_MAGIC": 16914836,
-      "PROC_SUPER_MAGIC": 40864
+      "PROC_SUPER_MAGIC": 40864,
+      "PIPEFS_MAGIC": 1346981957,
+      "ANON_INODE_FS_MAGIC": 151263540
     },
     "statfs": {
       "ST_RDONLY": 1,
@@ -329,6 +336,48 @@
       "ST_NODEV": 4,
       "ST_NOEXEC": 8,
       "ST_RELATIME": 4096
+    },
+    "poll": {
+      "POLLIN": 1,
+      "POLLPRI": 2,
+      "POLLOUT": 4,
+      "POLLERR": 8,
+      "POLLHUP": 16,
+      "POLLNVAL": 32,
+      "POLLRDNORM": 64,
+      "POLLRDBAND": 128,
+      "POLLWRNORM": 256,
+      "POLLWRBAND": 512,
+      "POLLRDHUP": 8192
+    },
+    "epoll": {
+      "EPOLLIN": 1,
+      "EPOLLPRI": 2,
+      "EPOLLOUT": 4,
+      "EPOLLERR": 8,
+      "EPOLLHUP": 16,
+      "EPOLLRDNORM": 64,
+      "EPOLLRDBAND": 128,
+      "EPOLLWRNORM": 256,
+      "EPOLLWRBAND": 512,
+      "EPOLLMSG": 1024,
+      "EPOLLRDHUP": 8192,
+      "EPOLLEXCLUSIVE": 268435456,
+      "EPOLLWAKEUP": 536870912,
+      "EPOLLONESHOT": 1073741824,
+      "EPOLLET": 2147483648,
+      "EPOLL_CTL_ADD": 1,
+      "EPOLL_CTL_DEL": 2,
+      "EPOLL_CTL_MOD": 3,
+      "EPOLL_CLOEXEC": 524288
+    },
+    "eventfd": {
+      "EFD_SEMAPHORE": 1,
+      "EFD_CLOEXEC": 524288,
+      "EFD_NONBLOCK": 2048
+    },
+    "timer": {
+      "TIMER_ABSTIME": 1
     }
   },
   "structs": {
@@ -931,6 +980,49 @@
           "type": "u64"
         }
       ]
+    },
+    "epoll_event": {
+      "size": 16,
+      "align": 8,
+      "fields": [
+        {
+          "name": "events",
+          "offset": 0,
+          "size": 4,
+          "type": "u32"
+        },
+        {
+          "name": "data",
+          "offset": 8,
+          "size": 8,
+          "type": "u64",
+          "libc": "u64"
+        }
+      ]
+    },
+    "pollfd": {
+      "size": 8,
+      "align": 4,
+      "fields": [
+        {
+          "name": "fd",
+          "offset": 0,
+          "size": 4,
+          "type": "i32"
+        },
+        {
+          "name": "events",
+          "offset": 4,
+          "size": 2,
+          "type": "i16"
+        },
+        {
+          "name": "revents",
+          "offset": 6,
+          "size": 2,
+          "type": "i16"
+        }
+      ]
     }
   },
   "syscalls": [
@@ -1051,22 +1143,110 @@
     {
       "name": "eventfd2",
       "nr": 19,
-      "status": "enosys"
+      "status": "enosys",
+      "args": [
+        {
+          "name": "initval",
+          "type": "uint",
+          "dir": "in"
+        },
+        {
+          "name": "flags",
+          "type": "eventfd_flags",
+          "dir": "in"
+        }
+      ]
     },
     {
       "name": "epoll_create1",
       "nr": 20,
-      "status": "enosys"
+      "status": "enosys",
+      "args": [
+        {
+          "name": "flags",
+          "type": "epoll_create_flags",
+          "dir": "in"
+        }
+      ]
     },
     {
       "name": "epoll_ctl",
       "nr": 21,
-      "status": "enosys"
+      "status": "enosys",
+      "args": [
+        {
+          "name": "epfd",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "op",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "fd",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "event",
+          "type": "struct",
+          "dir": "in",
+          "struct": "epoll_event",
+          "size": {
+            "struct": "epoll_event"
+          },
+          "nullable": true
+        }
+      ]
     },
     {
       "name": "epoll_pwait",
       "nr": 22,
-      "status": "enosys"
+      "status": "enosys",
+      "args": [
+        {
+          "name": "epfd",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "events",
+          "type": "struct_array",
+          "dir": "out",
+          "struct": "epoll_event",
+          "count": {
+            "arg": "maxevents"
+          },
+          "written": "ret"
+        },
+        {
+          "name": "maxevents",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "timeout",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "sigmask",
+          "type": "sigset",
+          "dir": "in",
+          "size": {
+            "arg": "sigsetsize"
+          },
+          "nullable": true
+        },
+        {
+          "name": "sigsetsize",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "sigmask"
+        }
+      ]
     },
     {
       "name": "dup",
@@ -1641,7 +1821,23 @@
     {
       "name": "pipe2",
       "nr": 59,
-      "status": "enosys"
+      "status": "enosys",
+      "args": [
+        {
+          "name": "pipefd",
+          "type": "bytes",
+          "dir": "out",
+          "size": {
+            "fixed": 8
+          },
+          "written": "all"
+        },
+        {
+          "name": "flags",
+          "type": "pipe_flags",
+          "dir": "in"
+        }
+      ]
     },
     {
       "name": "quotactl",
@@ -1967,7 +2163,49 @@
     {
       "name": "ppoll",
       "nr": 73,
-      "status": "enosys"
+      "status": "enosys",
+      "args": [
+        {
+          "name": "fds",
+          "type": "struct_array",
+          "dir": "inout",
+          "struct": "pollfd",
+          "count": {
+            "arg": "nfds"
+          },
+          "written": "all"
+        },
+        {
+          "name": "nfds",
+          "type": "uint",
+          "dir": "in"
+        },
+        {
+          "name": "tmo_p",
+          "type": "struct",
+          "dir": "in",
+          "struct": "timespec",
+          "size": {
+            "struct": "timespec"
+          },
+          "nullable": true
+        },
+        {
+          "name": "sigmask",
+          "type": "sigset",
+          "dir": "in",
+          "size": {
+            "arg": "sigsetsize"
+          },
+          "nullable": true
+        },
+        {
+          "name": "sigsetsize",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "sigmask"
+        }
+      ]
     },
     {
       "name": "signalfd4",
@@ -2237,7 +2475,30 @@
     {
       "name": "nanosleep",
       "nr": 101,
-      "status": "enosys"
+      "status": "implemented",
+      "args": [
+        {
+          "name": "req",
+          "type": "struct",
+          "dir": "in",
+          "struct": "timespec",
+          "size": {
+            "struct": "timespec"
+          }
+        },
+        {
+          "name": "rem",
+          "type": "struct",
+          "dir": "out",
+          "struct": "timespec",
+          "size": {
+            "struct": "timespec"
+          },
+          "nullable": true,
+          "written": "on EINTR"
+        }
+      ],
+      "ret": "count"
     },
     {
       "name": "getitimer",
@@ -2344,7 +2605,40 @@
     {
       "name": "clock_nanosleep",
       "nr": 115,
-      "status": "enosys"
+      "status": "implemented",
+      "args": [
+        {
+          "name": "clockid",
+          "type": "clock_id",
+          "dir": "in"
+        },
+        {
+          "name": "flags",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "req",
+          "type": "struct",
+          "dir": "in",
+          "struct": "timespec",
+          "size": {
+            "struct": "timespec"
+          }
+        },
+        {
+          "name": "rem",
+          "type": "struct",
+          "dir": "out",
+          "struct": "timespec",
+          "size": {
+            "struct": "timespec"
+          },
+          "nullable": true,
+          "written": "on EINTR"
+        }
+      ],
+      "ret": "count"
     },
     {
       "name": "syslog",
@@ -3554,7 +3848,54 @@
     {
       "name": "epoll_pwait2",
       "nr": 441,
-      "status": "enosys"
+      "status": "enosys",
+      "args": [
+        {
+          "name": "epfd",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "events",
+          "type": "struct_array",
+          "dir": "out",
+          "struct": "epoll_event",
+          "count": {
+            "arg": "maxevents"
+          },
+          "written": "ret"
+        },
+        {
+          "name": "maxevents",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "timeout",
+          "type": "struct",
+          "dir": "in",
+          "struct": "timespec",
+          "size": {
+            "struct": "timespec"
+          },
+          "nullable": true
+        },
+        {
+          "name": "sigmask",
+          "type": "sigset",
+          "dir": "in",
+          "size": {
+            "arg": "sigsetsize"
+          },
+          "nullable": true
+        },
+        {
+          "name": "sigsetsize",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "sigmask"
+        }
+      ]
     },
     {
       "name": "mount_setattr",

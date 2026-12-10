@@ -23,6 +23,8 @@ mod syscall;
 #[cfg(feature = "kernel")]
 mod task;
 #[cfg(feature = "kernel")]
+mod time;
+#[cfg(feature = "kernel")]
 mod vfs;
 #[cfg(feature = "kernel")]
 pub mod wait;

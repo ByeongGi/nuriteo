@@ -6,8 +6,8 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 
 | Status | Count |
 |---|---|
-| implemented | 60 |
-| enosys | 233 |
+| implemented | 62 |
+| enosys | 231 |
 | not_planned | 15 |
 
 ## Extension calls
@@ -122,7 +122,7 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 98 | `futex` | enosys |
 | 99 | `set_robust_list` | enosys |
 | 100 | `get_robust_list` | enosys |
-| 101 | `nanosleep` | enosys |
+| 101 | `nanosleep` | implemented |
 | 102 | `getitimer` | enosys |
 | 103 | `setitimer` | enosys |
 | 104 | `kexec_load` | not_planned |
@@ -136,7 +136,7 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 112 | `clock_settime` | enosys |
 | 113 | `clock_gettime` | implemented |
 | 114 | `clock_getres` | implemented |
-| 115 | `clock_nanosleep` | enosys |
+| 115 | `clock_nanosleep` | implemented |
 | 116 | `syslog` | enosys |
 | 117 | `ptrace` | enosys |
 | 118 | `sched_setparam` | enosys |

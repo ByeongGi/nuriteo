@@ -5,9 +5,8 @@
 mod common;
 
 use common::{call, errno, openat};
-use system_core::abi::{Errno, FrameBuilder, Syscall, at, decode_request, nr, open};
+use system_core::abi::{Errno, FrameBuilder, at, decode_request, nr, open};
 use system_core::host::TestHost;
-use system_core::wait::SysOutcome;
 use system_core::{Kernel, ProcessImage, TaskId};
 
 #[test]
@@ -65,19 +64,15 @@ fn decode_rejects_a_frame_with_another_abi_version() {
 fn unimplemented_calls_return_enosys_and_are_counted() {
     let mut kernel = Kernel::new(TestHost::default());
     for _ in 0..3 {
-        let (ret, _) = call(
-            &mut kernel,
-            TaskId::INIT,
-            &FrameBuilder::new(nr::EPOLL_CREATE1, 1),
-        );
+        let (ret, _) = call(&mut kernel, TaskId::INIT, &FrameBuilder::new(nr::ACCT, 1));
         assert_eq!(ret, errno(Errno::ENOSYS));
     }
     assert_eq!(
-        kernel.syscall(TaskId::INIT, Syscall::Unimplemented(9999)),
-        SysOutcome::Done(errno(Errno::ENOSYS))
+        call(&mut kernel, TaskId::INIT, &FrameBuilder::new(9999, 1)).0,
+        errno(Errno::ENOSYS)
     );
     let counts: Vec<(u32, u64)> = kernel.enosys_counts().collect();
-    assert_eq!(counts, vec![(nr::EPOLL_CREATE1, 3), (9999, 1)]);
+    assert_eq!(counts, vec![(nr::ACCT, 3), (9999, 1)]);
 }
 
 #[test]

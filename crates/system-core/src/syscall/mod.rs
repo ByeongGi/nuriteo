@@ -6,22 +6,55 @@ mod path;
 mod process;
 mod stat;
 mod system;
+mod time;
 
 use std::cell::Cell;
 use std::rc::Rc;
 
 use crate::abi::{Cloexec, DirFd, Errno, Fd, OpenFlags, Syscall, Timespec, open};
-use crate::file::{FdEntry, FileKind, OpenFile};
+use crate::file::{self, FdEntry, FileKind, OpenFile};
 use crate::host::Host;
 use crate::kernel::Kernel;
 use crate::task::{Cred, Pid, Process, TaskId, Tasks};
 use crate::vfs::{Backing, Follow, Fs, Parent, SystemInfo, Vfs, Vnode, Walker};
+use crate::wait::{CallState, WaitKey};
 
+/// The result of a handler that cannot block.
 type SysResult = Result<i64, Errno>;
 
-pub(crate) fn dispatch(kernel: &mut Kernel, task: TaskId, call: Syscall<'_>) -> SysResult {
+/// Why a call did not return a value.
+#[derive(Debug)]
+pub(crate) enum Stop {
+    /// The call failed with this errno.
+    Fail(Errno),
+    /// The call waits until one of these keys fires or its deadline passes.
+    Block(Vec<WaitKey>),
+}
+
+impl From<Errno> for Stop {
+    fn from(errno: Errno) -> Self {
+        Self::Fail(errno)
+    }
+}
+
+/// The result of a handler that may block.
+type CallResult = Result<i64, Stop>;
+
+/// Runs one attempt of `call` for `task`; `state` carries progress between attempts and `woken`
+/// collects the wait keys the call fired.
+pub(crate) fn dispatch(
+    kernel: &mut Kernel,
+    task: TaskId,
+    call: Syscall<'_>,
+    state: &mut CallState,
+    woken: &mut Vec<WaitKey>,
+) -> CallResult {
     let Kernel {
-        tasks, vfs, host, ..
+        tasks,
+        vfs,
+        host,
+        next_id,
+        ..
     } = kernel;
     let pid = tasks.pid_of(task).ok_or(Errno::ESRCH)?;
     let mut cx = Cx {
@@ -30,67 +63,87 @@ pub(crate) fn dispatch(kernel: &mut Kernel, task: TaskId, call: Syscall<'_>) -> 
         tasks,
         vfs,
         host: host.as_mut(),
+        next_id,
+        state,
+        woken,
     };
     match call {
-        Syscall::Openat(a) => cx.openat(a),
-        Syscall::Close(a) => cx.close(a.fd),
-        Syscall::CloseRange(a) => cx.close_range(a.first, a.last, a.flags),
-        Syscall::Read(a) => cx.readv(a.fd, &mut [a.buf], None),
-        Syscall::Readv(a) => cx.readv(a.fd, &mut { a.iov }, None),
-        Syscall::Pread64(a) => cx.readv(a.fd, &mut [a.buf], Some(a.offset)),
-        Syscall::Preadv(a) => cx.readv(a.fd, &mut { a.iov }, Some(a.offset)),
-        Syscall::Write(a) => cx.writev(a.fd, &[a.buf], None),
-        Syscall::Writev(a) => cx.writev(a.fd, &a.iov, None),
-        Syscall::Pwrite64(a) => cx.writev(a.fd, &[a.buf], Some(a.offset)),
-        Syscall::Pwritev(a) => cx.writev(a.fd, &a.iov, Some(a.offset)),
-        Syscall::Lseek(a) => cx.lseek(a.fd, a.offset, a.whence),
-        Syscall::Ioctl(a) => cx.ioctl(a.fd, a.request),
-        Syscall::Fsync(a) => cx.fsync(a.fd),
-        Syscall::Fdatasync(a) => cx.fsync(a.fd),
-        Syscall::Fstat(a) => cx.fstat(a.fd, a.statbuf),
-        Syscall::Newfstatat(a) => cx.newfstatat(a),
-        Syscall::Statx(a) => cx.statx(a),
-        Syscall::Statfs(a) => cx.statfs(a.path.as_bytes(), a.buf),
-        Syscall::Fstatfs(a) => cx.fstatfs(a.fd, a.buf),
-        Syscall::Getdents64(a) => cx.getdents64(a.fd, a.dirp),
-        Syscall::Mkdirat(a) => cx.mkdirat(a),
-        Syscall::Unlinkat(a) => cx.unlinkat(a),
-        Syscall::Renameat2(a) => cx.renameat2(a),
-        Syscall::Symlinkat(a) => cx.symlinkat(a),
-        Syscall::Readlinkat(a) => cx.readlinkat(a),
-        Syscall::Linkat(a) => cx.linkat(a),
-        Syscall::Ftruncate(a) => cx.ftruncate(a.fd, a.length),
-        Syscall::Getcwd(a) => cx.getcwd(a.buf),
-        Syscall::Chdir(a) => cx.chdir(a.path.as_bytes()),
-        Syscall::Fchdir(a) => cx.fchdir(a.fd),
-        Syscall::Dup(a) => cx.dup(a.oldfd),
-        Syscall::Dup3(a) => cx.dup3(a.oldfd, a.newfd, a.flags.0),
-        Syscall::Fcntl(a) => cx.fcntl(a.fd, a.cmd),
-        Syscall::Faccessat(a) => cx.faccessat(a.dirfd, a.path.as_bytes(), a.mode, None),
-        Syscall::Faccessat2(a) => cx.faccessat(a.dirfd, a.path.as_bytes(), a.mode, Some(a.flags)),
-        Syscall::Fchmod(a) => cx.fchmod(a.fd, a.mode),
-        Syscall::Fchmodat(a) => cx.fchmodat(a),
-        Syscall::Fchown(a) => cx.fchown(a.fd, a.owner, a.group),
-        Syscall::Fchownat(a) => cx.fchownat(a),
-        Syscall::Utimensat(a) => cx.utimensat(a),
-        Syscall::Umask(a) => Ok(cx.umask(a.mask)),
-        Syscall::Getpid => Ok(i64::from(cx.pid.as_u32())),
-        Syscall::Getppid => Ok(i64::from(cx.proc().parent.as_u32())),
-        Syscall::Gettid => Ok(i64::from(cx.task.as_u32())),
-        Syscall::Getuid | Syscall::Geteuid => Ok(i64::from(cx.cred().uid)),
-        Syscall::Getgid | Syscall::Getegid => Ok(i64::from(cx.cred().gid)),
-        Syscall::Prlimit64(a) => cx.prlimit(a.pid, a.resource, a.new_limit, a.old_limit),
-        Syscall::Getrlimit(a) => cx.prlimit(0, a.resource, None, Some(a.rlim)),
-        Syscall::Setrlimit(a) => cx.prlimit(0, a.resource, Some(a.rlim), None),
-        Syscall::SchedGetaffinity(a) => cx.sched_getaffinity(a.pid, a.mask),
-        Syscall::Uname(a) => cx.uname(a.buf),
-        Syscall::Sysinfo(a) => cx.sysinfo(a.info),
-        Syscall::Getrandom(a) => cx.getrandom(a.buf),
-        Syscall::ClockGettime(a) => cx.clock_gettime(a.clockid, a.tp),
-        Syscall::ClockGetres(a) => cx.clock_getres(a.clockid, a.res),
-        Syscall::Gettimeofday(a) => cx.gettimeofday(a.tv, a.tz),
-        Syscall::NuriteoReadfile(a) => cx.readfile(a),
-        Syscall::Unimplemented(_) => Err(Errno::ENOSYS),
+        Syscall::Nanosleep(a) => cx.nanosleep(a.req, a.rem),
+        Syscall::ClockNanosleep(a) => cx.clock_nanosleep(a.clockid, a.flags, a.req, a.rem),
+        call => cx.immediate(call).map_err(Stop::Fail),
+    }
+}
+
+impl Cx<'_> {
+    /// Handlers that always finish on their first attempt.
+    fn immediate(&mut self, call: Syscall<'_>) -> SysResult {
+        let cx = self;
+        match call {
+            Syscall::Openat(a) => cx.openat(a),
+            Syscall::Close(a) => cx.close(a.fd),
+            Syscall::CloseRange(a) => cx.close_range(a.first, a.last, a.flags),
+            Syscall::Read(a) => cx.readv(a.fd, &mut [a.buf], None),
+            Syscall::Readv(a) => cx.readv(a.fd, &mut { a.iov }, None),
+            Syscall::Pread64(a) => cx.readv(a.fd, &mut [a.buf], Some(a.offset)),
+            Syscall::Preadv(a) => cx.readv(a.fd, &mut { a.iov }, Some(a.offset)),
+            Syscall::Write(a) => cx.writev(a.fd, &[a.buf], None),
+            Syscall::Writev(a) => cx.writev(a.fd, &a.iov, None),
+            Syscall::Pwrite64(a) => cx.writev(a.fd, &[a.buf], Some(a.offset)),
+            Syscall::Pwritev(a) => cx.writev(a.fd, &a.iov, Some(a.offset)),
+            Syscall::Lseek(a) => cx.lseek(a.fd, a.offset, a.whence),
+            Syscall::Ioctl(a) => cx.ioctl(a.fd, a.request),
+            Syscall::Fsync(a) => cx.fsync(a.fd),
+            Syscall::Fdatasync(a) => cx.fsync(a.fd),
+            Syscall::Fstat(a) => cx.fstat(a.fd, a.statbuf),
+            Syscall::Newfstatat(a) => cx.newfstatat(a),
+            Syscall::Statx(a) => cx.statx(a),
+            Syscall::Statfs(a) => cx.statfs(a.path.as_bytes(), a.buf),
+            Syscall::Fstatfs(a) => cx.fstatfs(a.fd, a.buf),
+            Syscall::Getdents64(a) => cx.getdents64(a.fd, a.dirp),
+            Syscall::Mkdirat(a) => cx.mkdirat(a),
+            Syscall::Unlinkat(a) => cx.unlinkat(a),
+            Syscall::Renameat2(a) => cx.renameat2(a),
+            Syscall::Symlinkat(a) => cx.symlinkat(a),
+            Syscall::Readlinkat(a) => cx.readlinkat(a),
+            Syscall::Linkat(a) => cx.linkat(a),
+            Syscall::Ftruncate(a) => cx.ftruncate(a.fd, a.length),
+            Syscall::Getcwd(a) => cx.getcwd(a.buf),
+            Syscall::Chdir(a) => cx.chdir(a.path.as_bytes()),
+            Syscall::Fchdir(a) => cx.fchdir(a.fd),
+            Syscall::Dup(a) => cx.dup(a.oldfd),
+            Syscall::Dup3(a) => cx.dup3(a.oldfd, a.newfd, a.flags.0),
+            Syscall::Fcntl(a) => cx.fcntl(a.fd, a.cmd),
+            Syscall::Faccessat(a) => cx.faccessat(a.dirfd, a.path.as_bytes(), a.mode, None),
+            Syscall::Faccessat2(a) => {
+                cx.faccessat(a.dirfd, a.path.as_bytes(), a.mode, Some(a.flags))
+            }
+            Syscall::Fchmod(a) => cx.fchmod(a.fd, a.mode),
+            Syscall::Fchmodat(a) => cx.fchmodat(a),
+            Syscall::Fchown(a) => cx.fchown(a.fd, a.owner, a.group),
+            Syscall::Fchownat(a) => cx.fchownat(a),
+            Syscall::Utimensat(a) => cx.utimensat(a),
+            Syscall::Umask(a) => Ok(cx.umask(a.mask)),
+            Syscall::Getpid => Ok(i64::from(cx.pid.as_u32())),
+            Syscall::Getppid => Ok(i64::from(cx.proc().parent.as_u32())),
+            Syscall::Gettid => Ok(i64::from(cx.task.as_u32())),
+            Syscall::Getuid | Syscall::Geteuid => Ok(i64::from(cx.cred().uid)),
+            Syscall::Getgid | Syscall::Getegid => Ok(i64::from(cx.cred().gid)),
+            Syscall::Prlimit64(a) => cx.prlimit(a.pid, a.resource, a.new_limit, a.old_limit),
+            Syscall::Getrlimit(a) => cx.prlimit(0, a.resource, None, Some(a.rlim)),
+            Syscall::Setrlimit(a) => cx.prlimit(0, a.resource, Some(a.rlim), None),
+            Syscall::SchedGetaffinity(a) => cx.sched_getaffinity(a.pid, a.mask),
+            Syscall::Uname(a) => cx.uname(a.buf),
+            Syscall::Sysinfo(a) => cx.sysinfo(a.info),
+            Syscall::Getrandom(a) => cx.getrandom(a.buf),
+            Syscall::ClockGettime(a) => cx.clock_gettime(a.clockid, a.tp),
+            Syscall::ClockGetres(a) => cx.clock_getres(a.clockid, a.res),
+            Syscall::Gettimeofday(a) => cx.gettimeofday(a.tv, a.tz),
+            Syscall::NuriteoReadfile(a) => cx.readfile(a),
+            Syscall::Unimplemented(_) => Err(Errno::ENOSYS),
+            Syscall::Nanosleep(_) | Syscall::ClockNanosleep(_) => {
+                unreachable!("dispatch routes blocking calls")
+            }
+        }
     }
 }
 
@@ -101,6 +154,10 @@ struct Cx<'k> {
     tasks: &'k mut Tasks,
     vfs: &'k mut Vfs,
     host: &'k mut dyn Host,
+    #[expect(dead_code, reason = "pipes use it in the next commit")]
+    next_id: &'k mut u64,
+    state: &'k mut CallState,
+    woken: &'k mut Vec<WaitKey>,
 }
 
 impl Cx<'_> {
@@ -163,7 +220,45 @@ impl Cx<'_> {
 
     /// The open file behind `fd`, `O_PATH` descriptors included, as Linux `fdget_raw` does.
     fn file_raw(&self, fd: Fd) -> Result<Rc<OpenFile>, Errno> {
+        if let Some((_, pinned)) = self.state.pins.iter().find(|(pinned, _)| *pinned == fd) {
+            return Ok(Rc::clone(pinned));
+        }
         Ok(Rc::clone(&self.proc().fds.get(fd)?.file))
+    }
+
+    #[expect(dead_code, reason = "pipes use it in the next commit")]
+    /// Keeps `file` as what `fd` means to this call if it parks and runs again.
+    fn pin(&mut self, fd: Fd, file: &Rc<OpenFile>) {
+        if self.state.pins.iter().all(|(pinned, _)| *pinned != fd) {
+            self.state.pins.push((fd, Rc::clone(file)));
+        }
+    }
+
+    /// The call's absolute monotonic deadline: `timeout` from the first attempt, kept across
+    /// retries; `None` waits forever.
+    fn deadline(&mut self, timeout: Option<Timespec>) -> Option<Timespec> {
+        if self.state.deadline.is_none()
+            && let Some(timeout) = timeout
+        {
+            let now = self.host.monotonic();
+            self.state.deadline = Some(crate::time::add(now, timeout));
+        }
+        self.state.deadline
+    }
+
+    /// Whether the call's deadline has passed.
+    fn expired(&self) -> bool {
+        self.state
+            .deadline
+            .is_some_and(|deadline| self.host.monotonic() >= deadline)
+    }
+
+    #[expect(dead_code, reason = "pipes use it in the next commit")]
+    /// A new id for a pollable object.
+    fn new_file_id(&mut self) -> crate::wait::FileId {
+        let id = crate::wait::FileId(*self.next_id);
+        *self.next_id += 1;
+        id
     }
 
     /// The directory a relative path starts from.
@@ -229,9 +324,7 @@ impl Cx<'_> {
 
     /// Drops one descriptor's share of an open file, closing the file on the last share.
     fn release(&mut self, entry: FdEntry) {
-        if let Ok(file) = Rc::try_unwrap(entry.file) {
-            self.vfs.release(file.kind.vnode());
-        }
+        file::release(entry.file, self.vfs, self.woken);
     }
 
     fn set_cwd(&mut self, dir: Vnode) {

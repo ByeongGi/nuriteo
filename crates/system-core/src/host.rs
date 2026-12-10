@@ -1,6 +1,7 @@
 //! What the kernel asks of its embedder: clocks, randomness, wakeups, and storage.
 
 use std::cell::Cell;
+use std::rc::Rc;
 
 use crate::abi::Timespec;
 
@@ -142,9 +143,50 @@ impl Storage for MemoryStorage {
 /// bytes of memory.
 #[derive(Debug)]
 pub struct TestHost {
-    nanos: Cell<i64>,
+    clock: TestClock,
     state: u64,
     storage: MemoryStorage,
+}
+
+/// The clock of a [`TestHost`], shared with the test so it can move time and see wake requests.
+#[derive(Debug, Clone, Default)]
+pub struct TestClock {
+    nanos: Rc<Cell<i64>>,
+    wake: Rc<Cell<Option<Timespec>>>,
+}
+
+impl TestClock {
+    /// Monotonic time now, without advancing the clock.
+    #[must_use]
+    pub fn monotonic(&self) -> Timespec {
+        let nanos = self.nanos.get();
+        Timespec {
+            tv_sec: nanos / 1_000_000_000,
+            tv_nsec: nanos % 1_000_000_000,
+        }
+    }
+
+    /// Moves the clock forward by `nanos` nanoseconds.
+    pub fn advance(&self, nanos: i64) {
+        self.nanos.set(self.nanos.get() + nanos);
+    }
+
+    /// Moves the clock forward to the monotonic time `to`; an earlier `to` changes nothing.
+    pub fn advance_to(&self, to: Timespec) {
+        let nanos = to.tv_sec * 1_000_000_000 + to.tv_nsec;
+        self.nanos.set(self.nanos.get().max(nanos));
+    }
+
+    /// The deadline the kernel last asked the host to wake it at.
+    #[must_use]
+    pub fn wake_request(&self) -> Option<Timespec> {
+        self.wake.get()
+    }
+
+    fn tick(&self) -> i64 {
+        self.advance(1_000);
+        self.nanos.get()
+    }
 }
 
 impl TestHost {
@@ -159,16 +201,16 @@ impl TestHost {
     #[must_use]
     pub fn new(seed: u64) -> Self {
         Self {
-            nanos: Cell::new(0),
+            clock: TestClock::default(),
             state: seed | 1,
             storage: MemoryStorage::default(),
         }
     }
 
-    fn tick(&self) -> i64 {
-        let nanos = self.nanos.get() + 1_000;
-        self.nanos.set(nanos);
-        nanos
+    /// A handle to this host's clock.
+    #[must_use]
+    pub fn clock(&self) -> TestClock {
+        self.clock.clone()
     }
 }
 
@@ -180,7 +222,7 @@ impl Default for TestHost {
 
 impl Host for TestHost {
     fn now(&self) -> Timespec {
-        let nanos = self.tick();
+        let nanos = self.clock.tick();
         Timespec {
             tv_sec: Self::EPOCH_SECS + nanos / 1_000_000_000,
             tv_nsec: nanos % 1_000_000_000,
@@ -188,11 +230,8 @@ impl Host for TestHost {
     }
 
     fn monotonic(&self) -> Timespec {
-        let nanos = self.tick();
-        Timespec {
-            tv_sec: nanos / 1_000_000_000,
-            tv_nsec: nanos % 1_000_000_000,
-        }
+        self.clock.tick();
+        self.clock.monotonic()
     }
 
     fn random(&mut self, buf: &mut [u8]) {
@@ -204,7 +243,9 @@ impl Host for TestHost {
         }
     }
 
-    fn wake_at(&mut self, _deadline: Timespec) {}
+    fn wake_at(&mut self, deadline: Timespec) {
+        self.clock.wake.set(Some(deadline));
+    }
 
     fn storage(&mut self) -> &mut dyn Storage {
         &mut self.storage

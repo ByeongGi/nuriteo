@@ -1,0 +1,94 @@
+//! `timespec` arithmetic for deadlines, timeouts, and remaining time.
+
+use crate::abi::{Errno, Timespec};
+
+const NANOS: i64 = 1_000_000_000;
+
+/// A `timespec` a caller passed as a duration or an absolute time, as Linux `timespec64_valid`
+/// accepts it.
+///
+/// # Errors
+///
+/// `EINVAL` for a negative second count or nanoseconds outside `0..1_000_000_000`.
+pub(crate) fn valid(time: Timespec) -> Result<Timespec, Errno> {
+    if time.tv_sec < 0 || !(0..NANOS).contains(&time.tv_nsec) {
+        return Err(Errno::EINVAL);
+    }
+    Ok(time)
+}
+
+/// `start + span`, saturating at the largest representable time.
+pub(crate) fn add(start: Timespec, span: Timespec) -> Timespec {
+    let nanos = start.tv_nsec + span.tv_nsec;
+    let carry = nanos / NANOS;
+    match start
+        .tv_sec
+        .checked_add(span.tv_sec)
+        .and_then(|sec| sec.checked_add(carry))
+    {
+        Some(tv_sec) => Timespec {
+            tv_sec,
+            tv_nsec: nanos % NANOS,
+        },
+        None => Timespec {
+            tv_sec: i64::MAX,
+            tv_nsec: NANOS - 1,
+        },
+    }
+}
+
+/// `end - start`, or zero when `end` is not after `start`.
+pub(crate) fn remaining(end: Timespec, start: Timespec) -> Timespec {
+    if end <= start {
+        return Timespec::default();
+    }
+    let mut tv_sec = end.tv_sec - start.tv_sec;
+    let mut tv_nsec = end.tv_nsec - start.tv_nsec;
+    if tv_nsec < 0 {
+        tv_sec -= 1;
+        tv_nsec += NANOS;
+    }
+    Timespec { tv_sec, tv_nsec }
+}
+
+#[expect(dead_code, reason = "epoll uses it in a later commit")]
+/// A millisecond timeout as a `timespec`.
+pub(crate) fn from_millis(millis: i32) -> Timespec {
+    let millis = i64::from(millis);
+    Timespec {
+        tv_sec: millis / 1000,
+        tv_nsec: (millis % 1000) * 1_000_000,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ts(tv_sec: i64, tv_nsec: i64) -> Timespec {
+        Timespec { tv_sec, tv_nsec }
+    }
+
+    #[test]
+    fn add_carries_and_saturates() {
+        assert_eq!(
+            add(ts(1, 600_000_000), ts(0, 700_000_000)),
+            ts(2, 300_000_000)
+        );
+        assert_eq!(add(ts(i64::MAX, 0), ts(1, 0)), ts(i64::MAX, NANOS - 1));
+    }
+
+    #[test]
+    fn remaining_borrows_and_clamps() {
+        assert_eq!(remaining(ts(2, 100), ts(1, 200)), ts(0, NANOS - 100));
+        assert_eq!(remaining(ts(1, 0), ts(2, 0)), ts(0, 0));
+    }
+
+    #[test]
+    fn validation_follows_timespec64_valid() {
+        assert_eq!(valid(ts(-1, 0)), Err(Errno::EINVAL));
+        assert_eq!(valid(ts(0, NANOS)), Err(Errno::EINVAL));
+        assert_eq!(valid(ts(0, -1)), Err(Errno::EINVAL));
+        assert_eq!(valid(ts(5, 0)), Ok(ts(5, 0)));
+    }
+}

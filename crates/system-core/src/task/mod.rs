@@ -211,6 +211,14 @@ impl Tasks {
         TaskId(id)
     }
 
+    /// Adds a task to the process `pid`; task ids and pids share one number space.
+    pub(crate) fn add_task(&mut self, pid: Pid) -> TaskId {
+        let id = self.next;
+        self.next += 1;
+        self.owners.insert(TaskId(id), pid);
+        TaskId(id)
+    }
+
     pub(crate) fn pid_of(&self, task: TaskId) -> Option<Pid> {
         self.owners.get(&task).copied()
     }

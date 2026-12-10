@@ -4,7 +4,8 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use crate::abi::{Access, Cloexec, Errno, Fd, OpenFlags, open};
-use crate::vfs::{DevNumber, InodeId, ProcNode, Vnode};
+use crate::vfs::{DevNumber, InodeId, ProcNode, Vfs, Vnode};
+use crate::wait::WaitKey;
 
 /// A character device the kernel drives, by its Linux device number.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -69,6 +70,15 @@ impl OpenFile {
             self.flags.get().access()
         }
     }
+}
+
+/// Drops one reference to an open file description, closing it when it was the last.
+pub(crate) fn release(file: Rc<OpenFile>, vfs: &mut Vfs, woken: &mut Vec<WaitKey>) {
+    let Ok(file) = Rc::try_unwrap(file) else {
+        return;
+    };
+    let _ = woken;
+    vfs.release(file.kind.vnode());
 }
 
 #[derive(Debug, Clone)]

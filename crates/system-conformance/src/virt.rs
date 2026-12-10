@@ -2,11 +2,9 @@
 
 use std::collections::BTreeMap;
 
-use system_core::abi::{
-    FrameBuilder, at, decode_request, frame_output, frame_ret, nr, set_frame_ret,
-};
+use system_core::abi::{FrameBuilder, at, nr};
 use system_core::host::TestHost;
-use system_core::wait::SysOutcome;
+use system_core::wait::{Slot, SysOutcome};
 use system_core::{Kernel, ProcessImage, TaskId};
 
 use crate::outcome::{Outcome, Run};
@@ -146,18 +144,12 @@ fn execute(kernel: &mut Kernel, task: TaskId, call: &Call, earlier: &[Outcome]) 
             Arg::Null => builder.arg(index, 0),
         };
     }
-    let mut frame = builder.build();
-    let ret = match decode_request(&mut frame) {
-        Ok(request) => match kernel.syscall(task, request.call) {
-            SysOutcome::Done(ret) => ret,
-            other => panic!("scripted calls finish immediately, got {other:?}"),
+    match kernel.submit(task, Slot::Sync, builder.build()) {
+        SysOutcome::Done(reply) => Outcome {
+            ret: reply.ret,
+            out: reply.output().to_vec(),
         },
-        Err(errno) => -i64::from(errno.as_raw()),
-    };
-    set_frame_ret(&mut frame, ret);
-    Outcome {
-        ret: frame_ret(&frame),
-        out: frame_output(&frame).to_vec(),
+        other => panic!("scripted calls finish immediately, got {other:?}"),
     }
 }
 

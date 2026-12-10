@@ -498,6 +498,8 @@ fn flag_values_match_libc() {
     assert_eq!(abi::fcntl::F_SETFL, libc::F_SETFL as u32, "F_SETFL");
     assert_eq!(abi::fcntl::F_DUPFD_CLOEXEC, libc::F_DUPFD_CLOEXEC as u32, "F_DUPFD_CLOEXEC");
     assert_eq!(abi::fcntl::FD_CLOEXEC, libc::FD_CLOEXEC as u32, "FD_CLOEXEC");
+    assert_eq!(abi::fcntl::F_SETPIPE_SZ, libc::F_SETPIPE_SZ as u32, "F_SETPIPE_SZ");
+    assert_eq!(abi::fcntl::F_GETPIPE_SZ, libc::F_GETPIPE_SZ as u32, "F_GETPIPE_SZ");
     assert_eq!(abi::seek::SEEK_SET, libc::SEEK_SET as u32, "SEEK_SET");
     assert_eq!(abi::seek::SEEK_CUR, libc::SEEK_CUR as u32, "SEEK_CUR");
     assert_eq!(abi::seek::SEEK_END, libc::SEEK_END as u32, "SEEK_END");
@@ -534,6 +536,7 @@ fn flag_values_match_libc() {
     assert_eq!(abi::limits::PATH_MAX, libc::PATH_MAX as usize, "PATH_MAX");
     assert_eq!(abi::limits::NAME_MAX, libc::NAME_MAX as usize, "NAME_MAX");
     assert_eq!(abi::limits::UIO_MAXIOV, libc::UIO_MAXIOV as usize, "UIO_MAXIOV");
+    assert_eq!(abi::limits::PIPE_BUF, libc::PIPE_BUF as usize, "PIPE_BUF");
     assert_eq!(abi::statx::STATX_TYPE, libc::STATX_TYPE as u32, "STATX_TYPE");
     assert_eq!(abi::statx::STATX_MODE, libc::STATX_MODE as u32, "STATX_MODE");
     assert_eq!(abi::statx::STATX_NLINK, libc::STATX_NLINK as u32, "STATX_NLINK");
@@ -600,6 +603,40 @@ fn flag_values_match_libc() {
     assert_eq!(abi::statfs::ST_NODEV, libc::ST_NODEV as i64, "ST_NODEV");
     assert_eq!(abi::statfs::ST_NOEXEC, libc::ST_NOEXEC as i64, "ST_NOEXEC");
     assert_eq!(abi::statfs::ST_RELATIME, libc::ST_RELATIME as i64, "ST_RELATIME");
+    assert_eq!(abi::poll::POLLIN, libc::POLLIN as i16, "POLLIN");
+    assert_eq!(abi::poll::POLLPRI, libc::POLLPRI as i16, "POLLPRI");
+    assert_eq!(abi::poll::POLLOUT, libc::POLLOUT as i16, "POLLOUT");
+    assert_eq!(abi::poll::POLLERR, libc::POLLERR as i16, "POLLERR");
+    assert_eq!(abi::poll::POLLHUP, libc::POLLHUP as i16, "POLLHUP");
+    assert_eq!(abi::poll::POLLNVAL, libc::POLLNVAL as i16, "POLLNVAL");
+    assert_eq!(abi::poll::POLLRDNORM, libc::POLLRDNORM as i16, "POLLRDNORM");
+    assert_eq!(abi::poll::POLLRDBAND, libc::POLLRDBAND as i16, "POLLRDBAND");
+    assert_eq!(abi::poll::POLLWRNORM, libc::POLLWRNORM as i16, "POLLWRNORM");
+    assert_eq!(abi::poll::POLLWRBAND, libc::POLLWRBAND as i16, "POLLWRBAND");
+    assert_eq!(abi::poll::POLLRDHUP, libc::POLLRDHUP as i16, "POLLRDHUP");
+    assert_eq!(abi::epoll::EPOLLIN, libc::EPOLLIN as u32, "EPOLLIN");
+    assert_eq!(abi::epoll::EPOLLPRI, libc::EPOLLPRI as u32, "EPOLLPRI");
+    assert_eq!(abi::epoll::EPOLLOUT, libc::EPOLLOUT as u32, "EPOLLOUT");
+    assert_eq!(abi::epoll::EPOLLERR, libc::EPOLLERR as u32, "EPOLLERR");
+    assert_eq!(abi::epoll::EPOLLHUP, libc::EPOLLHUP as u32, "EPOLLHUP");
+    assert_eq!(abi::epoll::EPOLLRDNORM, libc::EPOLLRDNORM as u32, "EPOLLRDNORM");
+    assert_eq!(abi::epoll::EPOLLRDBAND, libc::EPOLLRDBAND as u32, "EPOLLRDBAND");
+    assert_eq!(abi::epoll::EPOLLWRNORM, libc::EPOLLWRNORM as u32, "EPOLLWRNORM");
+    assert_eq!(abi::epoll::EPOLLWRBAND, libc::EPOLLWRBAND as u32, "EPOLLWRBAND");
+    assert_eq!(abi::epoll::EPOLLMSG, libc::EPOLLMSG as u32, "EPOLLMSG");
+    assert_eq!(abi::epoll::EPOLLRDHUP, libc::EPOLLRDHUP as u32, "EPOLLRDHUP");
+    assert_eq!(abi::epoll::EPOLLEXCLUSIVE, libc::EPOLLEXCLUSIVE as u32, "EPOLLEXCLUSIVE");
+    assert_eq!(abi::epoll::EPOLLWAKEUP, libc::EPOLLWAKEUP as u32, "EPOLLWAKEUP");
+    assert_eq!(abi::epoll::EPOLLONESHOT, libc::EPOLLONESHOT as u32, "EPOLLONESHOT");
+    assert_eq!(abi::epoll::EPOLLET, libc::EPOLLET as u32, "EPOLLET");
+    assert_eq!(abi::epoll::EPOLL_CTL_ADD, libc::EPOLL_CTL_ADD as u32, "EPOLL_CTL_ADD");
+    assert_eq!(abi::epoll::EPOLL_CTL_DEL, libc::EPOLL_CTL_DEL as u32, "EPOLL_CTL_DEL");
+    assert_eq!(abi::epoll::EPOLL_CTL_MOD, libc::EPOLL_CTL_MOD as u32, "EPOLL_CTL_MOD");
+    assert_eq!(abi::epoll::EPOLL_CLOEXEC, libc::EPOLL_CLOEXEC as u32, "EPOLL_CLOEXEC");
+    assert_eq!(abi::eventfd::EFD_SEMAPHORE, libc::EFD_SEMAPHORE as u32, "EFD_SEMAPHORE");
+    assert_eq!(abi::eventfd::EFD_CLOEXEC, libc::EFD_CLOEXEC as u32, "EFD_CLOEXEC");
+    assert_eq!(abi::eventfd::EFD_NONBLOCK, libc::EFD_NONBLOCK as u32, "EFD_NONBLOCK");
+    assert_eq!(abi::timer::TIMER_ABSTIME, libc::TIMER_ABSTIME as u32, "TIMER_ABSTIME");
 }
 
 #[rustfmt::skip]
@@ -698,4 +735,11 @@ fn struct_layouts_match_libc() {
     assert_eq!(size_of::<libc::iovec>(), abi::Iovec::SIZE, "iovec size");
     assert_eq!(offset_of!(libc::iovec, iov_base), abi::Iovec::OFFSET_IOV_BASE, "iovec.iov_base");
     assert_eq!(offset_of!(libc::iovec, iov_len), abi::Iovec::OFFSET_IOV_LEN, "iovec.iov_len");
+    assert_eq!(size_of::<libc::epoll_event>(), abi::EpollEvent::SIZE, "epoll_event size");
+    assert_eq!(offset_of!(libc::epoll_event, events), abi::EpollEvent::OFFSET_EVENTS, "epoll_event.events");
+    assert_eq!(offset_of!(libc::epoll_event, u64), abi::EpollEvent::OFFSET_DATA, "epoll_event.data");
+    assert_eq!(size_of::<libc::pollfd>(), abi::Pollfd::SIZE, "pollfd size");
+    assert_eq!(offset_of!(libc::pollfd, fd), abi::Pollfd::OFFSET_FD, "pollfd.fd");
+    assert_eq!(offset_of!(libc::pollfd, events), abi::Pollfd::OFFSET_EVENTS, "pollfd.events");
+    assert_eq!(offset_of!(libc::pollfd, revents), abi::Pollfd::OFFSET_REVENTS, "pollfd.revents");
 }

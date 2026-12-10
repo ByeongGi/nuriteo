@@ -105,6 +105,10 @@ const flagTypes = {
   ioctl: "u32",
   magic: "i64",
   statfs: "i64",
+  poll: "i16",
+  epoll: "u32",
+  eventfd: "u32",
+  timer: "u32",
 };
 
 function flagType(group, value) {
@@ -123,7 +127,7 @@ function fieldShape(field) {
   return { scalar: match[1], count: Number(match[2]) };
 }
 
-const scalarSizes = { u8: 1, u16: 2, u32: 4, i32: 4, u64: 8, i64: 8 };
+const scalarSizes = { u8: 1, u16: 2, i16: 2, u32: 4, i32: 4, u64: 8, i64: 8 };
 
 function arrayOffset(offset, width) {
   return offset === 0 ? `index * ${width}` : `${offset} + index * ${width}`;
@@ -218,6 +222,10 @@ const argKinds = {
   off: { type: "i64", decode: (a) => a },
   uint: { type: "u32", decode: (a) => `uint(${a})` },
   pid: { type: "i32", decode: (a) => `sint(${a})` },
+  int: { type: "i32", decode: (a) => `sint(${a})` },
+  pipe_flags: { type: "PipeFlags", decode: (a) => `PipeFlags::decode(${a})?` },
+  eventfd_flags: { type: "EventFdFlags", decode: (a) => `EventFdFlags::decode(${a})?` },
+  epoll_create_flags: { type: "EpollCreateFlags", decode: (a) => `EpollCreateFlags::decode(${a})?` },
   owner_id: { type: "Option<u32>", decode: (a) => `owner_id(${a})` },
   close_range_flags: { type: "CloseRangeFlags", decode: (a) => `CloseRangeFlags::decode(${a})?` },
   getrandom_flags: { type: "GetrandomFlags", decode: (a) => `GetrandomFlags::decode(${a})?` },
@@ -311,6 +319,14 @@ function argField(call, arg, index) {
     if (arg.dir === "in") return { type: "Vec<&'f [u8]>", borrows: true, decode: `r.iovec_in(${raw}, ${count})?` };
     return { type: "Vec<&'f mut [u8]>", borrows: true, decode: `r.iovec_out(${raw}, ${count})?` };
   }
+  if (arg.type === "sigset") {
+    return { type: "Option<u64>", decode: `r.sigset(${raw}, a[${argIndex(call, arg.size.arg)}])?` };
+  }
+  if (arg.type === "struct_array") {
+    if (arg.dir === "in") throw new Error(`${call.name}.${arg.name}: input struct arrays are not supported`);
+    const count = `a[${argIndex(call, arg.count.arg)}]`;
+    return { type: "&'f mut [u8]", borrows: true, decode: `r.array(${raw}, ${count}, ${structName(arg.struct)}::SIZE)?` };
+  }
   if (arg.type === "struct" && arg.dir === "in") {
     const typeName = structName(arg.struct);
     const decode = `${typeName}::decode(r.input(${raw}, ${typeName}::SIZE as u64)?)`;
@@ -381,6 +397,14 @@ const decodeArms = callTypes
   })
   .join("\n");
 
+const typeImportNames = [
+  "AccessMode", "AtFlags", "ClockId", "CloseRangeFlags", "DirFd", "Dup3Flags", "EpollCreateFlags", "EventFdFlags",
+  "FcntlCmd", "Fd", "GetrandomFlags", "Mode", "OpenFlags", "PathArg", "PipeFlags", "RenameFlags", "StatxMask",
+  "Whence", "owner_id", "sint", "uint",
+];
+const decoderText = callTypes.flatMap((entry) => entry.fields.map(({ field }) => `${field.type} ${field.decode}`)).join("\n");
+const typeImports = typeImportNames.filter((name) => new RegExp(`\\b${name}\\b`).test(decoderText)).join(", ");
+
 const errnoEntries = Object.entries(table.errno);
 const statusVariant = { implemented: "Implemented", enosys: "Enosys", not_planned: "NotPlanned" };
 
@@ -396,10 +420,7 @@ const flagModules = Object.entries(table.flags)
 const abiRust = `// ${syscallNotice}
 
 use super::frame::{Regions, len};
-use super::types::{
-    AccessMode, AtFlags, ClockId, CloseRangeFlags, DirFd, Dup3Flags, FcntlCmd, Fd, GetrandomFlags,
-    Mode, OpenFlags, PathArg, RenameFlags, StatxMask, Whence, owner_id, sint, uint,
-};
+use super::types::{${typeImports}};
 
 /// Magic number at the start of every syscall request frame.
 pub const FRAME_MAGIC: u32 = 0x${frameMagic.toString(16)};
