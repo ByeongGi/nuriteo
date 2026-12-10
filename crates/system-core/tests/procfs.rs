@@ -348,7 +348,7 @@ fn status_lists_the_fields_procps_and_node_read_in_linux_order() {
         ("Uid", "1000\t1000\t1000\t1000".to_string()),
         ("Gid", "1000\t1000\t1000\t1000".to_string()),
         ("FDSize", "64".to_string()),
-        ("Groups", " ".to_string()),
+        ("Groups", "1000 ".to_string()),
         ("Threads", "1".to_string()),
         ("SigQ", format!("2/{}", u64::MAX)),
         ("SigPnd", hex(usr2)),

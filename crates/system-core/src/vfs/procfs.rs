@@ -659,7 +659,8 @@ impl Facts<'_> {
         line("Uid", &format!("{uid}\t{uid}\t{uid}\t{uid}"));
         line("Gid", &format!("{gid}\t{gid}\t{gid}\t{gid}"));
         line("FDSize", &self.fd_size());
-        line("Groups", &" ");
+        let groups: Vec<String> = process.cred.groups.iter().map(u32::to_string).collect();
+        line("Groups", &format!("{} ", groups.join(" ")));
         line("NStgid", &pid);
         line("NSpid", &pid);
         line("NSpgid", &process.pgid.as_u32());
