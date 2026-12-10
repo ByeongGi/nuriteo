@@ -43,6 +43,33 @@ export type LayerUsage = {
   readonly compiledBuiltins: () => readonly string[];
 };
 
+/** The process whose loop a pending WebAssembly compile keeps alive; exec can replace it in the same worker. */
+let wasmLoop: Loop | undefined;
+
+/**
+ * node::SpinEventLoop drains the platform's tasks before it lets the loop end, so a pending
+ * `WebAssembly.compile` or `instantiate` keeps the process alive. Each pending one holds a ref.
+ */
+function holdLoopForWasm(loop: Loop): void {
+  const installed = wasmLoop !== undefined;
+  wasmLoop = loop;
+  if (installed) return;
+  const wasm = WebAssembly as unknown as Record<string, unknown>;
+  for (const name of ["compile", "instantiate", "compileStreaming", "instantiateStreaming"]) {
+    const original = wasm[name];
+    if (typeof original !== "function") continue;
+    const held = function (this: unknown, ...args: unknown[]): Promise<unknown> {
+      const token = {};
+      const owner = wasmLoop;
+      owner?.ref(token);
+      return Promise.resolve(Reflect.apply(original, this, args)).finally(() => owner?.unref(token));
+    };
+    Object.defineProperty(held, "name", { value: name });
+    Object.defineProperty(held, "length", { value: original.length });
+    Object.defineProperty(wasm, name, { value: held, writable: true, configurable: true, enumerable: false });
+  }
+}
+
 function symbolTable(entries: readonly (readonly [string, string])[], key: "name" | "description"): SymbolTable {
   return Object.fromEntries(entries.map(([name, description]) => [key === "name" ? name : description, Symbol(description)]));
 }
@@ -175,6 +202,7 @@ export function runNode(options: RunNodeOptions): void {
   };
 
   const loop = new Loop({ host, kernel, onUncaught: (error) => onFatal(error, false), onIdle: () => onIdle() });
+  holdLoopForWasm(loop);
   const signals = new SignalRouter(context.signals, loop);
   signals.resetAll();
   sys.rt_sigprocmask(SIG.SIG_SETMASK, 0n);
