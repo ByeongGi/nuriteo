@@ -9,3 +9,4 @@ await import("./soak.test.ts");
 await import("./static-cjs-factory-csp.test.ts");
 await import("./kernel-channel.test.ts");
 await import("./kernel-host.test.ts");
+await import("./storage-opfs.test.ts");

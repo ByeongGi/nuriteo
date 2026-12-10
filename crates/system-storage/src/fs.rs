@@ -1,0 +1,344 @@
+use crate::device::DeviceError;
+
+/// Identifies an inode. Numbers are never reused within one store.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Ino(pub u64);
+
+impl Ino {
+    /// The root directory of every store.
+    pub const ROOT: Self = Self(1);
+}
+
+/// A wall-clock time as `stat` reports it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Timespec {
+    /// Seconds since the Unix epoch.
+    pub sec: i64,
+    /// Nanoseconds within the second, below 1e9.
+    pub nsec: u32,
+}
+
+/// The type of an inode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum FileKind {
+    /// A regular file.
+    Regular,
+    /// A directory.
+    Directory,
+    /// A symbolic link.
+    Symlink,
+    /// A character device node.
+    CharDev,
+    /// A block device node.
+    BlockDev,
+    /// A named pipe.
+    Fifo,
+    /// A Unix socket node.
+    Socket,
+}
+
+/// What [`FileStore::create`] makes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NodeKind {
+    /// An empty regular file.
+    Regular,
+    /// An empty directory.
+    Directory,
+    /// A symbolic link holding this target text.
+    Symlink(Vec<u8>),
+    /// A character device with this encoded device number.
+    CharDev(u64),
+    /// A block device with this encoded device number.
+    BlockDev(u64),
+    /// A named pipe.
+    Fifo,
+    /// A Unix socket node.
+    Socket,
+}
+
+impl NodeKind {
+    /// The file type this node gets.
+    #[must_use]
+    pub fn file_kind(&self) -> FileKind {
+        match self {
+            Self::Regular => FileKind::Regular,
+            Self::Directory => FileKind::Directory,
+            Self::Symlink(_) => FileKind::Symlink,
+            Self::CharDev(_) => FileKind::CharDev,
+            Self::BlockDev(_) => FileKind::BlockDev,
+            Self::Fifo => FileKind::Fifo,
+            Self::Socket => FileKind::Socket,
+        }
+    }
+}
+
+/// A new inode's type and ownership.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewInode {
+    /// What to create.
+    pub kind: NodeKind,
+    /// Permission bits, masked to `0o7777`.
+    pub perm: u32,
+    /// Owner.
+    pub uid: u32,
+    /// Group.
+    pub gid: u32,
+}
+
+/// Everything `stat` reads from an inode, except what the kernel derives (`ino`, `dev`, blocks).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Attr {
+    /// The file type.
+    pub kind: FileKind,
+    /// Permission bits (`0o7777`).
+    pub perm: u32,
+    /// Owner.
+    pub uid: u32,
+    /// Group.
+    pub gid: u32,
+    /// Directory entries naming this inode; a directory counts `.` and each child's `..`.
+    pub nlink: u32,
+    /// Bytes for files and symlinks; 20 bytes per entry plus two for directories, as tmpfs reports.
+    pub size: u64,
+    /// The device number of a device node, zero otherwise.
+    pub rdev: u64,
+    /// Last access, changed only through [`FileStore::set_attr`].
+    pub atime: Timespec,
+    /// Last data or entry change.
+    pub mtime: Timespec,
+    /// Last inode change.
+    pub ctime: Timespec,
+    /// Creation.
+    pub btime: Timespec,
+}
+
+/// The attributes [`FileStore::set_attr`] changes; `None` keeps the current value. `ctime`
+/// always becomes the call's `now`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SetAttr {
+    /// New permission bits.
+    pub perm: Option<u32>,
+    /// New owner.
+    pub uid: Option<u32>,
+    /// New group.
+    pub gid: Option<u32>,
+    /// New access time; the kernel resolves `UTIME_NOW` before calling.
+    pub atime: Option<Timespec>,
+    /// New modification time.
+    pub mtime: Option<Timespec>,
+}
+
+/// How [`FileStore::rename`] treats an existing target, as `renameat2` flags select.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RenameMode {
+    /// Replace the target (plain `rename`).
+    Replace,
+    /// Fail with [`Error::Exists`] if the target exists (`RENAME_NOREPLACE`).
+    NoReplace,
+    /// Swap two existing entries (`RENAME_EXCHANGE`).
+    Exchange,
+}
+
+/// One directory entry, in name order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DirEntry {
+    /// The entry's name.
+    pub name: Vec<u8>,
+    /// The inode it names.
+    pub ino: Ino,
+    /// That inode's type.
+    pub kind: FileKind,
+}
+
+/// Why a store operation failed. The first group maps one to one onto an errno; the rest are
+/// storage failures the kernel reports as `EIO`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Error {
+    /// `ENOENT`: a name or inode does not exist, or the parent was removed.
+    NotFound,
+    /// `EEXIST`: the name is taken.
+    Exists,
+    /// `ENOTDIR`: a directory was required.
+    NotDir,
+    /// `EISDIR`: a non-directory was required.
+    IsDir,
+    /// `ENOTEMPTY`: the directory has entries.
+    NotEmpty,
+    /// `EINVAL`: an invalid name, or a directory moved into itself.
+    Invalid,
+    /// `ENAMETOOLONG`: a name longer than 255 bytes.
+    NameTooLong,
+    /// `EPERM`: hard link to a directory.
+    NotPermitted,
+    /// The device failed.
+    Device(DeviceError),
+    /// Stored bytes inside the committed region fail a check.
+    Corrupt(String),
+    /// A stored file was written by an unsupported format version.
+    Version {
+        /// The kind of file (`superblock`, `checkpoint`, `journal`, `pack`).
+        file: &'static str,
+        /// The version found.
+        found: u32,
+        /// The version this build reads.
+        supported: u32,
+    },
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotFound => f.write_str("no such file or directory"),
+            Self::Exists => f.write_str("file exists"),
+            Self::NotDir => f.write_str("not a directory"),
+            Self::IsDir => f.write_str("is a directory"),
+            Self::NotEmpty => f.write_str("directory not empty"),
+            Self::Invalid => f.write_str("invalid argument"),
+            Self::NameTooLong => f.write_str("file name too long"),
+            Self::NotPermitted => f.write_str("operation not permitted"),
+            Self::Device(err) => write!(f, "storage device failed: {err}"),
+            Self::Corrupt(what) => write!(f, "storage is corrupt: {what}"),
+            Self::Version {
+                file,
+                found,
+                supported,
+            } => write!(
+                f,
+                "{file} has format version {found}; this build reads version {supported}"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+impl From<DeviceError> for Error {
+    fn from(err: DeviceError) -> Self {
+        Self::Device(err)
+    }
+}
+
+/// The inode-level filesystem the kernel's VFS drives. Path walking, permissions, open file
+/// descriptions, and errno selection beyond [`Error`] stay in the kernel.
+///
+/// Every mutation takes the kernel's `now` so replay reproduces times exactly.
+pub trait FileStore {
+    /// Reads an inode's attributes.
+    ///
+    /// # Errors
+    /// [`Error::NotFound`] for an unknown inode.
+    fn attr(&self, ino: Ino) -> Result<Attr, Error>;
+
+    /// Finds `name` in the directory `dir`.
+    ///
+    /// # Errors
+    /// [`Error::NotFound`] or [`Error::NotDir`].
+    fn lookup(&self, dir: Ino, name: &[u8]) -> Result<Ino, Error>;
+
+    /// Returns the directory holding `dir`'s `..`; the root is its own parent.
+    ///
+    /// # Errors
+    /// [`Error::NotFound`] or [`Error::NotDir`].
+    fn parent(&self, dir: Ino) -> Result<Ino, Error>;
+
+    /// Lists up to `max` entries of `dir` whose names sort after `after`.
+    ///
+    /// # Errors
+    /// [`Error::NotFound`] or [`Error::NotDir`].
+    fn read_dir(&self, dir: Ino, after: Option<&[u8]>, max: usize) -> Result<Vec<DirEntry>, Error>;
+
+    /// Returns a symlink's target.
+    ///
+    /// # Errors
+    /// [`Error::NotFound`], or [`Error::Invalid`] for a non-symlink.
+    fn readlink(&self, ino: Ino) -> Result<Vec<u8>, Error>;
+
+    /// Creates `name` in `parent`.
+    ///
+    /// # Errors
+    /// [`Error::Exists`], [`Error::NotFound`] for a removed parent, name errors.
+    fn create(
+        &mut self,
+        parent: Ino,
+        name: &[u8],
+        node: NewInode,
+        now: Timespec,
+    ) -> Result<Ino, Error>;
+
+    /// Adds a hard link `name` in `parent` to the non-directory `ino`.
+    ///
+    /// # Errors
+    /// [`Error::NotPermitted`] for a directory, [`Error::NotFound`] for an unlinked inode,
+    /// [`Error::Exists`].
+    fn link(&mut self, parent: Ino, name: &[u8], ino: Ino, now: Timespec) -> Result<(), Error>;
+
+    /// Removes the non-directory entry `name`.
+    ///
+    /// # Errors
+    /// [`Error::NotFound`], [`Error::IsDir`].
+    fn unlink(&mut self, parent: Ino, name: &[u8], now: Timespec) -> Result<(), Error>;
+
+    /// Removes the empty directory `name`.
+    ///
+    /// # Errors
+    /// [`Error::NotFound`], [`Error::NotDir`], [`Error::NotEmpty`].
+    fn rmdir(&mut self, parent: Ino, name: &[u8], now: Timespec) -> Result<(), Error>;
+
+    /// Moves or swaps an entry in one step, with `renameat2` rules.
+    ///
+    /// # Errors
+    /// [`Error::NotFound`], [`Error::Exists`], [`Error::IsDir`], [`Error::NotDir`],
+    /// [`Error::NotEmpty`], [`Error::Invalid`] for a directory moved below itself.
+    fn rename(
+        &mut self,
+        from_parent: Ino,
+        from_name: &[u8],
+        to_parent: Ino,
+        to_name: &[u8],
+        mode: RenameMode,
+        now: Timespec,
+    ) -> Result<(), Error>;
+
+    /// Changes attributes and sets `ctime` to `now`.
+    ///
+    /// # Errors
+    /// [`Error::NotFound`].
+    fn set_attr(&mut self, ino: Ino, set: SetAttr, now: Timespec) -> Result<(), Error>;
+
+    /// Reads file bytes at `off`; returns the count, zero at or past the end. Holes read as zeros.
+    ///
+    /// # Errors
+    /// [`Error::NotFound`], [`Error::IsDir`] for a non-file, storage errors.
+    fn read(&mut self, ino: Ino, off: u64, buf: &mut [u8]) -> Result<usize, Error>;
+
+    /// Writes all of `data` at `off`, growing the file, and sets `mtime` and `ctime` to `now`.
+    /// An empty `data` changes nothing.
+    ///
+    /// # Errors
+    /// [`Error::NotFound`], [`Error::IsDir`] for a non-file, storage errors.
+    fn write(&mut self, ino: Ino, off: u64, data: &[u8], now: Timespec) -> Result<(), Error>;
+
+    /// Sets a file's size, cutting or zero-extending, and sets `mtime` and `ctime` to `now`.
+    ///
+    /// # Errors
+    /// [`Error::NotFound`], [`Error::IsDir`] for a non-file, storage errors.
+    fn truncate(&mut self, ino: Ino, len: u64, now: Timespec) -> Result<(), Error>;
+
+    /// Notes that the kernel holds `ino` open; an unlinked inode lives until its last release.
+    ///
+    /// # Errors
+    /// [`Error::NotFound`].
+    fn retain(&mut self, ino: Ino) -> Result<(), Error>;
+
+    /// Drops one [`FileStore::retain`]; frees the inode once no entry and no holder remain.
+    ///
+    /// # Errors
+    /// [`Error::NotFound`].
+    fn release(&mut self, ino: Ino) -> Result<(), Error>;
+
+    /// Makes every change so far durable (`fsync`, `syncfs`, exit).
+    ///
+    /// # Errors
+    /// Storage errors.
+    fn commit(&mut self) -> Result<(), Error>;
+}

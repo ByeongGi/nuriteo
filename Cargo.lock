@@ -4003,6 +4003,17 @@ name = "system-core"
 version = "0.1.0"
 
 [[package]]
+name = "system-storage"
+version = "0.1.0"
+
+[[package]]
+name = "system-storage-wasm"
+version = "0.1.0"
+dependencies = [
+ "system-storage",
+]
+
+[[package]]
 name = "system-wasm"
 version = "0.1.0"
 dependencies = [
