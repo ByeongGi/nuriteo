@@ -35,12 +35,12 @@ function escapeRegex(char: string): string {
   return char.replace(REGEX_SPECIAL, "\\$&");
 }
 
-/** Whether `pattern` has an unquoted `*`, `?` or `[`: only then is it a pattern rather than a literal. */
+/** Whether `pattern` has an unquoted `*`, `?` or bracket expression: only then is it a pattern rather than a literal. */
 export function hasMagic(pattern: string): boolean {
   for (let at = 0; at < pattern.length; at += 1) {
     const char = pattern[at];
     if (char === "\\") at += 1;
-    else if (char === "*" || char === "?" || char === "[") return true;
+    else if (char === "*" || char === "?" || (char === "[" && bracket(pattern, at, {}) !== undefined)) return true;
   }
   return false;
 }

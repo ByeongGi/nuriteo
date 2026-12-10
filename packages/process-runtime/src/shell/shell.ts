@@ -583,7 +583,7 @@ export class Shell implements ExpandHost {
 
   /** `test` with the shell's dialect; the engine is shared with /usr/bin/test. */
   async runTest(args: readonly string[]): Promise<number> {
-    const { evaluateTest } = await import("../coreutils/lib/test.ts");
+    const { evaluateTest } = await (testEngine ??= import("../coreutils/lib/test.ts"));
     return evaluateTest(args, this.sys, this.bash ? "gnu" : "dash", (message) => this.error(`test: ${message}`));
   }
 
@@ -1423,6 +1423,9 @@ export interface JobControl {
 }
 
 class RedirectError extends Error {}
+
+/** Loaded on the first `test`, then reused: a fresh `import()` per call costs a module resolution. */
+let testEngine: Promise<typeof import("../coreutils/lib/test.ts")> | undefined;
 
 /** glibc's `strsignal`, as dash prints a job's death. */
 const SIGNAL_TEXT: Readonly<Record<number, string>> = {

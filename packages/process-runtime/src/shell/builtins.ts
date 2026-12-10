@@ -13,6 +13,8 @@ import { signalName, signalNames, signalNumber } from "./signals.ts";
 const { at: AT, seek: SEEK, rlimit: RLIMIT } = SYSCALL_FLAGS;
 const decoder = new TextDecoder();
 const encoder = new TextEncoder();
+/** Loaded on the first `printf`, then reused. */
+let printfEngine: Promise<typeof import("../coreutils/lib/printf.ts")> | undefined;
 const KEYWORDS = new Set(["if", "then", "else", "elif", "fi", "do", "done", "case", "esac", "while", "until", "for", "{", "}", "!", "in"]);
 
 /** dash's quoting for `set`, `export -p`, `alias`: always single quotes. */
@@ -541,7 +543,7 @@ const local: Builtin = (shell, args) => {
 };
 
 const printf: Builtin = async (shell, args) => {
-  const { printfTo } = await import("../coreutils/lib/printf.ts");
+  const { printfTo } = await (printfEngine ??= import("../coreutils/lib/printf.ts"));
   let rest = args;
   if (rest[0] === "--") rest = rest.slice(1);
   else if (rest[0] !== undefined && /^-./.test(rest[0])) {
