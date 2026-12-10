@@ -10,6 +10,21 @@ use crate::vfs::{Backing, FileType, Fs, Node, Vnode};
 /// Largest chunk the host fills per `random` call; browsers cap `getRandomValues` at 64 KiB.
 pub(super) const RANDOM_CHUNK: usize = 65_536;
 
+/// The largest regular file, as the filesystem's `s_maxbytes`: past it `ftruncate` fails and
+/// a write stops with `EFBIG`, as Linux treats a filesystem with a smaller maximum. File bytes
+/// live dense in the kernel's memory, which a 32-bit wasm module caps at 4 GiB in all.
+pub(super) const MAX_FILE_BYTES: u64 = 1 << 30;
+
+/// Grows `data` to `len` zeroed bytes, or fails with `ENOSPC` when the kernel's memory cannot
+/// hold them, as a full tmpfs does; never aborts on a failed allocation.
+pub(super) fn grow(data: &mut Vec<u8>, len: usize) -> Result<(), Errno> {
+    if let Some(more) = len.checked_sub(data.len()).filter(|more| *more > 0) {
+        data.try_reserve_exact(more).map_err(|_| Errno::ENOSPC)?;
+    }
+    data.resize(len, 0);
+    Ok(())
+}
+
 impl Cx<'_> {
     /// `read`, `readv`, `pread64`, and `preadv`: `offset` of `None` uses and advances the file
     /// offset.
@@ -118,12 +133,16 @@ impl Cx<'_> {
         let mut position = offset.unwrap_or_else(|| file.offset.get());
         let mut total = 0;
         for buf in bufs {
-            position = match self.write_at(&file, buf, position) {
-                Ok(end) => end,
+            let written;
+            (position, written) = match self.write_at(&file, buf, position) {
+                Ok(done) => done,
                 Err(errno) if total == 0 => return Err(errno),
                 Err(_) => break,
             };
-            total += buf.len();
+            total += written;
+            if written < buf.len() {
+                break;
+            }
         }
         if offset.is_none() && advances(&file) {
             file.offset.set(position);
@@ -134,13 +153,19 @@ impl Cx<'_> {
         Ok(count(total))
     }
 
-    /// Writes `buf` at `offset`, or at the end with `O_APPEND`, and returns the end offset.
-    fn write_at(&mut self, file: &OpenFile, buf: &[u8], offset: u64) -> Result<u64, Errno> {
+    /// Writes `buf` at `offset`, or at the end with `O_APPEND`, and returns the end offset and
+    /// the bytes written: fewer than `buf` holds when the write reaches [`MAX_FILE_BYTES`].
+    fn write_at(
+        &mut self,
+        file: &OpenFile,
+        buf: &[u8],
+        offset: u64,
+    ) -> Result<(u64, usize), Errno> {
         let id = match file.kind {
             FileKind::Regular(id) => id,
             FileKind::Device(_, Device::Full) => return Err(Errno::ENOSPC),
             FileKind::Device(_, Device::Null | Device::Zero | Device::Random | Device::Urandom) => {
-                return Ok(offset + buf.len() as u64);
+                return Ok((offset + buf.len() as u64, buf.len()));
             }
             FileKind::Epoll(_) => return Err(Errno::EINVAL),
             FileKind::Directory(_)
@@ -162,21 +187,24 @@ impl Cx<'_> {
         let Node::File(data) = &mut inode.node else {
             unreachable!("regular open files point at files")
         };
-        let start = if append {
-            data.len()
-        } else {
-            usize::try_from(offset).map_err(|_| Errno::EFBIG)?
-        };
+        let start = if append { data.len() as u64 } else { offset };
+        if buf.is_empty() {
+            return Ok((start, 0));
+        }
+        if start >= MAX_FILE_BYTES {
+            return Err(Errno::EFBIG);
+        }
+        let start = usize::try_from(start).expect("below MAX_FILE_BYTES");
+        let room = usize::try_from(MAX_FILE_BYTES).expect("fits usize") - start;
+        let buf = &buf[..buf.len().min(room)];
         let end = start + buf.len();
         if data.len() < end {
-            data.resize(end, 0);
+            grow(data, end)?;
         }
         data[start..end].copy_from_slice(buf);
-        if !buf.is_empty() {
-            inode.mtime = now;
-            inode.ctime = now;
-        }
-        Ok(end as u64)
+        inode.mtime = now;
+        inode.ctime = now;
+        Ok((end as u64, buf.len()))
     }
 
     pub(super) fn lseek(&mut self, fd: Fd, offset: i64, whence: Whence) -> SysResult {

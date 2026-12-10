@@ -710,6 +710,13 @@ fn ftruncate(s: &mut Script) {
     s.step(sys::lseek(fd.clone(), 0, seek::SEEK_CUR));
     s.step(sys::ftruncate(fd.clone(), -1));
     s.step(sys::fstat(fd.clone()));
+    s.step(sys::ftruncate(fd.clone(), 1 << 23));
+    s.step(sys::pwrite(fd.clone(), b"z", (1 << 23) + 3));
+    s.step(sys::pread(fd.clone(), 8, (1 << 23) - 2));
+    s.step(sys::pread(fd.clone(), 4, 4));
+    s.step(sys::fstat(fd.clone()));
+    s.step(sys::ftruncate(fd.clone(), 2));
+    s.step(sys::pread(fd.clone(), 32, 0));
     s.step(sys::close(fd));
     let ro = s.step(sys::openat(cwd(), p("f"), RDONLY, 0));
     s.step(sys::ftruncate(ro.clone(), 0));

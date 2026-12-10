@@ -80,7 +80,7 @@ impl Cx<'_> {
     }
 
     pub(super) fn ftruncate(&mut self, fd: Fd, length: i64) -> SysResult {
-        let length = usize::try_from(length).map_err(|_| Errno::EINVAL)?;
+        let length = u64::try_from(length).map_err(|_| Errno::EINVAL)?;
         let file = self.file(fd)?;
         let FileKind::Regular(id) = file.kind else {
             return Err(Errno::EINVAL);
@@ -88,12 +88,16 @@ impl Cx<'_> {
         if !file.access().writable() {
             return Err(Errno::EINVAL);
         }
+        if length > super::io::MAX_FILE_BYTES {
+            return Err(Errno::EFBIG);
+        }
+        let length = usize::try_from(length).expect("below MAX_FILE_BYTES");
         let now = self.now();
         let inode = self.vfs.inode_mut(id);
         let Node::File(data) = &mut inode.node else {
             unreachable!("regular open files point at files")
         };
-        data.resize(length, 0);
+        super::io::grow(data, length)?;
         self.vfs.modified(id, now);
         Ok(0)
     }

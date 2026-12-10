@@ -85,6 +85,14 @@ function field(record: Message, key: string): Message {
   assert.equal(claimed["pidAfter"], overclaimer.task, "and the kernel keeps serving");
   await overclaimer.terminate();
   check("a frame whose header claims more than its slot is answered with EINVAL, not kernel death");
+
+  const huge = await main.openat(AT.AT_FDCWD, "/workspace/huge", O.O_CREAT | O.O_RDWR, 0o644);
+  await assert.rejects(main.ftruncate(huge, 2 ** 31), (error) => error instanceof SyscallError && !(error instanceof KernelDiedError) && error.errno === ERRNO.EFBIG);
+  await assert.rejects(main.pwrite64(huge, new Uint8Array(8), 2 ** 31), (error) => error instanceof SyscallError && error.errno === ERRNO.EFBIG);
+  await main.ftruncate(huge, 1 << 20);
+  assert.equal((await main.fstat(huge)).st_size, 1 << 20, "a file within the limit grows and the kernel keeps serving");
+  await main.close(huge);
+  check("ftruncate and pwrite past the 1 GiB file limit fail with EFBIG instead of killing the kernel");
   await Promise.all([guest, reader, writer].map((done) => done.terminate()));
   await shutdown(kernel);
 }
