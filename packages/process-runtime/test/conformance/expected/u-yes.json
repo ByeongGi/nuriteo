@@ -1,0 +1,41 @@
+{
+ "reference": "coreutils 9.1-1, dash 0.5.12-2, diffutils 1:3.8-4, findutils 4.9.0-4, grep 3.8-5, sed 4.9-1+deb12u1",
+ "cases": {
+  "default": {
+   "hash": "af82f23bd915898f",
+   "stdout": "y\ny\ny\n",
+   "stderr": "",
+   "status": 0
+  },
+  "strings": {
+   "hash": "7b4233635adaa89e",
+   "stdout": "a b\na b\n\n\n-n\n",
+   "stderr": "",
+   "status": 0
+  },
+  "volume": {
+   "hash": "62ee22619f801910",
+   "stdout": "200000\nabc\n",
+   "stderr": "",
+   "status": 0
+  },
+  "sigpipe-status": {
+   "hash": "e7dd1031777eba55",
+   "stdout": "done\n",
+   "stderr": "",
+   "status": 0
+  },
+  "help-version": {
+   "hash": "a9b21763c01cb818",
+   "stdout": "0\n0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "bad-option": {
+   "hash": "798cc12ea33996a3",
+   "stdout": "0\n",
+   "stderr": "yes: invalid option -- 'x'\nTry 'yes --help' for more information.\n",
+   "status": 0
+  }
+ }
+}

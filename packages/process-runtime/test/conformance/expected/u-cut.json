@@ -1,0 +1,149 @@
+{
+ "reference": "coreutils 9.1-1, dash 0.5.12-2, diffutils 1:3.8-4, findutils 4.9.0-4, grep 3.8-5, sed 4.9-1+deb12u1",
+ "cases": {
+  "fields": {
+   "hash": "2f7fec512bd0c9de",
+   "stdout": "b\ne\nnodelim\nx\nname,city\nann,Oslo\nbob,Lima\ncy,Pune\nage,city\n31,Oslo\n27,Lima\n45,Pune\nname,age\nann,31\nbob,27\ncy,45\n",
+   "stderr": "",
+   "status": 0
+  },
+  "fields-tab-default": {
+   "hash": "b71b996036b3bd74",
+   "stdout": "b\n2\n\na\tc\n1\t3\nx\tz\nalpha\nbeta\ngamma\n",
+   "stderr": "",
+   "status": 0
+  },
+  "only-delimited": {
+   "hash": "29716edfcbf5e31c",
+   "stdout": "b\ne\nx\n",
+   "stderr": "",
+   "status": 0
+  },
+  "complement-fields": {
+   "hash": "acb3d3d61599ef03",
+   "stdout": "a:c\nd\nnodelim\n:\n",
+   "stderr": "",
+   "status": 0
+  },
+  "output-delimiter": {
+   "hash": "24120f2d305a1eeb",
+   "stdout": "aXXc\nd\nnodelim\nXX\nname | age\nann | 31\nbob | 27\ncy | 45\nname\nann\nbob\ncy\n",
+   "stderr": "",
+   "status": 0
+  },
+  "chars": {
+   "hash": "650a8ed4ed20bba9",
+   "stdout": "lph\neta\namm\nap\nbt\ngm\nontwo three\nfo five\n  dented line\nap\nbt\ngm\nalph\nbeta\ngamm\nhree\n\nd line\n",
+   "stderr": "",
+   "status": 0
+  },
+  "complement-chars": {
+   "hash": "7e984eba56adf681",
+   "stdout": "apha\nbta\ngmma\n two three\nr five\nndented line\n",
+   "stderr": "",
+   "status": 0
+  },
+  "chars-output-delimiter": {
+   "hash": "8b78f0b801a2463c",
+   "stdout": "a\nb\ng\na,p\nb,t\ng,m\nal:ha\nbe:a\nga:ma\n",
+   "stderr": "",
+   "status": 0
+  },
+  "repeated-fields": {
+   "hash": "84bbcb78d42a88aa",
+   "stdout": "a\nd\nnodelim\n\n",
+   "stderr": "",
+   "status": 0
+  },
+  "nul-delimiter": {
+   "hash": "301063aa9bc2d559",
+   "stdout": "a:b:c\nd:e\nnodelim\n:x:\n",
+   "stderr": "",
+   "status": 0
+  },
+  "zero-terminated": {
+   "hash": "54b4fa8cf477aeb4",
+   "stdout": "a\u0000b\u0000d\u0000",
+   "stderr": "",
+   "status": 0
+  },
+  "no-trailing-newline": {
+   "hash": "122826fa50525286",
+   "stdout": "fir\nno \nfirst\nnewline\n",
+   "stderr": "",
+   "status": 0
+  },
+  "crlf": {
+   "hash": "b575b735d67053bc",
+   "stdout": "dos\nlin\n\r\ne\r\n",
+   "stderr": "",
+   "status": 0
+  },
+  "bytes-of-utf8": {
+   "hash": "cb95e041de423cde",
+   "stdoutBase64": "Y2FmwwpuYcOvCsMKrwo=",
+   "stderr": "",
+   "status": 0
+  },
+  "binary": {
+   "hash": "a7e2d1117212aec2",
+   "stdout": "\u0000\u0001\u0002\u0003\u0004\n\u000b\f\r\u000e\u000f\n\u0002\n\r\n",
+   "stderr": "",
+   "status": 0
+  },
+  "empty": {
+   "hash": "1aac6d578388bfe4",
+   "stdout": "status 0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "names": {
+   "hash": "c655ecb8f3413c7f",
+   "stdout": "s\ns\na\nb\ng\n",
+   "stderr": "",
+   "status": 0
+  },
+  "ignored-n": {
+   "hash": "c57cc5143b2b8111",
+   "stdout": "a\nb\ng\n",
+   "stderr": "",
+   "status": 0
+  },
+  "missing": {
+   "hash": "d13ebc53a6edce71",
+   "stdout": "alpha\nbeta\ngamma\nstatus 1\n",
+   "stderr": "cut: nope: No such file or directory\n",
+   "status": 0
+  },
+  "directory": {
+   "hash": "b220c6eb9b4e4a66",
+   "stdout": "status 1\n",
+   "stderr": "cut: dir: Is a directory\n",
+   "status": 0
+  },
+  "list-errors": {
+   "hash": "dc772587ed551f8d",
+   "stdout": "1\n1\n1\n1\n1\n1\n1\n",
+   "stderr": "cut: you must specify a list of bytes, characters, or fields\nTry 'cut --help' for more information.\ncut: byte/character positions are numbered from 1\nTry 'cut --help' for more information.\ncut: invalid decreasing range\nTry 'cut --help' for more information.\ncut: fields are numbered from 1\nTry 'cut --help' for more information.\ncut: invalid byte/character position 'x'\nTry 'cut --help' for more information.\ncut: invalid field value 'x'\nTry 'cut --help' for more information.\ncut: invalid range with no endpoint: -\nTry 'cut --help' for more information.\n",
+   "status": 0
+  },
+  "option-errors": {
+   "hash": "4e32d261ce865bc1",
+   "stdout": "1\n1\n1\n1\n1\n",
+   "stderr": "cut: only one list may be specified\nTry 'cut --help' for more information.\ncut: the delimiter must be a single character\nTry 'cut --help' for more information.\ncut: suppressing non-delimited lines makes sense\n\tonly when operating on fields\nTry 'cut --help' for more information.\ncut: an input delimiter may be specified only when operating on fields\nTry 'cut --help' for more information.\ncut: byte/character offset '1000000000000000000000' is too large\nTry 'cut --help' for more information.\n",
+   "status": 0
+  },
+  "bad-option": {
+   "hash": "b3aacbe969cc823d",
+   "stdout": "1\n",
+   "stderr": "cut: invalid option -- 'k'\nTry 'cut --help' for more information.\n",
+   "status": 0
+  },
+  "large": {
+   "hash": "d78673cf0b990630",
+   "stdout": "29\n30\n\n",
+   "stderr": "",
+   "status": 0
+  }
+ }
+}
