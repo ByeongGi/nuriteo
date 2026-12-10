@@ -6,5 +6,10 @@ export const TEXT_UTILITIES: UtilityTable = {
   echo: async () => (await import("./echo.ts")).default,
   printf: async () => (await import("./printf.ts")).default,
   test: async () => (await import("./test.ts")).default,
-  "[": async () => (await import("./test.ts")).bracket
+  "[": async () => (await import("./test.ts")).bracket,
+  head: async () => (await import("./head.ts")).default,
+  tail: async () => (await import("./tail.ts")).default,
+  wc: async () => (await import("./wc.ts")).default,
+  seq: async () => (await import("./seq.ts")).default,
+  tr: async () => (await import("./tr.ts")).default
 };
