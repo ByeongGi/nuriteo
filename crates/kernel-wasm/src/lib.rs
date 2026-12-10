@@ -14,7 +14,9 @@ pub mod driver;
 pub mod host;
 
 use driver::{Driver, Outcome};
-use host::WasmHost;
+use host::{WasmHost, decode_sockaddr, encode_sockaddr};
+use system_core::abi::Errno;
+use system_core::host::{ConnId, HostEvent};
 
 /// Reply fields the worker reads from wasm memory, laid out for a `DataView`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -224,6 +226,172 @@ pub extern "C" fn kernel_enosys_counts() -> u32 {
 #[unsafe(no_mangle)]
 pub extern "C" fn kernel_scratch() -> u32 {
     SCRATCH.with(|scratch| address(scratch.borrow().as_ptr()))
+}
+
+/// Address of a scratch buffer of `len` bytes for the host to write an argument into, such as
+/// the data of [`kernel_net_give`] or the path of [`kernel_watch`]. Valid until the next call.
+#[must_use]
+#[unsafe(no_mangle)]
+pub extern "C" fn kernel_buffer(len: u32) -> u32 {
+    SCRATCH.with(|scratch| {
+        let mut scratch = scratch.borrow_mut();
+        scratch.clear();
+        scratch.resize(length(len), 0);
+        address(scratch.as_ptr())
+    })
+}
+
+fn with_scratch<T>(run: impl FnOnce(&mut Vec<u8>) -> T) -> T {
+    SCRATCH.with(|scratch| run(&mut scratch.borrow_mut()))
+}
+
+fn errno_ret(errno: Errno) -> i32 {
+    -errno.as_raw()
+}
+
+/// Reports how a relayed connection went: `kind` `0` connected, `1` failed with `errno`, `2`
+/// the remote ended its stream, `3` the remote reset it. Returns how many replies wait.
+#[must_use]
+#[unsafe(no_mangle)]
+pub extern "C" fn kernel_net_event(kind: u32, conn: u32, errno: u32) -> u32 {
+    let conn = ConnId(conn);
+    let event = match kind {
+        0 => HostEvent::NetConnected(conn),
+        1 => HostEvent::NetFailed(
+            conn,
+            i32::try_from(errno)
+                .ok()
+                .and_then(Errno::from_raw)
+                .unwrap_or(Errno::ECONNREFUSED),
+        ),
+        2 => HostEvent::NetClosed(conn),
+        _ => HostEvent::NetReset(conn),
+    };
+    with_driver(|driver| {
+        driver.net_event(event);
+        count(driver.pending())
+    })
+}
+
+/// Moves up to `max` bytes the guest sent on `conn` to [`kernel_scratch`]. Returns `-1` for an
+/// unknown connection, else twice the byte count plus `1` once the guest's stream has ended.
+#[must_use]
+#[unsafe(no_mangle)]
+pub extern "C" fn kernel_net_take(conn: u32, max: u32) -> i32 {
+    let max = length(max.min(1 << 28));
+    with_driver(|driver| {
+        let Some(out) = driver.net_take(conn, max) else {
+            return -1;
+        };
+        let taken = i32::try_from(out.data.len()).expect("at most 2^28 bytes");
+        with_scratch(|scratch| {
+            scratch.clear();
+            scratch.extend_from_slice(&out.data);
+        });
+        taken * 2 + i32::from(out.fin)
+    })
+}
+
+/// Offers the first `len` bytes of [`kernel_buffer`] as bytes the remote end sent on `conn`;
+/// returns how many the guest took. Fewer means wait for the `net_recv_ready` import.
+#[must_use]
+#[unsafe(no_mangle)]
+pub extern "C" fn kernel_net_give(conn: u32, len: u32) -> u32 {
+    with_scratch(|scratch| {
+        let data = scratch.get(..length(len)).unwrap_or(scratch);
+        with_driver(|driver| count(driver.net_give(conn, data)))
+    })
+}
+
+/// Opens a host connection to the guest listener for the address in the first `dest_len` bytes
+/// of [`kernel_buffer`], from the peer address in the `peer_len` bytes after it. Returns the
+/// connection id, or `-errno`.
+#[must_use]
+#[unsafe(no_mangle)]
+pub extern "C" fn kernel_net_accept(dest_len: u32, peer_len: u32) -> i32 {
+    let (dest, peer) = with_scratch(|scratch| {
+        let dest_len = length(dest_len).min(scratch.len());
+        let (dest, rest) = scratch.split_at(dest_len);
+        let peer = rest.get(..length(peer_len)).unwrap_or(rest);
+        (decode_sockaddr(dest), decode_sockaddr(peer))
+    });
+    let (Some(dest), Some(peer)) = (dest, peer) else {
+        return errno_ret(Errno::EAFNOSUPPORT);
+    };
+    with_driver(|driver| match driver.net_accept(dest, peer) {
+        Ok(conn) => i32::try_from(conn).unwrap_or(i32::MAX),
+        Err(errno) => errno_ret(errno),
+    })
+}
+
+/// Writes every listening TCP socket to [`kernel_scratch`] as `(u32 pid, u32 address length,
+/// 28 address bytes)` records; returns the record count.
+#[must_use]
+#[unsafe(no_mangle)]
+pub extern "C" fn kernel_listeners() -> u32 {
+    let listeners = with_driver(|driver| driver.listeners());
+    with_scratch(|scratch| {
+        scratch.clear();
+        for event in &listeners {
+            let addr = encode_sockaddr(event.addr);
+            scratch.extend_from_slice(&event.pid.as_u32().to_le_bytes());
+            scratch.extend_from_slice(&count(addr.len()).to_le_bytes());
+            let at = scratch.len();
+            scratch.extend_from_slice(&addr);
+            scratch.resize(at + LISTENER_ADDRESS, 0);
+        }
+        count(listeners.len())
+    })
+}
+
+/// Room for a `sockaddr_in6` in a [`kernel_listeners`] record.
+const LISTENER_ADDRESS: usize = 28;
+
+/// Subscribes the host to inotify events on the absolute path in the first `len` bytes of
+/// [`kernel_buffer`]; returns the subscription id, or `-errno`.
+#[must_use]
+#[unsafe(no_mangle)]
+pub extern "C" fn kernel_watch(len: u32, mask: u32) -> i32 {
+    let path = with_scratch(|scratch| scratch.get(..length(len)).unwrap_or(scratch).to_vec());
+    with_driver(|driver| match driver.watch(&path, mask) {
+        Ok(watch) => i32::try_from(watch).unwrap_or(i32::MAX),
+        Err(errno) => errno_ret(errno),
+    })
+}
+
+/// Ends a host subscription; returns `1` when it existed.
+#[must_use]
+#[unsafe(no_mangle)]
+pub extern "C" fn kernel_unwatch(watch: u32) -> u32 {
+    with_driver(|driver| u32::from(driver.unwatch(watch)))
+}
+
+/// Writes the events for host subscriptions to [`kernel_scratch`] as `struct inotify_event`
+/// records, `wd` holding the subscription id or `-1` for an overflow; returns their byte length.
+#[must_use]
+#[unsafe(no_mangle)]
+pub extern "C" fn kernel_watch_events() -> u32 {
+    let events = with_driver(Driver::watch_events);
+    with_scratch(|scratch| {
+        scratch.clear();
+        for event in events {
+            let wd = event.watch.map_or(-1, |watch| watch.0.cast_signed());
+            let name = event.name.unwrap_or_default();
+            let padded = if name.is_empty() {
+                0
+            } else {
+                (name.len() + 4) & !3
+            };
+            scratch.extend_from_slice(&wd.to_le_bytes());
+            scratch.extend_from_slice(&event.mask.to_le_bytes());
+            scratch.extend_from_slice(&event.cookie.to_le_bytes());
+            scratch.extend_from_slice(&count(padded).to_le_bytes());
+            let at = scratch.len();
+            scratch.extend_from_slice(&name);
+            scratch.resize(at + padded, 0);
+        }
+        count(scratch.len())
+    })
 }
 
 /// Panics, so tests can check how the kernel worker handles a dead kernel.

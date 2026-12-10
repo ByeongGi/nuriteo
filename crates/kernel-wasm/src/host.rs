@@ -1,7 +1,11 @@
 //! The kernel's [`Host`] backed by functions the kernel worker passes in at instantiation.
 
-use system_core::abi::{Errno, Timespec};
-use system_core::host::{BlobId, Extent, Host, MemoryStorage, Storage, StorageError, StorageImage};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV6};
+
+use system_core::abi::{Errno, SockaddrIn, SockaddrIn6, Timespec, socket};
+use system_core::host::{
+    BlobId, ConnId, Extent, Host, MemoryStorage, PortEvent, Storage, StorageError, StorageImage,
+};
 use system_core::{ImageKind, Pid, ProcessImage, TaskId};
 
 const NANOS_PER_SEC: i64 = 1_000_000_000;
@@ -22,6 +26,12 @@ mod imports {
         pub(super) fn start_process(pid: u32, image: *const u8, len: usize) -> u32;
         pub(super) fn stop_process(pid: u32);
         pub(super) fn signal_pending(task: u32, pending: u32);
+        pub(super) fn watch_ready();
+        pub(super) fn net_connect(conn: u32, addr: *const u8, len: usize) -> u32;
+        pub(super) fn net_send_ready(conn: u32);
+        pub(super) fn net_recv_ready(conn: u32);
+        pub(super) fn net_reset(conn: u32);
+        pub(super) fn port_event(pid: u32, listening: u32, addr: *const u8, len: usize);
     }
 }
 
@@ -77,6 +87,20 @@ mod imports {
     pub(super) unsafe fn stop_process(_pid: u32) {}
 
     pub(super) unsafe fn signal_pending(_task: u32, _pending: u32) {}
+
+    pub(super) unsafe fn watch_ready() {}
+
+    pub(super) unsafe fn net_connect(_conn: u32, _addr: *const u8, _len: usize) -> u32 {
+        101
+    }
+
+    pub(super) unsafe fn net_send_ready(_conn: u32) {}
+
+    pub(super) unsafe fn net_recv_ready(_conn: u32) {}
+
+    pub(super) unsafe fn net_reset(_conn: u32) {}
+
+    pub(super) unsafe fn port_event(_pid: u32, _listening: u32, _addr: *const u8, _len: usize) {}
 }
 
 /// Reports a panic message to the kernel worker just before the module traps.
@@ -156,6 +180,105 @@ impl Host for WasmHost {
         // SAFETY: the import takes plain integers.
         unsafe { imports::signal_pending(task.as_u32(), u32::from(pending)) }
     }
+
+    fn watch_ready(&mut self) {
+        // SAFETY: the import takes no arguments.
+        unsafe { imports::watch_ready() }
+    }
+
+    /// The host must not call back into the module from this import; it answers later with
+    /// `kernel_net_event`.
+    fn net_connect(&mut self, conn: ConnId, addr: SocketAddr) -> Result<(), Errno> {
+        let bytes = encode_sockaddr(addr);
+        // SAFETY: the import only reads `bytes.len()` bytes at the pointer.
+        let errno = unsafe { imports::net_connect(conn.0, bytes.as_ptr(), bytes.len()) };
+        match errno {
+            0 => Ok(()),
+            raw => Err(i32::try_from(raw)
+                .ok()
+                .and_then(Errno::from_raw)
+                .unwrap_or(Errno::ENETUNREACH)),
+        }
+    }
+
+    fn net_send_ready(&mut self, conn: ConnId) {
+        // SAFETY: the import takes a plain integer.
+        unsafe { imports::net_send_ready(conn.0) }
+    }
+
+    fn net_recv_ready(&mut self, conn: ConnId) {
+        // SAFETY: the import takes a plain integer.
+        unsafe { imports::net_recv_ready(conn.0) }
+    }
+
+    fn net_reset(&mut self, conn: ConnId) {
+        // SAFETY: the import takes a plain integer.
+        unsafe { imports::net_reset(conn.0) }
+    }
+
+    fn port_event(&mut self, event: PortEvent) {
+        let bytes = encode_sockaddr(event.addr);
+        // SAFETY: the import only reads `bytes.len()` bytes at the pointer.
+        unsafe {
+            imports::port_event(
+                event.pid.as_u32(),
+                u32::from(event.listening),
+                bytes.as_ptr(),
+                bytes.len(),
+            );
+        }
+    }
+}
+
+/// `addr` as Linux lays it out: a 16-byte `sockaddr_in` or a 28-byte `sockaddr_in6`.
+#[must_use]
+pub fn encode_sockaddr(addr: SocketAddr) -> Vec<u8> {
+    match addr {
+        SocketAddr::V4(v4) => {
+            let mut bytes = vec![0; SockaddrIn::SIZE];
+            SockaddrIn {
+                sin_family: u16::try_from(socket::AF_INET).expect("small"),
+                sin_port: v4.port().to_be_bytes(),
+                sin_addr: v4.ip().octets(),
+                sin_zero: [0; 8],
+            }
+            .encode(&mut bytes);
+            bytes
+        }
+        SocketAddr::V6(v6) => {
+            let mut bytes = vec![0; SockaddrIn6::SIZE];
+            SockaddrIn6 {
+                sin6_family: u16::try_from(socket::AF_INET6).expect("small"),
+                sin6_port: v6.port().to_be_bytes(),
+                sin6_flowinfo: v6.flowinfo().to_be_bytes(),
+                sin6_addr: v6.ip().octets(),
+                sin6_scope_id: v6.scope_id(),
+            }
+            .encode(&mut bytes);
+            bytes
+        }
+    }
+}
+
+/// An IP address the host passed as `sockaddr_in` or `sockaddr_in6`, or `None`.
+#[must_use]
+pub fn decode_sockaddr(bytes: &[u8]) -> Option<SocketAddr> {
+    let family = u32::from(u16::from_le_bytes(bytes.get(..2)?.try_into().ok()?));
+    if family == socket::AF_INET && bytes.len() >= SockaddrIn::SIZE {
+        let sin = SockaddrIn::decode(bytes);
+        let ip = IpAddr::V4(Ipv4Addr::from(sin.sin_addr));
+        return Some(SocketAddr::new(ip, u16::from_be_bytes(sin.sin_port)));
+    }
+    if family == socket::AF_INET6 && bytes.len() >= SockaddrIn6::SIZE {
+        let sin6 = SockaddrIn6::decode(bytes);
+        return Some(SocketAddr::V6(SocketAddrV6::new(
+            Ipv6Addr::from(sin6.sin6_addr),
+            u16::from_be_bytes(sin6.sin6_port),
+            u32::from_be_bytes(sin6.sin6_flowinfo),
+            sin6.sin6_scope_id,
+        )));
+    }
+    None
 }
 
 /// Lays out `image` for the `start_process` import, all integers little-endian `u32`:
@@ -224,7 +347,7 @@ impl Storage for CommitToHost {
 
 #[cfg(test)]
 mod tests {
-    use super::{encode_image, timespec};
+    use super::{decode_sockaddr, encode_image, encode_sockaddr, timespec};
     use system_core::{ImageKind, ProcessImage};
 
     #[test]
@@ -242,6 +365,25 @@ mod tests {
         expected.extend_from_slice(&[1, 0, 0, 0, b'-', 1, 0, 0, 0, 3, 0, 0, 0]);
         expected.extend_from_slice(b"A=1");
         assert_eq!(encode_image(&image), expected);
+    }
+
+    #[test]
+    fn socket_addresses_round_trip_as_linux_lays_them_out() {
+        for text in ["127.0.0.1:8080", "[::1]:443", "[fe80::1%3]:9"] {
+            let addr = text.parse().expect("an address");
+            let bytes = encode_sockaddr(addr);
+            assert_eq!(decode_sockaddr(&bytes), Some(addr), "{text}");
+        }
+        assert_eq!(
+            encode_sockaddr("127.0.0.1:8080".parse().expect("an address"))[..8],
+            [2, 0, 0x1f, 0x90, 127, 0, 0, 1]
+        );
+        assert_eq!(
+            decode_sockaddr(&[1, 0, b'/', 0]),
+            None,
+            "AF_UNIX is not an IP address"
+        );
+        assert_eq!(decode_sockaddr(&[2, 0, 0, 80]), None, "too short");
     }
 
     #[test]

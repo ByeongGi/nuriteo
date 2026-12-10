@@ -103,6 +103,7 @@
     "test:kernel-channel": "node packages/protocol/test/kernel-channel/run.ts",
     "test:kernel-host": "node packages/browser-host/test/kernel/run.ts",
     "test:processes": "node packages/process-runtime/test/run.ts",
+    "test:processes-net": "node packages/process-runtime/test/net.test.ts",
     "bench:processes": "node packages/process-runtime/test/bench.ts",
     "test:processes-chrome": "node tests/system/browser/processes.test.ts",
     "test:module-loader": "node packages/module-loader/test/run.ts",

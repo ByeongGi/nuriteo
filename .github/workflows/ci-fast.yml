@@ -64,6 +64,7 @@ jobs:
       - run: pnpm build:kernel-wasm
       - run: pnpm test:kernel-host
       - run: pnpm test:processes
+      - run: pnpm test:processes-net
       - run: pnpm build:storage-wasm
       - run: pnpm test:storage
       - run: pnpm test:module-loader-kernel

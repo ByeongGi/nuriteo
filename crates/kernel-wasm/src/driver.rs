@@ -1,11 +1,12 @@
 //! The kernel behind numeric task ids and slots, with a recycled request buffer.
 
 use std::collections::VecDeque;
+use std::net::SocketAddr;
 
 use system_core::abi::{Errno, FRAME_HEADER_LENGTH, FRAME_MAX_DATA_LENGTH};
-use system_core::host::{Host, HostEvent};
+use system_core::host::{ConnId, Host, HostEvent, Outbound, PortEvent};
 use system_core::wait::{Reply, Slot, SysOutcome};
-use system_core::{Kernel, Pid, ProcessImage, TaskId};
+use system_core::{Kernel, Pid, ProcessImage, TaskId, WatchEvent, WatchId};
 
 /// Largest frame a channel slot carries: the header plus the largest data area.
 pub const MAX_FRAME_LENGTH: usize = FRAME_HEADER_LENGTH + FRAME_MAX_DATA_LENGTH;
@@ -278,6 +279,66 @@ impl Driver {
         self.kernel
             .host_event(HostEvent::RunnerLost(TaskId::from_raw(task)));
         self.collect();
+    }
+
+    /// Reports how a relayed connection went: connected, failed, closed, or reset.
+    pub fn net_event(&mut self, event: HostEvent) {
+        self.kernel.host_event(event);
+        self.collect();
+    }
+
+    /// Takes up to `max` bytes the guest sent on `conn`; `None` for an unknown connection.
+    pub fn net_take(&mut self, conn: u32, max: usize) -> Option<Outbound> {
+        let out = self.kernel.net_take(ConnId(conn), max);
+        self.collect();
+        out
+    }
+
+    /// Offers bytes the remote end sent on `conn`; returns how many the guest took.
+    pub fn net_give(&mut self, conn: u32, data: &[u8]) -> usize {
+        let taken = self.kernel.net_give(ConnId(conn), data);
+        self.collect();
+        taken
+    }
+
+    /// Opens a host connection to the guest listener for `dest`; returns its id.
+    ///
+    /// # Errors
+    ///
+    /// As [`Kernel::net_accept`].
+    pub fn net_accept(&mut self, dest: SocketAddr, peer: SocketAddr) -> Result<u32, Errno> {
+        let conn = self.kernel.net_accept(dest, peer);
+        self.collect();
+        conn.map(|conn| conn.0)
+    }
+
+    /// Every TCP socket listening now.
+    #[must_use]
+    pub fn listeners(&self) -> Vec<PortEvent> {
+        self.kernel.listeners()
+    }
+
+    /// Subscribes the host to inotify events on `path`; returns the subscription id.
+    ///
+    /// # Errors
+    ///
+    /// As [`Kernel::watch`].
+    pub fn watch(&mut self, path: &[u8], mask: u32) -> Result<u32, Errno> {
+        let watch = self.kernel.watch(path, mask);
+        self.collect();
+        watch.map(|watch| watch.0)
+    }
+
+    /// Ends a host subscription; returns whether it existed.
+    pub fn unwatch(&mut self, watch: u32) -> bool {
+        let removed = self.kernel.unwatch(WatchId(watch));
+        self.collect();
+        removed
+    }
+
+    /// Events for host subscriptions, oldest first.
+    pub fn watch_events(&mut self) -> Vec<WatchEvent> {
+        self.kernel.watch_events().collect()
     }
 
     /// `ENOSYS` calls by syscall number, in ascending number order.

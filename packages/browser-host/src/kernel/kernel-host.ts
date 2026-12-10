@@ -1,24 +1,96 @@
 import { BLOCKED, done, EXITED, FRAME, FRAME_FIELD, isTaskId, KernelServer, retSizedTailStart } from "../../../protocol/src/kernel-channel/index.ts";
 import type { KernelHandler, OpenedChannel, Outcome, SlotName, TaskId } from "../../../protocol/src/kernel-channel/index.ts";
 import type { FrameView } from "../../../protocol/src/kernel-channel/frame.ts";
+import { SYSCALL_FLAGS } from "../../../protocol/src/syscall-abi.ts";
+import type { InotifyEvent, SockAddr } from "../../../protocol/src/sys/socket.ts";
 import { KernelModule, SLOT_NUMBER, SUBMIT_OUTCOME } from "./kernel-module.ts";
-import type { Reply } from "./kernel-module.ts";
+import type { NetworkServices, Outbound, PortEvent, Reply } from "./kernel-module.ts";
 import type { ProcessServices } from "./process-image.ts";
+
+export type { Outbound, PortEvent };
 
 /** The kernel's initial process (pid 1). It has no worker and no channel. */
 export const INIT_TASK = 1;
 
-/** Runner outcomes the host reports outside a kernel call, through `server.postHostEvent`. */
+/**
+ * Work the host does outside a kernel call, through `server.postHostEvent`: runner outcomes, and
+ * kernel notices (`notice`) that must not run while the kernel is mid-call.
+ */
 export type HostEvent =
   | { readonly kind: "start-failed"; readonly pid: number }
-  | { readonly kind: "runner-lost"; readonly task: number };
+  | { readonly kind: "runner-lost"; readonly task: number }
+  | { readonly kind: "notice"; readonly run: () => void };
+
+/**
+ * The kernel's side of the network, for a relay and the preview. Call it from host code and
+ * relay callbacks, never from inside a `NetRelay.connect`.
+ */
+export type KernelNet = {
+  /** The remote end of `conn` accepted it. */
+  connected(conn: number): void;
+  /** `conn` could not be made: `ECONNREFUSED`, `ENETUNREACH`, `EHOSTUNREACH`, or `ETIMEDOUT`. */
+  failed(conn: number, errno: number): void;
+  /** The remote end sent its last byte. */
+  closed(conn: number): void;
+  /** The remote end reset `conn`. */
+  reset(conn: number): void;
+  /** Bytes the guest sent on `conn`, at most `max`; `undefined` once the kernel forgot it. */
+  take(conn: number, max?: number): Outbound | undefined;
+  /** Offers bytes from the remote end; returns how many the guest took. Offer the rest after `recvReady`. */
+  give(conn: number, data: Uint8Array): number;
+  /** Connects to the guest listener for `dest` as `peer` would: the connection, or the errno (`ECONNREFUSED`, `EAGAIN`). */
+  accept(dest: SockAddr, peer: SockAddr): { readonly conn: number } | { readonly errno: number };
+  /** Every TCP socket listening now. */
+  listeners(): PortEvent[];
+};
+
+/**
+ * Carries the guest's connections to addresses outside the kernel, and the host's connections
+ * made with `KernelNet.accept`, which need no `connect`. Every method but `connect` runs outside
+ * a kernel call and may use the `KernelNet` it was made with.
+ */
+export type NetRelay = {
+  /**
+   * The guest connects to a non-loopback `addr`. Runs while the kernel is mid-call, so it only
+   * starts the work: return 0 and answer later with `connected` or `failed`, or return the errno
+   * `connect` fails with at once.
+   */
+  connect(conn: number, addr: SockAddr): number;
+  /** Bytes or the end of the guest's stream wait in `take`. */
+  sendReady(conn: number): void;
+  /** The guest read after `give` took less than offered. */
+  recvReady(conn: number): void;
+  /** The guest aborted `conn`; forget it. */
+  reset(conn: number): void;
+};
+
+const ENETUNREACH = 101;
+
+/** The relay of a host without a network: every outbound connect fails with `ENETUNREACH`. */
+export const NO_RELAY: NetRelay = {
+  connect: () => ENETUNREACH,
+  sendReady: () => undefined,
+  recvReady: () => undefined,
+  reset: () => undefined
+};
+
+/** inotify events for one host subscription; `IN_IGNORED` ends it, `IN_Q_OVERFLOW` means events were lost. */
+export type WatchListener = (event: InotifyEvent) => void;
 
 export type KernelHostOptions = {
   readonly cpuCount?: number;
   readonly memoryBytes?: bigint;
   readonly processes?: ProcessServices;
   readonly onDeath?: (error: unknown, panicMessage: string | undefined) => void;
+  /** A TCP listener started or stopped, for the preview. */
+  readonly onPortEvent?: (event: PortEvent) => void;
+  /** Makes the relay for this kernel; without one, outbound connects fail with `ENETUNREACH`. */
+  readonly relay?: (net: KernelNet) => NetRelay;
 };
+
+const { inotify: IN } = SYSCALL_FLAGS;
+
+type Subscription = { readonly path: string; readonly listeners: Map<WatchListener, number> };
 
 const SLOT_NAME: Readonly<Record<number, SlotName>> = Object.freeze({ [SLOT_NUMBER.sync]: "sync", [SLOT_NUMBER.park]: "park" });
 
@@ -53,28 +125,77 @@ function outputStart(frame: Uint8Array): number {
  */
 export class KernelHost implements KernelHandler<HostEvent> {
   readonly server = new KernelServer<HostEvent>();
+  /** The kernel's side of the network; see `KernelNet`. */
+  readonly net: KernelNet;
   readonly #module: KernelModule;
   readonly #onDeath: KernelHostOptions["onDeath"];
+  readonly #subscriptions = new Map<number, Subscription>();
   #deadlineNs: bigint | undefined;
   #dead = false;
 
   private constructor(module: KernelModule, onDeath: KernelHostOptions["onDeath"]) {
     this.#module = module;
     this.#onDeath = onDeath;
+    this.net = {
+      connected: (conn) => this.#netEvent("connected", conn),
+      failed: (conn, errno) => this.#netEvent("failed", conn, errno),
+      closed: (conn) => this.#netEvent("closed", conn),
+      reset: (conn) => this.#netEvent("reset", conn),
+      take: (conn, max = 1 << 20) => this.#alive(() => this.#settled(() => this.#module.netTake(conn, max))),
+      give: (conn, data) => this.#alive(() => this.#settled(() => this.#module.netGive(conn, data))) ?? data.byteLength,
+      accept: (dest, peer) => {
+        const ret = this.#alive(() => this.#settled(() => this.#module.netAccept(dest, peer))) ?? -ENETUNREACH;
+        return ret < 0 ? { errno: -ret } : { conn: ret };
+      },
+      listeners: () => this.#alive(() => this.#module.listeners()) ?? []
+    };
   }
 
   static async boot(source: WebAssembly.Module | BufferSource, options: KernelHostOptions = {}): Promise<KernelHost> {
-    let wakeAt: ((deadline: bigint) => void) | undefined;
+    let host: KernelHost | undefined;
+    let relay: NetRelay = NO_RELAY;
+    const later = (run: () => void): void => host?.server.postHostEvent({ kind: "notice", run });
+    const network: NetworkServices = {
+      watchReady: () =>
+        later(() => {
+          if (host !== undefined) host.#deliverWatchEvents();
+        }),
+      netConnect: (conn, addr) => relay.connect(conn, addr),
+      netSendReady: (conn) => later(() => relay.sendReady(conn)),
+      netRecvReady: (conn) => later(() => relay.recvReady(conn)),
+      netReset: (conn) => later(() => relay.reset(conn)),
+      portEvent: (event) => later(() => options.onPortEvent?.(event))
+    };
     const module = await KernelModule.instantiate(source, {
-      wakeAt: (deadline) => wakeAt?.(deadline),
+      wakeAt: (deadline) => {
+        if (host !== undefined) host.#wakeAt(deadline);
+      },
       monotonicNs,
       cpuCount: options.cpuCount ?? navigator.hardwareConcurrency,
       memoryBytes: options.memoryBytes ?? 4n << 30n,
-      ...(options.processes === undefined ? {} : { processes: options.processes })
+      ...(options.processes === undefined ? {} : { processes: options.processes }),
+      network
     });
-    const host = new KernelHost(module, options.onDeath);
-    wakeAt = (deadline) => host.#wakeAt(deadline);
+    host = new KernelHost(module, options.onDeath);
+    if (options.relay !== undefined) relay = options.relay(host.net);
     return host;
+  }
+
+  /**
+   * Calls `listener` with inotify events on the absolute `path` (resolved as init, following a
+   * final symlink) whose bits are in `mask`, plus `IN_IGNORED` and `IN_Q_OVERFLOW`. Listeners on
+   * one node share a kernel subscription watching the union of their masks. Returns the function
+   * that stops listening.
+   *
+   * @throws an `Error` with `errno` when the path does not resolve or `mask` has no event bits.
+   */
+  watch(path: string, mask: number, listener: WatchListener): () => void {
+    const id = this.#call(() => this.#module.watch(path, this.#unionWith(path, mask)));
+    if (id < 0) throw Object.assign(new Error(`watch ${path} failed with errno ${-id}`), { errno: -id });
+    const subscription = this.#subscriptions.get(id) ?? { path, listeners: new Map<WatchListener, number>() };
+    subscription.listeners.set(listener, mask);
+    this.#subscriptions.set(id, subscription);
+    return () => this.#unlisten(id, listener);
   }
 
   get dead(): boolean {
@@ -172,11 +293,64 @@ export class KernelHost implements KernelHandler<HostEvent> {
 
   hostEvent(event: HostEvent): void {
     if (this.#dead) return;
+    if (event.kind === "notice") {
+      event.run();
+      return;
+    }
     this.#call(() => {
       if (event.kind === "start-failed") this.#module.startFailed(event.pid);
       else this.#module.runnerLost(event.task);
       this.#drain();
     });
+  }
+
+  #netEvent(kind: "connected" | "failed" | "closed" | "reset", conn: number, errno = 0): void {
+    this.#alive(() => this.#settled(() => this.#module.netEvent(kind, conn, errno)));
+  }
+
+  /** Runs `run` on a live kernel, or returns undefined once it died. */
+  #alive<T>(run: () => T): T | undefined {
+    return this.#dead ? undefined : this.#call(run);
+  }
+
+  /** Runs a kernel entry point and hands the replies of the calls it woke to the server. */
+  #settled<T>(run: () => T): T {
+    const value = run();
+    this.#drain();
+    return value;
+  }
+
+  #unionWith(path: string, mask: number): number {
+    for (const subscription of this.#subscriptions.values()) {
+      if (subscription.path === path) return [...subscription.listeners.values()].reduce((union, bits) => union | bits, mask);
+    }
+    return mask;
+  }
+
+  #unlisten(id: number, listener: WatchListener): void {
+    const subscription = this.#subscriptions.get(id);
+    if (subscription === undefined || !subscription.listeners.delete(listener) || this.#dead) return;
+    if (subscription.listeners.size === 0) {
+      this.#subscriptions.delete(id);
+      this.#call(() => this.#settled(() => this.#module.unwatch(id)));
+      return;
+    }
+    const union = [...subscription.listeners.values()].reduce((bits, mask) => bits | mask, 0);
+    this.#call(() => this.#module.watch(subscription.path, union));
+  }
+
+  #deliverWatchEvents(): void {
+    const events = this.#alive(() => this.#module.watchEvents()) ?? [];
+    const always = IN.IN_IGNORED | IN.IN_Q_OVERFLOW;
+    for (const event of events) {
+      const targets = event.wd < 0 ? [...this.#subscriptions.values()] : [this.#subscriptions.get(event.wd)];
+      for (const subscription of targets) {
+        for (const [listener, mask] of subscription?.listeners ?? []) {
+          if ((event.mask & (mask | always)) !== 0) listener(event);
+        }
+      }
+      if ((event.mask & IN.IN_IGNORED) !== 0) this.#subscriptions.delete(event.wd);
+    }
   }
 
   #wakeAt(deadline: bigint): void {
