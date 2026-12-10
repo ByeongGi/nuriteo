@@ -783,6 +783,11 @@ impl<D: Device> Store<D> {
         })
     }
 
+    /// The device, for inspection.
+    pub fn device(&self) -> &D {
+        &self.dev
+    }
+
     /// Returns the device, dropping uncommitted changes.
     pub fn into_device(self) -> D {
         self.dev
