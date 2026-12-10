@@ -46,7 +46,8 @@ class FsError extends Error {
   }
 }
 
-const text = new TextDecoder();
+// ignoreBOM: Node hands back a leading BOM in file contents, as Buffer#toString does.
+const text = new TextDecoder("utf-8", { ignoreBOM: true });
 const encoder = new TextEncoder();
 const pathText = (path: Path): string => (typeof path === "string" ? path : text.decode(path));
 
@@ -117,6 +118,12 @@ const promisesSymbol = (rt: Runtime): symbol => rt.perIsolateSymbols["fs_use_pro
 
 export function fsBinding(rt: Runtime): BindingObject {
   const { sys } = rt.kernel;
+  /** Node 24's lib/fs.js leaves descriptor checks to the binding (node_file.cc GetValidatedFd). */
+  const fdArg = (fd: unknown): number => {
+    const validateInt32: unknown = Reflect.get(Object(requireBuiltin(rt, "internal/validators")), "validateInt32");
+    if (isCallable(validateInt32)) validateInt32(fd, "fd", 0);
+    return Number(fd);
+  };
   const kUsePromises = promisesSymbol(rt);
   const settle = settler(rt, kUsePromises);
   const statValues = new Float64Array(STAT_FIELDS * 2);
@@ -413,8 +420,12 @@ export function fsBinding(rt: Runtime): BindingObject {
       settle(request, () => op("open", path, () => sys.openat(AT.AT_FDCWD, path, flags | O.O_CLOEXEC, mode))),
     openFileHandle: (path: Path, flags: number, mode: number, request: Request) =>
       settle(request, () => new FileHandle(op("open", path, () => sys.openat(AT.AT_FDCWD, path, flags | O.O_CLOEXEC, mode)))),
-    close: (fd: number, request: Request) => settle(request, () => op("close", undefined, () => sys.close(fd))),
+    close(fd: number, request: Request) {
+      const valid = fdArg(fd);
+      return settle(request, () => op("close", undefined, () => sys.close(valid)));
+    },
     read(fd: number, buffer: ArrayBufferView, offset: number, length: number, position: unknown, request: Request) {
+      fdArg(fd);
       return settle(request, () =>
         op("read", undefined, () => {
           const at = positionOf(position);
@@ -487,8 +498,10 @@ export function fsBinding(rt: Runtime): BindingObject {
     },
     stat: stat("stat", true),
     lstat: stat("lstat", false),
-    fstat: (fd: number, useBigint: boolean, request: Request) =>
-      settle(request, () => statResult(request, useBigint, op("fstat", undefined, () => statFd(fd)))),
+    fstat(fd: number, useBigint: boolean, request: Request) {
+      const valid = fdArg(fd);
+      return settle(request, () => statResult(request, useBigint, op("fstat", undefined, () => statFd(valid))));
+    },
     statfs(path: Path, useBigint: boolean, request: Request) {
       return settle(request, () => {
         const st = op("statfs", path, () => sys.statfs(path));

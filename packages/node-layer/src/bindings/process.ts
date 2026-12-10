@@ -15,7 +15,8 @@ import {
   PRIORITY_CONSTANTS,
   SIGNAL_CONSTANTS,
   TRACE_CONSTANTS,
-  UV_ERRORS
+  UV_ERRORS,
+  ZLIB_CONSTANTS
 } from "../generated/node-data.ts";
 import type { BindingObject } from "../registry.ts";
 import type { Runtime } from "../runtime.ts";
@@ -38,7 +39,7 @@ export function constantsBinding(): BindingObject {
     }),
     fs: nullProto({ ...FS_CONSTANTS }),
     crypto: nullProto({ ...CRYPTO_CONSTANTS }),
-    zlib: nullProto({}),
+    zlib: nullProto({ ...ZLIB_CONSTANTS }),
     trace: nullProto({ ...TRACE_CONSTANTS }),
     internal: nullProto({ ...INTERNAL_CONSTANTS })
   });

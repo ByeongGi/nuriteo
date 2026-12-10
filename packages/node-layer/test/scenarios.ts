@@ -386,6 +386,7 @@ const euro = Buffer.from('€');
 console.log(JSON.stringify(sd.write(euro.subarray(0, 1)) + '|' + sd.write(euro.subarray(1)) + '|' + sd.end()));
 console.log(new URL('https://user:pw@例え.jp:8080/p/a?q=1#h').href, new URL('../x?y#z', 'http://a/b/c').href, require('url').fileURLToPath('file:///a%20b/c'));
 console.log(require('url').pathToFileURL('/tmp/a b#c?d').href, new URLSearchParams('a=1&b=2&a=3').getAll('a'));
+console.log(require('zlib').constants.BROTLI_PARAM_MODE, require('zlib').constants.Z_MAX_CHUNK, typeof require('zlib').createGzip);
 console.log(require('querystring').stringify({ a: [1, 2], b: 'x y' }), require('assert').strictEqual(1, 1), typeof structuredClone({ a: 1 }));
 `
     }
@@ -431,6 +432,8 @@ console.log(typeof report);
     files: {
       "main.js": `
 import('./x.mjs').then(() => console.log('loaded'), (e) => console.log('import()', e.code));
+new Function('return import("node:os")')().then((os) => console.log('HOST MODULE LOADED', os.platform()), (e) => console.log('Function import()', e.code));
+(0, eval)('import("node:fs")').then(() => console.log('HOST MODULE LOADED'), (e) => console.log('eval import()', e.code));
 try { require('./y.mjs'); } catch (e) { console.log('require mjs', e.code); }
 `,
       "x.mjs": "export const x = 1;",

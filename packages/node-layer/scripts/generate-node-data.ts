@@ -200,6 +200,54 @@ function constantsBinding(): Record<string, Record<string, number>> {
   };
 }
 
+// ---- zlib constants (node_zlib.cc DefineZlibConstants over zlib, brotli, and zstd headers)
+
+/** Every `#define NAME expr` and enum member `NAME = expr` (or implicit) in `source`, unevaluated. */
+function cSymbols(source: string): Map<string, string> {
+  const clean = stripComments(source);
+  const symbols = new Map<string, string>();
+  for (const m of clean.matchAll(/^\s*#\s*define\s+(\w+)[ \t]+([^\n]+)$/gm)) symbols.set(m[1] ?? "", (m[2] ?? "").trim());
+  for (const body of clean.matchAll(/enum\s*\w*\s*\{([^}]*)\}/g)) {
+    let previous = "-1";
+    for (const member of (body[1] ?? "").split(",")) {
+      const m = /^\s*(\w+)\s*(?:=\s*([^]+?))?\s*$/.exec(member);
+      if (m === null || m[1] === undefined) continue;
+      const value = m[2] ?? `(${previous}) + 1`;
+      if (!symbols.has(m[1])) symbols.set(m[1], value);
+      previous = m[1];
+    }
+  }
+  for (const m of clean.matchAll(/BROTLI_ERROR_CODE\((\w*),\s*(\w+),\s*(-?\d+)\)/g)) {
+    symbols.set(`BROTLI_DECODER${m[1] === "_" ? "_" : m[1]}${m[2]}`, m[3] ?? "");
+  }
+  return symbols;
+}
+
+function evaluateSymbol(name: string, symbols: ReadonlyMap<string, string>, seen = new Set<string>()): number {
+  const expr = symbols.get(name);
+  if (expr === undefined) throw new Error(`no definition for ${name}`);
+  if (expr.includes("numeric_limits<double>::infinity()")) return Number.POSITIVE_INFINITY;
+  if (seen.has(name)) throw new Error(`${name} refers to itself`);
+  const resolved = expr.replace(/\b([A-Za-z_]\w*)\b/g, (id: string) => `(${evaluateSymbol(id, symbols, new Set([...seen, name]))})`).replace(/\b(0x[0-9a-fA-F]+|\d+)[uUlL]+\b/g, "$1");
+  if (!/^[\d\s()+\-*<>|&x.a-fA-FInfity]*$/.test(resolved)) throw new Error(`cannot evaluate ${name} = ${expr}`);
+  return Number(Function(`return (${resolved});`)());
+}
+
+function zlibConstants(): Record<string, number> {
+  const zlibSource = read("src/node_zlib.cc");
+  const symbols = new Map([
+    ...cSymbols(read("deps/zstd/lib/zstd_errors.h")),
+    ...cSymbols(read("deps/zstd/lib/zstd.h")),
+    ...cSymbols(read("deps/brotli/c/include/brotli/decode.h")),
+    ...cSymbols(read("deps/brotli/c/include/brotli/encode.h")),
+    ...cSymbols(read("deps/zlib/zlib.h")),
+    ...cSymbols(zlibSource)
+  ]);
+  const start = zlibSource.indexOf("void DefineZlibConstants(");
+  const body = zlibSource.slice(start, zlibSource.indexOf("\n}\n", start));
+  return Object.fromEntries([...body.matchAll(/NODE_DEFINE_CONSTANT\(\s*target,\s*(\w+)\s*\)/g)].map((m) => [m[1] ?? "", evaluateSymbol(m[1] ?? "", symbols)]));
+}
+
 // ---- uv error map
 
 function uvErrors(): [string, number, string][] {
@@ -445,6 +493,8 @@ function render(): string {
     `export const DLOPEN_CONSTANTS: Readonly<Record<string, number>> = ${json(constants["os.dlopen"])};`,
     `export const FS_CONSTANTS: Readonly<Record<string, number>> = ${json(constants["fs"])};`,
     `export const CRYPTO_CONSTANTS: Readonly<Record<string, number>> = ${json(constants["crypto"])};`,
+    "/** Infinity is spelled out: JSON has no literal for Z_MAX_CHUNK. */",
+    `export const ZLIB_CONSTANTS: Readonly<Record<string, number>> = ${json(zlibConstants()).replace(/: null/g, ": Infinity")};`,
     `export const TRACE_CONSTANTS: Readonly<Record<string, number>> = ${json(constants["trace"])};`,
     `export const INTERNAL_CONSTANTS: Readonly<Record<string, number>> = ${json(constants["internal"])};`,
     "",

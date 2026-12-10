@@ -203,11 +203,12 @@ export class Loop {
       this.#schedule();
       return;
     }
-    if (this.#queueImmediates()) {
-      this.#schedule();
+    // Unref'd immediates alone do not keep the loop running (the check handle is unref'd).
+    if (!this.alive()) {
+      this.#onIdle();
       return;
     }
-    if (!this.alive()) this.#onIdle();
+    if (this.#queueImmediates()) this.#schedule();
   }
 
   #queueImmediates(): boolean {

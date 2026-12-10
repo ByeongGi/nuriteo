@@ -165,10 +165,10 @@ function seededTree(): Record<string, string | Uint8Array> {
   };
 }
 
-const ZLIB_GAP = {
+const CRYPTO_GAP: Invocation["gap"] = {
   reason:
-    "tar requires minizlib, which requires zlib; zlib.js sizes a Uint32Array from the BROTLI_PARAM_* keys of internalBinding('constants').zlib, which the layer leaves empty, so require('zlib') throws at load",
-  stderr: /RangeError: Invalid typed array length: -Infinity\n\s+at new Uint32Array[^\n]*\n\s+at eval \(node:zlib:/
+    "tar 6's lib/unpack.js calls require('crypto') at load (for random temp names); crypto is a later unit, so require('tar') throws ERR_NO_CRYPTO. zlib itself now loads",
+  stderr: /ERR_NO_CRYPTO/
 };
 
 const INVOCATIONS: readonly Invocation[] = [
@@ -179,8 +179,8 @@ const INVOCATIONS: readonly Invocation[] = [
   { name: "minimist", argv: ["scripts/minimist.js", "-v", "--name=x", "-abc", "--no-color", "--num", "42", "-n", "y", "pos1", "--", "--raw", "-z"] },
   { name: "glob", argv: ["scripts/glob.js"] },
   { name: "fast-glob", argv: ["scripts/fast-glob.js"] },
-  { name: "tar-create", argv: ["scripts/tar-create.js"], gap: ZLIB_GAP },
-  { name: "tar-extract", argv: ["scripts/tar-extract.js"], gap: ZLIB_GAP },
+  { name: "tar-create", argv: ["scripts/tar-create.js"], gap: CRYPTO_GAP },
+  { name: "tar-extract", argv: ["scripts/tar-extract.js"], gap: CRYPTO_GAP },
   { name: "acorn-typescript-plugin", argv: ["scripts/acorn.js", "node_modules/prettier/plugins/typescript.js"], timeoutMs: 120_000 },
   { name: "acorn-prettier-esm", argv: ["scripts/acorn.js", "node_modules/prettier/index.mjs", "module"], timeoutMs: 120_000 },
   { name: "acorn-cli", argv: ["node_modules/acorn/bin/acorn", "--ecma2024", "--locations", "node_modules/minimist/index.js"] },

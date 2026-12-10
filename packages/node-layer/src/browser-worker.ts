@@ -28,7 +28,8 @@ export type BrowserProcessStart = {
 };
 
 export type BrowserProcessEvent =
-  | { readonly kind: "bootstrapped"; readonly libLoadMs: number; readonly bootMs: number }
+  | { readonly kind: "loaded"; readonly at: number }
+  | { readonly kind: "bootstrapped"; readonly at: number; readonly libLoadMs: number; readonly bootMs: number }
   | { readonly kind: "started" }
   | { readonly kind: "debug"; readonly text: string }
   | { readonly kind: "exit"; readonly code: number };
@@ -44,6 +45,7 @@ function isSources(value: unknown): value is BuiltinSources {
 // Captured before Node's bootstrap installs its own `performance`.
 const hostPerformance = performance;
 const now = hostPerformance.now.bind(hostPerformance);
+const epoch = (): number => hostPerformance.timeOrigin + now();
 const post = (event: BrowserProcessEvent): void => postMessage(event);
 
 /** Chrome's non-standard heap numbers; zeros elsewhere. */
@@ -79,6 +81,8 @@ const host = captureHost(
   (text) => post({ kind: "debug", text })
 );
 
+post({ kind: "loaded", at: epoch() });
+
 addEventListener(
   "message",
   (event: MessageEvent<unknown>) => {
@@ -99,7 +103,7 @@ addEventListener(
           host,
           probe: { memoryUsage },
           stdio: start.stdio,
-          onBootstrapped: () => post({ kind: "bootstrapped", libLoadMs: tLib - t0, bootMs: now() - tLib })
+          onBootstrapped: () => post({ kind: "bootstrapped", at: epoch(), libLoadMs: tLib - t0, bootMs: now() - tLib })
         });
         post({ kind: "started" });
       })

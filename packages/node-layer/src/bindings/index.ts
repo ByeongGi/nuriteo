@@ -140,7 +140,13 @@ export function bindingSpecs(rt: Runtime, hooks: BindingHooks): ReadonlyMap<stri
     ["zlib", stub(LATER.zlib)],
     ["http2", stub(LATER.net)],
     ["quic", stub(LATER.net)],
-    ["serdes", stub(LATER.engine)],
+    // node:test builds a DefaultSerializer at load; construction succeeds, every method is a stub.
+    ["serdes", stub(LATER.engine, () => ({
+        Serializer: class Serializer {
+          _setTreatArrayBufferViewsAsHostObjects(): void {}
+        },
+        Deserializer: class Deserializer {}
+      }))],
     ["heap_utils", stub(LATER.engine)],
     ["v8", stub(LATER.engine, () => ({ cachedDataVersionTag: () => 0, setFlagsFromString() {}, setHeapSnapshotNearHeapLimit() {} }))],
     ["internal_only_v8", stub(LATER.engine)],

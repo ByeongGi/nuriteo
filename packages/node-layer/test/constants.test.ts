@@ -7,7 +7,7 @@ import path from "node:path";
 
 import { STREAM_STATE } from "../src/bindings/stream.ts";
 import { PROMISE_REJECT_EVENTS, UTIL_CONSTANTS } from "../src/bindings/core.ts";
-import { CLI_OPTIONS, ERRNO_CONSTANTS, FS_CONSTANTS, NODE_VERSIONS, PERFORMANCE_MILESTONES, SIGNAL_CONSTANTS, UV_ERRORS } from "../src/generated/node-data.ts";
+import { CLI_OPTIONS, ERRNO_CONSTANTS, FS_CONSTANTS, NODE_VERSIONS, PERFORMANCE_MILESTONES, SIGNAL_CONSTANTS, UV_ERRORS, ZLIB_CONSTANTS } from "../src/generated/node-data.ts";
 
 const packageRoot = path.resolve(import.meta.dirname, "..");
 let checks = 0;
@@ -54,6 +54,7 @@ process.stdout.write(JSON.stringify({
   stream: pick('stream_wrap', ['kReadBytesOrError', 'kArrayBufferOffset', 'kBytesWritten', 'kLastWriteWasAsync']),
   reject: internalBinding('task_queue').promiseRejectEvents,
   milestones: Object.fromEntries(${JSON.stringify(PERFORMANCE_MILESTONES.map((name) => `NODE_PERFORMANCE_MILESTONE_${name}`))}.map((k) => [k, internalBinding('performance').constants[k]])),
+  zlib: require('zlib').constants,
   version: process.versions.node,
 }));
 `;
@@ -66,6 +67,8 @@ if (host["version"] !== NODE_VERSIONS.node) {
   assert.deepEqual(host["reject"], PROMISE_REJECT_EVENTS, "promise reject events");
   assert.deepEqual(host["milestones"], Object.fromEntries(PERFORMANCE_MILESTONES.map((name, index) => [`NODE_PERFORMANCE_MILESTONE_${name}`, index])), "performance milestones");
   ok("hand-written internal enums match host Node");
+  assert.deepEqual(JSON.parse(JSON.stringify(ZLIB_CONSTANTS)), host["zlib"], "zlib, brotli, and zstd constants");
+  ok(`${Object.keys(ZLIB_CONSTANTS).length} zlib constants parsed from node_zlib.cc and the zlib, brotli, and zstd headers match host Node`);
 
   // The host binary is built with OpenSSL, ICU, the inspector, SQLite, and Amaro; this layer is not.
   const buildDependent = /^--(inspect|debug|cpu-prof|heap-prof|experimental-(network|worker|storage)-inspection|experimental-inspector|openssl|use-(bundled|openssl|system)-ca|tls-|secure-heap|enable-fips|force-fips|icu-data-dir|experimental-sqlite|experimental-quic|strip-types|experimental-transform-types)/;

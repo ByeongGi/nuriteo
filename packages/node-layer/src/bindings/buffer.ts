@@ -18,7 +18,6 @@ export function encodingNamed(name: string): Encoding {
 // Captured at import: Node's bootstrap replaces the globals with its own classes, which call back here.
 const HostTextDecoder = TextDecoder;
 const utf8Decoder = new HostTextDecoder("utf-8", { ignoreBOM: true });
-const utf16Decoder = new HostTextDecoder("utf-16le", { ignoreBOM: true });
 const encoder = new TextEncoder();
 
 /**
@@ -101,6 +100,18 @@ function hexDecode(text: string): Uint8Array {
   return out.subarray(0, length);
 }
 
+/** Code units as they are: TextDecoder would replace a lone surrogate with U+FFFD; Node keeps it. */
+function ucs2Decode(bytes: Uint8Array): string {
+  let text = "";
+  const units = new Uint16Array(Math.min(8192, bytes.length >> 1));
+  for (let at = 0; at + 1 < bytes.length; ) {
+    let n = 0;
+    for (; n < units.length && at + 1 < bytes.length; n += 1, at += 2) units[n] = (bytes[at] ?? 0) | ((bytes[at + 1] ?? 0) << 8);
+    text += String.fromCharCode(...units.subarray(0, n));
+  }
+  return text;
+}
+
 function ucs2Encode(text: string): Uint8Array {
   const out = new Uint8Array(text.length * 2);
   for (let i = 0; i < text.length; i += 1) {
@@ -148,7 +159,7 @@ export function decodeBytes(bytes: Uint8Array, encoding: Encoding): string {
     case "latin1":
       return latin1(bytes);
     case "utf16le":
-      return utf16Decoder.decode(bytes.subarray(0, bytes.length & ~1));
+      return ucs2Decode(bytes);
     case "base64":
       return base64(bytes, false);
     case "base64url":

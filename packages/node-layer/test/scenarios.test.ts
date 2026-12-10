@@ -47,7 +47,10 @@ const LAYER_EXPECTATIONS: Readonly<Record<string, (run: GuestRun) => void>> = {
   },
   "esm-not-supported": (run) => {
     assert.match(run.stdout, /require mjs ERR_NODE_LAYER_ESM_NOT_SUPPORTED/);
-    assert.match(run.stdout, /import\(\) ERR_NODE_LAYER_ESM_NOT_SUPPORTED/);
+    assert.match(run.stdout, /^import\(\) ERR_NODE_LAYER_ESM_NOT_SUPPORTED$/m);
+    assert.match(run.stdout, /^Function import\(\) ERR_NODE_LAYER_ESM_NOT_SUPPORTED$/m, "code built by new Function cannot reach the worker's own loader");
+    assert.match(run.stdout, /^eval import\(\) ERR_NODE_LAYER_ESM_NOT_SUPPORTED$/m, "nor can code built by eval");
+    assert.doesNotMatch(run.stdout, /HOST MODULE LOADED/);
   },
   "microtask-drain-divergence": (run) => assert.equal(run.stdout, "after tickCallback,micro,t1,t2,p1,i1,i2,ip1\n", "the documented ordering divergence"),
   "fs-watch-enosys": (run) => assert.equal(run.stdout.trim(), "ENOSYS watch"),

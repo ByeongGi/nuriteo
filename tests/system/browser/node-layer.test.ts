@@ -124,14 +124,15 @@ try {
       const run = await runGuest("/workspace/chrome/hello.js");
       const firstLine = Number(run.stdout.split(" ")[0]);
       const boot = run.events.find((event) => event.kind === "bootstrapped");
-      hello.push({ ...run, firstLineMs: firstLine - run.created, libLoadMs: boot?.libLoadMs, bootMs: boot?.bootMs });
+      const loaded = run.events.find((event) => event.kind === "loaded");
+      hello.push({ ...run, firstLineMs: firstLine - run.created, workerLoadMs: loaded.at - run.created, libLoadMs: boot?.libLoadMs, bootMs: boot?.bootMs, mainMs: firstLine - boot.at });
     }
     const work = await runGuest("/workspace/chrome/work.js");
     const fail = await runGuest("/workspace/chrome/fail.js");
     kernelWorker.terminate();
     return {
       isolated: globalThis.crossOriginIsolated,
-      hello: hello.map(({ code, stdout, stderr, firstLineMs, libLoadMs, bootMs }) => ({ code, stdout: stdout.split(" ").slice(1).join(" "), stderr, firstLineMs, libLoadMs, bootMs })),
+      hello: hello.map(({ code, stdout, stderr, firstLineMs, workerLoadMs, libLoadMs, bootMs, mainMs }) => ({ code, stdout: stdout.split(" ").slice(1).join(" "), stderr, firstLineMs, workerLoadMs, libLoadMs, bootMs, mainMs })),
       work: { code: work.code, stdout: work.stdout, stderr: work.stderr },
       fail: { code: fail.code, stdout: fail.stdout, stderr: fail.stderr }
     };
@@ -153,9 +154,13 @@ try {
   const boot = sorted(result.hello.map((run) => Number(run.bootMs)));
   const lib = sorted(result.hello.map((run) => Number(run.libLoadMs)));
   const median = (values: number[]): number => values[Math.floor(values.length / 2)] ?? Number.NaN;
+  const workerLoad = sorted(result.hello.map((run) => Number(run.workerLoadMs)));
+  const mainPhase = sorted(result.hello.map((run) => Number(run.mainMs)));
   console.log(
     `node-layer chrome smoke ok: ${result.hello.length} cold boots, worker creation to first user line median ${median(firstLine).toFixed(1)} ms (${firstLine[0]?.toFixed(1)}-${firstLine.at(-1)?.toFixed(1)}), ` +
-      `lib fetch+parse median ${median(lib).toFixed(1)} ms, bootstrap median ${median(boot).toFixed(1)} ms (${boot[0]?.toFixed(1)}-${boot.at(-1)?.toFixed(1)})`
+      `worker start and module graph median ${median(workerLoad).toFixed(1)} ms (${workerLoad[0]?.toFixed(1)}-${workerLoad.at(-1)?.toFixed(1)}), ` +
+      `lib fetch+parse median ${median(lib).toFixed(1)} ms, bootstrap median ${median(boot).toFixed(1)} ms (${boot[0]?.toFixed(1)}-${boot.at(-1)?.toFixed(1)}), ` +
+      `pre-execution and main module to first line median ${median(mainPhase).toFixed(1)} ms (${mainPhase[0]?.toFixed(1)}-${mainPhase.at(-1)?.toFixed(1)})`
   );
 } finally {
   await browser.close();
