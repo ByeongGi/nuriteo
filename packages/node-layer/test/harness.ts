@@ -15,7 +15,8 @@ import type { NodeLayerReport } from "../src/program.ts";
 import { PROGRAM_PATHS } from "./programs.ts";
 
 export const LIB_PATH = path.resolve(import.meta.dirname, "../dist/node-lib.json");
-export const RUNNER_ENTRY = new URL("./process-worker.ts", import.meta.url);
+/** The process worker module; RUNNER_ENTRY (a file URL) swaps in another, such as a bundle. */
+export const RUNNER_ENTRY = new URL(process.env["RUNNER_ENTRY"] ?? "./process-worker.ts", import.meta.url);
 const { signal: SIG } = SYSCALL_FLAGS;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
