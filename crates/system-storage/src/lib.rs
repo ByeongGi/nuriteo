@@ -50,8 +50,8 @@ mod tree;
 pub use codec::{crc32c, crc32c_append};
 pub use device::{CHUNK, Device, DeviceError, MemDevice};
 pub use fs::{
-    Attr, DirEntry, Error, FileKind, FileStore, Ino, NewInode, NodeKind, RenameMode, SetAttr,
-    Timespec,
+    Attr, DirEntry, Error, FileKind, FileStore, Ino, Maintenance, NewInode, NodeKind, RenameMode,
+    SetAttr, Timespec, Usage,
 };
 pub use mem::MemStore;
-pub use store::{FORMAT_VERSION, Maintenance, Policy, Stats, Store};
+pub use store::{FORMAT_VERSION, Policy, Stats, Store};
