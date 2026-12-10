@@ -28,19 +28,21 @@ import type { ResourceProbe } from "./process.ts";
 import { constantsBinding, osBinding, processMethodsBinding, signalWrapBinding, uvBinding } from "./process.ts";
 import { streamBindings } from "./stream.ts";
 import { urlBinding } from "./url.ts";
+import { zlibBinding } from "./zlib.ts";
 
 export type BindingHooks = {
   readonly onFatal: (error: unknown, fromPromise: boolean) => void;
   readonly onStackEnhancers: (before: unknown, after: unknown) => void;
   readonly probe: ResourceProbe;
   readonly startNow: number;
+  /** native/node-native.wasm, compiled; each binding that needs it instantiates its own copy. */
+  readonly native: WebAssembly.Module;
 };
 
 const LATER = {
   spawn: "process spawning arrives with nuriteo_spawn (design 8.2)",
   net: "sockets arrive with the kernel's socket syscalls (design 9.1)",
   crypto: "crypto and TLS need a wasm OpenSSL or equivalent (design 8.5)",
-  zlib: "zlib needs a wasm build of zlib, brotli, and zstd (design 8.5)",
   worker: "worker_threads needs a kernel task and channel per thread (design 7.1)",
   engine: "this needs V8 APIs that a worker cannot reach",
   esm: "the ES module loader is another unit (design 8.5)",
@@ -137,7 +139,7 @@ export function bindingSpecs(rt: Runtime, hooks: BindingHooks): ReadonlyMap<stri
     ["block_list", stub(LATER.net, () => ({ AF_INET: 2, AF_INET6: 10 }))],
     ["tls_wrap", stub(LATER.crypto)],
     ["crypto", stub(LATER.crypto)],
-    ["zlib", stub(LATER.zlib)],
+    ["zlib", implemented(() => zlibBinding(rt, hooks.native))],
     ["http2", stub(LATER.net)],
     ["quic", stub(LATER.net)],
     // node:test builds a DefaultSerializer at load; construction succeeds, every method is a stub.

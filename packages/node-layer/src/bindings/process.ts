@@ -28,20 +28,26 @@ const text = new TextDecoder();
 
 const nullProto = <T extends object>(value: T): T => Object.assign(Object.create(null) as T, value);
 
+/** NODE_DEFINE_CONSTANT: each value read-only and undeletable on a null-prototype object. */
+const constants = (values: Readonly<Record<string, number>>, groups: Readonly<Record<string, object>> = {}): Record<string, unknown> => {
+  const target = nullProto({ ...groups });
+  for (const [name, value] of Object.entries(values)) Object.defineProperty(target, name, { value, enumerable: true, writable: false, configurable: false });
+  return target;
+};
+
 export function constantsBinding(): BindingObject {
   return nullProto({
-    os: nullProto({
-      ...OS_CONSTANTS,
-      dlopen: nullProto({ ...DLOPEN_CONSTANTS }),
-      errno: nullProto({ ...ERRNO_CONSTANTS }),
-      signals: nullProto({ ...SIGNAL_CONSTANTS }),
-      priority: nullProto({ ...PRIORITY_CONSTANTS })
+    os: constants(OS_CONSTANTS, {
+      dlopen: constants(DLOPEN_CONSTANTS),
+      errno: constants(ERRNO_CONSTANTS),
+      signals: constants(SIGNAL_CONSTANTS),
+      priority: constants(PRIORITY_CONSTANTS)
     }),
-    fs: nullProto({ ...FS_CONSTANTS }),
-    crypto: nullProto({ ...CRYPTO_CONSTANTS }),
-    zlib: nullProto({ ...ZLIB_CONSTANTS }),
-    trace: nullProto({ ...TRACE_CONSTANTS }),
-    internal: nullProto({ ...INTERNAL_CONSTANTS })
+    fs: constants(FS_CONSTANTS),
+    crypto: constants(CRYPTO_CONSTANTS),
+    zlib: constants(ZLIB_CONSTANTS),
+    trace: constants(TRACE_CONSTANTS),
+    internal: constants(INTERNAL_CONSTANTS)
   });
 }
 

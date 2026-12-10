@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import path from "node:path";
 import { Worker } from "node:worker_threads";
 
@@ -7,6 +8,9 @@ import { message } from "../../protocol/test/kernel-channel/harness.ts";
 import type { Message } from "../../protocol/test/kernel-channel/harness.ts";
 
 export const LIB_PATH = path.resolve(import.meta.dirname, "../dist/node-lib.json");
+export const NATIVE_PATH = path.resolve(import.meta.dirname, "../native/node-native.wasm");
+/** Compiled once per harness and handed to every guest worker. */
+const nativeModule = new WebAssembly.Module(fs.readFileSync(NATIVE_PATH));
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
@@ -103,7 +107,8 @@ export class GuestProcess {
         env: options.env ?? DEFAULT_ENV,
         cwd: options.cwd ?? "/workspace",
         stdio: options.stdio,
-        libPath: LIB_PATH
+        libPath: LIB_PATH,
+        native: nativeModule
       }
     });
     const started = Promise.withResolvers<void>();

@@ -25,6 +25,8 @@ export type BrowserProcessStart = {
   readonly cwd: string;
   readonly stdio: readonly [string, string, string];
   readonly libUrl: string;
+  /** Where native/node-native.wasm is served, as application/wasm. */
+  readonly nativeUrl: string;
 };
 
 export type BrowserProcessEvent =
@@ -35,7 +37,7 @@ export type BrowserProcessEvent =
   | { readonly kind: "exit"; readonly code: number };
 
 function isStart(value: unknown): value is BrowserProcessStart {
-  return typeof value === "object" && value !== null && "kind" in value && value.kind === "start" && "endpoint" in value && "libUrl" in value;
+  return typeof value === "object" && value !== null && "kind" in value && value.kind === "start" && "endpoint" in value && "libUrl" in value && "nativeUrl" in value;
 }
 
 function isSources(value: unknown): value is BuiltinSources {
@@ -89,10 +91,13 @@ addEventListener(
     const start = event.data;
     if (!isStart(start)) return;
     const t0 = now();
+    const native = WebAssembly.compileStreaming(fetch(start.nativeUrl));
+    native.catch(() => {});
     void fetch(start.libUrl)
       .then((response) => response.json())
-      .then((lib: unknown) => {
+      .then(async (lib: unknown) => {
         if (!isSources(lib)) throw new TypeError(`${start.libUrl} is not a module source table`);
+        const nativeModule = await native;
         const tLib = now();
         runNode({
           argv: start.argv,
@@ -100,6 +105,7 @@ addEventListener(
           cwd: start.cwd,
           channel: start.endpoint,
           lib,
+          native: nativeModule,
           host,
           probe: { memoryUsage },
           stdio: start.stdio,
