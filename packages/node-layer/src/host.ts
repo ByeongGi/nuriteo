@@ -132,14 +132,22 @@ function enginePorts(): HostPorts {
  */
 const WORKER_SCOPE_EXTRA = ["postMessage", "close", "importScripts"] as const;
 
-/** Removes the worker scope's own API from the global; call after the runner captured what it posts with. */
+/**
+ * Removes the worker scope's own API from the global; call after the runner captured what it posts
+ * with. Down to EventTarget.prototype members are deleted (`self` lives on WorkerGlobalScope's
+ * prototype). EventTarget's and Object's are shared with every engine object the layer still
+ * drives, so there they only stop being enumerable, which is what `for...in` over the global sees.
+ */
 export function hideWorkerScope(): void {
-  // The global, then WorkerGlobalScope's and DedicatedWorkerGlobalScope's prototypes (where `self` lives), up to EventTarget.
-  for (let owner: object | null = globalThis; owner !== null && owner !== EventTarget.prototype; owner = Object.getPrototypeOf(owner)) {
+  let shared = false;
+  for (let owner: object | null = globalThis; owner !== null; owner = Object.getPrototypeOf(owner)) {
+    shared ||= owner === EventTarget.prototype || owner === Object.prototype;
     for (const name of Reflect.ownKeys(owner)) {
       const descriptor = Object.getOwnPropertyDescriptor(owner, name);
-      const hidden = descriptor?.enumerable === true || (typeof name === "string" && (WORKER_SCOPE_EXTRA as readonly string[]).includes(name));
-      if (hidden && descriptor?.configurable === true) Reflect.deleteProperty(owner, name);
+      if (descriptor?.configurable !== true) continue;
+      const extra = typeof name === "string" && (WORKER_SCOPE_EXTRA as readonly string[]).includes(name);
+      if (!shared && (descriptor.enumerable === true || extra)) Reflect.deleteProperty(owner, name);
+      else if (shared && descriptor.enumerable === true) Object.defineProperty(owner, name, { enumerable: false });
     }
   }
 }

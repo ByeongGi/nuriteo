@@ -22,6 +22,11 @@ const timeoutMs = Number(value("--timeout") ?? "60000");
 
 const vendoredTest = path.resolve(import.meta.dirname, "../../../node-layer/third_party/node/test");
 const GUEST_ROOT = "/workspace/node/test";
+/**
+ * WorkerGlobalScope's TEMPORARY and PERSISTENT are WebIDL constants, non-configurable, so the
+ * layer cannot hide them; test/common's leak check takes extra known globals from this variable.
+ */
+const ENV = { TMPDIR: "/tmp", NODE_TEST_KNOWN_GLOBALS: "TEMPORARY,PERSISTENT" };
 
 type Result = { readonly area: string; readonly name: string; readonly outcome: WasiOutcome; readonly ms: number };
 
@@ -70,7 +75,7 @@ try {
   let thread = 0;
   for (const name of wasiTests().filter((test) => only === undefined || test.includes(only))) {
     thread += 1;
-    await record("wasi", name, () => runWasiTest(name, GUEST_ROOT, run, { TEST_THREAD_ID: String(thread), TMPDIR: "/tmp" }));
+    await record("wasi", name, () => runWasiTest(name, GUEST_ROOT, run, { ...ENV, TEST_THREAD_ID: String(thread) }));
   }
   const parallel = fs.readdirSync(path.join(vendoredTest, "parallel")).filter((name) => areaOf(name) === "worker" && (only === undefined || name.includes(only))).sort();
   for (const name of parallel) {
@@ -82,7 +87,7 @@ try {
     }
     await record("worker", name, async () => {
       try {
-        const result = await run([`${GUEST_ROOT}/parallel/${name}`], "/workspace/node", { TEST_THREAD_ID: String(thread), TMPDIR: "/tmp" });
+        const result = await run([`${GUEST_ROOT}/parallel/${name}`], "/workspace/node", { ...ENV, TEST_THREAD_ID: String(thread) });
         const skipped = /^1\.\.0 # Skipped:?\s*(.*)$/m.exec(result.stdout);
         if (result.code === 0) return skipped === null ? { kind: "pass" } : { kind: "skip", reason: skipped[1] ?? "" };
         const lines = `${result.stderr}\n${result.stdout}`.split("\n").map((line) => line.trim()).filter((line) => line !== "");
