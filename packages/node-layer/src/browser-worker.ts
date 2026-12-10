@@ -25,6 +25,8 @@ export type BrowserProcessStart = {
   readonly cwd: string;
   readonly stdio: readonly [string, string, string];
   readonly libUrl: string;
+  /** native/node-native.wasm, compiled once by the page and shared by its process workers. */
+  readonly native: WebAssembly.Module;
 };
 
 export type BrowserProcessEvent =
@@ -35,7 +37,7 @@ export type BrowserProcessEvent =
   | { readonly kind: "exit"; readonly code: number };
 
 function isStart(value: unknown): value is BrowserProcessStart {
-  return typeof value === "object" && value !== null && "kind" in value && value.kind === "start" && "endpoint" in value && "libUrl" in value;
+  return typeof value === "object" && value !== null && "kind" in value && value.kind === "start" && "endpoint" in value && "libUrl" in value && "native" in value && value.native instanceof WebAssembly.Module;
 }
 
 function isSources(value: unknown): value is BuiltinSources {
@@ -100,6 +102,7 @@ addEventListener(
           cwd: start.cwd,
           channel: start.endpoint,
           lib,
+          native: start.native,
           host,
           probe: { memoryUsage },
           stdio: start.stdio,

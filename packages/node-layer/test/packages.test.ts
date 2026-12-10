@@ -100,6 +100,30 @@ const walk = (dir) => fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) =
   console.log(walk('tree').map((line) => line.replace(/^tree/, 'out/x')).join('\\n') === walk('out/x').join('\\n') ? 'round trip identical' : 'round trip differs');
 })();
 `,
+  "scripts/tar-gzip.js": `
+${FNV}
+const tar = require('tar');
+const fs = require('fs');
+const zlib = require('zlib');
+const crypto = require('crypto');
+fs.rmSync('out/gz', { recursive: true, force: true });
+fs.mkdirSync('out/gz/x', { recursive: true });
+(async () => {
+  await tar.c({ file: 'out/gz/tree.tgz', cwd: 'tree', gzip: true, portable: true }, ['.']);
+  const tgz = fs.readFileSync('out/gz/tree.tgz');
+  // The gzip header's OS byte is the host's (3 on Linux, 19 on macOS); the layer is Linux.
+  const linux = Buffer.from(tgz);
+  linux[9] = 3;
+  console.log('tgz', tgz.length, fnv(linux), 'tar', fnv(zlib.gunzipSync(tgz)));
+  console.log('integrity sha512-' + crypto.createHash('sha512').update(linux).digest('base64'));
+  console.log('shasum', crypto.createHash('sha1').update(linux).digest('hex'));
+  await tar.x({ file: 'out/gz/tree.tgz', cwd: 'out/gz/x' });
+  const entries = [];
+  await tar.t({ file: 'out/gz/tree.tgz', onentry: (e) => entries.push(e.path + ' ' + e.size) });
+  console.log(entries.sort().join('\\n'));
+  console.log(fs.readFileSync('out/gz/x/docs/readme.md', 'utf8').length, fnv(fs.readFileSync('out/gz/x/big.bin')));
+})();
+`,
   "scripts/acorn.js": `
 ${FNV}
 const acorn = require('acorn');
@@ -165,12 +189,6 @@ function seededTree(): Record<string, string | Uint8Array> {
   };
 }
 
-const CRYPTO_GAP: Invocation["gap"] = {
-  reason:
-    "tar 6's lib/unpack.js calls require('crypto') at load (for random temp names); crypto is a later unit, so require('tar') throws ERR_NO_CRYPTO. zlib itself now loads",
-  stderr: /ERR_NO_CRYPTO/
-};
-
 const INVOCATIONS: readonly Invocation[] = [
   { name: "semver-range-sort", argv: ["node_modules/semver/bin/semver.js", "-r", ">=1.2.0 <3.0.0", "2.9.9", "1.0.0", "1.2.3", "3.0.0", "1.10.0", "2.0.0-beta.1"] },
   { name: "semver-increment", argv: ["node_modules/semver/bin/semver.js", "-i", "preminor", "--preid", "rc", "1.2.3"] },
@@ -179,8 +197,9 @@ const INVOCATIONS: readonly Invocation[] = [
   { name: "minimist", argv: ["scripts/minimist.js", "-v", "--name=x", "-abc", "--no-color", "--num", "42", "-n", "y", "pos1", "--", "--raw", "-z"] },
   { name: "glob", argv: ["scripts/glob.js"] },
   { name: "fast-glob", argv: ["scripts/fast-glob.js"] },
-  { name: "tar-create", argv: ["scripts/tar-create.js"], gap: CRYPTO_GAP },
-  { name: "tar-extract", argv: ["scripts/tar-extract.js"], gap: CRYPTO_GAP },
+  { name: "tar-create", argv: ["scripts/tar-create.js"] },
+  { name: "tar-extract", argv: ["scripts/tar-extract.js"] },
+  { name: "tar-gzip", argv: ["scripts/tar-gzip.js"] },
   { name: "acorn-typescript-plugin", argv: ["scripts/acorn.js", "node_modules/prettier/plugins/typescript.js"], timeoutMs: 120_000 },
   { name: "acorn-prettier-esm", argv: ["scripts/acorn.js", "node_modules/prettier/index.mjs", "module"], timeoutMs: 120_000 },
   { name: "acorn-cli", argv: ["node_modules/acorn/bin/acorn", "--ecma2024", "--locations", "node_modules/minimist/index.js"] },

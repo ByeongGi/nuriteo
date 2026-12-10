@@ -15,11 +15,12 @@ export class BindingNotImplementedError extends Error {
 export type BindingObject = Record<string, unknown>;
 
 /**
- * `implemented`: members not in the object are gaps. `stub`: the binding is left for a later unit;
- * `members` holds only what Node's modules read while loading (constants, classes to extend).
+ * `implemented`: members not in the object are gaps, which `gaps` explains when the binding is partial.
+ * `stub`: the binding is left for a later unit; `members` holds only what Node's modules read while
+ * loading (constants, classes to extend).
  */
 export type BindingSpec =
-  | { readonly kind: "implemented"; readonly create: () => BindingObject }
+  | { readonly kind: "implemented"; readonly create: () => BindingObject; readonly gaps?: string }
   | { readonly kind: "stub"; readonly reason: string; readonly members?: () => BindingObject };
 
 /** Each binding's members as the guest read them, for tests and gap reports. */
@@ -61,7 +62,7 @@ export class BindingRegistry {
     this.#touched.set(name, touched);
     this.#missing.set(name, missing);
     const target = spec.kind === "implemented" ? spec.create() : (spec.members?.() ?? {});
-    const reason = spec.kind === "stub" ? spec.reason : undefined;
+    const reason = spec.kind === "stub" ? spec.reason : spec.gaps;
     const binding = new Proxy(target, {
       get(object, prop, receiver) {
         if (typeof prop === "symbol") return Reflect.get(object, prop, receiver);

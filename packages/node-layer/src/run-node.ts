@@ -26,6 +26,8 @@ export type RunNodeOptions = {
   readonly cwd: string;
   readonly channel: ChannelEndpoint;
   readonly lib: BuiltinSources;
+  /** native/node-native.wasm, compiled once by the host and shared by its processes. */
+  readonly native: WebAssembly.Module;
   readonly host: Host;
   readonly probe: ResourceProbe;
   /**
@@ -206,7 +208,8 @@ export function runNode(options: RunNodeOptions): RunNodeHandle {
         enhanceStack = { before, after };
       },
       probe: options.probe,
-      startNow
+      startNow,
+      native: options.native
     })
   );
 
