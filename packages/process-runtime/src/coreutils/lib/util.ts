@@ -57,8 +57,9 @@ export class Run {
     this.out = new Output(context.sys, 1);
   }
 
+  /** What diagnostics call the program: `argv[0]` as given, as GNU's `program_invocation_name` is. */
   get name(): string {
-    return this.util.name;
+    return this.context.argv[0] || this.util.name;
   }
 
   get env(): Readonly<Record<string, string>> {
@@ -69,7 +70,7 @@ export class Run {
   error(message: string, status = 1): void {
     this.out.flush();
     try {
-      writeAll(this.sys, 2, utf8(`${this.util.name}: ${message}\n`));
+      writeAll(this.sys, 2, utf8(`${this.name}: ${message}\n`));
     } catch {
       // A utility without a usable stderr carries on, as one whose fprintf failed would.
     }
@@ -98,7 +99,8 @@ export class Run {
   usage(message?: string, hint = true): never {
     this.out.flush();
     const status = this.util.usageStatus ?? 1;
-    const { name, usageHint } = this.util;
+    const { name } = this;
+    const { usageHint } = this.util;
     const tail = hint ? (usageHint ?? `Try '${name} --help' for more information.
 `) : "";
     try {
