@@ -109,7 +109,8 @@ const crypto = require('crypto');
 fs.rmSync('out/gz', { recursive: true, force: true });
 fs.mkdirSync('out/gz/x', { recursive: true });
 (async () => {
-  await tar.c({ file: 'out/gz/tree.tgz', cwd: 'tree', gzip: true, portable: true }, ['.']);
+  // A fixed mtime: the host tree and the kernel's copy are created at different instants, and the bytes are hashed.
+  await tar.c({ file: 'out/gz/tree.tgz', cwd: 'tree', gzip: true, portable: true, mtime: new Date(1700000000000) }, ['.']);
   const tgz = fs.readFileSync('out/gz/tree.tgz');
   // The gzip header's OS byte is the host's (3 on Linux, 19 on macOS); the layer is Linux.
   const linux = Buffer.from(tgz);
