@@ -1,0 +1,473 @@
+{
+ "reference": "coreutils 9.1-1, dash 0.5.12-2, diffutils 1:3.8-4, findutils 4.9.0-4, grep 3.8-5, sed 4.9-1+deb12u1",
+ "cases": {
+  "single-file": {
+   "hash": "38990ef853a5802c",
+   "stdout": "a.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "single-dir": {
+   "hash": "8f94447a4f9114b3",
+   "stdout": "ro\nro/locked.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "count-all": {
+   "hash": "afde213a2c2bbf25",
+   "stdout": "30\n",
+   "stderr": "",
+   "status": 0
+  },
+  "count-dir": {
+   "hash": "f71dd6e09e636284",
+   "stdout": "8\n",
+   "stderr": "",
+   "status": 0
+  },
+  "has-paths": {
+   "hash": "e8220bf04fb05eb0",
+   "stdout": "5\n",
+   "stderr": "",
+   "status": 0
+  },
+  "no-dot-prefix": {
+   "hash": "2b390c45c6e21a3f",
+   "stdout": "dir\ndir/sub/z.js\n",
+   "stderr": "",
+   "status": 0
+  },
+  "trailing-slash": {
+   "hash": "bee53690acf7eedb",
+   "stdout": "dir/sub/z.js\nro/\nro/locked.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "name": {
+   "hash": "efdcd964686a05d8",
+   "stdout": "./dir/y.json\n./dir/sub/deep.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "name-dotfiles": {
+   "hash": "4e5412558386c0cf",
+   "stdout": "3\ndir/.dot\n",
+   "stderr": "",
+   "status": 0
+  },
+  "name-bracket": {
+   "hash": "3f64790a84d89ced",
+   "stdout": "./dir/x.js\n",
+   "stderr": "",
+   "status": 0
+  },
+  "name-escape": {
+   "hash": "0b8f1a3b7a9f36bb",
+   "stdout": "./a.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "iname": {
+   "hash": "2e7788adad762fca",
+   "stdout": "./a.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "path": {
+   "hash": "7a896d64f3343583",
+   "stdout": "./dir/sub/deep.txt\n3\n",
+   "stderr": "",
+   "status": 0
+  },
+  "ipath": {
+   "hash": "ca55e58093af65b2",
+   "stdout": "./dir/sub/deep.txt\n./dir/x.js\n",
+   "stderr": "",
+   "status": 0
+  },
+  "type-f": {
+   "hash": "e45463470cd7986e",
+   "stdout": "22\n2\n",
+   "stderr": "",
+   "status": 0
+  },
+  "type-d": {
+   "hash": "5ad8885356b6b2f7",
+   "stdout": "5\ndir/sub\n",
+   "stderr": "",
+   "status": 0
+  },
+  "type-l": {
+   "hash": "9d789163e4eb3213",
+   "stdout": "3\n./dirlink\n",
+   "stderr": "",
+   "status": 0
+  },
+  "type-list": {
+   "hash": "29c06ec3d9c05015",
+   "stdout": "6\n",
+   "stderr": "",
+   "status": 0
+  },
+  "type-bad": {
+   "hash": "d7e90b69ed54c19b",
+   "stdout": "1\n",
+   "stderr": "find: Unknown argument to -type: q\n",
+   "status": 0
+  },
+  "maxdepth": {
+   "hash": "cacdc137962bfd11",
+   "stdout": ".\n6\n",
+   "stderr": "",
+   "status": 0
+  },
+  "mindepth": {
+   "hash": "9c266867b0e3e5ce",
+   "stdout": "2\ndir/sub/z.js\n1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "depth": {
+   "hash": "fe733e74e5484129",
+   "stdout": "dir/sub\nro/locked.txt\nro\n",
+   "stderr": "",
+   "status": 0
+  },
+  "empty": {
+   "hash": "07733b91d3a41bec",
+   "stdout": "./dir/empty\n./empty\n./empty\n",
+   "stderr": "",
+   "status": 0
+  },
+  "size": {
+   "hash": "65d9e654367a088a",
+   "stdout": "./empty\n./lines.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "size-units": {
+   "hash": "e5a66540ce6493cf",
+   "stdout": "3\n./bin.dat\n./lines.txt\nbin.dat\n",
+   "stderr": "",
+   "status": 0
+  },
+  "newer": {
+   "hash": "c16e43544d260d93",
+   "stdout": "./new.txt\n./old.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "mtime": {
+   "hash": "907d6c872f81b84c",
+   "stdout": "old.txt\nnew.txt\na.txt\n0\na.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "perm": {
+   "hash": "57c069ad7349142f",
+   "stdout": "./script.sh\n./a.txt\nro/locked.txt\n./script.sh\n",
+   "stderr": "",
+   "status": 0
+  },
+  "user": {
+   "hash": "ffb6e2cebcf8e794",
+   "stdout": "a.txt\na.txt\na.txt\n0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "links": {
+   "hash": "3dafbb1dbb1dd8c2",
+   "stdout": "a.txt\ndir/sub\n",
+   "stderr": "",
+   "status": 0
+  },
+  "not": {
+   "hash": "361f51bc431244ef",
+   "stdout": "2\ndir/sub/z.js\ndir/sub/deep.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "and-or": {
+   "hash": "b448c5dae7003ac7",
+   "stdout": "2\ndir/sub/z.js\ndir/sub/deep.txt\ndir/sub/z.js\n",
+   "stderr": "",
+   "status": 0
+  },
+  "or-print": {
+   "hash": "11d5596d8c512653",
+   "stdout": "2\n2\n",
+   "stderr": "",
+   "status": 0
+  },
+  "precedence": {
+   "hash": "137cb352b627afba",
+   "stdout": "dir/sub/deep.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "parens": {
+   "hash": "52416f3de6c4d934",
+   "stdout": "2\ndir/sub/deep.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "comma": {
+   "hash": "6372bfa875451d30",
+   "stdout": "dir/sub/z.js\ndir/sub/z.js\n",
+   "stderr": "",
+   "status": 0
+  },
+  "true-false": {
+   "hash": "5c8da883c9c823a7",
+   "stdout": "a.txt\n0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "print0": {
+   "hash": "1a2789332ef6c8ca",
+   "stdout": "dir/sub/z.js^@\n",
+   "stderr": "",
+   "status": 0
+  },
+  "prune": {
+   "hash": "864d41066b1111fd",
+   "stdout": "3\ndir/x.js\n",
+   "stderr": "",
+   "status": 0
+  },
+  "prune-print": {
+   "hash": "1b26e3c621b07e68",
+   "stdout": "dir/sub\n",
+   "stderr": "",
+   "status": 0
+  },
+  "quit": {
+   "hash": "1cd25cedc9780330",
+   "stdout": "a.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "exec": {
+   "hash": "c9d38b761fd69618",
+   "stdout": "export const z = 1;\n",
+   "stderr": "",
+   "status": 0
+  },
+  "exec-embedded": {
+   "hash": "a5deb4b775a69b8e",
+   "stdout": "./dir/sub/z.js\n",
+   "stderr": "",
+   "status": 0
+  },
+  "exec-status": {
+   "hash": "b81e41999f9c460e",
+   "stdout": "a.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "exec-plus": {
+   "hash": "455ce0e8d5b137df",
+   "stdout": "2\n",
+   "stderr": "",
+   "status": 0
+  },
+  "exec-plus-args": {
+   "hash": "1ddc81a31ca733b0",
+   "stdout": "b.txt:0\na.txt:3\na.txt:alpha\n",
+   "stderr": "",
+   "status": 0
+  },
+  "exec-plus-fail": {
+   "hash": "f97bc519adf2003f",
+   "stdout": "1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "exec-not-found": {
+   "hash": "c518e28c05e32a87",
+   "stdout": "0\n",
+   "stderr": "find: 'nosuchcmd': No such file or directory\n",
+   "status": 0
+  },
+  "exec-missing-terminator": {
+   "hash": "0e1b9ff77fe0ab59",
+   "stdout": "1\n",
+   "stderr": "find: missing argument to `-exec'\n",
+   "status": 0
+  },
+  "execdir": {
+   "hash": "b4e354f3cf051b5b",
+   "stdout": "./z.js\ndeep alpha\ndeep beta\n./z.js\n",
+   "stderr": "",
+   "status": 0
+  },
+  "ok": {
+   "hash": "32cbc2e52521d993",
+   "stdout": "export const z = 1;\n",
+   "stderr": "< cat ... dir/sub/z.js > ? < cat ... dir/sub/z.js > ? ",
+   "status": 0
+  },
+  "delete": {
+   "hash": "67594a9d2406c7fc",
+   "stdout": "1\ndir/sub\ndir/sub/deep.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "delete-dir": {
+   "hash": "449b9544e6ec166e",
+   "stdout": "0\n0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "delete-nonempty": {
+   "hash": "af11e7d1bab980cd",
+   "stdout": "1\n",
+   "stderr": "find: cannot delete 'dir': Directory not empty\n",
+   "status": 0
+  },
+  "printf-basic": {
+   "hash": "70f7a974b692d34f",
+   "stdout": "dir/sub/z.js|z.js|dir/sub|z.js|dir/sub|1|20|644|f\n",
+   "stderr": "",
+   "status": 0
+  },
+  "printf-more": {
+   "hash": "46a90f84852cbd8b",
+   "stdout": "l f a.txt lrwxrwxrwx\ndr-xr-xr-x 555 1000 1000 2\n",
+   "stderr": "",
+   "status": 0
+  },
+  "printf-time": {
+   "hash": "3663532cf437a0df",
+   "stdout": "Tue Jan  2 03:04:05.0000000000 2024|1704164645.0000000000|2024-01-02 03:04:05.0000000000|2024-01-02 03:04:05.0000000000| 3\n",
+   "stderr": "",
+   "status": 0
+  },
+  "printf-width": {
+   "hash": "e8c2e37320a0fb92",
+   "stdout": "[     a.txt][17      ][    0]\n",
+   "stderr": "",
+   "status": 0
+  },
+  "printf-escapes": {
+   "hash": "83dfe747e116720f",
+   "stdout": "a^Ib\\c%^@\n",
+   "stderr": "",
+   "status": 0
+  },
+  "follow-L": {
+   "hash": "8f40fd877afed28a",
+   "stdout": "dirlink/sub/z.js\n./broken\n./dirlink\n",
+   "stderr": "",
+   "status": 0
+  },
+  "follow-H": {
+   "hash": "be69cf1382d322b1",
+   "stdout": "dirlink/sub/z.js\nlink\nlink\n",
+   "stderr": "",
+   "status": 0
+  },
+  "follow-P": {
+   "hash": "5f70ea39b193a5f1",
+   "stdout": "dirlink\n",
+   "stderr": "",
+   "status": 0
+  },
+  "broken-symlink": {
+   "hash": "f6a59bd4197b6b29",
+   "stdout": "broken\n0\nbroken\n",
+   "stderr": "",
+   "status": 0
+  },
+  "xtype": {
+   "hash": "0404737a714ed1a4",
+   "stdout": "./broken\n2\n",
+   "stderr": "",
+   "status": 0
+  },
+  "readable": {
+   "hash": "26e5c5dbe6203b06",
+   "stdout": "ro/locked.txt\nscript.sh\n",
+   "stderr": "",
+   "status": 0
+  },
+  "missing-start": {
+   "hash": "59bcff166b04e426",
+   "stdout": "1\n",
+   "stderr": "find: 'nope': No such file or directory\n",
+   "status": 0
+  },
+  "missing-and-present": {
+   "hash": "aa39e51abb3b04f2",
+   "stdout": "a.txt\n1\n",
+   "stderr": "find: 'nope': No such file or directory\n",
+   "status": 0
+  },
+  "unknown-predicate": {
+   "hash": "b2779b20bb852593",
+   "stdout": "1\n",
+   "stderr": "find: unknown predicate `-foo'\n",
+   "status": 0
+  },
+  "missing-argument": {
+   "hash": "563b44b1198bc2a0",
+   "stdout": "1\n",
+   "stderr": "find: missing argument to `-name'\n",
+   "status": 0
+  },
+  "paths-after-expression": {
+   "hash": "f67685e3492e73a0",
+   "stdout": "1\n",
+   "stderr": "find: paths must precede expression: `dir'\nfind: possible unquoted pattern after predicate `-name'?\n",
+   "status": 0
+  },
+  "bad-operator": {
+   "hash": "285b28658631b111",
+   "stdout": "1\n",
+   "stderr": "find: invalid expression; you have used a binary operator '-o' with nothing before it.\n",
+   "status": 0
+  },
+  "unbalanced-paren": {
+   "hash": "1352b562903b78b2",
+   "stdout": "1\n",
+   "stderr": "find: invalid expression; I was expecting to find a ')' somewhere but did not see one.\n",
+   "status": 0
+  },
+  "no-path": {
+   "hash": "6f8041e914c07d45",
+   "stdout": "./a.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "dot-start": {
+   "hash": "5181fbbb702104e0",
+   "stdout": ".  .\n",
+   "stderr": "",
+   "status": 0
+  },
+  "space-name": {
+   "hash": "c4ca782f296212d6",
+   "stdout": "spaced\n",
+   "stderr": "",
+   "status": 0
+  },
+  "maxdepth-bad": {
+   "hash": "01691a674491ea9d",
+   "stdout": "1\n",
+   "stderr": "find: Expected a positive decimal integer argument to -maxdepth, but got 'x'\n",
+   "status": 0
+  },
+  "help": {
+   "hash": "a5a8f9d2ba61f161",
+   "stdout": "0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "order": {
+   "hash": "dcec6efab2f1fbd2",
+   "stdout": "dir/sub\ndir/sub/z.js\ndir/sub/deep.txt\ndir\ndir/empty\ndir/sub\ndir/.dot\ndir/y.json\ndir/x.js\n",
+   "stderr": "",
+   "status": 0
+  }
+ }
+}

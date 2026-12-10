@@ -1,0 +1,185 @@
+{
+ "reference": "coreutils 9.1-1, dash 0.5.12-2, diffutils 1:3.8-4, findutils 4.9.0-4, grep 3.8-5, sed 4.9-1+deb12u1",
+ "cases": {
+  "same": {
+   "hash": "f3987997fb1e7d1d",
+   "stdout": "0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "differ": {
+   "hash": "d861164d177eee85",
+   "stdout": "a.txt b.txt differ: char 1, line 1\n1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "differ-later-line": {
+   "hash": "792bb4b0314ae5b6",
+   "stdout": "lines.txt words.txt differ: char 1, line 1\n1\nlines.txt c differ: char 18, line 3\n1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "eof": {
+   "hash": "38668092fde0ec63",
+   "stdout": "1\n1\n",
+   "stderr": "cmp: EOF on short after byte 8, in line 2\ncmp: EOF on short after byte 8, in line 2\n",
+   "status": 0
+  },
+  "eof-empty": {
+   "hash": "b3b75060bb5061e9",
+   "stdout": "1\n1\n",
+   "stderr": "cmp: EOF on empty which is empty\ncmp: EOF on empty which is empty\n",
+   "status": 0
+  },
+  "both-empty": {
+   "hash": "fbb67390eb82403a",
+   "stdout": "0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "silent": {
+   "hash": "e6c6f24e8d357f84",
+   "stdout": "1\n0\n1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "silent-missing": {
+   "hash": "aa32292fb85246f4",
+   "stdout": "2\n",
+   "stderr": "",
+   "status": 0
+  },
+  "list": {
+   "hash": "beaff36149011e7b",
+   "stdout": " 1 141 157\n 2 154 156\n 3 160 145\n 4 150  40\n 5 141 164\n 6  12 167\n 7 142 157\n 8 145  40\n10 141 150\n11  12 162\n12 147 145\n13 141 145\n14 155  12\n15 155 146\n16 141 157\n17  12 165\n1\n",
+   "stderr": "cmp: EOF on a.txt after byte 17\n",
+   "status": 0
+  },
+  "list-eof": {
+   "hash": "5cac4e2f1543a001",
+   "stdout": "5 141 101\n1\n",
+   "stderr": "cmp: EOF on short after byte 6\n",
+   "status": 0
+  },
+  "print-bytes": {
+   "hash": "4e36620af6715971",
+   "stdout": "a.txt b.txt differ: byte 1, line 1 is 141 a 157 o\n1\n 1 141 a    160 p\n 2 154 l    145 e\n 3 160 p    141 a\n 4 150 h    162 r\n 5 141 a     12 ^J\n 6  12 ^J   141 a\n 7 142 b    160 p\n 8 145 e    160 p\n 9 164 t    154 l\n10 141 a    145 e\n12 147 g    146 f\n13 141 a    151 i\n14 155 m    147 g\n15 155 m     12 ^J\n17  12 ^J   160 p\n",
+   "stderr": "cmp: EOF on a.txt after byte 17\n",
+   "status": 1
+  },
+  "print-bytes-high": {
+   "hash": "234c75f0469ae529",
+   "stdout": "bin.dat x differ: byte 3, line 1 is   2 ^B   3 ^C\n3   2 ^B     3 ^C\n",
+   "stderr": "cmp: EOF on x after byte 3\n",
+   "status": 1
+  },
+  "bytes-limit": {
+   "hash": "06c1ebba1920eba3",
+   "stdout": "0\na.txt c differ: char 4, line 1\n1\na.txt c differ: char 4, line 1\n1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "ignore-initial": {
+   "hash": "490d64a2f7c3b25d",
+   "stdout": "0\na.txt c differ: char 1, line 1\n1\n0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "skip-operands": {
+   "hash": "d129fe754307ef95",
+   "stdout": "a.txt c differ: char 1, line 1\n1\na.txt c differ: char 1, line 1\n1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "skip-suffix": {
+   "hash": "2d0ddee49833235d",
+   "stdout": "0\n0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "binary": {
+   "hash": "9bc5699331445d15",
+   "stdout": "bin.dat a.txt differ: char 1, line 1\n1\n0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "stdin": {
+   "hash": "82f9354492ec1fb6",
+   "stdout": "0\n1\n",
+   "stderr": "cmp: EOF on - which is empty\n",
+   "status": 0
+  },
+  "one-operand": {
+   "hash": "49fc0e6ea9cf6c86",
+   "stdout": "1\n",
+   "stderr": "cmp: EOF on - after byte 6, line 1\n",
+   "status": 0
+  },
+  "missing": {
+   "hash": "d4b059f8a2adbf32",
+   "stdout": "2\n",
+   "stderr": "cmp: nope: No such file or directory\n",
+   "status": 0
+  },
+  "no-operands": {
+   "hash": "a006db82f80f64a9",
+   "stdout": "2\n",
+   "stderr": "cmp: missing operand after 'cmp'\ncmp: Try 'cmp --help' for more information.\n",
+   "status": 0
+  },
+  "too-many": {
+   "hash": "06aafaec96e4c3e2",
+   "stdout": "2\n",
+   "stderr": "cmp: extra operand '3'\ncmp: Try 'cmp --help' for more information.\n",
+   "status": 0
+  },
+  "directory": {
+   "hash": "9a6ef48e487e40bd",
+   "stdout": "2\n",
+   "stderr": "cmp: dir: Is a directory\n",
+   "status": 0
+  },
+  "bad-option": {
+   "hash": "312715b91886ee78",
+   "stdout": "2\n",
+   "stderr": "cmp: invalid option -- 'k'\ncmp: Try 'cmp --help' for more information.\n",
+   "status": 0
+  },
+  "bad-skip": {
+   "hash": "b676b0d59555b047",
+   "stdout": "2\n",
+   "stderr": "cmp: invalid --ignore-initial value 'x'\ncmp: Try 'cmp --help' for more information.\n",
+   "status": 0
+  },
+  "crlf": {
+   "hash": "59ebc67a448841cf",
+   "stdout": "crlf.txt c differ: char 4, line 1\n1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "symlink": {
+   "hash": "2ba530d975464023",
+   "stdout": "0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "space-name": {
+   "hash": "13bc24bed71a6e2a",
+   "stdout": "space name.txt a.txt differ: char 1, line 1\n1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "verbose-long": {
+   "hash": "8f5b3640926d0ce5",
+   "stdout": "16\n",
+   "stderr": "cmp: EOF on a.txt after byte 17\n",
+   "status": 0
+  },
+  "help": {
+   "hash": "d97fe4f613ca52e6",
+   "stdout": "0\n",
+   "stderr": "",
+   "status": 0
+  }
+ }
+}
