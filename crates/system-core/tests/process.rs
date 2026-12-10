@@ -423,3 +423,21 @@ fn tiocnotty_signals_the_foreground_group_as_the_leader() {
     assert_eq!(info.si_code, signal::SI_USER.cast_signed());
     assert_eq!(i64::from(info.si_pid), rig.pid(shell));
 }
+
+#[test]
+fn kill_minus_one_signals_everyone_but_init_and_the_caller() {
+    let mut rig = Rig::new();
+    let shell = rig.shell;
+    assert_eq!(rig.raw(shell, nr::KILL, &[-1, 0]), errno(Errno::ESRCH));
+    let first = rig.child(shell);
+    let second = rig.child(first);
+    assert_eq!(
+        rig.raw(shell, nr::KILL, &[-1, i64::from(signal::SIGTERM)]),
+        0
+    );
+    assert!(rig.kernel.pid_of(first).is_none(), "the child died");
+    assert!(rig.kernel.pid_of(second).is_none(), "the grandchild died");
+    assert!(rig.kernel.pid_of(shell).is_some(), "the caller lives");
+    let (pid, status) = rig.wait4(shell, -1, 0);
+    assert_eq!((pid, status), (rig.pid(first), 15));
+}
