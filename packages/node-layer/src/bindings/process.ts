@@ -1,0 +1,266 @@
+// process_methods, os, uv, constants, and signal_wrap: the process's identity and resources,
+// read from the kernel (uname, sysinfo, /proc, /etc/passwd) rather than from the host.
+import { SyscallError } from "../../../protocol/src/kernel-channel/index.ts";
+import { SYSCALL_FLAGS } from "../../../protocol/src/syscall-abi.ts";
+
+import { isCallable } from "../builtins.ts";
+import { readWholeFile } from "../kernel.ts";
+import {
+  CRYPTO_CONSTANTS,
+  DLOPEN_CONSTANTS,
+  ERRNO_CONSTANTS,
+  FS_CONSTANTS,
+  INTERNAL_CONSTANTS,
+  OS_CONSTANTS,
+  PRIORITY_CONSTANTS,
+  SIGNAL_CONSTANTS,
+  TRACE_CONSTANTS,
+  UV_ERRORS,
+  ZLIB_CONSTANTS
+} from "../generated/node-data.ts";
+import type { BindingObject } from "../registry.ts";
+import type { Runtime } from "../runtime.ts";
+import { requireBuiltin } from "../runtime.ts";
+
+const { clock: CLOCK } = SYSCALL_FLAGS;
+const PATH_MAX = 4096;
+const text = new TextDecoder();
+
+const nullProto = <T extends object>(value: T): T => Object.assign(Object.create(null) as T, value);
+
+export function constantsBinding(): BindingObject {
+  return nullProto({
+    os: nullProto({
+      ...OS_CONSTANTS,
+      dlopen: nullProto({ ...DLOPEN_CONSTANTS }),
+      errno: nullProto({ ...ERRNO_CONSTANTS }),
+      signals: nullProto({ ...SIGNAL_CONSTANTS }),
+      priority: nullProto({ ...PRIORITY_CONSTANTS })
+    }),
+    fs: nullProto({ ...FS_CONSTANTS }),
+    crypto: nullProto({ ...CRYPTO_CONSTANTS }),
+    zlib: nullProto({ ...ZLIB_CONSTANTS }),
+    trace: nullProto({ ...TRACE_CONSTANTS }),
+    internal: nullProto({ ...INTERNAL_CONSTANTS })
+  });
+}
+
+export function uvBinding(): BindingObject {
+  const byCode = new Map(UV_ERRORS.map(([name, code, message]) => [code, [name, message] as const]));
+  return {
+    ...Object.fromEntries(UV_ERRORS.map(([name, code]) => [`UV_${name}`, code])),
+    // lib/internal/errors.js fills this lazily with `??=`; it must exist and start out undefined.
+    errmap: undefined,
+    errname: (code: number) => byCode.get(code)?.[0] ?? `Unknown system error ${code}`,
+    getErrorMap: () => new Map([...byCode].map(([code, entry]) => [code, [...entry]])),
+    getErrorMessage: (code: number) => byCode.get(code)?.[1] ?? `Unknown system error ${code}`
+  };
+}
+
+/** A user record from the kernel's /etc/passwd. */
+type Passwd = { readonly username: string; readonly uid: number; readonly gid: number; readonly homedir: string; readonly shell: string };
+
+function readText(rt: Runtime, path: string): string | undefined {
+  try {
+    return text.decode(readWholeFile(rt.kernel.sys, path));
+  } catch (error) {
+    if (error instanceof SyscallError) return undefined;
+    throw error;
+  }
+}
+
+function passwdEntry(rt: Runtime, uid: number): Passwd | undefined {
+  for (const line of (readText(rt, "/etc/passwd") ?? "").split("\n")) {
+    const [username = "", , id = "", gid = "", , homedir = "", shell = ""] = line.split(":");
+    if (Number(id) === uid && username !== "") return { username, uid, gid: Number(gid), homedir, shell };
+  }
+  return undefined;
+}
+
+export function osBinding(rt: Runtime): BindingObject {
+  const { sys } = rt.kernel;
+  const cpuCount = (): number => {
+    const mask = sys.sched_getaffinity(0, 128);
+    let count = 0;
+    for (const byte of mask) for (let bit = byte; bit !== 0; bit &= bit - 1) count += 1;
+    return Math.max(count, 1);
+  };
+  return {
+    isBigEndian: false,
+    getHostname: () => sys.uname().nodename,
+    getOSInformation() {
+      const uts = sys.uname();
+      return [uts.sysname, uts.version, uts.release, uts.machine];
+    },
+    getHomeDirectory: () => rt.config.env["HOME"] ?? passwdEntry(rt, sys.getuid())?.homedir ?? "/",
+    getTotalMem: () => {
+      const info = sys.sysinfo();
+      return Number(info.totalram) * info.mem_unit;
+    },
+    getFreeMem: () => {
+      const info = sys.sysinfo();
+      return Number(info.freeram) * info.mem_unit;
+    },
+    getUptime: () => sys.sysinfo().uptime,
+    getLoadAvg(into: Float64Array) {
+      const { loads } = sys.sysinfo();
+      loads.forEach((load, index) => (into[index] = Number(load) / 65536));
+    },
+    getAvailableParallelism: cpuCount,
+    getCPUs(): (string | number)[] {
+      const info = readText(rt, "/proc/cpuinfo") ?? "";
+      const model = /^(?:model name|Model)\s*:\s*(.*)$/m.exec(info)?.[1] ?? "unknown";
+      const mhz = Number(/^cpu MHz\s*:\s*([\d.]+)$/m.exec(info)?.[1] ?? 0);
+      return Array.from({ length: cpuCount() }, () => [model, Math.floor(mhz), 0, 0, 0, 0, 0]).flat();
+    },
+    getInterfaceAddresses: () => [],
+    getUserInfo(_options: unknown, context: Record<string, unknown>): object | undefined {
+      const uid = sys.getuid();
+      const entry = passwdEntry(rt, uid);
+      if (entry === undefined) {
+        Object.assign(context, { errno: -2, code: "ENOENT", syscall: "uv_os_get_passwd" });
+        return undefined;
+      }
+      return { uid: entry.uid, gid: entry.gid, username: entry.username, homedir: entry.homedir, shell: entry.shell };
+    },
+    getPriority: () => 0,
+    setPriority: () => 0
+  };
+}
+
+/** A best-effort memory and CPU report; the host supplies what the worker can see. */
+export type ResourceProbe = {
+  readonly memoryUsage: () => { rss: number; heapTotal: number; heapUsed: number; external: number; arrayBuffers: number };
+};
+
+export function processMethodsBinding(rt: Runtime, probe: ResourceProbe, startNow: number): BindingObject {
+  const { sys } = rt.kernel;
+  const { clock } = rt.host;
+  const hrtimeBuffer = new Uint32Array(3);
+  const hrtimeBig = new BigUint64Array(hrtimeBuffer.buffer, 0, 1);
+  // libuv's uv_hrtime is CLOCK_MONOTONIC; take the kernel's once and advance it with the worker's clock.
+  const monotonic = sys.clock_gettime(CLOCK.CLOCK_MONOTONIC);
+  const originNs = BigInt(monotonic.tv_sec) * 1_000_000_000n + BigInt(monotonic.tv_nsec) - BigInt(Math.round(clock.now() * 1e6));
+  const nowNs = (): bigint => originNs + BigInt(Math.round(clock.now() * 1e6));
+  let title = "node";
+
+  const uvException = (errno: number, syscall: string, path: string, dest?: string): Error => {
+    const UVException: unknown = Reflect.get(Object(requireBuiltin(rt, "internal/errors")), "UVException");
+    const made: unknown = isCallable(UVException) ? Reflect.construct(UVException, [{ errno: -errno, syscall, path, dest }]) : undefined;
+    return made instanceof Error ? made : new Error(`${syscall} failed`);
+  };
+
+  return {
+    hrtimeBuffer,
+    hrtime() {
+      const ns = nowNs();
+      const seconds = ns / 1_000_000_000n;
+      hrtimeBuffer[0] = Number(seconds >> 32n);
+      hrtimeBuffer[1] = Number(seconds & 0xffffffffn);
+      hrtimeBuffer[2] = Number(ns % 1_000_000_000n);
+    },
+    hrtimeBigInt() {
+      hrtimeBig[0] = nowNs();
+    },
+    cwd: () => sys.getcwd(PATH_MAX),
+    chdir(directory: string) {
+      try {
+        sys.chdir(directory);
+      } catch (error) {
+        if (error instanceof SyscallError) throw uvException(error.errno, "chdir", sys.getcwd(PATH_MAX), directory);
+        throw error;
+      }
+    },
+    umask(mask?: number): number {
+      if (mask === undefined) {
+        const old = sys.umask(0);
+        sys.umask(old);
+        return old;
+      }
+      return sys.umask(mask);
+    },
+    uptime: () => (clock.now() - startNow) / 1000,
+    _rawDebug: (message: string) => rt.host.writeDebug(`${message}\n`),
+    memoryUsage(into: Float64Array) {
+      const usage = probe.memoryUsage();
+      into.set([usage.rss, usage.heapTotal, usage.heapUsed, usage.external, usage.arrayBuffers]);
+    },
+    rss: () => probe.memoryUsage().rss,
+    // The kernel cannot see the worker's CPU time; elapsed time stands in for user time.
+    cpuUsage(into: Float64Array) {
+      into[0] = Math.round((clock.now() - startNow) * 1000);
+      into[1] = 0;
+    },
+    threadCpuUsage(into: Float64Array) {
+      into[0] = Math.round((clock.now() - startNow) * 1000);
+      into[1] = 0;
+    },
+    resourceUsage(into: Float64Array) {
+      into.fill(0);
+      into[0] = Math.round((clock.now() - startNow) * 1000);
+      into[2] = Math.round(probe.memoryUsage().rss / 1024);
+    },
+    availableMemory: () => {
+      const info = sys.sysinfo();
+      return Number(info.freeram) * info.mem_unit;
+    },
+    constrainedMemory: () => 0,
+    _getActiveHandles: () => [],
+    _getActiveRequests: () => [],
+    getActiveResourcesInfo: () => [],
+    // No kill syscall in the kernel yet: report ENOSYS as a negative uv code, as the binding would.
+    _kill: () => -38,
+    reallyExit: (code: number) => rt.exit(code),
+    setEmitWarningSync(emit: (message: string, type?: string) => void) {
+      rt.emitWarningSync = emit;
+    },
+    patchProcessObject(process: object) {
+      Object.defineProperty(process, "title", {
+        get: () => title,
+        set: (value: unknown) => {
+          title = String(value);
+        },
+        enumerable: true,
+        configurable: true
+      });
+      Object.assign(process, {
+        argv: [...rt.config.argv],
+        execArgv: [...rt.config.execArgv],
+        pid: sys.getpid(),
+        ppid: sys.getppid(),
+        execPath: rt.config.execPath,
+        debugPort: 9229
+      });
+    }
+  };
+}
+
+/** Signal handlers register but never fire until the kernel delivers signals (design 8.4). */
+export function signalWrapBinding(rt: Runtime): BindingObject {
+  class Signal {
+    #ref = true;
+    onsignal: unknown = undefined;
+    start(): number {
+      return 0;
+    }
+    stop(): number {
+      return 0;
+    }
+    close(callback?: () => void): void {
+      if (callback !== undefined) rt.loop.post(() => rt.loop.callback(callback));
+    }
+    ref(): void {
+      this.#ref = true;
+    }
+    unref(): void {
+      this.#ref = false;
+    }
+    hasRef(): boolean {
+      return this.#ref;
+    }
+    getAsyncId(): number {
+      return -1;
+    }
+  }
+  return { Signal };
+}

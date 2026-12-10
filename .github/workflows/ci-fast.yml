@@ -37,6 +37,7 @@ jobs:
       - run: pnpm test:kernel-channel
       - run: pnpm check:module-loader-builtins
       - run: pnpm test:module-loader
+      - run: pnpm test:node-layer-constants
       - run: pnpm test:node-runtime
       - run: pnpm test:preview
       - run: pnpm test:service-backend
@@ -65,6 +66,7 @@ jobs:
       - run: pnpm build:storage-wasm
       - run: pnpm test:storage
       - run: pnpm test:module-loader-kernel
+      - run: pnpm test:node-layer
 
   rust:
     name: Rust

@@ -273,6 +273,12 @@ importers:
 
   packages/module-loader: {}
 
+  packages/node-layer:
+    dependencies:
+      '@nuriteo/protocol':
+        specifier: workspace:*
+        version: link:../protocol
+
   packages/node-runtime:
     dependencies:
       '@nuriteo/protocol':
