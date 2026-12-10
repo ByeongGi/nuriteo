@@ -10,6 +10,7 @@ import { asyncSys, waitStatus } from "../../../protocol/src/sys/index.ts";
 import type { AsyncSys } from "../../../protocol/src/sys/index.ts";
 import { KernelWorkerClient } from "../../../browser-host/src/kernel/kernel-worker-client.ts";
 import { NODE_PATH } from "../../../process-runtime/src/exec.ts";
+import { shareLibTable } from "../../../node-layer/src/lib-table.ts";
 import { PROGRAM_PATHS } from "../../../node-layer/test/programs.ts";
 import { connectServiceWorker, servePort } from "../../src/helper/bridge.ts";
 import { ModuleHost } from "../../src/helper/module-host.ts";
@@ -144,8 +145,9 @@ const vk = {
       onMessage: (listener) => worker.addEventListener("message", (event) => listener(event.data))
     });
     const native = await WebAssembly.compileStreaming(fetch("/packages/node-layer/native/node-native.wasm"));
+    const lib = shareLibTable(new Uint8Array(await (await fetch("/packages/node-layer/dist/node-lib.bin")).arrayBuffer()));
     const entry = new URL(options.processWorker ?? "/packages/node-layer/dist/test-process-worker.js", location.href).href;
-    await client.boot(await WebAssembly.compileStreaming(fetch("/kernel_wasm.wasm")), { runner: { entry, programs: [...PROGRAM_PATHS], shared: { native }, ...(options.warm === undefined ? {} : { warm: options.warm }) } });
+    await client.boot(await WebAssembly.compileStreaming(fetch("/kernel_wasm.wasm")), { runner: { entry, programs: [...PROGRAM_PATHS], shared: { native, lib }, ...(options.warm === undefined ? {} : { warm: options.warm }) } });
     kernel = client;
     const opened = await client.spawn();
     sys = asyncSys(new AsyncClient(attachChannel(opened.endpoint)));

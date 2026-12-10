@@ -40,10 +40,20 @@ export function nativeLoader(url: URL): () => Promise<WebAssembly.Module> {
     WebAssembly.compile(url.protocol === "file:" ? (await import("node:fs")).readFileSync(url) : await (await fetch(url)).arrayBuffer());
 }
 
+function sharedField(shared: unknown, name: string): unknown {
+  return typeof shared === "object" && shared !== null ? Reflect.get(shared, name) : undefined;
+}
+
 /** The compiled node-native.wasm a host shares with every runner as `{ native }`, if it does. */
 function sharedNative(shared: unknown): WebAssembly.Module | undefined {
-  const native: unknown = typeof shared === "object" && shared !== null ? Reflect.get(shared, "native") : undefined;
+  const native = sharedField(shared, "native");
   return native instanceof WebAssembly.Module ? native : undefined;
+}
+
+/** The lib table a host shares with every runner as `{ lib }` (see lib-table.ts `shareLibTable`), if it does. */
+function sharedLib(shared: unknown): BuiltinSources | undefined {
+  const lib = sharedField(shared, "lib");
+  return lib instanceof SharedArrayBuffer ? libSources(new Uint8Array(lib)) : undefined;
 }
 
 /** The worker's heap numbers: Node's `process.memoryUsage`, or Chrome's non-standard `performance.memory`. */
@@ -90,8 +100,8 @@ const plain = (map: ReadonlyMap<string, ReadonlySet<string>>): Record<string, st
 
 /**
  * The `node` program: Node's lib/ booted against the kernel process it runs as. Call it when the
- * worker loads, before any guest code: it captures the web APIs Node's bootstrap replaces. `native`
- * runs only when the host's shared data carries no compiled node-native.wasm.
+ * worker loads, before any guest code: it captures the web APIs Node's bootstrap replaces. `lib`
+ * and `native` run only when the host's shared data carries no lib table or compiled node-native.wasm.
  */
 export function nodeProgram(lib: () => Promise<BuiltinSources>, native: () => Promise<WebAssembly.Module>): Program {
   const host = captureHost();
@@ -99,7 +109,7 @@ export function nodeProgram(lib: () => Promise<BuiltinSources>, native: () => Pr
   const now = host.clock.now;
   return async (context) => {
     const started = now();
-    const sources = await lib();
+    const sources = sharedLib(context.shared) ?? (await lib());
     const module = sharedNative(context.shared) ?? (await native());
     const loaded = now();
     await sealHostLoader();

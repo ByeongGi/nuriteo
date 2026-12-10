@@ -31,6 +31,13 @@ export function encodeLibTable(sources: Readonly<Record<string, string>>): Uint8
   return table;
 }
 
+/** A copy of `table` in memory every process can read, for a host to share with its runners as `{ lib }`. */
+export function shareLibTable(table: Uint8Array): SharedArrayBuffer {
+  const shared = new SharedArrayBuffer(table.byteLength);
+  new Uint8Array(shared).set(table);
+  return shared;
+}
+
 /**
  * The module sources of an encoded table, each decoded when first read. `table` may be a view of
  * a SharedArrayBuffer: every read copies its bytes out, since TextDecoder refuses shared views.
