@@ -85,9 +85,13 @@ function range(values: readonly number[]): string {
   return `${Math.min(...values).toFixed(2)}-${Math.max(...values).toFixed(2)}`;
 }
 
+/** Channels left open and idle during the micro bench, as processes blocked elsewhere would be. */
+const IDLE = Number(process.env["IDLE"] ?? 0);
+
 async function micro(): Promise<void> {
   const kernel = await bootKernel();
   await prepare(kernel);
+  for (let idle = 0; idle < IDLE; idle += 1) await kernel.client.spawn();
   const samples = new Map<string, Sample[]>();
   for (let run = 0; run < RUNS; run += 1) {
     const order = run % 2 === 0 ? CLIENTS : [...CLIENTS].reverse();
@@ -98,7 +102,7 @@ async function micro(): Promise<void> {
       }
     }
   }
-  console.log(`\nNode micro: ${RUNS} runs x ${DURATION_MS} ms per cell, latency per operation (openReadClose and small* are three syscalls; small4k and small1m read a ${SMALL_SIZE}-byte file with a 4 KiB or 1 MiB request)`);
+  console.log(`\nNode micro: ${RUNS} runs x ${DURATION_MS} ms per cell, ${IDLE} idle channels, latency per operation (openReadClose and small* are three syscalls; small4k and small1m read a ${SMALL_SIZE}-byte file with a 4 KiB or 1 MiB request)`);
   console.log("op | clients | median µs (range of run medians) | p99 µs (range) | total ops/s | wrong | ops timed");
   for (const op of OPS) {
     for (const clients of CLIENTS) {
