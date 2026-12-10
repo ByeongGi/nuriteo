@@ -38,18 +38,21 @@ async function WorkspaceSessionBoundary({
 
   try {
     const client = await createServerApiClient();
-    const [current, mfa, workspaceResult, notifications, maintenance] = await Promise.all([
-      getCurrentUser(client),
-      getMfaStatus(client),
-      getCurrentWorkspaces(client),
-      listNotifications(client, { limit: 1 }).catch(() => undefined),
-      client
-        .get<{ readonly readOnly: boolean; readonly phase: string }>("/maintenance")
-        .then((response) => response.data)
-        .catch(() => undefined)
-    ]);
-
+    const workspaceRequest = getCurrentWorkspaces(client);
+    workspaceRequest.catch(() => undefined);
+    const notificationRequest = listNotifications(client, { limit: 1 }).catch(() => undefined);
+    const maintenanceRequest = client
+      .get<{ readonly readOnly: boolean; readonly phase: string }>("/maintenance")
+      .then((response) => response.data)
+      .catch(() => undefined);
+    const [current, mfa] = await Promise.all([getCurrentUser(client), getMfaStatus(client)]);
+    // A restricted Session is refused by every other endpoint, so leave before awaiting them.
     if (mfa.data.restricted) redirect("/mfa");
+    const [workspaceResult, notifications, maintenance] = await Promise.all([
+      workspaceRequest,
+      notificationRequest,
+      maintenanceRequest
+    ]);
 
     const workspace = workspaceResult.data.workspaces.find(
       (item) => item.storageScopeId === workspaceId

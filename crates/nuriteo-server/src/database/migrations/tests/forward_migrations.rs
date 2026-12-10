@@ -47,7 +47,7 @@ pub(crate) fn validates_migration_deadlines() {
 pub(crate) fn embedded_baseline_is_forward_only_and_framework_scoped() {
     let embedded = embedded_migrator();
     let migrations: Vec<_> = embedded.iter().collect();
-    assert_eq!(migrations.len(), 51);
+    assert_eq!(migrations.len(), 52);
     assert_eq!(
         migrations
             .iter()
@@ -56,7 +56,7 @@ pub(crate) fn embedded_baseline_is_forward_only_and_framework_scoped() {
         vec![
             1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
             25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46,
-            47, 48, 49, 50, 51
+            47, 48, 49, 50, 51, 52
         ]
     );
     assert_eq!(migrations[0].version, 1);
@@ -193,9 +193,9 @@ pub(crate) async fn real_postgres_serializes_validates_rolls_back_and_retries() 
         .unwrap_or_else(|error| panic!("second runner task must join: {error}"))
         .unwrap_or_else(|error| panic!("second runner must succeed: {error}"));
     assert_eq!(first_report, second_report);
-    assert_eq!(first_report.latest_version, Some(51));
-    assert_eq!(first_report.known_migrations, 51);
-    for version in 1..=51 {
+    assert_eq!(first_report.latest_version, Some(52));
+    assert_eq!(first_report.known_migrations, 52);
+    for version in 1..=52 {
         assert_eq!(migration_row_count(&pool, version).await, 1);
     }
     verify_save_upload_lease_delete_fence(&pool).await;

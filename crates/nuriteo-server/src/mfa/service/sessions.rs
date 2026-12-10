@@ -75,6 +75,41 @@ pub(crate) async fn revoke_other_sessions(
     Ok(())
 }
 
+/// Records that this Session proved the second factor. Every Session of an
+/// account with an active TOTP credential needs this before it leaves the
+/// MFA-only restriction.
+pub(crate) async fn mark_second_factor_verified(
+    tx: &mut Transaction<'_, Postgres>,
+    session_id: crate::identity::SessionId,
+) -> Result<(), MfaServiceError> {
+    sqlx::query(
+        "UPDATE sessions SET second_factor_verified_at=transaction_timestamp()
+         WHERE id=$1::uuid AND revoked_at IS NULL",
+    )
+    .bind(session_id.to_string())
+    .execute(&mut **tx)
+    .await
+    .map_err(database_unavailable)?;
+    Ok(())
+}
+
+pub(crate) async fn second_factor_satisfied(
+    tx: &mut Transaction<'_, Postgres>,
+    session: &Session,
+) -> Result<bool, MfaServiceError> {
+    sqlx::query_scalar(
+        "SELECT NOT EXISTS(SELECT 1 FROM mfa_totp_credentials
+                           WHERE user_id=$2::uuid AND state='active')
+             OR EXISTS(SELECT 1 FROM sessions
+                       WHERE id=$1::uuid AND second_factor_verified_at IS NOT NULL)",
+    )
+    .bind(session.id().to_string())
+    .bind(session.user_id().to_string())
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(database_unavailable)
+}
+
 pub(crate) async fn revoke_all_sessions(
     tx: &mut Transaction<'_, Postgres>,
     user_id: UserId,

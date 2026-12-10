@@ -51,7 +51,11 @@ function testRequestScopedAuthenticatedBoundary(): void {
   const page = read("src/app/(authenticated)/workspaces/page.tsx");
 
   assert.match(layout, /await createServerApiClient\(\)/u);
-  assert.match(layout, /await getCurrentUser\(client\)/u);
+  assert.match(layout, /getCurrentUser\(client\)/u);
+  assert.ok(
+    layout.indexOf('redirect("/mfa")') < layout.indexOf("workspaceRequest,"),
+    "a Session waiting for its second factor is sent to /mfa before the refused workspace request is awaited"
+  );
   assert.match(layout, /getCurrentWorkspaces\(client\)/u);
   assert.match(layout, /workspaces=\{workspaces\}/u);
   assert.match(layout, /<Suspense fallback=\{<AppShellLoading/u);

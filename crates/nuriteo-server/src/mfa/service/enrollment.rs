@@ -374,6 +374,7 @@ impl super::MfaService {
                 .rotate_in_transaction(&mut tx, token, SessionRotationKind::Reauthentication)
                 .await
                 .map_err(map_session_error)?;
+            mark_second_factor_verified(&mut tx, issued.session().id()).await?;
             revoke_other_sessions(&mut tx, principal.user_id(), issued.session().id()).await?;
             append_audit(
                 &mut tx,
@@ -488,6 +489,7 @@ impl super::MfaService {
                 .rotate_in_transaction(&mut tx, token, SessionRotationKind::Reauthentication)
                 .await
                 .map_err(map_session_error)?;
+            mark_second_factor_verified(&mut tx, issued.session().id()).await?;
             append_audit(
                 &mut tx,
                 principal.user_id(),
@@ -610,6 +612,7 @@ impl super::MfaService {
                 .rotate_in_transaction(&mut tx, token, SessionRotationKind::Login)
                 .await
                 .map_err(map_session_error)?;
+            mark_second_factor_verified(&mut tx, issued.session().id()).await?;
             revoke_other_sessions(&mut tx, user_id, issued.session().id()).await?;
             append_audit(
                 &mut tx,
