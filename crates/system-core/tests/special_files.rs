@@ -87,6 +87,16 @@ fn etc_and_home_are_seeded() {
         (home.st_uid, home.st_gid, home.st_mode & 0o7777),
         (1000, 1000, 0o755)
     );
+    let workspace = stat(&mut session, "/workspace", 0).expect("workspace exists");
+    assert_eq!(
+        (
+            workspace.st_uid,
+            workspace.st_gid,
+            workspace.st_mode & 0o170_777
+        ),
+        (1000, 1000, 0o040_755)
+    );
+    session.write_file("/workspace/package.json", b"{}");
     let passwd = stat(&mut session, "/etc/passwd", 0).expect("passwd exists");
     assert_eq!((passwd.st_uid, passwd.st_mode & 0o7777), (0, 0o644));
     assert_eq!(

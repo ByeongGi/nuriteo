@@ -57,6 +57,7 @@ const SEED: &[Seed] = &[
     Seed::Dir("/root", 0o700, Cred::ROOT),
     Seed::Dir("/home", 0o755, Cred::ROOT),
     Seed::Dir("/home/user", 0o755, Cred::USER),
+    Seed::Dir("/workspace", 0o755, Cred::USER),
 ];
 
 pub(super) fn populate(vfs: &mut Vfs, now: Timespec) {
