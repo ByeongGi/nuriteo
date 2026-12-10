@@ -83,6 +83,16 @@ fn etc_and_home_are_seeded() {
             .expect("readable")
             .starts_with(b"NAME=")
     );
+    assert_eq!(
+        session.readlink("/etc/localtime"),
+        Ok(b"/usr/share/zoneinfo/UTC".to_vec()),
+        "the system time zone is UTC"
+    );
+    let utc = session.read_file("/etc/localtime").expect("readable");
+    assert!(
+        utc.starts_with(b"TZif2") && utc.ends_with(b"\nUTC0\n"),
+        "UTC is a TZif v2 file whose footer is the POSIX rule UTC0"
+    );
     let home = stat(&mut session, "/home/user", 0).expect("home exists");
     assert_eq!(
         (home.st_uid, home.st_gid, home.st_mode & 0o7777),
