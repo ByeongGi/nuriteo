@@ -35,7 +35,7 @@ async function runners(config: RunnerConfig | undefined): Promise<RunnerFactory>
       throw new SpawnRefused(ENOSYS, "the kernel was booted without a process runner");
     };
   }
-  const options = { entry: config.entry, programs: new Set(config.programs) };
+  const options = { entry: config.entry, programs: new Set(config.programs), shared: config.shared };
   return isNode ? nodeWorkerRunners(options) : browserWorkerRunners(options);
 }
 

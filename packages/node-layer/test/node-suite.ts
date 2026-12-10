@@ -19,6 +19,9 @@ const AREAS = [
   { area: "string_decoder", pattern: /^test-string-decoder/, cap: 40 },
   { area: "url", pattern: /^test-(url|whatwg-url)/, cap: 40 },
   { area: "os", pattern: /^test-os/, cap: 40 },
+  { area: "child_process", pattern: /^test-child-process-/, cap: 120 },
+  { area: "signals", pattern: /^test-(signal-|process-kill-|process-remove-all-signal|sigint-)/, cap: 20 },
+  { area: "tty", pattern: /^test-(tty|ttywrap)-/, cap: 20 },
   { area: "zlib", pattern: /^test-zlib/, cap: 100 },
   { area: "crypto", pattern: /^test-crypto-(hash|hmac|oneshot-hash|default-shake|random)/, cap: 40 }
 ] as const;
@@ -32,7 +35,6 @@ const mod = (names: string): RegExp => new RegExp(`require\\(['"](node:)?(${name
  */
 const PREFILTER: readonly { readonly reason: string; readonly pattern: RegExp; readonly except?: readonly Area[] }[] = [
   { reason: "needs CLI flags or env (// Flags: / // Env: header)", pattern: /^\/\/ (Flags|Env):/m },
-  { reason: "needs child_process", pattern: /require\(['"](node:)?child_process['"]\)|common\/child_process|\bspawnSync\(|\bspawnPromisified\(|\bfork\(/ },
   { reason: "needs sockets/net/http/dns", pattern: /require\(['"](node:)?(net|http|https|http2|tls|dgram|dns)['"]\)|common\/(net|dns|udp|http2|tls)/ },
   { reason: "needs crypto beyond digests and random", pattern: /require\(['"](node:)?crypto['"]\)|common\/crypto|\bcrypto\.\w|globalThis\.crypto|webcrypto/, except: ["crypto", "zlib"] },
   { reason: "needs worker_threads", pattern: /new Worker\(/ },
@@ -41,8 +43,6 @@ const PREFILTER: readonly { readonly reason: string; readonly pattern: RegExp; r
   { reason: "needs inspector", pattern: mod("inspector") },
   { reason: "needs vm contexts", pattern: mod("vm") },
   { reason: "needs fs.watch", pattern: /\.(watch|watchFile|unwatchFile)\(/ },
-  { reason: "needs signals", pattern: /process\.kill\(|process\.on\(['"]SIG/ },
-  { reason: "needs tty", pattern: mod("tty") },
   { reason: "needs process.binding", pattern: /process\.binding\(/ },
   { reason: "needs cluster", pattern: mod("cluster") },
   { reason: "needs fixtures outside the slice", pattern: /fixtures\.(path|readSync|fileURL|readKey)\(\s*[^'"\s)]|fixturesDir/ }
