@@ -5,6 +5,7 @@ use super::{CallResult, Cx, Stop, SysResult, count};
 use crate::abi::{Errno, Mode, Rlimit, Rusage, Siginfo, rlimit, wait};
 use crate::task::control::child_info;
 use crate::task::{ExitStatus, JobReport, Life, NR_OPEN, Pid, Process, TaskId};
+use crate::time::add;
 use crate::wait::WaitKey;
 
 impl Cx<'_> {
@@ -258,7 +259,10 @@ impl Cx<'_> {
             let change = match (process.life, process.report) {
                 (Life::Zombie(status), _) if options & wait::WEXITED != 0 => {
                     if consume == Consume::Yes {
-                        self.tasks.remove(child);
+                        let reaped = self.tasks.remove(child).expect("children exist");
+                        let me = self.proc_mut();
+                        me.children_cpu =
+                            add(me.children_cpu, add(reaped.ended_cpu, reaped.children_cpu));
                     }
                     Change::Exited(status)
                 }

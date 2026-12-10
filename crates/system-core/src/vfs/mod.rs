@@ -21,7 +21,7 @@ pub(crate) use procfs::{ProcNode, SystemInfo};
 pub use seed::SeedError;
 pub(crate) use watch::{Update, Watches};
 
-use crate::abi::{Errno, Stat, Timespec, dirent, inotify, limits, mode};
+use crate::abi::{Errno, Stat, Timespec, dirent, inotify, limits, magic, mode, statfs};
 use crate::task::{Cred, Pid, Tasks};
 
 /// Symlinks followed during one resolution before `ELOOP`, as in Linux `MAXSYMLINKS`.
@@ -60,6 +60,40 @@ pub(crate) enum Fs {
     AnonInodefs,
     /// sockfs: the inodes of sockets; never mounted on a path.
     Sockfs,
+}
+
+impl Fs {
+    /// The `statfs` type magic and the mount flags, which `/proc/mounts` spells out.
+    pub(crate) fn statfs_kind(self) -> (i64, i64) {
+        match self {
+            Self::Proc => (
+                magic::PROC_SUPER_MAGIC,
+                statfs::ST_NOSUID | statfs::ST_NODEV | statfs::ST_NOEXEC | statfs::ST_RELATIME,
+            ),
+            Self::Memfs(Backing::Storage) => (magic::TMPFS_MAGIC, statfs::ST_RELATIME),
+            Self::Memfs(Backing::Memory) | Self::Devtmpfs => (
+                magic::TMPFS_MAGIC,
+                statfs::ST_NOSUID | statfs::ST_NODEV | statfs::ST_RELATIME,
+            ),
+            Self::Pipefs => (magic::PIPEFS_MAGIC, 0),
+            Self::AnonInodefs => (magic::ANON_INODE_FS_MAGIC, 0),
+            Self::Sockfs => (magic::SOCKFS_MAGIC, 0),
+        }
+    }
+
+    /// The type name `/proc/mounts` shows, which is also the source name of these
+    /// filesystems; the stored root is `rootfs`, as an initramfs root is.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Memfs(Backing::Storage) => "rootfs",
+            Self::Memfs(Backing::Memory) => "tmpfs",
+            Self::Devtmpfs => "devtmpfs",
+            Self::Proc => "proc",
+            Self::Pipefs => "pipefs",
+            Self::AnonInodefs => "anon_inodefs",
+            Self::Sockfs => "sockfs",
+        }
+    }
 }
 
 /// The inodes of a stored filesystem.
@@ -329,6 +363,10 @@ fn stored_time(time: Timespec) -> system_storage::Timespec {
     }
 }
 
+/// Target length from which tmpfs keeps a symlink in a page of its own instead of the inode
+/// (`SHORT_SYMLINK_LEN` counts the terminating NUL), so shorter targets report no blocks.
+const INLINE_SYMLINK: u64 = 128;
+
 fn kernel_time(time: system_storage::Timespec) -> Timespec {
     Timespec {
         tv_sec: time.sec,
@@ -474,8 +512,8 @@ impl Vfs {
             .expect("a free pty index");
         let (dir, _) = seed::parent(self, "/dev/pts/x")?;
         let owner = Cred {
-            uid: cred.uid,
             gid: TTY_GROUP,
+            ..cred
         };
         let number = DevNumber {
             major: PTS_MAJOR,
@@ -600,6 +638,7 @@ impl Vfs {
             .unwrap_or_else(|_| panic!("inode {id:?} is referenced but missing"));
         let kind = FileType::stored(stored.kind);
         let blocks = match kind {
+            FileType::Symlink if stored.size < INLINE_SYMLINK => 0,
             FileType::Regular | FileType::Symlink => stored.size.div_ceil(4096) * 8,
             FileType::Directory
             | FileType::CharDev
@@ -755,6 +794,35 @@ impl Vfs {
         self.notify_name(parent, &name, inotify::IN_CREATE | isdir, 0);
         Ok(InodeId {
             mount: parent.mount,
+            ino,
+        })
+    }
+
+    /// Makes an unnamed regular file on `dir`'s filesystem for `O_TMPFILE`, held once; the caller
+    /// drops that hold with [`Vfs::release`].
+    ///
+    /// # Errors
+    /// The errno the store failed with.
+    pub(crate) fn tmpfile(
+        &mut self,
+        dir: InodeId,
+        perm: u32,
+        cred: Cred,
+        linkable: bool,
+        now: Timespec,
+    ) -> Result<InodeId, Errno> {
+        let node = NewInode {
+            kind: NodeKind::Regular,
+            perm,
+            uid: cred.uid,
+            gid: cred.gid,
+        };
+        let ino = self
+            .store_mut(dir.mount)
+            .tmpfile(dir.ino, node, linkable, stored_time(now))
+            .map_err(store_errno)?;
+        Ok(InodeId {
+            mount: dir.mount,
             ino,
         })
     }

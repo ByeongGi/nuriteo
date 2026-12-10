@@ -32,10 +32,14 @@ impl std::error::Error for SeedError {}
 enum Seed {
     Dir(&'static str, u32, Cred),
     Mount(&'static str, Fs, u32),
-    File(&'static str, u32, &'static str),
+    File(&'static str, u32, &'static [u8]),
     Symlink(&'static str, &'static str),
     Device(&'static str, u32, u32),
 }
+
+/// tzdata 2026f `UTC` in TZif v2 slim form (an empty version 1 block). The tz database is in
+/// the public domain. Other zones are not seeded: the common ones cost 0.2 to 2.4 KiB each.
+const ZONEINFO_UTC: &[u8] = include_bytes!("zoneinfo/UTC");
 
 const PASSWD: &str = "root:x:0:0:root:/root:/bin/sh\n\
 user:x:1000:1000:user:/home/user:/bin/sh\n\
@@ -75,15 +79,19 @@ const SEED: &[Seed] = &[
     Seed::Dir("/proc", 0o555, Cred::ROOT),
     Seed::Mount("/proc", Fs::Proc, 0o555),
     Seed::Dir("/etc", 0o755, Cred::ROOT),
-    Seed::File("/etc/passwd", 0o644, PASSWD),
-    Seed::File("/etc/group", 0o644, GROUP),
-    Seed::File("/etc/hosts", 0o644, HOSTS),
-    Seed::File("/etc/hostname", 0o644, "nuriteo\n"),
-    Seed::File("/etc/resolv.conf", 0o644, RESOLV_CONF),
-    Seed::File("/etc/os-release", 0o644, OS_RELEASE),
+    Seed::File("/etc/passwd", 0o644, PASSWD.as_bytes()),
+    Seed::File("/etc/group", 0o644, GROUP.as_bytes()),
+    Seed::File("/etc/hosts", 0o644, HOSTS.as_bytes()),
+    Seed::File("/etc/hostname", 0o644, b"nuriteo\n"),
+    Seed::File("/etc/resolv.conf", 0o644, RESOLV_CONF.as_bytes()),
+    Seed::File("/etc/os-release", 0o644, OS_RELEASE.as_bytes()),
     Seed::Dir("/bin", 0o755, Cred::ROOT),
     Seed::Dir("/usr", 0o755, Cred::ROOT),
     Seed::Dir("/usr/bin", 0o755, Cred::ROOT),
+    Seed::Dir("/usr/share", 0o755, Cred::ROOT),
+    Seed::Dir("/usr/share/zoneinfo", 0o755, Cred::ROOT),
+    Seed::File("/usr/share/zoneinfo/UTC", 0o644, ZONEINFO_UTC),
+    Seed::Symlink("/etc/localtime", "/usr/share/zoneinfo/UTC"),
     Seed::Dir("/root", 0o700, Cred::ROOT),
     Seed::Dir("/home", 0o755, Cred::ROOT),
     Seed::Dir("/home/user", 0o755, Cred::USER),
@@ -137,7 +145,7 @@ fn place(
         }
         (Seed::File(_, perm, contents), None) => {
             let file = vfs.create(dir, name, Kind::File, perm, Cred::ROOT, now)?;
-            vfs.write(file, 0, contents.as_bytes(), now)?;
+            vfs.write(file, 0, contents, now)?;
         }
         (Seed::Symlink(_, target), None) => {
             let kind = Kind::Symlink(target.as_bytes().to_vec());

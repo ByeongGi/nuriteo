@@ -20,7 +20,7 @@ use std::fmt::Write as _;
 
 use common::{Session, SharedDevice, cstr, len};
 use sim::{DevOp, Rng, SimDevice, Survival};
-use system_core::abi::{FrameBuilder, Stat, at, nr, open};
+use system_core::abi::{FrameBuilder, Stat, Statfs, at, nr, open};
 use system_core::host::TestHost;
 use system_core::storage::{
     FileStore, Ino, MemDevice, NewInode, NodeKind, Policy, Store, Timespec, crc32c,
@@ -637,4 +637,51 @@ fn a_second_boot_keeps_edited_seed_files_and_restores_missing_ones() {
         Ok(b"10.0.0.1 db\n".to_vec())
     );
     assert_eq!(second.read_file("/etc/hostname"), Ok(b"nuriteo\n".to_vec()));
+}
+
+#[test]
+fn a_crash_keeps_a_tmpfile_only_once_linkat_named_it() {
+    let device = SharedDevice::new(MemDevice::new());
+    let mut session = Session::on_device(&device);
+    let mut fds = Vec::new();
+    for data in [b"kept", b"lost"] {
+        let fd = session.open("/workspace", open::O_TMPFILE | open::O_RDWR);
+        assert!(fd >= 0, "O_TMPFILE: {fd}");
+        let mut write = FrameBuilder::new(nr::WRITE, 1);
+        write.arg(0, fd).input(1, data).arg(2, len(data.len()));
+        assert_eq!(session.ret(&write), len(data.len()));
+        fds.push(fd);
+    }
+    let mut link = at_cwd(nr::LINKAT);
+    link.input(1, &cstr(&format!("/proc/self/fd/{}", fds[0])))
+        .arg(2, i64::from(at::AT_FDCWD))
+        .input(3, &cstr("/workspace/kept"))
+        .arg(4, i64::from(at::AT_SYMLINK_FOLLOW));
+    assert_eq!(session.ret(&link), 0);
+    assert_eq!(session.ret(&FrameBuilder::new(nr::SYNC, 1)), 0);
+    let mut statfs = FrameBuilder::new(nr::STATFS, 1);
+    statfs.input(0, &cstr("/")).output(1, Statfs::SIZE);
+    let (ret, out) = session.run(&statfs);
+    assert_eq!(ret, 0);
+    let fs = Statfs::decode(&out);
+    let live = fs.f_files - fs.f_ffree;
+    let crashed = device.copy();
+    drop(session);
+    let store = crashed.open();
+    assert_eq!(
+        store.usage().inodes,
+        live - 1,
+        "the unnamed tmpfile is not stored"
+    );
+    let workspace = store.lookup(Ino::ROOT, b"workspace").expect("seeded");
+    let names: Vec<Vec<u8>> = store
+        .read_dir(workspace, None, 10)
+        .expect("read_dir")
+        .into_iter()
+        .map(|entry| entry.name)
+        .collect();
+    assert_eq!(names, [b"kept".to_vec()]);
+    drop(store);
+    let mut rebooted = Session::on_device(&crashed);
+    assert_eq!(rebooted.read_file("/workspace/kept"), Ok(b"kept".to_vec()));
 }

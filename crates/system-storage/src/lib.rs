@@ -38,6 +38,7 @@
 //! to the highest byte a record referenced, and deletes files nothing references. A checkpoint
 //! writes `ckpt-<g+1>` and an empty `journal-<g+1>`, flushes both, then switches the superblock.
 
+mod cache;
 mod codec;
 mod data;
 mod device;

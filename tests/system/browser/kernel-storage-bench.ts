@@ -2,20 +2,27 @@
  * The persistent `/` on real OPFS against the memory one, in Chrome, on the same kernel worker:
  * unpack a `node_modules` tree through guest syscalls and commit it, walk it, time `newfstatat`
  * and open+read 4 KiB+close per call, then reboot on the store the unpack left. Backends
- * alternate within each run. `TREE` names the host tree, `RUNS` the run count.
+ * alternate within each run. `TREE` names the host tree, `RUNS` the run count, `KERNEL_WASM` a
+ * kernel build other than the release one. `PROFILE` is `persistent` (default: a profile on
+ * disk, as a user's Chrome has) or `incognito`, where every OPFS sync-handle call crosses to the
+ * browser process and costs about 80 µs whatever its size.
  */
 import { chromium } from "@playwright/test";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 
 const chromePath = process.env.CHROME_PATH || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
-const wasmPath = new URL("../../../target/wasm32-unknown-unknown/release/kernel_wasm.wasm", import.meta.url);
+const wasmPath = process.env.KERNEL_WASM ? pathToFileURL(path.resolve(process.env.KERNEL_WASM)) : new URL("../../../target/wasm32-unknown-unknown/release/kernel_wasm.wasm", import.meta.url);
 if (!fs.existsSync(wasmPath)) throw new Error(`${wasmPath.pathname} is missing; run pnpm build:kernel-wasm`);
 const TREE = process.env.TREE ?? "/private/tmp/claude-501/s/683499648818/scratchpad/unkernel-bench/vite/native/node_modules";
 const runs = Number(process.env.RUNS ?? 5);
 const durationMs = Number(process.env.DURATION_MS ?? 400);
+const PROFILE = process.env.PROFILE ?? "persistent";
+if (PROFILE !== "persistent" && PROFILE !== "incognito") throw new Error(`PROFILE must be persistent or incognito, not ${PROFILE}`);
 
 function packTree(root: string): Buffer {
   const dirs: string[] = [];
@@ -49,10 +56,14 @@ const server = spawn(process.execPath, [new URL("../../fixtures/runtime-lab/serv
 const [line] = await once(server.stdout, "data");
 const baseUrl = String(line).match(/http:\/\/127\.0\.0\.1:\d+/)?.[0];
 if (!baseUrl) throw new Error(`could not parse runtime-lab URL from ${line}`);
-const browser = await chromium.launch({ headless: true, executablePath: chromePath });
+const profileDir = PROFILE === "persistent" ? fs.mkdtempSync(path.join(os.tmpdir(), "vk-storage-bench-profile-")) : undefined;
+const context =
+  profileDir === undefined
+    ? await (await chromium.launch({ headless: true, executablePath: chromePath })).newContext()
+    : await chromium.launchPersistentContext(profileDir, { headless: true, executablePath: chromePath });
 
 try {
-  const page = await browser.newPage();
+  const page = await context.newPage();
   const headers = { "Cross-Origin-Resource-Policy": "same-origin" };
   await page.route("**/kernel_wasm.wasm", (route) => route.fulfill({ body: fs.readFileSync(wasmPath), headers: { ...headers, "Content-Type": "application/wasm" } }));
   const PART = 32 << 20;
@@ -227,7 +238,7 @@ try {
     const middle = Math.floor(sorted.length / 2);
     return sorted.length % 2 === 1 ? sorted[middle] : ((sorted[middle - 1] ?? 0) + (sorted[middle] ?? 0)) / 2;
   };
-  console.log(`\nsummary over ${runs} alternating runs of ${TREE}: median (min-max)`);
+  console.log(`\nsummary over ${runs} alternating runs of ${TREE} in a ${PROFILE} profile: median (min-max)`);
   for (const backend of ["memfs", "opfs"]) {
     const mine = rows.filter((row) => row.backend === backend);
     const keys = [...new Set(mine.flatMap((row) => Object.keys(row)))].filter((key) => !["run", "backend", "files", "mib", "checksum", "rebootChecksum"].includes(key));
@@ -239,6 +250,8 @@ try {
     console.log(`${backend}: ${cells.join(", ")}; checksums ${[...checksums].join(",")}`);
   }
 } finally {
-  await browser.close();
+  await context.close();
+  await context.browser()?.close();
+  if (profileDir !== undefined) fs.rmSync(profileDir, { recursive: true, force: true });
   server.kill("SIGTERM");
 }

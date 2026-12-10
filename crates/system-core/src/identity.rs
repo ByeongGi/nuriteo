@@ -14,3 +14,6 @@ pub(crate) const MACHINE: &str = "wasm32";
 pub(crate) const DOMAINNAME: &str = "(none)";
 /// `model name` of every CPU in `/proc/cpuinfo`.
 pub(crate) const CPU_MODEL: &str = "NURITEO virtual CPU";
+/// `Features` of every CPU in `/proc/cpuinfo`: the WebAssembly features every browser that
+/// runs the kernel's shared-memory workers has.
+pub(crate) const CPU_FEATURES: &str = "atomics bulk-memory mutable-globals sign-ext simd128";

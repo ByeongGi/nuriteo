@@ -4,7 +4,7 @@ use std::fmt::Write;
 
 use system_core::abi::{
     EpollEvent, Errno, InotifyEvent, LinuxDirent64, Pollfd, Rlimit, Sigaction, Siginfo, StackT,
-    Stat, Statfs, Statx, Timespec, Utsname, ioctl, mode, nr, socket, syscall_info,
+    Stat, Statfs, Statx, Timespec, Tms, Utsname, ioctl, mode, nr, socket, syscall_info,
 };
 
 use crate::outcome::{Outcome, Run, Timing};
@@ -133,6 +133,7 @@ fn render_returned(step: &Step, outcome: &Outcome, run: &Run, normalizer: Normal
         Detail::Return => return format!("ret {}", outcome.ret),
         Detail::Success => return "ok".to_string(),
         Detail::Inotify => return render_inotify(&outcome.out[..len]),
+        Detail::Proc(file) => return crate::proc_shape::render(file, &outcome.out[..len], run),
     }
     let out = &outcome.out;
     match step.call.nr {
@@ -147,6 +148,35 @@ fn render_returned(step: &Step, outcome: &Outcome, run: &Run, normalizer: Normal
             )
         }
         nr::GETUID | nr::GETEUID => format!("uid {}", owner(outcome.ret, run.uid)),
+        nr::TIMES => {
+            let after = match step.call.args.get(1) {
+                Some(Arg::Ret(earlier)) => run.outcomes[*earlier].ret,
+                _ => 0,
+            };
+            let fields = (!out.is_empty()).then(|| {
+                let tms = Tms::decode(out);
+                [tms.tms_utime, tms.tms_stime, tms.tms_cutime, tms.tms_cstime]
+                    .iter()
+                    .all(|ticks| *ticks >= 0)
+            });
+            format!(
+                "ticks nondecreasing {} fields nonnegative {fields:?}",
+                outcome.ret >= after
+            )
+        }
+        nr::GETGROUPS => {
+            let groups: Vec<String> = out
+                .chunks_exact(4)
+                .take(len)
+                .map(|gid| {
+                    owner(
+                        u32::from_le_bytes(gid.try_into().expect("4 bytes")),
+                        run.gid,
+                    )
+                })
+                .collect();
+            format!("ret {} groups {groups:?}", outcome.ret)
+        }
         nr::GETGID | nr::GETEGID => format!("gid {}", owner(outcome.ret, run.gid)),
         nr::CLOCK_GETRES | nr::GETTIMEOFDAY | nr::PRLIMIT64 | nr::GETRLIMIT if out.is_empty() => {
             format!("ret {}", outcome.ret)
@@ -291,7 +321,7 @@ fn render_returned(step: &Step, outcome: &Outcome, run: &Run, normalizer: Normal
 /// Bytes read, shown whole when short and as a length and checksum when long.
 fn render_text(bytes: &[u8]) -> String {
     if bytes.len() <= 512 {
-        return format!("len {} {:?}", bytes.len(), String::from_utf8_lossy(bytes));
+        return format!("len {} \"{}\"", bytes.len(), bytes.escape_ascii());
     }
     let sum = bytes.iter().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
         (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3)
@@ -487,6 +517,9 @@ fn render_statx(stx: &Statx, run: &Run, normalizer: Normalizer) -> String {
     if kind != mode::S_IFDIR {
         write!(out, " size {}", stx.stx_size).expect("write to string");
     }
+    if kind == mode::S_IFLNK {
+        write!(out, " blocks {}", stx.stx_blocks).expect("write to string");
+    }
     write!(
         out,
         " uid {} gid {} rdev {}:{} attributes {:#x}/{:#x}",
@@ -524,6 +557,9 @@ fn render_stat(stat: &Stat, run: &Run, normalizer: Normalizer) -> String {
     if kind != mode::S_IFDIR {
         write!(out, " size {}", stat.st_size).expect("write to string");
     }
+    if kind == mode::S_IFLNK {
+        write!(out, " blocks {}", stat.st_blocks).expect("write to string");
+    }
     if kind == mode::S_IFCHR {
         write!(out, " rdev {:#x}", stat.st_rdev).expect("write to string");
     }
@@ -555,11 +591,7 @@ fn render_dirents(mut bytes: &[u8]) -> String {
             .iter()
             .position(|byte| *byte == 0)
             .unwrap_or(name.len())];
-        names.push(format!(
-            "{}:{}",
-            String::from_utf8_lossy(name),
-            header.d_type
-        ));
+        names.push(format!("{}:{}", name.escape_ascii(), header.d_type));
         bytes = &bytes[reclen..];
     }
     names.sort();

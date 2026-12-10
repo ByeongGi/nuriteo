@@ -362,8 +362,9 @@ impl Call {
 
 /// Which filesystem-specific values are erased before comparing.
 ///
-/// Inode and device numbers, `st_blocks`, `st_blksize`, `d_off`, directory sizes, and dirent
-/// order are always erased; they differ between Linux filesystems.
+/// Inode and device numbers, `st_blocks` of anything but a symlink, `st_blksize`, `d_off`,
+/// directory sizes, and dirent order are always erased; they differ between Linux filesystems.
+/// Scripts run on tmpfs, whose symlink blocks the virtual kernel matches.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Normalizer {
     /// Erase `st_atime` and `st_mtime`.
@@ -383,6 +384,8 @@ pub enum Detail {
     Success,
     /// The return value and `inotify_event` records, with move cookies renumbered.
     Inotify,
+    /// The text of a `/proc` file, as [`crate::proc_shape::render`] reduces it.
+    Proc(crate::proc_shape::ProcFile),
 }
 
 impl Normalizer {
@@ -411,6 +414,15 @@ impl Normalizer {
         times: true,
         detail: Detail::Success,
     };
+
+    /// Compares the text read from `file` by what Linux and the kernel must agree on.
+    #[must_use]
+    pub const fn proc(file: crate::proc_shape::ProcFile) -> Self {
+        Self {
+            times: true,
+            detail: Detail::Proc(file),
+        }
+    }
 }
 
 /// What a step's result must satisfy.
@@ -944,6 +956,27 @@ pub mod sys {
     #[must_use]
     pub fn uname() -> Call {
         call(nr::UNAME, [Arg::Out(system_core::abi::Utsname::SIZE)])
+    }
+    /// `times`; `out` of false passes a null buffer. `after` names an earlier `times` step
+    /// whose ticks this one must not fall below: it rides in the unused second register, and
+    /// the comparison reads it from there.
+    #[must_use]
+    pub fn times(out: bool, after: Option<Arg>) -> Call {
+        let buf = if out {
+            Arg::Out(system_core::abi::Tms::SIZE)
+        } else {
+            Arg::Null
+        };
+        call(nr::TIMES, [buf, after.unwrap_or(Arg::Int(0))])
+    }
+    /// `getgroups` with room for `size` groups; `size` of 0 passes a null list.
+    #[must_use]
+    pub fn getgroups(size: i64) -> Call {
+        let list = usize::try_from(size)
+            .ok()
+            .filter(|size| *size > 0)
+            .map_or(Arg::Null, |size| Arg::Out(size * 4));
+        call(nr::GETGROUPS, [int(size), list])
     }
     /// `sysinfo`.
     #[must_use]

@@ -1046,4 +1046,9 @@ fn struct_layouts_match_libc() {
     assert_eq!(offset_of!(libc::inotify_event, mask), abi::InotifyEvent::OFFSET_MASK, "inotify_event.mask");
     assert_eq!(offset_of!(libc::inotify_event, cookie), abi::InotifyEvent::OFFSET_COOKIE, "inotify_event.cookie");
     assert_eq!(offset_of!(libc::inotify_event, len), abi::InotifyEvent::OFFSET_LEN, "inotify_event.len");
+    assert_eq!(size_of::<libc::tms>(), abi::Tms::SIZE, "tms size");
+    assert_eq!(offset_of!(libc::tms, tms_utime), abi::Tms::OFFSET_TMS_UTIME, "tms.tms_utime");
+    assert_eq!(offset_of!(libc::tms, tms_stime), abi::Tms::OFFSET_TMS_STIME, "tms.tms_stime");
+    assert_eq!(offset_of!(libc::tms, tms_cutime), abi::Tms::OFFSET_TMS_CUTIME, "tms.tms_cutime");
+    assert_eq!(offset_of!(libc::tms, tms_cstime), abi::Tms::OFFSET_TMS_CSTIME, "tms.tms_cstime");
 }
