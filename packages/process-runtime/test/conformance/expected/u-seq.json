@@ -1,0 +1,131 @@
+{
+ "reference": "coreutils 9.1-1, dash 0.5.12-2, diffutils 1:3.8-4, findutils 4.9.0-4, grep 3.8-5, sed 4.9-1+deb12u1",
+ "cases": {
+  "last": {
+   "hash": "fe0144632a1ebc89",
+   "stdout": "1\n2\n3\n1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "first-last": {
+   "hash": "c9673c9c9223c11d",
+   "stdout": "2\n3\n4\n5\n-3\n-2\n-1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "increment": {
+   "hash": "bceb0ba8d5b4724a",
+   "stdout": "1\n4\n7\n10\n5\n4\n3\n2\n1\n10\n7\n4\n1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "decimals": {
+   "hash": "63ce6a959f077156",
+   "stdout": "1.0\n1.5\n2.0\n2.5\n3.0\n0.1\n1.0\n1.1\n1.2\n1.3\n0.0\n0.1\n0.2\n0.3\n1.0\n1.1\n1.2\n3.0\n2.5\n2.0\n1.10\n",
+   "stderr": "",
+   "status": 0
+  },
+  "decimal-accumulation": {
+   "hash": "b55f6cde208d8afa",
+   "stdout": "0.0\n0.1\n0.2\n0.3\n0.4\n0.5\n0.6\n0.7\n0.8\n0.9\n1.0\n1.0\n0.9\n0.8\n0.7\n0.6\n0.5\n0.4\n0.3\n0.2\n0.1\n0.0\n0.000001\n0.000002\n0.000003\n",
+   "stderr": "",
+   "status": 0
+  },
+  "exponents": {
+   "hash": "d9b4f0e12e56b6e7",
+   "stdout": "100\n1\n11\n21\n15\n16\n1000000\n1000001\n1000000\n",
+   "stderr": "",
+   "status": 0
+  },
+  "hex": {
+   "hash": "c2989ede025d90d1",
+   "stdout": "16\n17\n18\n2\n3\n",
+   "stderr": "",
+   "status": 0
+  },
+  "big-integers": {
+   "hash": "156cbed1b05b9e5a",
+   "stdout": "9223372036854775806\n9223372036854775807\n9223372036854775808\n18446744073709551616\n18446744073709551617\n99999999999999999999\n",
+   "stderr": "",
+   "status": 0
+  },
+  "negative-zero": {
+   "hash": "5b2609a9444bf830",
+   "stdout": "-0\n1\n-0\n01\n",
+   "stderr": "",
+   "status": 0
+  },
+  "equal-width": {
+   "hash": "c7bf31eb7263d3b4",
+   "stdout": "08\n09\n10\n11\n-1\n00\n01\n0.5\n1.5\n2.5\n1.00\n1.25\n1.50\n1.75\n2.00\n001\n011\n021\n031\n041\n051\n061\n071\n081\n091\n1.10\n098\n099\n100\n101\n",
+   "stderr": "",
+   "status": 0
+  },
+  "separator": {
+   "hash": "4b4464d1d1f37858",
+   "stdout": "1,2,3,4\n1234\n1, 2, 3\n1:2\n1x2\n",
+   "stderr": "",
+   "status": 0
+  },
+  "format": {
+   "hash": "3c4c23ba898eb625",
+   "stdout": "001\n002\n003\nx1.00y\nx2.00y\n1.000000e+00\n2.000000e+00\n%1\n%2\n1:2:3\n  1.0|\n  2.0|\n0x1p+0\n0x1p+1\n1   |\n2   |\n",
+   "stderr": "",
+   "status": 0
+  },
+  "format-errors": {
+   "hash": "ebc77b4910bac3f6",
+   "stdout": "1\n1\n1\n1\n",
+   "stderr": "seq: format '%d' has unknown %d directive\nseq: format 'a' has no % directive\nseq: format '%g %g' has too many % directives\nseq: format 'x%' ends in %\n",
+   "status": 0
+  },
+  "format-with-width": {
+   "hash": "12f3e84345ddf42c",
+   "stdout": "1\n",
+   "stderr": "seq: format string may not be specified when printing equal width strings\nTry 'seq --help' for more information.\n",
+   "status": 0
+  },
+  "infinity": {
+   "hash": "1823de4c33bcbbbf",
+   "stdout": "1\n1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "negative-operands": {
+   "hash": "19db6749379de533",
+   "stdout": "-1\n0\n1\n-2\n-1\n0\n1\n2\n-5\n-7\n-9\n-2,-1,0\n-10\n-05\n000\n",
+   "stderr": "",
+   "status": 0
+  },
+  "zero-increment": {
+   "hash": "58e6acbb98b2a047",
+   "stdout": "1\n",
+   "stderr": "seq: invalid Zero increment value: '0'\nTry 'seq --help' for more information.\n",
+   "status": 0
+  },
+  "invalid": {
+   "hash": "689540b86dcfbb2c",
+   "stdout": "1\n1\n1\n1\n",
+   "stderr": "seq: invalid floating point argument: 'a'\nTry 'seq --help' for more information.\nseq: invalid floating point argument: '--'\nTry 'seq --help' for more information.\nseq: invalid 'not-a-number' argument: 'nan'\nTry 'seq --help' for more information.\nseq: invalid floating point argument: '1x'\nTry 'seq --help' for more information.\n",
+   "status": 0
+  },
+  "operand-count": {
+   "hash": "1c375420d865d67f",
+   "stdout": "1\n1\n",
+   "stderr": "seq: missing operand\nTry 'seq --help' for more information.\nseq: extra operand '4'\nTry 'seq --help' for more information.\n",
+   "status": 0
+  },
+  "large": {
+   "hash": "d77937e17f7e5004",
+   "stdout": "99999\n100000\n588895\n49999.5\n",
+   "stderr": "",
+   "status": 0
+  },
+  "bad-option": {
+   "hash": "fc465f69484a28d3",
+   "stdout": "1\n",
+   "stderr": "seq: invalid option -- 'x'\nTry 'seq --help' for more information.\n",
+   "status": 0
+  }
+ }
+}

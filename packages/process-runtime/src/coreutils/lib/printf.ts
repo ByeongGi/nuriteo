@@ -278,7 +278,7 @@ function formatInteger(value: bigint, conversion: string, flags: string, width: 
   return numeric(prefix, digits, width, flags, precision === undefined);
 }
 
-function formatFloat(value: Float, conversion: string, flags: string, width: number, precision: number | undefined, float: BinaryFormat): string {
+export function formatFloat(value: Float, conversion: string, flags: string, width: number, precision: number | undefined, float: BinaryFormat): string {
   const spec: FloatSpec = { conversion: conversion as FloatSpec["conversion"], precision, alternate: flags.includes("#") };
   const sign = value.negative ? "-" : flags.includes("+") ? "+" : flags.includes(" ") ? " " : "";
   const body = formatMagnitude(value, spec, float);
