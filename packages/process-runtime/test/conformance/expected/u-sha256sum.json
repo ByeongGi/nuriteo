@@ -1,0 +1,239 @@
+{
+ "reference": "coreutils 9.1-1, dash 0.5.12-2, diffutils 1:3.8-4, findutils 4.9.0-4, grep 3.8-5, sed 4.9-1+deb12u1",
+ "cases": {
+  "files": {
+   "hash": "30f41028687e6b6a",
+   "stdout": "4fdbc441ea7b546100e086ac1e4fc5ae6749b7314311c99db05be450eca12996  a.txt\n3ef9839cffcbd8a60f02ec1d6303c2f3fd9cb40115f8c7d039c973f33afa97de  b.txt\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  empty\n",
+   "stderr": "",
+   "status": 0
+  },
+  "binary-file": {
+   "hash": "5de9382541142608",
+   "stdout": "40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880  bin.dat\n",
+   "stderr": "",
+   "status": 0
+  },
+  "stdin": {
+   "hash": "cecfa9c9fab69629",
+   "stdout": "6e6c7a6fbb477a6073df1eb4a3d66a72c357b85c7209a4e3aeb9cb2333c7c676  -\n",
+   "stderr": "",
+   "status": 0
+  },
+  "stdin-dash": {
+   "hash": "b5a4b0870b5113f8",
+   "stdout": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881  -\n4fdbc441ea7b546100e086ac1e4fc5ae6749b7314311c99db05be450eca12996  a.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "spaces-and-dotfiles": {
+   "hash": "23948111b94342c7",
+   "stdout": "96faa18568f8de6d2be0927265d4f317324564b41ca02188ba5430234a87860d  space name.txt\nb37e50cedcd3e3f1ff64f4afc0422084ae694253cf399326868e07a35f4a45fb  .hidden\n4fdbc441ea7b546100e086ac1e4fc5ae6749b7314311c99db05be450eca12996  link\n",
+   "stderr": "",
+   "status": 0
+  },
+  "crlf-noeol": {
+   "hash": "e467418209815fb2",
+   "stdout": "f178d0eeed3545a2ca43886751c4680d1a73ffa0a05e9827725015433376227e  crlf.txt\n1d998dfcb1bcad4b307c0c790415b1f9790d70f889fa31623d12abbc134047b8  noeol.txt\n8ae52dfee7bb92373e5f83a79dcaac0af7bc5279e64d33cb56381647e0649baa  utf8.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "large": {
+   "hash": "8556ead115826627",
+   "stdout": "a1f3f276818333c6204958360ed1b73f3f8fe73258c9a3b5d7609210c9527fd6  lines.txt\n47551b23b0f11417b2414ee946904c25e78eb45dc0438dfb613c64a5dfc6d1da  words.txt\ne6d5ca5b1eeb59bc8504c479cc41484208872336aaeadab9c3e344aa86eb2df6  csv.txt\ncc7294f901fdc5352bc616b8dc983ae3d1cfc4ba06a715162e4bfba231222e1f  tabs.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "binary-mode": {
+   "hash": "62e3c87313ec3d01",
+   "stdout": "4fdbc441ea7b546100e086ac1e4fc5ae6749b7314311c99db05be450eca12996 *a.txt\n40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880 *bin.dat\n4fdbc441ea7b546100e086ac1e4fc5ae6749b7314311c99db05be450eca12996  a.txt\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  -\n",
+   "stderr": "",
+   "status": 0
+  },
+  "tag": {
+   "hash": "ab9e9c45ba7ca770",
+   "stdout": "SHA256 (a.txt) = 4fdbc441ea7b546100e086ac1e4fc5ae6749b7314311c99db05be450eca12996\nSHA256 (space name.txt) = 96faa18568f8de6d2be0927265d4f317324564b41ca02188ba5430234a87860d\nSHA256 (-) = e3b98a4da31a127d4bde6e43033f66ba274cab0eb7eb1c70ec41402bf6273dd8\n",
+   "stderr": "",
+   "status": 0
+  },
+  "zero": {
+   "hash": "228a2301574279ec",
+   "stdout": "4fdbc441ea7b546100e086ac1e4fc5ae6749b7314311c99db05be450eca12996  a.txt\u00003ef9839cffcbd8a60f02ec1d6303c2f3fd9cb40115f8c7d039c973f33afa97de  b.txt\u0000",
+   "stderr": "",
+   "status": 0
+  },
+  "missing": {
+   "hash": "ce6003d65c26237b",
+   "stdout": "4fdbc441ea7b546100e086ac1e4fc5ae6749b7314311c99db05be450eca12996  a.txt\n3ef9839cffcbd8a60f02ec1d6303c2f3fd9cb40115f8c7d039c973f33afa97de  b.txt\nstatus 1\n",
+   "stderr": "sha256sum: nope: No such file or directory\n",
+   "status": 0
+  },
+  "directory": {
+   "hash": "28502a860c325bbc",
+   "stdout": "status 1\n",
+   "stderr": "sha256sum: dir: Is a directory\n",
+   "status": 0
+  },
+  "backslash-name": {
+   "hash": "65e422ee15e1fc2f",
+   "stdout": "\\73cb3858a687a8494ca3323053016282f3dad39d42cf62ca4e79dda2aac7d9ac  back\\\\slash\n\\SHA256 (back\\\\slash) = 73cb3858a687a8494ca3323053016282f3dad39d42cf62ca4e79dda2aac7d9ac\n",
+   "stderr": "",
+   "status": 0
+  },
+  "check": {
+   "hash": "cb3d213bb79362e5",
+   "stdout": "a.txt: OK\nb.txt: OK\nspace name.txt: OK\nstatus 0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "check-binary-lines": {
+   "hash": "252a6f85652d1ad6",
+   "stdout": "a.txt: OK\nbin.dat: OK\n",
+   "stderr": "",
+   "status": 0
+  },
+  "check-tag": {
+   "hash": "8322cdc2b6601ea3",
+   "stdout": "a.txt: OK\nb.txt: OK\n",
+   "stderr": "",
+   "status": 0
+  },
+  "check-stdin": {
+   "hash": "26f848277ca0313f",
+   "stdout": "a.txt: OK\na.txt: OK\n",
+   "stderr": "",
+   "status": 0
+  },
+  "check-backslash": {
+   "hash": "1c26de5d859288cd",
+   "stdout": "back\\slash: OK\n",
+   "stderr": "",
+   "status": 0
+  },
+  "check-failed": {
+   "hash": "dd5f96058c86bab5",
+   "stdout": "a.txt: FAILED\nb.txt: OK\nstatus 1\n",
+   "stderr": "sha256sum: WARNING: 1 computed checksum did NOT match\n",
+   "status": 0
+  },
+  "check-failed-quiet": {
+   "hash": "97f9b6790c8b9ddf",
+   "stdout": "a.txt: FAILED\nstatus 1\n",
+   "stderr": "sha256sum: WARNING: 1 computed checksum did NOT match\n",
+   "status": 0
+  },
+  "check-status": {
+   "hash": "427dc1f8aa0eecfe",
+   "stdout": "status 1\nstatus 0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "check-missing-file": {
+   "hash": "7146839505040be6",
+   "stdout": "a.txt: OK\ngone.txt: FAILED open or read\nstatus 1\n",
+   "stderr": "sha256sum: gone.txt: No such file or directory\nsha256sum: WARNING: 1 listed file could not be read\n",
+   "status": 0
+  },
+  "check-ignore-missing": {
+   "hash": "f1f51eb345605473",
+   "stdout": "a.txt: OK\nstatus 0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "check-improper": {
+   "hash": "b9e0c0592bf70381",
+   "stdout": "a.txt: OK\nstatus 0\n",
+   "stderr": "sha256sum: WARNING: 1 line is improperly formatted\n",
+   "status": 0
+  },
+  "check-improper-warn": {
+   "hash": "d3b929073fd40684",
+   "stdout": "a.txt: OK\nstatus 0\n",
+   "stderr": "sha256sum: sums: 2: improperly formatted SHA256 checksum line\nsha256sum: WARNING: 1 line is improperly formatted\n",
+   "status": 0
+  },
+  "check-strict": {
+   "hash": "0f41a200c4b4466d",
+   "stdout": "a.txt: OK\nstatus 1\n",
+   "stderr": "sha256sum: WARNING: 1 line is improperly formatted\n",
+   "status": 0
+  },
+  "check-nothing": {
+   "hash": "c3571258204f9129",
+   "stdout": "status 1\n",
+   "stderr": "sha256sum: sums: no properly formatted checksum lines found\n",
+   "status": 0
+  },
+  "check-missing-list": {
+   "hash": "b31b37dd3afc8698",
+   "stdout": "status 1\n",
+   "stderr": "sha256sum: nope: No such file or directory\n",
+   "status": 0
+  },
+  "check-option-without-check": {
+   "hash": "8664b87d17be38d9",
+   "stdout": "status 1\n",
+   "stderr": "sha256sum: the --quiet option is meaningful only when verifying checksums\nTry 'sha256sum --help' for more information.\n",
+   "status": 0
+  },
+  "tag-with-check": {
+   "hash": "5e08ff97d81ebcbb",
+   "stdout": "status 1\n",
+   "stderr": "sha256sum: the --tag option is meaningless when verifying checksums\nTry 'sha256sum --help' for more information.\n",
+   "status": 0
+  },
+  "bad-option": {
+   "hash": "00d62bfeb3cc1f3a",
+   "stdout": "1\n",
+   "stderr": "sha256sum: invalid option -- 'x'\nTry 'sha256sum --help' for more information.\n",
+   "status": 0
+  },
+  "size-55": {
+   "hash": "d8dd362754e49bb1",
+   "stdout": "4406b9931051072b50b3245d51f9f57baf7b39acf85b1cce452ec6c81d2a384f  -\nd41d8cd98f00b204e9800998ecf8427e  -\nda39a3ee5e6b4b0d3255bfef95601890afd80709  -\n",
+   "stderr": "",
+   "status": 0
+  },
+  "size-56": {
+   "hash": "04b5a1135370a766",
+   "stdout": "bfcf8730342196aeae0adaed61dabec7e8261428b5220ae5f3d1a9fa9621cd12  -\nd41d8cd98f00b204e9800998ecf8427e  -\nda39a3ee5e6b4b0d3255bfef95601890afd80709  -\n",
+   "stderr": "",
+   "status": 0
+  },
+  "size-63": {
+   "hash": "90815de1faf4cb69",
+   "stdout": "4cdd0f4b4d356151ccf3d9e7909b91aeddb233ef5e1fb0a83369c81677aa1d6c  -\nd41d8cd98f00b204e9800998ecf8427e  -\nda39a3ee5e6b4b0d3255bfef95601890afd80709  -\n",
+   "stderr": "",
+   "status": 0
+  },
+  "size-64": {
+   "hash": "4d558d780205f03c",
+   "stdout": "2a94c28f8bed8b9015dbfd25bb5ebde8bf5a38e88d18e287c4050a07f3367527  -\nd41d8cd98f00b204e9800998ecf8427e  -\nda39a3ee5e6b4b0d3255bfef95601890afd80709  -\n",
+   "stderr": "",
+   "status": 0
+  },
+  "size-65": {
+   "hash": "7a2c4385232584bf",
+   "stdout": "55172f2b9cf2db2183968f14ca0fe3eb64567d88a7f8be7f5ce5a3b60335151b  -\nd41d8cd98f00b204e9800998ecf8427e  -\nda39a3ee5e6b4b0d3255bfef95601890afd80709  -\n",
+   "stderr": "",
+   "status": 0
+  },
+  "size-119": {
+   "hash": "c4a2dae238375805",
+   "stdout": "2cf6d6bcf35eba96d4d10d2aef3758a8d94a617e884681d74e5be766bdf98fbe  -\nd41d8cd98f00b204e9800998ecf8427e  -\nda39a3ee5e6b4b0d3255bfef95601890afd80709  -\n",
+   "stderr": "",
+   "status": 0
+  },
+  "size-120": {
+   "hash": "5dfe1da93c75ca1a",
+   "stdout": "dbfede189a826c8621e49ef635f526446292949b570131e1826222decdf75639  -\nd41d8cd98f00b204e9800998ecf8427e  -\nda39a3ee5e6b4b0d3255bfef95601890afd80709  -\n",
+   "stderr": "",
+   "status": 0
+  },
+  "size-1000": {
+   "hash": "2ae75bddafc57572",
+   "stdout": "c49bba59ccc72847b869b364a909a52606e91412eccdc570032df23b181fdfa9  -\nd41d8cd98f00b204e9800998ecf8427e  -\nda39a3ee5e6b4b0d3255bfef95601890afd80709  -\n",
+   "stderr": "",
+   "status": 0
+  }
+ }
+}

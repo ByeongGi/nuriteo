@@ -1,7 +1,7 @@
 import type { Sys } from "../../../../protocol/src/sys/index.ts";
 import type { Program, ProgramContext } from "../../runner.ts";
 import { helpText, parseArgs, UsageError } from "./args.ts";
-import type { Opt, Options } from "./args.ts";
+import type { Opt, Options, ParseSettings } from "./args.ts";
 import { strerror, UtilExit } from "./errors.ts";
 import { isatty, Output, writeAll } from "./io.ts";
 import { utf8 } from "./bytes.ts";
@@ -22,6 +22,8 @@ export type Util = {
   readonly stopAtOperand?: boolean;
   /** `-NUM` is this option's value (`head -5`). */
   readonly digits?: string;
+  /** An option whose value splits into arguments parsed in its place (`env -S`). */
+  readonly split?: ParseSettings["split"];
   readonly parse?: false;
   readonly main: (run: Run) => number | Promise<number>;
 };
@@ -83,12 +85,13 @@ export class Run {
     this.error(`${path}: ${strerror(error)}`, status);
   }
 
-  /** A usage error, worded as getopt words it, then the `--help` hint. */
-  usage(message: string): never {
+  /** A usage error, worded as getopt words it, then (unless `hint` is false) the `--help` hint. */
+  usage(message: string, hint = true): never {
     this.out.flush();
     const status = this.util.usageStatus ?? 1;
+    const tail = hint ? `Try '${this.util.name} --help' for more information.\n` : "";
     try {
-      writeAll(this.sys, 2, utf8(`${this.util.name}: ${message}\nTry '${this.util.name} --help' for more information.\n`));
+      writeAll(this.sys, 2, utf8(`${this.util.name}: ${message}\n${tail}`));
     } catch {
       // As above.
     }
@@ -107,13 +110,17 @@ function prepare(util: Util, context: ProgramContext): Run | number {
   if (util.parse === false) return new Run(util, context, none, args);
   let run: Run;
   try {
-    const settings = { permute: util.stopAtOperand !== true && context.env["POSIXLY_CORRECT"] === undefined, ...(util.digits === undefined ? {} : { digits: util.digits }) };
+    const settings = {
+      permute: util.stopAtOperand !== true && context.env["POSIXLY_CORRECT"] === undefined,
+      ...(util.digits === undefined ? {} : { digits: util.digits }),
+      ...(util.split === undefined ? {} : { split: util.split })
+    };
     const { options, operands } = parseArgs([...util.options, ...STANDARD], args, settings);
     run = new Run(util, context, options, operands);
   } catch (error) {
     if (!(error instanceof UsageError)) throw error;
     try {
-      return new Run(util, context, none, []).usage(error.message);
+      return new Run(util, context, none, []).usage(error.message, error.hint);
     } catch (exit) {
       if (exit instanceof UtilExit) return exit.status;
       throw exit;

@@ -1,0 +1,497 @@
+{
+ "reference": "coreutils 9.1-1, dash 0.5.12-2, diffutils 1:3.8-4, findutils 4.9.0-4, grep 3.8-5, sed 4.9-1+deb12u1",
+ "cases": {
+  "all-0": {
+   "hash": "f0ee41e916126c45",
+   "stdout": "Thu|Thursday|Jan|January|Thu Jan  1 00:00:00 1970|19|01|01/01/70| 1|1970-01-01|70|1970|Jan|00|12|001| 0|12|01|00|\n|000000000|AM|am|1|12:00:00 AM|00:00|0|00|\t|00:00:00|4|00|01|4|00|01/01/70|00:00:00|70|1970|+0000|+00:00|+00:00:00|+00|UTC|%\n",
+   "stderr": "",
+   "status": 0
+  },
+  "all-1609459200": {
+   "hash": "8a4a8ec7addfe191",
+   "stdout": "Fri|Friday|Jan|January|Fri Jan  1 00:00:00 2021|20|01|01/01/21| 1|2021-01-01|20|2020|Jan|00|12|001| 0|12|01|00|\n|000000000|AM|am|1|12:00:00 AM|00:00|1609459200|00|\t|00:00:00|5|00|53|5|00|01/01/21|00:00:00|21|2021|+0000|+00:00|+00:00:00|+00|UTC|%\n",
+   "stderr": "",
+   "status": 0
+  },
+  "all-1735516800": {
+   "hash": "935d9320ba6e9b15",
+   "stdout": "Mon|Monday|Dec|December|Mon Dec 30 00:00:00 2024|20|30|12/30/24|30|2024-12-30|25|2025|Dec|00|12|365| 0|12|12|00|\n|000000000|AM|am|4|12:00:00 AM|00:00|1735516800|00|\t|00:00:00|1|52|01|1|53|12/30/24|00:00:00|24|2024|+0000|+00:00|+00:00:00|+00|UTC|%\n",
+   "stderr": "",
+   "status": 0
+  },
+  "all-1798934400": {
+   "hash": "e27ae80784d90196",
+   "stdout": "Sun|Sunday|Jan|January|Sun Jan  3 00:00:00 2027|20|03|01/03/27| 3|2027-01-03|26|2026|Jan|00|12|003| 0|12|01|00|\n|000000000|AM|am|1|12:00:00 AM|00:00|1798934400|00|\t|00:00:00|7|01|53|0|00|01/03/27|00:00:00|27|2027|+0000|+00:00|+00:00:00|+00|UTC|%\n",
+   "stderr": "",
+   "status": 0
+  },
+  "all-951782400": {
+   "hash": "51ab9136c2f830ca",
+   "stdout": "Tue|Tuesday|Feb|February|Tue Feb 29 00:00:00 2000|20|29|02/29/00|29|2000-02-29|00|2000|Feb|00|12|060| 0|12|02|00|\n|000000000|AM|am|1|12:00:00 AM|00:00|951782400|00|\t|00:00:00|2|09|09|2|09|02/29/00|00:00:00|00|2000|+0000|+00:00|+00:00:00|+00|UTC|%\n",
+   "stderr": "",
+   "status": 0
+  },
+  "all-1700000000": {
+   "hash": "05b87d73d64dee28",
+   "stdout": "Tue|Tuesday|Nov|November|Tue Nov 14 22:13:20 2023|20|14|11/14/23|14|2023-11-14|23|2023|Nov|22|10|318|22|10|11|13|\n|000000000|PM|pm|4|10:13:20 PM|22:13|1700000000|20|\t|22:13:20|2|46|46|2|46|11/14/23|22:13:20|23|2023|+0000|+00:00|+00:00:00|+00|UTC|%\n",
+   "stderr": "",
+   "status": 0
+  },
+  "all-1234567890": {
+   "hash": "c5cf4d8515a5a051",
+   "stdout": "Fri|Friday|Feb|February|Fri Feb 13 23:31:30 2009|20|13|02/13/09|13|2009-02-13|09|2009|Feb|23|11|044|23|11|02|31|\n|000000000|PM|pm|1|11:31:30 PM|23:31|1234567890|30|\t|23:31:30|5|06|07|5|06|02/13/09|23:31:30|09|2009|+0000|+00:00|+00:00:00|+00|UTC|%\n",
+   "stderr": "",
+   "status": 0
+  },
+  "all--1": {
+   "hash": "073474265e3421a2",
+   "stdout": "Wed|Wednesday|Dec|December|Wed Dec 31 23:59:59 1969|19|31|12/31/69|31|1969-12-31|70|1970|Dec|23|11|365|23|11|12|59|\n|000000000|PM|pm|4|11:59:59 PM|23:59|-1|59|\t|23:59:59|3|52|01|3|52|12/31/69|23:59:59|69|1969|+0000|+00:00|+00:00:00|+00|UTC|%\n",
+   "stderr": "",
+   "status": 0
+  },
+  "all--34560000": {
+   "hash": "07aa4a2d3c7c1992",
+   "stdout": "Wed|Wednesday|Nov|November|Wed Nov 27 00:00:00 1968|19|27|11/27/68|27|1968-11-27|68|1968|Nov|00|12|332| 0|12|11|00|\n|000000000|AM|am|4|12:00:00 AM|00:00|-34560000|00|\t|00:00:00|3|47|48|3|48|11/27/68|00:00:00|68|1968|+0000|+00:00|+00:00:00|+00|UTC|%\n",
+   "stderr": "",
+   "status": 0
+  },
+  "all-4102444800": {
+   "hash": "7646dac3b5063ff6",
+   "stdout": "Fri|Friday|Jan|January|Fri Jan  1 00:00:00 2100|21|01|01/01/00| 1|2100-01-01|99|2099|Jan|00|12|001| 0|12|01|00|\n|000000000|AM|am|1|12:00:00 AM|00:00|4102444800|00|\t|00:00:00|5|00|53|5|00|01/01/00|00:00:00|00|2100|+0000|+00:00|+00:00:00|+00|UTC|%\n",
+   "stderr": "",
+   "status": 0
+  },
+  "all-1704164645": {
+   "hash": "e933887417b1cbf4",
+   "stdout": "Tue|Tuesday|Jan|January|Tue Jan  2 03:04:05 2024|20|02|01/02/24| 2|2024-01-02|24|2024|Jan|03|03|002| 3| 3|01|04|\n|000000000|AM|am|1|03:04:05 AM|03:04|1704164645|05|\t|03:04:05|2|00|01|2|01|01/02/24|03:04:05|24|2024|+0000|+00:00|+00:00:00|+00|UTC|%\n",
+   "stderr": "",
+   "status": 0
+  },
+  "default-format": {
+   "hash": "ed09a4d705eaa483",
+   "stdout": "Tue Jan  2 03:04:05 UTC 2024\n",
+   "stderr": "",
+   "status": 0
+  },
+  "default-format-utc": {
+   "hash": "b13a1eeffa0aaa6f",
+   "stdout": "Thu Jan  1 00:00:00 UTC 1970\n",
+   "stderr": "",
+   "status": 0
+  },
+  "flags": {
+   "hash": "d7e201de189e4dfd",
+   "stdout": "[2][ 2][02][2][TUE][JANUARY][utc][am][TUE][AM][3][ 3][2][  2][1][ 1]\n",
+   "stderr": "",
+   "status": 0
+  },
+  "widths": {
+   "hash": "8b39ca05d087b82d",
+   "stdout": "[0000002024][      2024][2024][002][    1][00002][3][0002][001704164645][000][000000][000000000][000000000][000000000]\n",
+   "stderr": "",
+   "status": 0
+  },
+  "width-on-text": {
+   "hash": "3d5f932c31234e9d",
+   "stdout": "[       Tue][Tue][   January][0000000Jan][   TUESDAY][     UTC][     UTC][       JAN]\n",
+   "stderr": "",
+   "status": 0
+  },
+  "width-on-composite": {
+   "hash": "fff652681cdcc63a",
+   "stdout": "[    01/02/24][  2024-01-02][    03:04:05][03:04][Tue Jan  2 03:04:05 2024]\n",
+   "stderr": "",
+   "status": 0
+  },
+  "width-on-zone": {
+   "hash": "7b3cc943152d131a",
+   "stdout": "[+0000000][      +0][+0][+000000:00][     +0:00]\n",
+   "stderr": "",
+   "status": 0
+  },
+  "nanoseconds": {
+   "hash": "20966ff45e32a184",
+   "stdout": "1.250000000 250 2 1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "negative-fraction": {
+   "hash": "7bbda81fb4105c57",
+   "stdout": "-2 750000000 23:59:58\n",
+   "stderr": "",
+   "status": 0
+  },
+  "unknown-sequence": {
+   "hash": "81caf8d2564d9339",
+   "stdout": "%Q|%E|%O|  %5|%\n",
+   "stderr": "",
+   "status": 0
+  },
+  "eo-modifiers": {
+   "hash": "12122028157756b1",
+   "stdout": "24 2024 02 03 Tue Jan  2 03:04:05 2024\n",
+   "stderr": "",
+   "status": 0
+  },
+  "plus-only": {
+   "hash": "9081e9dff10ac325",
+   "stdout": "\nstatus 0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "no-plus": {
+   "hash": "ce540d8b7c661828",
+   "stdout": "1\n",
+   "stderr": "date: the argument '%Y' lacks a leading '+';\nwhen using an option to specify date(s), any non-option\nargument must be a format string beginning with '+'\nTry 'date --help' for more information.\n",
+   "status": 0
+  },
+  "extra-operand": {
+   "hash": "df25f27495ee1ef4",
+   "stdout": "1\n",
+   "stderr": "date: extra operand '+%m'\nTry 'date --help' for more information.\n",
+   "status": 0
+  },
+  "utc-overrides-tz": {
+   "hash": "23f5c33746fedb60",
+   "stdout": "00:00:00 UTC +0000\n",
+   "stderr": "",
+   "status": 0
+  },
+  "tz-fixed": {
+   "hash": "be5979ba32287ee9",
+   "stdout": "09:00:00 UTC +0900 +09:00\n",
+   "stderr": "",
+   "status": 0
+  },
+  "tz-negative": {
+   "hash": "6011eda0860515b1",
+   "stdout": "19:00:00 EST -0500 -05:00:00 -05\n",
+   "stderr": "",
+   "status": 0
+  },
+  "tz-minutes": {
+   "hash": "77101abfc7d07d5f",
+   "stdout": "05:30:00 +0530 +0530 +05:30\n",
+   "stderr": "",
+   "status": 0
+  },
+  "tz-seconds": {
+   "hash": "97452c4a1e38315c",
+   "stdout": "01:02:03 ABC +0102 +01:02:03 +01:02:03\n",
+   "stderr": "",
+   "status": 0
+  },
+  "tz-empty": {
+   "hash": "ef6c33a53151baff",
+   "stdout": "00:00:00 UTC +0000\n",
+   "stderr": "",
+   "status": 0
+  },
+  "tz-unset": {
+   "hash": "4d3db8f926c59bfb",
+   "stdout": "00:00:00 UTC +0000\n",
+   "stderr": "",
+   "status": 0
+  },
+  "tz-utc0": {
+   "hash": "788d8e431f7c7e44",
+   "stdout": "UTC +0000\n",
+   "stderr": "",
+   "status": 0
+  },
+  "tz-unknown-name": {
+   "hash": "501bf3b62dbe0bf3",
+   "stdout": "00:00:00 Nowhere +0000\n",
+   "stderr": "",
+   "status": 0
+  },
+  "tz-default-format": {
+   "hash": "94959b2e09c79a63",
+   "stdout": "Tue Jan  2 12:04:05 JST 2024\n",
+   "stderr": "",
+   "status": 0
+  },
+  "iso-dates": {
+   "hash": "e1f4b0f0d7d464b1",
+   "stdout": "2024-01-02 00:00:00 1704153600\n",
+   "stderr": "",
+   "status": 0
+  },
+  "iso-datetime-space": {
+   "hash": "fce823b288dc2b27",
+   "stdout": "2024-01-02 03:04:05 1704164645\n",
+   "stderr": "",
+   "status": 0
+  },
+  "iso-datetime-t": {
+   "hash": "360a69667b05f177",
+   "stdout": "2024-01-02 03:04:05 1704164645\n",
+   "stderr": "",
+   "status": 0
+  },
+  "iso-zulu": {
+   "hash": "6b64907840be8449",
+   "stdout": "2024-01-02 03:04:05 1704164645\n",
+   "stderr": "",
+   "status": 0
+  },
+  "iso-offset": {
+   "hash": "039d8dbbe89993b4",
+   "stdout": "2024-01-01 18:04:05 1704132245\n",
+   "stderr": "",
+   "status": 0
+  },
+  "iso-offset-compact": {
+   "hash": "fa3122fb10df227c",
+   "stdout": "2024-01-02 04:34:05 1704170045\n",
+   "stderr": "",
+   "status": 0
+  },
+  "iso-fraction": {
+   "hash": "ae16820c27020647",
+   "stdout": "2024-01-02 03:04:05.123456789\n",
+   "stderr": "",
+   "status": 0
+  },
+  "iso-minutes": {
+   "hash": "f2eb8f4305697d2b",
+   "stdout": "2024-01-02 03:04:00\n",
+   "stderr": "",
+   "status": 0
+  },
+  "iso-local-tz": {
+   "hash": "a4fadda7acddd1a9",
+   "stdout": "2024-01-02 03:04:05 1704132245\n",
+   "stderr": "",
+   "status": 0
+  },
+  "iso-with-utc-flag": {
+   "hash": "ba0b4f2aa5a22152",
+   "stdout": "1704164645\n",
+   "stderr": "",
+   "status": 0
+  },
+  "compact-date": {
+   "hash": "2cde95c99326c805",
+   "stdout": "2024-01-02\n",
+   "stderr": "",
+   "status": 0
+  },
+  "leap-day": {
+   "hash": "e08cbc401988fea3",
+   "stdout": "060\n",
+   "stderr": "",
+   "status": 0
+  },
+  "invalid-day": {
+   "hash": "cad788d3b1790d5f",
+   "stdout": "1\n",
+   "stderr": "date: invalid date '2023-02-29'\n",
+   "status": 0
+  },
+  "invalid-date": {
+   "hash": "700e5e683b697373",
+   "stdout": "1\n",
+   "stderr": "date: invalid date 'foo'\n",
+   "status": 0
+  },
+  "invalid-epoch": {
+   "hash": "126d052e59c2c6b4",
+   "stdout": "1\n",
+   "stderr": "date: invalid date '@x'\n",
+   "status": 0
+  },
+  "epoch-negative": {
+   "hash": "20922cb1539764b6",
+   "stdout": "1969-12-31 00:00:00\n",
+   "stderr": "",
+   "status": 0
+  },
+  "epoch-large": {
+   "hash": "e337e457af2c9629",
+   "stdout": "9999-12-31 23:59:59\n",
+   "stderr": "",
+   "status": 0
+  },
+  "days-ago": {
+   "hash": "8d96d273f4d4910b",
+   "stdout": "2024-02-29\n",
+   "stderr": "",
+   "status": 0
+  },
+  "days-ago-plural": {
+   "hash": "f589ab77453a8344",
+   "stdout": "2024-02-20\n",
+   "stderr": "",
+   "status": 0
+  },
+  "days-forward": {
+   "hash": "2955316edb47713b",
+   "stdout": "2025-01-02\n",
+   "stderr": "",
+   "status": 0
+  },
+  "days-forward-bare": {
+   "hash": "236710a5f9ef4da9",
+   "stdout": "2025-01-02\n",
+   "stderr": "",
+   "status": 0
+  },
+  "weeks-hours": {
+   "hash": "835a0dd4cedadd0e",
+   "stdout": "2024-01-09 00:04:05\n",
+   "stderr": "",
+   "status": 0
+  },
+  "yesterday-tomorrow-of-date": {
+   "hash": "bb074a80e51cf452",
+   "stdout": "2024-02-29\n2024-02-29\n",
+   "stderr": "",
+   "status": 0
+  },
+  "epoch-relative": {
+   "hash": "8939554446984bb0",
+   "stdout": "0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "reference": {
+   "hash": "22289212f8e85457",
+   "stdout": "2024-01-02 03:04:05 1704164645\n",
+   "stderr": "",
+   "status": 0
+  },
+  "reference-default": {
+   "hash": "687923dc33a60c3d",
+   "stdout": "Mon Mar  3 04:05:06 UTC 2025\n",
+   "stderr": "",
+   "status": 0
+  },
+  "reference-symlink": {
+   "hash": "90c68ae18bf77fba",
+   "stdout": "1704164645\n",
+   "stderr": "",
+   "status": 0
+  },
+  "reference-dir": {
+   "hash": "3a972f63f512960a",
+   "stdout": "1704164645\n",
+   "stderr": "",
+   "status": 0
+  },
+  "reference-missing": {
+   "hash": "3756493ee1ba131e",
+   "stdout": "1\n",
+   "stderr": "date: nope: No such file or directory\n",
+   "status": 0
+  },
+  "rfc-email": {
+   "hash": "aee9adf52ed6ecfb",
+   "stdout": "Tue, 02 Jan 2024 03:04:05 +0000\n",
+   "stderr": "",
+   "status": 0
+  },
+  "rfc-email-long": {
+   "hash": "91ad6227e56665ec",
+   "stdout": "Tue, 02 Jan 2024 03:04:05 +0000\nThu, 01 Jan 1970 09:00:00 +0900\n",
+   "stderr": "",
+   "status": 0
+  },
+  "iso-default": {
+   "hash": "89fa79a6cb1fe1a6",
+   "stdout": "2024-01-02\n",
+   "stderr": "",
+   "status": 0
+  },
+  "iso-levels": {
+   "hash": "6697765e538bc65b",
+   "stdout": "2024-01-02T03+00:00\n2024-01-02T03:04+00:00\n2024-01-02T03:04:05+00:00\n2024-01-02T03:04:05,500000000+00:00\n1970-01-01\n",
+   "stderr": "",
+   "status": 0
+  },
+  "iso-tz": {
+   "hash": "16027722ba7f3461",
+   "stdout": "1970-01-01T09:00:00+09:00\n",
+   "stderr": "",
+   "status": 0
+  },
+  "iso-bad": {
+   "hash": "1d9da18efc1aacea",
+   "stdout": "1\n",
+   "stderr": "date: invalid argument 'foo' for '--iso-8601'\nValid arguments are:\n  - 'hours'\n  - 'minutes'\n  - 'date'\n  - 'seconds'\n  - 'ns'\nTry 'date --help' for more information.\n",
+   "status": 0
+  },
+  "rfc-3339": {
+   "hash": "6fb6dc9b8a96ce71",
+   "stdout": "2024-01-02\n2024-01-02 03:04:05+00:00\n2024-01-02 03:04:05.500000000+00:00\n",
+   "stderr": "",
+   "status": 0
+  },
+  "rfc-3339-missing": {
+   "hash": "7acfcc2c0c27925d",
+   "stdout": "1\n",
+   "stderr": "date: invalid argument '-d' for '--rfc-3339'\nValid arguments are:\n  - 'date'\n  - 'seconds'\n  - 'ns'\nTry 'date --help' for more information.\n",
+   "status": 0
+  },
+  "conflicting-formats": {
+   "hash": "d334710e96c2416a",
+   "stdout": "1\n",
+   "stderr": "date: multiple output formats specified\n",
+   "status": 0
+  },
+  "format-and-iso": {
+   "hash": "7b2a1c70a275843a",
+   "stdout": "1\n",
+   "stderr": "date: multiple output formats specified\n",
+   "status": 0
+  },
+  "date-and-reference": {
+   "hash": "8b4d73897997aa51",
+   "stdout": "1\n",
+   "stderr": "date: the options to specify dates for printing are mutually exclusive\nTry 'date --help' for more information.\n",
+   "status": 0
+  },
+  "bad-option": {
+   "hash": "1911cb021afc3f80",
+   "stdout": "1\n",
+   "stderr": "date: invalid option -- 'z'\nTry 'date --help' for more information.\n",
+   "status": 0
+  },
+  "month-overflow": {
+   "hash": "6e8f2b321d0a609b",
+   "stdout": "2024-03-02\n2025-03-01\n2024-03-02\n2022-01-02\n",
+   "stderr": "",
+   "status": 0
+  },
+  "negative-minutes-offset": {
+   "hash": "c422696ddcd3c0c2",
+   "stdout": "20:30:00 -0330 -0330 -03:30 -03:30\n",
+   "stderr": "",
+   "status": 0
+  },
+  "relative-units": {
+   "hash": "ab2f1b80f423b993",
+   "stdout": "2024-01-02 04:34:05\n2024-01-16\n03:06:05\n",
+   "stderr": "date: invalid date '2024-01-02 03:04:05 -30 sec'\n",
+   "status": 0
+  },
+  "zone-name": {
+   "hash": "c9a7872a0b582e3d",
+   "stdout": "09:00:00 KST +0900\n",
+   "stderr": "",
+   "status": 0
+  },
+  "zone-dst-rule": {
+   "hash": "d22f253f9d8b2746",
+   "stdout": "05:46:40 EDT -0400\n",
+   "stderr": "",
+   "status": 0
+  },
+  "utc-long": {
+   "hash": "424396d5a08fead1",
+   "stdout": "1970-01-02\n1970-01-01\n",
+   "stderr": "",
+   "status": 0
+  }
+ }
+}

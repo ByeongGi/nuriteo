@@ -8,7 +8,7 @@ export type Opt = {
   readonly key: string;
   readonly short?: string;
   readonly long?: string;
-  /** `optional` takes a value only as `--long=value`, as getopt's optional arguments do. */
+  /** `optional` takes a value only attached, as `--long=value` or `-Xvalue`, as getopt's optional arguments do. */
   readonly arg?: "required" | "optional";
   /** The placeholder shown in `--help`, such as `NUM`. */
   readonly value?: string;
@@ -59,16 +59,32 @@ export type ParseSettings = {
   readonly permute: boolean;
   /** `-5` means this option with value `5` (`head -5`). */
   readonly digits?: string;
+  /** This option's value is split into arguments that replace it, parsed in turn (`env -S`). */
+  readonly split?: { readonly key: string; readonly words: (value: string) => readonly string[] };
 };
 
 export type Parsed = { readonly options: Options; readonly operands: readonly string[] };
 
-/** What went wrong, worded as glibc's getopt words it. */
-export class UsageError extends Error {}
+/** What went wrong, worded as glibc's getopt words it. `hint` adds the `Try '... --help'` line. */
+export class UsageError extends Error {
+  readonly hint: boolean;
 
-export function parseArgs(table: readonly Opt[], args: readonly string[], settings: ParseSettings): Parsed {
+  constructor(message: string, hint = true) {
+    super(message);
+    this.hint = hint;
+  }
+}
+
+export function parseArgs(table: readonly Opt[], argv: readonly string[], settings: ParseSettings): Parsed {
   const given: [string, string | undefined][] = [];
   const operands: string[] = [];
+  let args = argv;
+  const push = (key: string, value: string | undefined, next: number): number => {
+    given.push([key, value]);
+    if (value === undefined || settings.split?.key !== key) return next;
+    args = [...settings.split.words(value), ...args.slice(next + 1)];
+    return -1;
+  };
   for (let at = 0; at < args.length; at += 1) {
     const arg = args[at] as string;
     if (arg === "--") {
@@ -82,13 +98,12 @@ export function parseArgs(table: readonly Opt[], args: readonly string[], settin
       if (opt.arg === undefined) {
         if (eq !== -1) throw new UsageError(`option '--${opt.long ?? name}' doesn't allow an argument`);
         given.push([opt.key, undefined]);
-      } else if (eq !== -1) given.push([opt.key, arg.slice(eq + 1)]);
+      } else if (eq !== -1) at = push(opt.key, arg.slice(eq + 1), at);
       else if (opt.arg === "optional") given.push([opt.key, undefined]);
       else {
         const value = args[at + 1];
         if (value === undefined) throw new UsageError(`option '--${opt.long ?? name}' requires an argument`);
-        given.push([opt.key, value]);
-        at += 1;
+        at = push(opt.key, value, at + 1);
       }
       continue;
     }
@@ -101,16 +116,19 @@ export function parseArgs(table: readonly Opt[], args: readonly string[], settin
         const char = arg[index] as string;
         const opt = table.find((candidate) => candidate.short === char);
         if (opt === undefined) throw new UsageError(`invalid option -- '${char}'`);
-        if (opt.arg !== "required") {
+        if (opt.arg === undefined) {
           given.push([opt.key, undefined]);
           continue;
         }
-        if (index + 1 < arg.length) given.push([opt.key, arg.slice(index + 1)]);
+        if (opt.arg === "optional") {
+          given.push([opt.key, index + 1 < arg.length ? arg.slice(index + 1) : undefined]);
+          break;
+        }
+        if (index + 1 < arg.length) at = push(opt.key, arg.slice(index + 1), at);
         else {
           const value = args[at + 1];
           if (value === undefined) throw new UsageError(`option requires an argument -- '${char}'`);
-          given.push([opt.key, value]);
-          at += 1;
+          at = push(opt.key, value, at + 1);
         }
         break;
       }
