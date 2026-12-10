@@ -28,6 +28,7 @@ import { contextifyBinding, moduleWrapBinding, modulesBinding } from "./modules.
 import type { ResourceProbe } from "./process.ts";
 import { constantsBinding, osBinding, processMethodsBinding, signalWrapBinding, uvBinding } from "./process.ts";
 import { streamBindings } from "./stream.ts";
+import { tcpBinding } from "./tcp.ts";
 import { urlBinding } from "./url.ts";
 import { zlibBinding } from "./zlib.ts";
 
@@ -131,7 +132,7 @@ export function bindingSpecs(rt: Runtime, hooks: BindingHooks): ReadonlyMap<stri
     ],
     ["process_wrap", stub(LATER.spawn)],
     ["spawn_sync", stub(LATER.spawn)],
-    ["tcp_wrap", stub(LATER.net, () => ({ constants: { SOCKET: 0, SERVER: 1, UV_TCP_IPV6ONLY: 1, UV_TCP_REUSEPORT: 2 } }))],
+    ["tcp_wrap", implemented(() => tcpBinding(rt))],
     ["udp_wrap", stub(LATER.net, () => ({ constants: { UV_UDP_IPV6ONLY: 1, UV_UDP_REUSEADDR: 4, UV_UDP_REUSEPORT: 64 } }))],
     ["cares_wrap", stub(LATER.net, () => ({ AF_INET: 2, AF_INET6: 10, AF_UNSPEC: 0, AI_ADDRCONFIG: 0x20, AI_ALL: 0x10, AI_V4MAPPED: 0x8, DNS_ORDER_VERBATIM: 0, DNS_ORDER_IPV4_FIRST: 1, DNS_ORDER_IPV6_FIRST: 2 }))],
     ["http_parser", stub(LATER.net, () => ({ methods: [...HTTP_METHODS], allMethods: [...HTTP_METHODS] }))],
