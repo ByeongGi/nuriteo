@@ -42,7 +42,6 @@ const PREFILTER: readonly { readonly reason: string; readonly pattern: RegExp; r
   { reason: "needs ESM", pattern: /\bimport\(|\.mjs['"`]/ },
   { reason: "needs inspector", pattern: mod("inspector") },
   { reason: "needs vm contexts", pattern: mod("vm") },
-  { reason: "needs fs.watch", pattern: /\.(watch|watchFile|unwatchFile)\(/ },
   { reason: "needs process.binding", pattern: /process\.binding\(/ },
   { reason: "needs cluster", pattern: mod("cluster") },
   { reason: "needs fixtures outside the slice", pattern: /fixtures\.(path|readSync|fileURL|readKey)\(\s*[^'"\s)]|fixturesDir/ }

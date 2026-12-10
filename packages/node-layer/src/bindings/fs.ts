@@ -13,6 +13,7 @@ import type { Runtime } from "../runtime.ts";
 import { requireBuiltin } from "../runtime.ts";
 import { FIRST_READ, READ_CHUNK, readWholeFile } from "../kernel.ts";
 import { bytesOf } from "./buffer.ts";
+import { statWatcherClass } from "./fs-event.ts";
 
 const { open: O, at: AT, mode: S, dirent: DT, statx: STATX } = SYSCALL_FLAGS;
 
@@ -402,11 +403,7 @@ export function fsBinding(rt: Runtime): BindingObject {
     bigintStatFsValues,
     FSReqCallback,
     FileHandle,
-    StatWatcher: class StatWatcher {
-      constructor() {
-        notImplemented("fs", "StatWatcher", "fs.watchFile needs inotify or polling in the kernel")();
-      }
-    },
+    StatWatcher: statWatcherClass(rt, { stat: (path) => statPath(path, true), pack: packStat, statValues, bigintStatValues }),
     access: (path: Path, mode: number, request: Request) => settle(request, () => op("access", path, () => sys.faccessat(AT.AT_FDCWD, path, mode))),
     existsSync(path: Path): boolean {
       try {

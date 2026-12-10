@@ -25,6 +25,7 @@ import {
 import { childBindings } from "./child.ts";
 import { cryptoBinding } from "./crypto.ts";
 import { fsBinding, fsDirBinding } from "./fs.ts";
+import { fsEventBinding } from "./fs-event.ts";
 import { contextifyBinding, moduleWrapBinding, modulesBinding } from "./modules.ts";
 import type { ResourceProbe } from "./process.ts";
 import { constantsBinding, osBinding, processMethodsBinding, signalWrapBinding, uvBinding } from "./process.ts";
@@ -113,25 +114,7 @@ export function bindingSpecs(rt: Runtime, hooks: BindingHooks): ReadonlyMap<stri
     ["wasm_web_api", implemented(() => ({ setImplementation() {} }))],
     ["report", implemented(() => ({ shouldReportOnUncaughtException: () => false }))],
     ["inspector", implemented(() => ({ isEnabled: () => false, consoleCall: (_inspectorMethod: unknown, nodeMethod: (...args: unknown[]) => unknown, ...args: unknown[]) => nodeMethod(...args) }))],
-    [
-      "fs_event_wrap",
-      implemented(() => ({
-        // fs.watch turns a negative start() result into a UVException: ENOSYS until inotify exists.
-        FSEvent: class FSEvent {
-          initialized = false;
-          owner_symbol: unknown = undefined;
-          start(): number {
-            return -38;
-          }
-          close(): void {}
-          ref(): void {}
-          unref(): void {}
-          getAsyncId(): number {
-            return -1;
-          }
-        }
-      }))
-    ],
+    ["fs_event_wrap", implemented(() => fsEventBinding(rt))],
     ["process_wrap", implemented(() => children().process_wrap)],
     ["spawn_sync", implemented(() => children().spawn_sync)],
     ["tcp_wrap", implemented(() => tcpBinding(rt))],

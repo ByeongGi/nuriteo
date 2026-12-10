@@ -460,11 +460,22 @@ console.log(require('os').constants.errno.EAGAIN, require('fs').constants.O_CREA
     }
   },
   {
-    name: "fs-watch-enosys",
+    name: "fs-watch",
     main: "main.js",
     compare: "stdout",
-    divergence: "fs.watch needs inotify in the kernel; it fails with ENOSYS",
-    files: { "main.js": "try { require('fs').watch(__filename); } catch (e) { console.log(e.code, e.syscall); }" }
+    divergence: "the layer follows inotify as on Linux; a macOS host reports this create as 'change watched'",
+    files: {
+      "main.js": `
+const fs = require('fs');
+fs.mkdirSync('watched', { recursive: true });
+const watcher = fs.watch('watched', (eventType, filename) => {
+  console.log(eventType, filename);
+  watcher.close();
+});
+watcher.on('close', () => console.log('closed'));
+fs.writeFileSync('watched/a', 'x');
+`
+    }
   },
   ...NATIVE_SCENARIOS
 ];
