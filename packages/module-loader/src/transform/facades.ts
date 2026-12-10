@@ -47,7 +47,7 @@ export function wasmFacade(rawUrl: string, imports: readonly { readonly module: 
   const lines = imports.map((entry, at) => `import*as __vk_i${at} from${JSON.stringify(entry.url)};`);
   const importObject = imports.map((entry, at) => `${JSON.stringify(entry.module)}:__vk_i${at}`).join(",");
   const values = exportNames.map((name) => `__vk_x[${JSON.stringify(name)}]`).join(",");
-  lines.push(`const __vk_x=(await __vk_rt.instantiateWasm(${JSON.stringify(rawUrl)},{${importObject}})).exports;`);
+  lines.push(`const __vk_x=(await __vk_rt.instantiateWasm(${JSON.stringify(rawUrl)},{${importObject}})).instance.exports;`);
   if (exportNames.length > 0) lines.push(`const[${locals(exportNames.length, 0)}]=[${values}];export{${exportList(exportNames, 0)}};`);
   return `${lines.join("\n")}\n`;
 }

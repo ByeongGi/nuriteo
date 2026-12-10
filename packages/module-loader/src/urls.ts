@@ -35,7 +35,8 @@ export function moduleUrl(target: ModuleUrl): string {
     case "builtin":
       return `${NODE_PREFIX}${encodeURIComponent(target.name)}.js`;
     case "unresolved":
-      return `${UNRESOLVED_PREFIX}${encodeURIComponent(target.failure.code)}.js?f=${encodeURIComponent(JSON.stringify(target.failure))}`;
+      // Quotes are encoded too: the browser quotes this URL with ' in its link error, which the runtime parses.
+      return `${UNRESOLVED_PREFIX}${encodeURIComponent(target.failure.code)}.js?f=${encodeURIComponent(JSON.stringify(target.failure)).replaceAll("'", "%27")}`;
   }
 }
 

@@ -21,7 +21,7 @@ export type ImportMetaObject = {
   filename: string;
   dirname: string;
   main: boolean;
-  resolve(specifier: string, parent?: string | URL): string;
+  resolve(specifier: string): string;
 };
 
 export class RequireEsmNotLoadedError extends Error {
@@ -79,6 +79,20 @@ function propertyValues(target: unknown, names: readonly string[]): unknown[] {
   });
 }
 
+/**
+ * What Node 24's `require()` returns for an ES module with a default export: a module-like
+ * object with the same live bindings plus `__esModule: true`, so transpiled CommonJS reads
+ * `.default` as the default export.
+ */
+function esModuleInterop(namespace: object): object {
+  const interop: object = Object.create(null);
+  for (const key of [...Object.keys(namespace), "__esModule"].sort()) {
+    Object.defineProperty(interop, key, key === "__esModule" ? { value: true, enumerable: true } : { get: () => Reflect.get(namespace, key), enumerable: true });
+  }
+  Object.defineProperty(interop, Symbol.toStringTag, { value: "Module" });
+  return Object.freeze(interop);
+}
+
 export class EsmRuntime implements EsmLoader {
   readonly substitutionEnv: Readonly<Record<string, string>>;
   readonly #fs: SyncFs;
@@ -87,6 +101,7 @@ export class EsmRuntime implements EsmLoader {
   readonly #origin: string;
   readonly #namespaces = new Map<Filename, object>();
   readonly #metas = new Map<Filename, ImportMetaObject>();
+  readonly #interop = new Map<Filename, object>();
   #main: Filename | undefined;
 
   constructor(options: RuntimeOptions) {
@@ -137,7 +152,8 @@ export class EsmRuntime implements EsmLoader {
       dirname: dirname(parent),
       filename: parent,
       main: parent === this.#main,
-      resolve: (specifier, base) => this.#metaResolve(String(specifier), base === undefined ? parent : String(base)),
+      // Node 24 takes a second, parent argument only behind --experimental-import-meta-resolve.
+      resolve: (specifier) => this.#metaResolve(String(specifier), parent),
       url: pathToFileUrl(parent).href
     };
     this.#metas.set(parent, meta);
@@ -145,9 +161,8 @@ export class EsmRuntime implements EsmLoader {
   }
 
   /** `import.meta.resolve`: Node returns the URL of a missing file rather than throwing. */
-  #metaResolve(specifier: string, parent: string): string {
-    const parentPath = parent.startsWith("file:") ? new URL(parent).pathname : parent;
-    const outcome = this.resolve({ specifier, parent: decodeURIComponent(parentPath), mode: "import" });
+  #metaResolve(specifier: string, parent: Filename): string {
+    const outcome = this.resolve({ specifier, parent, mode: "import" });
     if (!outcome.ok) {
       const { failure } = outcome;
       if ((failure.code === "ERR_MODULE_NOT_FOUND" || failure.code === "ERR_UNSUPPORTED_DIR_IMPORT") && failure.url !== undefined) return failure.url;
@@ -187,7 +202,14 @@ export class EsmRuntime implements EsmLoader {
   requireModule(filename: Filename, parent: Filename | undefined): unknown {
     const namespace = this.#namespaces.get(filename);
     if (namespace === undefined) throw new RequireEsmNotLoadedError(filename, parent);
-    return Object.prototype.hasOwnProperty.call(namespace, "module.exports") ? Reflect.get(namespace, "module.exports") : namespace;
+    if (Object.prototype.hasOwnProperty.call(namespace, "module.exports")) return Reflect.get(namespace, "module.exports");
+    if (!Object.prototype.hasOwnProperty.call(namespace, "default")) return namespace;
+    let interop = this.#interop.get(filename);
+    if (interop === undefined) {
+      interop = esModuleInterop(namespace);
+      this.#interop.set(filename, interop);
+    }
+    return interop;
   }
 
   nativeAddonError(filename: Filename): Error {
