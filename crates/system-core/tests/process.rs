@@ -270,3 +270,34 @@ fn ignoring_sigchld_reaps_children_and_wait_reports_echild() {
     let replies: Vec<i64> = rig.kernel.completions().map(|reply| reply.ret).collect();
     assert_eq!(replies, [errno(Errno::ECHILD)]);
 }
+
+#[test]
+fn ppoll_unblocks_its_mask_atomically_and_restores_it() {
+    let mut rig = Rig::new();
+    let shell = rig.shell;
+    common::catch(&mut rig.kernel, shell, signal::SIGUSR1, 0);
+    rig.block(shell, signal::SIGUSR1);
+    let sender = rig.kernel.create_thread(shell).expect("live shell");
+    common::tgkill(
+        &mut rig.kernel,
+        sender,
+        shell.as_u32(),
+        shell,
+        signal::SIGUSR1,
+    );
+    assert!(rig.runners.flagged().is_empty(), "blocked signals wait");
+    let mut ppoll = FrameBuilder::new(nr::PPOLL, 1);
+    ppoll.arg(1, 0).input(3, &0_u64.to_le_bytes()).arg(4, 8);
+    assert_eq!(
+        call(&mut rig.kernel, shell, &ppoll).0,
+        errno(Errno::EINTR),
+        "the pending signal interrupts the wait under the empty mask"
+    );
+    let (signo, header, _) = rig.take(shell);
+    assert_eq!(signo, i64::from(signal::SIGUSR1));
+    assert_eq!(
+        header.mask,
+        bit(signal::SIGUSR1),
+        "the handler restores the old mask"
+    );
+}

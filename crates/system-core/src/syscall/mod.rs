@@ -91,14 +91,18 @@ pub(crate) fn dispatch(
             }
             cx.write_blocking(a.fd, &a.iov)
         }
-        Syscall::EpollPwait(a) => {
-            cx.epoll_wait(a.epfd, a.events, a.maxevents, poll::millis(a.timeout))
-        }
+        Syscall::EpollPwait(a) => cx.epoll_wait(
+            a.epfd,
+            a.events,
+            a.maxevents,
+            poll::millis(a.timeout),
+            a.sigmask,
+        ),
         Syscall::EpollPwait2(a) => match a.timeout.map(crate::time::valid).transpose() {
-            Ok(timeout) => cx.epoll_wait(a.epfd, a.events, a.maxevents, timeout),
+            Ok(timeout) => cx.epoll_wait(a.epfd, a.events, a.maxevents, timeout, a.sigmask),
             Err(errno) => Err(Stop::Fail(errno)),
         },
-        Syscall::Ppoll(a) => cx.ppoll(a.fds, a.nfds, a.tmo_p),
+        Syscall::Ppoll(a) => cx.ppoll(a.fds, a.nfds, a.tmo_p, a.sigmask),
         Syscall::Nanosleep(a) => cx.nanosleep(a.req, a.rem),
         Syscall::ClockNanosleep(a) => cx.clock_nanosleep(a.clockid, a.flags, a.req, a.rem),
         Syscall::Ioctl(a) => cx.ioctl_blocking(a.fd, a.request),
