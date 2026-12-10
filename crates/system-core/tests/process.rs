@@ -388,3 +388,38 @@ fn sigaltstack_accepts_ss_onstack_and_reports_the_mode_from_the_size() {
     let (_, old) = set(&mut rig, 5, 0x10000);
     assert_eq!(old.ss_flags, signal::SS_DISABLE.cast_signed());
 }
+
+#[test]
+fn tiocnotty_signals_the_foreground_group_as_the_leader() {
+    use system_core::abi::{ioctl, open};
+    let mut rig = Rig::new();
+    let shell = rig.shell;
+    assert!(rig.raw(shell, nr::SETSID, &[]) > 0);
+    let master = call(
+        &mut rig.kernel,
+        shell,
+        &common::openat("/dev/ptmx", open::O_RDWR | open::O_NOCTTY, 0),
+    )
+    .0;
+    let mut unlock = FrameBuilder::new(nr::IOCTL, 1);
+    unlock
+        .arg(0, master)
+        .arg(1, i64::from(ioctl::TIOCSPTLCK))
+        .input(2, &0_i32.to_le_bytes());
+    assert_eq!(call(&mut rig.kernel, shell, &unlock).0, 0);
+    let slave = call(
+        &mut rig.kernel,
+        shell,
+        &common::openat("/dev/pts/0", open::O_RDWR, 0),
+    )
+    .0;
+    common::catch(&mut rig.kernel, shell, signal::SIGHUP, 0);
+    assert_eq!(
+        rig.raw(shell, nr::IOCTL, &[slave, i64::from(ioctl::TIOCNOTTY)]),
+        0
+    );
+    let (signo, _, info) = rig.take(shell);
+    assert_eq!(signo, i64::from(signal::SIGHUP));
+    assert_eq!(info.si_code, signal::SI_USER.cast_signed());
+    assert_eq!(i64::from(info.si_pid), rig.pid(shell));
+}

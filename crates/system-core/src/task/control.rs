@@ -100,12 +100,17 @@ impl Sys<'_> {
 
     /// Sends `signal` from the kernel to every live process in group `pgid`.
     pub(crate) fn send_group(&mut self, pgid: Pid, signal: Signal) {
+        self.send_group_info(
+            pgid,
+            signal,
+            info(signal, sig::SI_KERNEL.cast_signed(), 0, 0),
+        );
+    }
+
+    /// Sends `signal` with `sent` as its `siginfo` to every live process in group `pgid`.
+    fn send_group_info(&mut self, pgid: Pid, signal: Signal, sent: Siginfo) {
         for pid in self.tasks.group(pgid) {
-            self.send(
-                Target::Process(pid),
-                signal,
-                info(signal, sig::SI_KERNEL.cast_signed(), 0, 0),
-            );
+            self.send(Target::Process(pid), signal, sent);
         }
     }
 
@@ -355,20 +360,29 @@ impl Sys<'_> {
     }
 
     /// Linux `disassociate_ctty` for a session leader: the foreground group gets `SIGHUP`, and
-    /// `SIGCONT` too unless the leader is exiting; the session loses its terminal.
+    /// `SIGCONT` too unless the leader is exiting; the session loses its terminal. An exiting
+    /// leader signals as the kernel; `TIOCNOTTY` signals as the leader, as `kill_pgrp` with
+    /// `priv` 0 does.
     pub(crate) fn disassociate(&mut self, leader: Pid, exiting: bool) {
-        let Some(pty) = self
-            .tasks
-            .get(leader)
-            .and_then(|process| process.ctty.clone())
-        else {
+        let Some(process) = self.tasks.get(leader) else {
             return;
+        };
+        let Some(pty) = process.ctty.clone() else {
+            return;
+        };
+        let uid = process.cred.uid;
+        let sent = |signal: Signal| {
+            if exiting {
+                info(signal, sig::SI_KERNEL.cast_signed(), 0, 0)
+            } else {
+                info(signal, sig::SI_USER.cast_signed(), leader.as_u32(), uid)
+            }
         };
         let pgrp = pty.borrow().pgrp;
         if let Some(pgrp) = pgrp {
-            self.send_group(pgrp, Signal::HUP);
+            self.send_group_info(pgrp, Signal::HUP, sent(Signal::HUP));
             if !exiting {
-                self.send_group(pgrp, Signal::CONT);
+                self.send_group_info(pgrp, Signal::CONT, sent(Signal::CONT));
             }
         }
         self.forget_tty(&pty, leader);
