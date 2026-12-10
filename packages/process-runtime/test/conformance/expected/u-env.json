@@ -1,0 +1,305 @@
+{
+ "reference": "coreutils 9.1-1, dash 0.5.12-2, diffutils 1:3.8-4, findutils 4.9.0-4, grep 3.8-5, sed 4.9-1+deb12u1",
+ "cases": {
+  "print-cleared": {
+   "hash": "9ce93e08a1dce303",
+   "stdout": "A=1\nB=2\n",
+   "stderr": "",
+   "status": 0
+  },
+  "print-empty": {
+   "hash": "12e147da05ce514d",
+   "stdout": "status 0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "dash-clears": {
+   "hash": "3dec94d02a925c1b",
+   "stdout": "A=1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "dash-after-i": {
+   "hash": "0b153fdcf825fe94",
+   "stdout": "A=1\nB=\n",
+   "stderr": "",
+   "status": 0
+  },
+  "reassign-keeps-order": {
+   "hash": "57ab44afe4492982",
+   "stdout": "A=3\nB=2\n",
+   "stderr": "",
+   "status": 0
+  },
+  "unset": {
+   "hash": "6ba7b9f93f22ad65",
+   "stdout": "A=1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "unset-long": {
+   "hash": "99a2fece129d7c1c",
+   "stdout": "B=2\n",
+   "stderr": "",
+   "status": 0
+  },
+  "unset-missing-name": {
+   "hash": "c89b3c82b5ff35fb",
+   "stdout": "A=1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "unset-with-equals": {
+   "hash": "1a9fbcba19cd8aed",
+   "stdout": "125\n",
+   "stderr": "env: cannot unset 'A=b': Invalid argument\n",
+   "status": 0
+  },
+  "unset-needs-arg": {
+   "hash": "c3b98e54c3350144",
+   "stdout": "125\n",
+   "stderr": "env: option requires an argument -- 'u'\nTry 'env --help' for more information.\n",
+   "status": 0
+  },
+  "null": {
+   "hash": "1bc59f736a6e41b4",
+   "stdout": "A=1\u0000B=2\u0000",
+   "stderr": "",
+   "status": 0
+  },
+  "null-with-command": {
+   "hash": "7875cbcde5b0c561",
+   "stdout": "125\n",
+   "stderr": "env: cannot specify --null (-0) with command\nTry 'env --help' for more information.\n",
+   "status": 0
+  },
+  "ignore-environment-long": {
+   "hash": "83d9c109730a4864",
+   "stdout": "X=y\n",
+   "stderr": "",
+   "status": 0
+  },
+  "runs-command": {
+   "hash": "3922711cfb8e6211",
+   "stdout": "hello\n",
+   "stderr": "",
+   "status": 0
+  },
+  "cleared-path": {
+   "hash": "20eb2b35d1dab176",
+   "stdout": "/usr/bin\n",
+   "stderr": "",
+   "status": 0
+  },
+  "cleared-no-path": {
+   "hash": "f24db9662f2015db",
+   "stdout": "alpha\nbeta\ngamma\n0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "exit-status": {
+   "hash": "b1378c69a198e4f4",
+   "stdout": "1\n7\n",
+   "stderr": "",
+   "status": 0
+  },
+  "not-found": {
+   "hash": "d0fec64930060caf",
+   "stdout": "127\n",
+   "stderr": "env: 'nosuch': No such file or directory\n",
+   "status": 0
+  },
+  "not-found-slash": {
+   "hash": "e04074093a314f1e",
+   "stdout": "127\n",
+   "stderr": "env: './nosuch': No such file or directory\n",
+   "status": 0
+  },
+  "not-executable": {
+   "hash": "641d1cc9294f3645",
+   "stdout": "126\n",
+   "stderr": "env: './a.txt': Permission denied\n",
+   "status": 0
+  },
+  "directory": {
+   "hash": "45257f1da34b5823",
+   "stdout": "126\n",
+   "stderr": "env: './dir': Permission denied\n",
+   "status": 0
+  },
+  "chdir": {
+   "hash": "5def0c0fca96d3b9",
+   "stdout": "console.log('x');\n",
+   "stderr": "",
+   "status": 0
+  },
+  "chdir-long": {
+   "hash": "66f26e6b006b0512",
+   "stdout": "deep alpha\ndeep beta\n",
+   "stderr": "",
+   "status": 0
+  },
+  "chdir-missing": {
+   "hash": "791c73803d9e672b",
+   "stdout": "125\n",
+   "stderr": "env: cannot change directory to 'nope': No such file or directory\n",
+   "status": 0
+  },
+  "chdir-not-dir": {
+   "hash": "9279e87ea833c408",
+   "stdout": "125\n",
+   "stderr": "env: cannot change directory to 'a.txt': Not a directory\n",
+   "status": 0
+  },
+  "chdir-without-command": {
+   "hash": "c178d27820f17e87",
+   "stdout": "125\n",
+   "stderr": "env: must specify command with --chdir (-C)\nTry 'env --help' for more information.\n",
+   "status": 0
+  },
+  "bad-option": {
+   "hash": "16184c195c1a356c",
+   "stdout": "125\n",
+   "stderr": "env: invalid option -- 'z'\nTry 'env --help' for more information.\n",
+   "status": 0
+  },
+  "bad-long-option": {
+   "hash": "4489a5d9ba3af685",
+   "stdout": "125\n",
+   "stderr": "env: unrecognized option '--zzz'\nTry 'env --help' for more information.\n",
+   "status": 0
+  },
+  "options-stop-at-command": {
+   "hash": "b167b8e8e4dc5656",
+   "stdout": "1\u0000",
+   "stderr": "",
+   "status": 0
+  },
+  "split-simple": {
+   "hash": "c58902646cda7ebf",
+   "stdout": "2[a][b][][]\n",
+   "stderr": "",
+   "status": 0
+  },
+  "split-attached-option": {
+   "hash": "694139af8170f5ee",
+   "stdout": "1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "split-then-args": {
+   "hash": "0a8c37d4b6a7e1ae",
+   "stdout": "3[a][b][c][]\n",
+   "stderr": "",
+   "status": 0
+  },
+  "split-single-quotes": {
+   "hash": "2f5ddb8ef9167e3c",
+   "stdout": "3[x y][a b][it's][]\n",
+   "stderr": "",
+   "status": 0
+  },
+  "split-single-quote-backslashes": {
+   "hash": "2bda7ee4de3c2ed8",
+   "stdout": "a\\b\\c\\n\n",
+   "stderr": "",
+   "status": 0
+  },
+  "split-double-quotes": {
+   "hash": "f5900840b84f0da6",
+   "stdout": "3[x y][t\tz][q\"q][]\n",
+   "stderr": "",
+   "status": 0
+  },
+  "split-underscore": {
+   "hash": "b601604d4793a84d",
+   "stdout": "3[a][b][c d][]\n",
+   "stderr": "",
+   "status": 0
+  },
+  "split-comment": {
+   "hash": "f6e4016ef666b375",
+   "stdout": "1[a][][][]\n",
+   "stderr": "",
+   "status": 0
+  },
+  "split-hash-in-word": {
+   "hash": "34fe00a5964c65e3",
+   "stdout": "1[a#b][][][]\n",
+   "stderr": "",
+   "status": 0
+  },
+  "split-stop": {
+   "hash": "1f40004de99651a4",
+   "stdout": "1[a][][][]\n",
+   "stderr": "",
+   "status": 0
+  },
+  "split-variable": {
+   "hash": "c1416922ef9012fb",
+   "stdout": "2[/tmp/home][xUTCy][][]\n",
+   "stderr": "",
+   "status": 0
+  },
+  "split-unset-variable": {
+   "hash": "d0c6b433f6eb8dac",
+   "stdout": "1[[]][][][]\n",
+   "stderr": "",
+   "status": 0
+  },
+  "split-dollar-needs-brace": {
+   "hash": "8e042a9f5e707bbf",
+   "stdout": "125\n",
+   "stderr": "env: only ${VARNAME} expansion is supported, error at: $HOME\n",
+   "status": 0
+  },
+  "split-escapes": {
+   "hash": "d644a61c1f9fefcb",
+   "stdout": "4[\\][\"]['][$]\n",
+   "stderr": "",
+   "status": 0
+  },
+  "split-bad-escape": {
+   "hash": "b351c276141544ac",
+   "stdout": "125\n",
+   "stderr": "env: invalid sequence '\\q' in -S\n",
+   "status": 0
+  },
+  "split-unterminated": {
+   "hash": "5bcd17e7f6497d5f",
+   "stdout": "125\n",
+   "stderr": "env: no terminating quote in -S string\n",
+   "status": 0
+  },
+  "split-long": {
+   "hash": "ed27e2799c59812d",
+   "stdout": "2[x][y][][]\n",
+   "stderr": "",
+   "status": 0
+  },
+  "split-separate-arg": {
+   "hash": "99bde36e4dbab5ab",
+   "stdout": "2[one][two][][]\n",
+   "stderr": "",
+   "status": 0
+  },
+  "split-shebang-style": {
+   "hash": "5ea109ac12028187",
+   "stdout": "4[-x][--y][p.sh][tail]\n",
+   "stderr": "",
+   "status": 0
+  },
+  "split-empty": {
+   "hash": "8d82dd9d7ebbdc32",
+   "stdout": "0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "split-needs-arg": {
+   "hash": "f6a963626a884b1b",
+   "stdout": "125\n",
+   "stderr": "env: option requires an argument -- 'S'\nTry 'env --help' for more information.\n",
+   "status": 0
+  }
+ }
+}

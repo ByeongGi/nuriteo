@@ -1,0 +1,89 @@
+{
+ "reference": "coreutils 9.1-1, dash 0.5.12-2, diffutils 1:3.8-4, findutils 4.9.0-4, grep 3.8-5, sed 4.9-1+deb12u1",
+ "cases": {
+  "zero": {
+   "hash": "1bdd670dcb23cacc",
+   "stdout": "0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "fraction": {
+   "hash": "cbd75ffba88d93b7",
+   "stdout": "0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "leading-dot": {
+   "hash": "51ce77867e2a5357",
+   "stdout": "0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "suffixes": {
+   "hash": "6ef8cae01881d8b0",
+   "stdout": "0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "exponent": {
+   "hash": "4a357f3da0180634",
+   "stdout": "0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "summed": {
+   "hash": "be1a03e628071f4d",
+   "stdout": "0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "missing-operand": {
+   "hash": "2fbd1dcff645a935",
+   "stdout": "1\n",
+   "stderr": "sleep: missing operand\nTry 'sleep --help' for more information.\n",
+   "status": 0
+  },
+  "invalid": {
+   "hash": "f50301c7d8e6cd02",
+   "stdout": "1\n",
+   "stderr": "sleep: invalid time interval 'x'\nTry 'sleep --help' for more information.\n",
+   "status": 0
+  },
+  "invalid-suffix": {
+   "hash": "3ff4a3e0e1a0ea25",
+   "stdout": "1\n",
+   "stderr": "sleep: invalid time interval '1y'\nTry 'sleep --help' for more information.\n",
+   "status": 0
+  },
+  "invalid-second-operand": {
+   "hash": "780c03d0067aad0f",
+   "stdout": "1\n",
+   "stderr": "sleep: invalid time interval 'abc'\nsleep: invalid time interval '0q'\nTry 'sleep --help' for more information.\n",
+   "status": 0
+  },
+  "negative-as-option": {
+   "hash": "fa4799dd53b4f6c7",
+   "stdout": "1\n",
+   "stderr": "sleep: invalid option -- '1'\nTry 'sleep --help' for more information.\n",
+   "status": 0
+  },
+  "negative": {
+   "hash": "e16cd76bfaf3566f",
+   "stdout": "1\n",
+   "stderr": "sleep: invalid time interval '-1'\nTry 'sleep --help' for more information.\n",
+   "status": 0
+  },
+  "empty": {
+   "hash": "c1bfb86f81bed25f",
+   "stdout": "1\n",
+   "stderr": "sleep: invalid time interval ''\nTry 'sleep --help' for more information.\n",
+   "status": 0
+  },
+  "bad-option": {
+   "hash": "fd155a69b3bc14ae",
+   "stdout": "1\n",
+   "stderr": "sleep: unrecognized option '--zzz'\nTry 'sleep --help' for more information.\n",
+   "status": 0
+  }
+ }
+}
