@@ -68,8 +68,8 @@ export class Parser {
   #peeked: { readonly pos: number; readonly token: Token; readonly end: number; readonly endLine: number } | undefined;
   /** Aliases being expanded, each until the cursor passes the end of its text. */
   #expanding: { readonly name: string; readonly end: number }[] = [];
-  /** A trailing blank in an alias value makes the next word a command-name position too. */
-  #aliasNext = false;
+  /** A trailing blank in an alias value makes the word starting here a command-name position too. */
+  #aliasNextAt: number | undefined;
 
   constructor(source: string, options: ParserOptions) {
     this.#src = source;
@@ -485,6 +485,7 @@ export class Parser {
       for (;;) {
         if (this.#pos >= src.length) break;
         let end = src.indexOf("\n", this.#pos);
+        const terminated = end !== -1;
         if (end === -1) end = src.length;
         let lineText = src.slice(this.#pos, end);
         this.#pos = Math.min(end + 1, src.length);
@@ -495,7 +496,7 @@ export class Parser {
           body = "\0done";
           break;
         }
-        body += `${lineText}\n`;
+        body += terminated ? `${lineText}\n` : lineText;
       }
       if (body !== "\0done") heredoc.body = this.#heredocWord(body, heredoc.expand);
     }
@@ -564,6 +565,7 @@ export class Parser {
   #pipeline(): Pipeline {
     let bang = false;
     while (this.#peekReserved() === "!") {
+      if (bang && !this.#bash) this.#unexpected(this.#peek());
       this.#consume();
       bang = !bang;
     }
@@ -592,7 +594,7 @@ export class Parser {
         const line = this.line;
         this.#consume();
         const body = this.#list(new Set(), false, ")");
-        if (!this.#isOp(")")) this.#unexpected(this.#peek(), ")");
+        if (body.length === 0 || !this.#isOp(")")) this.#unexpected(this.#peek(), body.length === 0 ? undefined : ")");
         this.#consume();
         return { kind: "subshell", line, body, redirects: this.#redirects() };
       }
@@ -620,6 +622,7 @@ export class Parser {
 
   #functionDef(name: string): Command {
     const line = this.line;
+    if (!this.#bash && !NAME.test(name)) this.#error("Bad function name");
     this.#consume();
     this.#consume();
     this.#consume();
@@ -949,8 +952,10 @@ export class Parser {
           continue;
         }
         if (this.#expandAlias()) continue;
-      } else if (this.#aliasNext && this.#expandAlias()) continue;
-      this.#aliasNext = false;
+      } else if (this.#aliasNextAt !== undefined && token.start >= this.#aliasNextAt) {
+        this.#aliasNextAt = undefined;
+        if (this.#expandAlias()) continue;
+      }
       const declaration = words.length > 0 && isDeclaration(words[0]);
       const assignment = declaration ? this.#assignment(token.word) : undefined;
       words.push(assignment === undefined ? this.#tilde(token.word, false) : [{ kind: "text", text: `${assignment.name}=`, quoted: false }, ...assignment.value]);
@@ -989,7 +994,7 @@ export class Parser {
     this.#pos = token.start;
     this.#peeked = undefined;
     this.#expanding.push({ name, end: token.start + value.length });
-    this.#aliasNext = /[ \t]$/.test(value);
+    this.#aliasNextAt = /[ \t]$/.test(value) ? token.start + value.length : undefined;
     return true;
   }
 

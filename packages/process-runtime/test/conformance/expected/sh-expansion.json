@@ -1,0 +1,935 @@
+{
+ "reference": "coreutils 9.1-1, dash 0.5.12-2, diffutils 1:3.8-4, findutils 4.9.0-4, grep 3.8-5, sed 4.9-1+deb12u1",
+ "cases": {
+  "param-plain": {
+   "hash": "135250043c1b90d1",
+   "stdout": "val val val\n",
+   "stderr": "",
+   "status": 0
+  },
+  "param-unset": {
+   "hash": "beae010acbf8ddce",
+   "stdout": "[] []\n",
+   "stderr": "",
+   "status": 0
+  },
+  "param-adjacent": {
+   "hash": "40249ab509537cac",
+   "stdout": "ab end\n",
+   "stderr": "",
+   "status": 0
+  },
+  "param-default": {
+   "hash": "f0213a630087c960",
+   "stdout": "def def\n[] [def]\n",
+   "stderr": "",
+   "status": 0
+  },
+  "param-default-set": {
+   "hash": "048a3753bbc366e2",
+   "stdout": "v v\n",
+   "stderr": "",
+   "status": 0
+  },
+  "param-assign": {
+   "hash": "98941444f01202b8",
+   "stdout": "first\nfirst\nfirst\n",
+   "stderr": "",
+   "status": 0
+  },
+  "param-assign-colon": {
+   "hash": "919e4b7fdfb41deb",
+   "stdout": "[filled]\nfilled\n",
+   "stderr": "",
+   "status": 0
+  },
+  "param-alt": {
+   "hash": "d347f19fc9613e59",
+   "stdout": "[alt] [] [alt] []\n",
+   "stderr": "",
+   "status": 0
+  },
+  "param-error": {
+   "hash": "41c78f77c1262e9a",
+   "stdout": "",
+   "stderr": "sh: 1: nope: custom message\n",
+   "status": 2
+  },
+  "param-error-default": {
+   "hash": "cf8d54b0b5228f43",
+   "stdout": "",
+   "stderr": "sh: 1: nope: parameter not set\n",
+   "status": 2
+  },
+  "param-error-colon": {
+   "hash": "932b3207e45aa4a4",
+   "stdout": "",
+   "stderr": "sh: 1: e: empty here\n",
+   "status": 2
+  },
+  "param-error-set": {
+   "hash": "00f2bf38a3e37988",
+   "stdout": "1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "param-length": {
+   "hash": "eb82164cd7f1742f",
+   "stdout": "5\n0\n0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "param-length-positional": {
+   "hash": "3206de08aa1e3706",
+   "stdout": "3\n1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "param-prefix-short": {
+   "hash": "c0499177042bcf76",
+   "stdout": "b/c.tar.gz\n",
+   "stderr": "",
+   "status": 0
+  },
+  "param-prefix-long": {
+   "hash": "4cb6aa37e53b29ba",
+   "stdout": "c.tar.gz\n",
+   "stderr": "",
+   "status": 0
+  },
+  "param-suffix-short": {
+   "hash": "3a212bdda475b583",
+   "stdout": "a/b/c.tar\n",
+   "stderr": "",
+   "status": 0
+  },
+  "param-suffix-long": {
+   "hash": "dd5793853c6a8ae5",
+   "stdout": "a/b/c\n",
+   "stderr": "",
+   "status": 0
+  },
+  "param-dirname-idiom": {
+   "hash": "e0cfed11d0a77382",
+   "stdout": "/usr/local/bin tool\n",
+   "stderr": "",
+   "status": 0
+  },
+  "param-no-match": {
+   "hash": "80a992a867844cb8",
+   "stdout": "abc abc\n",
+   "stderr": "",
+   "status": 0
+  },
+  "param-pattern-quoted": {
+   "hash": "9491371618596545",
+   "stdout": "b*c *b*c\n",
+   "stderr": "",
+   "status": 0
+  },
+  "param-pattern-var": {
+   "hash": "8380b995698b5b92",
+   "stdout": "rest\n",
+   "stderr": "",
+   "status": 0
+  },
+  "param-pattern-bracket": {
+   "hash": "61116fdbdd0e2cb9",
+   "stdout": "abc\n",
+   "stderr": "",
+   "status": 0
+  },
+  "param-nested-default": {
+   "hash": "25879306286e802e",
+   "stdout": "deep\n",
+   "stderr": "",
+   "status": 0
+  },
+  "param-default-word-split": {
+   "hash": "d680d01d863556c6",
+   "stdout": "3\n",
+   "stderr": "",
+   "status": 0
+  },
+  "param-default-quoted": {
+   "hash": "891ccf14e7160d46",
+   "stdout": "1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "param-default-inner-quotes": {
+   "hash": "c46aac3932080243",
+   "stdout": "2\na b\n",
+   "stderr": "",
+   "status": 0
+  },
+  "param-in-dquote-pattern": {
+   "hash": "4c493d394314be8c",
+   "stdout": "bc ab\n",
+   "stderr": "",
+   "status": 0
+  },
+  "param-special-question": {
+   "hash": "e058fd635cce7b0e",
+   "stdout": "1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "param-dollar-dollar-stable": {
+   "hash": "2ec3a9cbfda5573b",
+   "stdout": "same\n",
+   "stderr": "",
+   "status": 0
+  },
+  "param-hash": {
+   "hash": "1288de8dce1d6ced",
+   "stdout": "3\n",
+   "stderr": "",
+   "status": 0
+  },
+  "param-positional-10": {
+   "hash": "c9b4c171702a77d3",
+   "stdout": "10 ten\n",
+   "stderr": "",
+   "status": 0
+  },
+  "param-zero": {
+   "hash": "fe6cae556c6b84e5",
+   "stdout": "sh\n",
+   "stderr": "",
+   "status": 0
+  },
+  "param-dash": {
+   "hash": "acf19a6b3bd30b29",
+   "stdout": "has-f\n",
+   "stderr": "",
+   "status": 0
+  },
+  "param-bang-unset": {
+   "hash": "6b565168bb612481",
+   "stdout": "[]\n",
+   "stderr": "",
+   "status": 0
+  },
+  "at-quoted": {
+   "hash": "06432929d2b2eaf8",
+   "stdout": "<a b>\n<c>\n",
+   "stderr": "",
+   "status": 0
+  },
+  "at-unquoted": {
+   "hash": "c4bd0eca3702f17d",
+   "stdout": "<a>\n<b>\n<c>\n",
+   "stderr": "",
+   "status": 0
+  },
+  "star-quoted": {
+   "hash": "bba853dcaf70f49f",
+   "stdout": "<a b c>\n",
+   "stderr": "",
+   "status": 0
+  },
+  "star-ifs": {
+   "hash": "d83fede1d4d5f7f4",
+   "stdout": "a:b:c\nabc\n",
+   "stderr": "",
+   "status": 0
+  },
+  "at-empty": {
+   "hash": "921643978aa9d2f9",
+   "stdout": "none\n",
+   "stderr": "",
+   "status": 0
+  },
+  "at-empty-with-text": {
+   "hash": "66ee5f14be950c95",
+   "stdout": "<ab>\n",
+   "stderr": "",
+   "status": 0
+  },
+  "at-prefix-suffix": {
+   "hash": "3d6307d1d70c7b04",
+   "stdout": "<pre1>\n<2>\n<3post>\n",
+   "stderr": "",
+   "status": 0
+  },
+  "at-empty-arg": {
+   "hash": "44dbd00dbbf1ca3d",
+   "stdout": "2\n<>\n<>\n",
+   "stderr": "",
+   "status": 0
+  },
+  "at-unquoted-empty-arg": {
+   "hash": "9d93048ef5b347e2",
+   "stdout": "<a>\n",
+   "stderr": "",
+   "status": 0
+  },
+  "at-in-assignment": {
+   "hash": "f7aa7c665ef357ff",
+   "stdout": "a b\n",
+   "stderr": "",
+   "status": 0
+  },
+  "at-default": {
+   "hash": "7f8e01f41edd7819",
+   "stdout": "<a>\n<b>\n",
+   "stderr": "",
+   "status": 0
+  },
+  "at-count-passthrough": {
+   "hash": "580f6b063a064c97",
+   "stdout": "3\n3\n1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "split-default": {
+   "hash": "eccbb11182c187a9",
+   "stdout": "2\n[a][b]\n",
+   "stderr": "",
+   "status": 0
+  },
+  "split-tab-newline": {
+   "hash": "bfe0c8e16bc481f7",
+   "stdout": "3\n",
+   "stderr": "",
+   "status": 0
+  },
+  "split-quoted-none": {
+   "hash": "2b33e858e231cfde",
+   "stdout": "1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "split-ifs-colon": {
+   "hash": "643a104a43b2b03c",
+   "stdout": "4\n<a>\n<b>\n<>\n<c>\n",
+   "stderr": "",
+   "status": 0
+  },
+  "split-ifs-trailing": {
+   "hash": "0297f9a883412c5b",
+   "stdout": "2\n",
+   "stderr": "",
+   "status": 0
+  },
+  "split-ifs-leading": {
+   "hash": "807d6fa1fc617ccf",
+   "stdout": "2\n<>\n",
+   "stderr": "",
+   "status": 0
+  },
+  "split-ifs-mixed": {
+   "hash": "8eaf08fcdaf0435c",
+   "stdout": "4\n<a>\n<b>\n<>\n<c>\n",
+   "stderr": "",
+   "status": 0
+  },
+  "split-ifs-empty": {
+   "hash": "5e779822172650ac",
+   "stdout": "1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "split-ifs-unset": {
+   "hash": "45b3308ec35bf7b1",
+   "stdout": "2\n",
+   "stderr": "",
+   "status": 0
+  },
+  "split-literal-not-split": {
+   "hash": "ebca065a763c8bce",
+   "stdout": "1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "split-empty-var-vanishes": {
+   "hash": "ca885b8fb9df42f3",
+   "stdout": "0\n1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "split-concat": {
+   "hash": "2a5611a9b4eb8e9f",
+   "stdout": "2\na1 2b\n",
+   "stderr": "",
+   "status": 0
+  },
+  "split-command-subst": {
+   "hash": "0c2a15b9a1b0e9a7",
+   "stdout": "3\n",
+   "stderr": "",
+   "status": 0
+  },
+  "split-arith": {
+   "hash": "4838bcbea1ddb318",
+   "stdout": "2\n",
+   "stderr": "",
+   "status": 0
+  },
+  "split-ifs-in-dquote-cmd": {
+   "hash": "ac199ae259e144ff",
+   "stdout": "1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "cmdsub-basic": {
+   "hash": "6591799811b5816b",
+   "stdout": "hi there\n",
+   "stderr": "",
+   "status": 0
+  },
+  "cmdsub-trailing-newlines": {
+   "hash": "ee824b4c479cec66",
+   "stdout": "[a]\n",
+   "stderr": "",
+   "status": 0
+  },
+  "cmdsub-inner-newlines": {
+   "hash": "6fc5046d77d8f1c6",
+   "stdout": "[a\n\nb]\n",
+   "stderr": "",
+   "status": 0
+  },
+  "cmdsub-nested": {
+   "hash": "9c4002230a358353",
+   "stdout": "deep\n",
+   "stderr": "",
+   "status": 0
+  },
+  "cmdsub-nested-quotes": {
+   "hash": "57d50985818cf64f",
+   "stdout": "a b c d e f\n",
+   "stderr": "",
+   "status": 0
+  },
+  "cmdsub-backquote-nested": {
+   "hash": "0e0559e6ba103453",
+   "stdout": "inner\n",
+   "stderr": "",
+   "status": 0
+  },
+  "cmdsub-backquote-dollar": {
+   "hash": "da7f244fe23a9a96",
+   "stdout": "v\n",
+   "stderr": "",
+   "status": 0
+  },
+  "cmdsub-backslash-in-backquote": {
+   "hash": "b01f2f739472ee75",
+   "stdout": "a\b\n",
+   "stderr": "",
+   "status": 0
+  },
+  "cmdsub-case-inside": {
+   "hash": "ead640a223345608",
+   "stdout": "matched\n",
+   "stderr": "",
+   "status": 0
+  },
+  "cmdsub-paren-in-case": {
+   "hash": "38e364b3789a160c",
+   "stdout": "p\n",
+   "stderr": "",
+   "status": 0
+  },
+  "cmdsub-status": {
+   "hash": "1f1c335e9264cdc6",
+   "stdout": "3\n",
+   "stderr": "",
+   "status": 0
+  },
+  "cmdsub-status-false": {
+   "hash": "c085cdf1bf64e136",
+   "stdout": "1\n0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "cmdsub-vars-isolated": {
+   "hash": "217c4d6684cf637a",
+   "stdout": "1 2\n",
+   "stderr": "",
+   "status": 0
+  },
+  "cmdsub-cd-isolated": {
+   "hash": "9b3e589930cdb5bc",
+   "stdout": "/tmp/t/sh-expansion.cmdsub-cd-isolated\n/tmp/t/sh-expansion.cmdsub-cd-isolated/dir\n",
+   "stderr": "",
+   "status": 0
+  },
+  "cmdsub-exit-isolated": {
+   "hash": "9ecd6238e96099f3",
+   "stdout": "after\n",
+   "stderr": "",
+   "status": 0
+  },
+  "cmdsub-stderr-passes": {
+   "hash": "97bef421f6ceaf68",
+   "stdout": "out\n",
+   "stderr": "err\n",
+   "status": 0
+  },
+  "cmdsub-large": {
+   "hash": "be3af6c7ac4dc775",
+   "stdout": "18889\n",
+   "stderr": "",
+   "status": 0
+  },
+  "cmdsub-external": {
+   "hash": "ccbd37b53ba9b8a0",
+   "stdout": "alpha\nbeta\ngamma\n",
+   "stderr": "",
+   "status": 0
+  },
+  "cmdsub-pipeline": {
+   "hash": "3ed4a9deb44ab9ac",
+   "stdout": "abc\n",
+   "stderr": "",
+   "status": 0
+  },
+  "cmdsub-in-assignment-no-split": {
+   "hash": "ecad17bfbae0b700",
+   "stdout": "a   b\n",
+   "stderr": "",
+   "status": 0
+  },
+  "cmdsub-empty": {
+   "hash": "edaca2597c0306b3",
+   "stdout": "[]\n",
+   "stderr": "",
+   "status": 0
+  },
+  "cmdsub-comment": {
+   "hash": "979db967e2ddd1d4",
+   "stdout": "a\n",
+   "stderr": "",
+   "status": 0
+  },
+  "cmdsub-heredoc": {
+   "hash": "3f9862d6ced5d08e",
+   "stdout": "inside\n",
+   "stderr": "",
+   "status": 0
+  },
+  "cmdsub-stdin": {
+   "hash": "0c06dbd970f63c45",
+   "stdout": "[from stdin]\n",
+   "stderr": "",
+   "status": 0
+  },
+  "cmdsub-dirname-idiom": {
+   "hash": "5ca8a76c17eef1b5",
+   "stdout": "/tmp/t/sh-expansion.cmdsub-dirname-idiom/dir\n",
+   "stderr": "",
+   "status": 0
+  },
+  "cmdsub-function": {
+   "hash": "4f8d5b1c6a80486a",
+   "stdout": "fn-out\n",
+   "stderr": "",
+   "status": 0
+  },
+  "cmdsub-glob-result": {
+   "hash": "dee673e4be5db345",
+   "stdout": "*\n",
+   "stderr": "",
+   "status": 0
+  },
+  "cmdsub-multiline-script": {
+   "hash": "dd9c7c03a56c4e93",
+   "stdout": "one two\n",
+   "stderr": "",
+   "status": 0
+  },
+  "tilde-home": {
+   "hash": "f2f3d1eef457aadc",
+   "stdout": "/tmp/home /tmp/home/x\n",
+   "stderr": "",
+   "status": 0
+  },
+  "tilde-quoted": {
+   "hash": "922308de926b5334",
+   "stdout": "~ ~ ~\n",
+   "stderr": "",
+   "status": 0
+  },
+  "tilde-middle": {
+   "hash": "a489966302e4d6bc",
+   "stdout": "a~b x/~\n",
+   "stderr": "",
+   "status": 0
+  },
+  "tilde-assignment": {
+   "hash": "005ddb7d4b2e17f1",
+   "stdout": "/tmp/home/a:/tmp/home/b\n",
+   "stderr": "",
+   "status": 0
+  },
+  "tilde-user": {
+   "hash": "f2373beb0341f3ac",
+   "stdout": "/root\n",
+   "stderr": "",
+   "status": 0
+  },
+  "tilde-unknown-user": {
+   "hash": "24085e9220843b77",
+   "stdout": "~nosuchuser_zz\n",
+   "stderr": "",
+   "status": 0
+  },
+  "tilde-after-equals-arg": {
+   "hash": "254371679d9b664d",
+   "stdout": "a=~/x\n",
+   "stderr": "",
+   "status": 0
+  },
+  "tilde-home-changed": {
+   "hash": "af36d98144a55d7c",
+   "stdout": "/elsewhere\n",
+   "stderr": "",
+   "status": 0
+  },
+  "arith-basic": {
+   "hash": "522b120c677f7f2b",
+   "stdout": "3 -3 42 3 1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "arith-precedence": {
+   "hash": "5b42f15e663c0cbb",
+   "stdout": "14 20 10\n",
+   "stderr": "",
+   "status": 0
+  },
+  "arith-unary": {
+   "hash": "f38c36988f95498e",
+   "stdout": "-5 5 1 0 -1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "arith-compare": {
+   "hash": "e345eb8a6b2a974a",
+   "stdout": "1 0 1 1 0 1 0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "arith-logic": {
+   "hash": "fea53297fc30642a",
+   "stdout": "0 1 0 1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "arith-bits": {
+   "hash": "8c80f21964fdfdf1",
+   "stdout": "2 7 5 16 64\n",
+   "stderr": "",
+   "status": 0
+  },
+  "arith-ternary": {
+   "hash": "00c25049ac4cd3ba",
+   "stdout": "10 20\n",
+   "stderr": "",
+   "status": 0
+  },
+  "arith-vars": {
+   "hash": "5ea8b6a850293446",
+   "stdout": "8 15\n",
+   "stderr": "",
+   "status": 0
+  },
+  "arith-unset-var": {
+   "hash": "8b3e9d6e1729f9ca",
+   "stdout": "1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "arith-assign": {
+   "hash": "41e30f8422cd7643",
+   "stdout": "5\n5\n7 6 12 12\n",
+   "stderr": "",
+   "status": 0
+  },
+  "arith-hex-octal": {
+   "hash": "8cc763ced7911b95",
+   "stdout": "31 8 16\n",
+   "stderr": "",
+   "status": 0
+  },
+  "arith-negative-div": {
+   "hash": "1edc335ad7b36eef",
+   "stdout": "-3 -1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "arith-overflow": {
+   "hash": "6830eb813e5ae94c",
+   "stdout": "-9223372036854775808\n",
+   "stderr": "",
+   "status": 0
+  },
+  "arith-div-zero": {
+   "hash": "86f73866f6adebfb",
+   "stdout": "",
+   "stderr": "sh: 1: arithmetic expression: division by zero: \"1/0\"\n",
+   "status": 2
+  },
+  "arith-bad-syntax": {
+   "hash": "b56dc4b58c16099a",
+   "stdout": "",
+   "stderr": "sh: 1: arithmetic expression: expecting primary: \"1+\"\n",
+   "status": 2
+  },
+  "arith-nested": {
+   "hash": "d251782873b6567c",
+   "stdout": "6\n",
+   "stderr": "",
+   "status": 0
+  },
+  "arith-cmdsub-inside": {
+   "hash": "bfa16653ad77dc0e",
+   "stdout": "5\n",
+   "stderr": "",
+   "status": 0
+  },
+  "arith-whitespace": {
+   "hash": "4fcc2fc6d5b08225",
+   "stdout": "3\n",
+   "stderr": "",
+   "status": 0
+  },
+  "arith-var-expression-value": {
+   "hash": "021b09c0e3ba75cc",
+   "stdout": "",
+   "stderr": "sh: 1: Illegal number: 1+2\n",
+   "status": 2
+  },
+  "arith-short-circuit": {
+   "hash": "48b2fa2edfb70ddc",
+   "stdout": "0 0\n1 0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "arith-loop": {
+   "hash": "4b55bdb785b1e4c2",
+   "stdout": "4950\n",
+   "stderr": "",
+   "status": 0
+  },
+  "arith-parens-subshell": {
+   "hash": "cd64410160ad6f58",
+   "stdout": "sub\n",
+   "stderr": "",
+   "status": 0
+  },
+  "arith-comparison-chain": {
+   "hash": "11b21577314fe69d",
+   "stdout": "1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "dquote-dollar-literal": {
+   "hash": "6c6f9b7b92217bb7",
+   "stdout": "a $ b $ cost: $5\n",
+   "stderr": "",
+   "status": 0
+  },
+  "dquote-backslash": {
+   "hash": "5de39239be8198d5",
+   "stdout": "a\b a\b a\"b a`b\n",
+   "stderr": "",
+   "status": 0
+  },
+  "dquote-single-inside": {
+   "hash": "30ce63cc14d5fb99",
+   "stdout": "it's\n",
+   "stderr": "",
+   "status": 0
+  },
+  "squote-everything": {
+   "hash": "6d8ee4affed1393f",
+   "stdout": "$x \n \"q\" `cmd`\n",
+   "stderr": "",
+   "status": 0
+  },
+  "squote-concat": {
+   "hash": "e5680465a93c2227",
+   "stdout": "abcd\n",
+   "stderr": "",
+   "status": 0
+  },
+  "backslash-unquoted": {
+   "hash": "03b177b377b5db0b",
+   "stdout": "a b $x \\ '\n",
+   "stderr": "",
+   "status": 0
+  },
+  "backslash-newline-in-dquote": {
+   "hash": "9df8a9f8d161575d",
+   "stdout": "ab\n",
+   "stderr": "",
+   "status": 0
+  },
+  "empty-args": {
+   "hash": "fe4e3b9ad13bdfee",
+   "stdout": "3\n",
+   "stderr": "",
+   "status": 0
+  },
+  "echo-escapes-dash": {
+   "hash": "d052443d232cfa42",
+   "stdout": "a\tb c\nd\n",
+   "stderr": "",
+   "status": 0
+  },
+  "echo-c-stops": {
+   "hash": "e4e6308ef770b8d2",
+   "stdout": "abcnext\n",
+   "stderr": "",
+   "status": 0
+  },
+  "echo-dash-n": {
+   "hash": "54c9c7f887ae7905",
+   "stdout": "no-newline\n",
+   "stderr": "",
+   "status": 0
+  },
+  "echo-dash-e-literal": {
+   "hash": "aa121f0e0415f13b",
+   "stdout": "-e x\n",
+   "stderr": "",
+   "status": 0
+  },
+  "echo-octal": {
+   "hash": "5c469466f180f55e",
+   "stdout": "AB\n",
+   "stderr": "",
+   "status": 0
+  },
+  "hash-not-comment-mid": {
+   "hash": "1591b3971e007a4c",
+   "stdout": "a#b\n",
+   "stderr": "",
+   "status": 0
+  },
+  "dollar-at-end": {
+   "hash": "60c92ce59b3ce264",
+   "stdout": "$\n",
+   "stderr": "",
+   "status": 0
+  },
+  "dollar-non-name": {
+   "hash": "283cfb9c1bf5397a",
+   "stdout": "$% $+ $,\n",
+   "stderr": "",
+   "status": 0
+  },
+  "braces-literal-sh": {
+   "hash": "4367ed3e726ce186",
+   "stdout": "{a,b} {1..3}\n",
+   "stderr": "",
+   "status": 0
+  },
+  "assign-no-split": {
+   "hash": "b2dfcbbb5659581e",
+   "stdout": "a   b\n",
+   "stderr": "",
+   "status": 0
+  },
+  "assign-no-glob": {
+   "hash": "a5761b5860e67aa9",
+   "stdout": "*\n",
+   "stderr": "",
+   "status": 0
+  },
+  "assign-multiple": {
+   "hash": "2977ac304cb41fba",
+   "stdout": "1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "assign-prefix-temp": {
+   "hash": "2242b50e9935a183",
+   "stdout": "outer\n",
+   "stderr": "",
+   "status": 0
+  },
+  "assign-prefix-env": {
+   "hash": "59d02d0cc2c9eca8",
+   "stdout": "exported\n[]\n",
+   "stderr": "",
+   "status": 0
+  },
+  "assign-prefix-special": {
+   "hash": "5f0fa355e328c159",
+   "stdout": "2\n",
+   "stderr": "",
+   "status": 0
+  },
+  "assign-prefix-function": {
+   "hash": "db8143fc6fb372f5",
+   "stdout": "in:temp\nout:\n",
+   "stderr": "",
+   "status": 0
+  },
+  "export-to-child": {
+   "hash": "ea7d84a8dc6a8cf2",
+   "stdout": "1\n[]\n",
+   "stderr": "",
+   "status": 0
+  },
+  "export-later": {
+   "hash": "38e36b11912188d4",
+   "stdout": "1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "unset-var": {
+   "hash": "c1e7d2bb85c64a98",
+   "stdout": "[]\n",
+   "stderr": "",
+   "status": 0
+  },
+  "nounset": {
+   "hash": "350363882bb053f0",
+   "stdout": "ok\n",
+   "stderr": "sh: 1: nope: parameter not set\n",
+   "status": 2
+  },
+  "nounset-at": {
+   "hash": "42f0bff516c92b6c",
+   "stdout": "ok\n",
+   "stderr": "",
+   "status": 0
+  },
+  "noglob": {
+   "hash": "2ce68e90c6d4c99f",
+   "stdout": "*.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "lineno": {
+   "hash": "56ec7ac6ff1cf461",
+   "stdout": "\n\n",
+   "stderr": "",
+   "status": 0
+  },
+  "ppid-set": {
+   "hash": "a42a6bf9e5092230",
+   "stdout": "has-ppid\n",
+   "stderr": "",
+   "status": 0
+  },
+  "ifs-default-set": {
+   "hash": "c84c7f66ed6beebf",
+   "stdout": " ^I$\n\n",
+   "stderr": "",
+   "status": 0
+  },
+  "pwd-var": {
+   "hash": "05d86955dc407153",
+   "stdout": "/tmp/t/sh-expansion.pwd-var/dir\n/tmp/t/sh-expansion.pwd-var/dir\n",
+   "stderr": "",
+   "status": 0
+  }
+ }
+}

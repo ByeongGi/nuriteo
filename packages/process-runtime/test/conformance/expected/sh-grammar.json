@@ -1,0 +1,881 @@
+{
+ "reference": "coreutils 9.1-1, dash 0.5.12-2, diffutils 1:3.8-4, findutils 4.9.0-4, grep 3.8-5, sed 4.9-1+deb12u1",
+ "cases": {
+  "empty": {
+   "hash": "6e340b9cffb37a98",
+   "stdout": "",
+   "stderr": "",
+   "status": 0
+  },
+  "comment-only": {
+   "hash": "addf2e5bd270115d",
+   "stdout": "",
+   "stderr": "",
+   "status": 0
+  },
+  "simple": {
+   "hash": "18d874e5e5360d58",
+   "stdout": "a b c\n",
+   "stderr": "",
+   "status": 0
+  },
+  "semicolons": {
+   "hash": "a2d2a2e3b003dba9",
+   "stdout": "a\nb\nc\n",
+   "stderr": "",
+   "status": 0
+  },
+  "newlines": {
+   "hash": "e23773d907efeb8e",
+   "stdout": "a\nb\nc\n",
+   "stderr": "",
+   "status": 0
+  },
+  "and": {
+   "hash": "cc7095fd7f8e26ac",
+   "stdout": "yes\n1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "or": {
+   "hash": "9e829d6360996ede",
+   "stdout": "fallback\n0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "and-or-chain": {
+   "hash": "09a283ff1b37034f",
+   "stdout": "b\nc\n",
+   "stderr": "",
+   "status": 0
+  },
+  "and-or-left-assoc": {
+   "hash": "267b2ebb51088929",
+   "stdout": "b\n",
+   "stderr": "",
+   "status": 0
+  },
+  "and-or-newline": {
+   "hash": "d30b171dd759e67c",
+   "stdout": "continued\n",
+   "stderr": "",
+   "status": 0
+  },
+  "bang": {
+   "hash": "f314817a1c5f4c16",
+   "stdout": "1\n0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "bang-pipeline": {
+   "hash": "12253ec777c57b16",
+   "stdout": "x\n1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "double-bang": {
+   "hash": "e8019a49a3dc6351",
+   "stdout": "",
+   "stderr": "sh: 1: Syntax error: \"!\" unexpected\n",
+   "status": 2
+  },
+  "pipeline-two": {
+   "hash": "3f18bdb1b1518ac2",
+   "stdout": "hi\n",
+   "stderr": "",
+   "status": 0
+  },
+  "pipeline-many": {
+   "hash": "2ca7f7ab977a6a42",
+   "stdout": "hi\n",
+   "stderr": "",
+   "status": 0
+  },
+  "pipeline-status-last": {
+   "hash": "ae6494c31bb505bd",
+   "stdout": "0\n1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "pipeline-newline": {
+   "hash": "250d86f7e4a2e6c4",
+   "stdout": "x\n",
+   "stderr": "",
+   "status": 0
+  },
+  "pipeline-builtin-subshell": {
+   "hash": "b880b1a223dd5228",
+   "stdout": "1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "pipeline-read-last-stage": {
+   "hash": "45baff293de6ebd6",
+   "stdout": "[]\n",
+   "stderr": "",
+   "status": 0
+  },
+  "pipeline-cd-isolated": {
+   "hash": "02cd36660fe701ac",
+   "stdout": "/\n",
+   "stderr": "sh: 1: cd: can't cd to dir\n",
+   "status": 0
+  },
+  "pipeline-exit-stage": {
+   "hash": "390924159a2c23bc",
+   "stdout": "3\n",
+   "stderr": "",
+   "status": 0
+  },
+  "pipeline-while-read": {
+   "hash": "e0c665648e203eb2",
+   "stdout": "<a>\n<b>\n<c>\n",
+   "stderr": "",
+   "status": 0
+  },
+  "pipeline-for-into": {
+   "hash": "088a0d148aaeb458",
+   "stdout": "1\n2\n3\n",
+   "stderr": "",
+   "status": 0
+  },
+  "pipeline-two-loops": {
+   "hash": "1ea04e9741fd054d",
+   "stdout": "got 1\ngot 2\ngot 3\n",
+   "stderr": "",
+   "status": 0
+  },
+  "pipeline-big-loop": {
+   "hash": "4b85227076f7c9ca",
+   "stdout": "done\n",
+   "stderr": "",
+   "status": 0
+  },
+  "pipeline-function": {
+   "hash": "cd87eec8f2e67a2a",
+   "stdout": "in f\n",
+   "stderr": "",
+   "status": 0
+  },
+  "pipeline-group": {
+   "hash": "b77d1094e6c5e97d",
+   "stdout": "a\nb\n",
+   "stderr": "",
+   "status": 0
+  },
+  "pipeline-subshell": {
+   "hash": "10e7cbf46cea7908",
+   "stdout": "a\nb\n",
+   "stderr": "",
+   "status": 0
+  },
+  "pipeline-stderr": {
+   "hash": "6462534e17dcff39",
+   "stdout": "out\nerr\n",
+   "stderr": "",
+   "status": 0
+  },
+  "subshell-vars": {
+   "hash": "2fa545b1677bfb84",
+   "stdout": "2\n1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "subshell-cd": {
+   "hash": "3cf3469cd3fcf3d1",
+   "stdout": "/tmp/t/sh-grammar.subshell-cd/dir\n/tmp/t/sh-grammar.subshell-cd\n",
+   "stderr": "",
+   "status": 0
+  },
+  "subshell-exit": {
+   "hash": "6332e3fe60fd3722",
+   "stdout": "4\n",
+   "stderr": "",
+   "status": 0
+  },
+  "subshell-exit-stops": {
+   "hash": "282e1cb14c9eab2f",
+   "stdout": "a\nafter\n",
+   "stderr": "",
+   "status": 0
+  },
+  "subshell-nested": {
+   "hash": "a98f346584c21496",
+   "stdout": "deep\n",
+   "stderr": "",
+   "status": 0
+  },
+  "subshell-status": {
+   "hash": "414bb45eef3aec4d",
+   "stdout": "1\n0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "subshell-functions": {
+   "hash": "3ee5f931a583b1b6",
+   "stdout": "inner\ngone\n",
+   "stderr": "",
+   "status": 0
+  },
+  "subshell-redirect": {
+   "hash": "92fb96f598008d6e",
+   "stdout": "one\ntwo\n",
+   "stderr": "",
+   "status": 0
+  },
+  "subshell-umask": {
+   "hash": "1583386c71ae39fe",
+   "stdout": "0077\n0022\n",
+   "stderr": "",
+   "status": 0
+  },
+  "subshell-set-e": {
+   "hash": "59f0a88a06460e1a",
+   "stdout": "after 1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "subshell-trap": {
+   "hash": "a3c2d1143540baf2",
+   "stdout": "body\ninner\nmid\nouter\n",
+   "stderr": "",
+   "status": 0
+  },
+  "subshell-positional": {
+   "hash": "aedd00b6839f5b29",
+   "stdout": "1\n2\n",
+   "stderr": "",
+   "status": 0
+  },
+  "group": {
+   "hash": "f7395255c3388cc6",
+   "stdout": "a\nb\n",
+   "stderr": "",
+   "status": 0
+  },
+  "group-vars": {
+   "hash": "6dedebe004ded85a",
+   "stdout": "2\n",
+   "stderr": "",
+   "status": 0
+  },
+  "group-redirect": {
+   "hash": "1f91e9ccb173cbcb",
+   "stdout": "a\nb\n",
+   "stderr": "",
+   "status": 0
+  },
+  "group-exit": {
+   "hash": "4659e33d8426e4e9",
+   "stdout": "",
+   "stderr": "",
+   "status": 5
+  },
+  "group-newlines": {
+   "hash": "7519f002993b51a8",
+   "stdout": "a\nb\n",
+   "stderr": "",
+   "status": 0
+  },
+  "if-true": {
+   "hash": "628252335b4bce2f",
+   "stdout": "yes\n",
+   "stderr": "",
+   "status": 0
+  },
+  "if-false": {
+   "hash": "ac6af90cc03870aa",
+   "stdout": "0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "if-else": {
+   "hash": "a6926366165dda4f",
+   "stdout": "no\n",
+   "stderr": "",
+   "status": 0
+  },
+  "if-elif": {
+   "hash": "a9e5397a0b96b782",
+   "stdout": "2\n",
+   "stderr": "",
+   "status": 0
+  },
+  "if-elif-else": {
+   "hash": "205d8fd3c891b7d5",
+   "stdout": "3\n",
+   "stderr": "",
+   "status": 0
+  },
+  "if-status": {
+   "hash": "c7d3c5caf2cdae4c",
+   "stdout": "0\n1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "if-multiline": {
+   "hash": "91b7f5f434ac288c",
+   "stdout": "a\n",
+   "stderr": "",
+   "status": 0
+  },
+  "if-cond-list": {
+   "hash": "9e079e01f83bbb2c",
+   "stdout": "last-counts\n",
+   "stderr": "",
+   "status": 0
+  },
+  "if-nested": {
+   "hash": "c0572cfa772edd53",
+   "stdout": "nested\n",
+   "stderr": "",
+   "status": 0
+  },
+  "if-redirect": {
+   "hash": "41033753c26b7eb4",
+   "stdout": "inside\n",
+   "stderr": "",
+   "status": 0
+  },
+  "while": {
+   "hash": "4422c9a27db7c72a",
+   "stdout": "0\n1\n2\n",
+   "stderr": "",
+   "status": 0
+  },
+  "until": {
+   "hash": "295e07364ff490e4",
+   "stdout": "0\n1\n2\n",
+   "stderr": "",
+   "status": 0
+  },
+  "while-false": {
+   "hash": "0b0b4471b5f81ac7",
+   "stdout": "0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "while-break": {
+   "hash": "e56cb3056428e6c2",
+   "stdout": "once\n",
+   "stderr": "",
+   "status": 0
+  },
+  "while-continue": {
+   "hash": "7085e04d59a72f1b",
+   "stdout": "1\n2\n4\n5\n",
+   "stderr": "",
+   "status": 0
+  },
+  "break-nested": {
+   "hash": "0121a0a46f250518",
+   "stdout": "1x\nout\n",
+   "stderr": "",
+   "status": 0
+  },
+  "continue-nested": {
+   "hash": "70e7f3367eecb430",
+   "stdout": "out\n",
+   "stderr": "",
+   "status": 0
+  },
+  "break-too-many": {
+   "hash": "c7467661ed240e4c",
+   "stdout": "0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "while-read-file": {
+   "hash": "3a513455d5a3f1b3",
+   "stdout": "[alpha]\n[beta]\n[gamma]\n",
+   "stderr": "",
+   "status": 0
+  },
+  "while-redirect-out": {
+   "hash": "137757cf11128269",
+   "stdout": "a\nb\n",
+   "stderr": "",
+   "status": 0
+  },
+  "for-list": {
+   "hash": "db49bc89d48cfd84",
+   "stdout": "a\nb\nc\n",
+   "stderr": "",
+   "status": 0
+  },
+  "for-positional": {
+   "hash": "d5f40739a7ee04ea",
+   "stdout": "p\nq\n",
+   "stderr": "",
+   "status": 0
+  },
+  "for-positional-in": {
+   "hash": "3b6031947a13bcce",
+   "stdout": "p\nq\n",
+   "stderr": "",
+   "status": 0
+  },
+  "for-empty": {
+   "hash": "2987616bfe8ae754",
+   "stdout": "0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "for-split": {
+   "hash": "81e29c4b38859b2a",
+   "stdout": "1\n2\n3\n",
+   "stderr": "",
+   "status": 0
+  },
+  "for-quoted": {
+   "hash": "bfa3a2924bb4765f",
+   "stdout": "1 2 3\n",
+   "stderr": "",
+   "status": 0
+  },
+  "for-newline-in": {
+   "hash": "df6a5b954929aa71",
+   "stdout": "a\nb\n",
+   "stderr": "",
+   "status": 0
+  },
+  "for-var-after": {
+   "hash": "7c151fedde2e4d93",
+   "stdout": "b\n",
+   "stderr": "",
+   "status": 0
+  },
+  "for-status": {
+   "hash": "e7e5832fae1fd9cd",
+   "stdout": "1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "case-basic": {
+   "hash": "3367bd2f4e414d6c",
+   "stdout": "match\n",
+   "stderr": "",
+   "status": 0
+  },
+  "case-alternatives": {
+   "hash": "00033b81b1d604df",
+   "stdout": "abc\n",
+   "stderr": "",
+   "status": 0
+  },
+  "case-default": {
+   "hash": "dd964f87dbe34192",
+   "stdout": "default\n",
+   "stderr": "",
+   "status": 0
+  },
+  "case-no-match": {
+   "hash": "0b54e400b37a6009",
+   "stdout": "0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "case-paren": {
+   "hash": "5fdc1f25e4af2d87",
+   "stdout": "paren\n",
+   "stderr": "",
+   "status": 0
+  },
+  "case-glob": {
+   "hash": "3306c98b6211483c",
+   "stdout": "js\n",
+   "stderr": "",
+   "status": 0
+  },
+  "case-bracket": {
+   "hash": "86ffe68443249c0c",
+   "stdout": "in\nout\n",
+   "stderr": "",
+   "status": 0
+  },
+  "case-quoted-pattern": {
+   "hash": "6694e66f3d3f58e4",
+   "stdout": "star\nyes\n",
+   "stderr": "",
+   "status": 0
+  },
+  "case-var-pattern": {
+   "hash": "85aeb67660435406",
+   "stdout": "glob\nnolit\n",
+   "stderr": "",
+   "status": 0
+  },
+  "case-empty-body": {
+   "hash": "83946555be796863",
+   "stdout": "0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "case-last-no-dsemi": {
+   "hash": "ab4cedb91dbbf388",
+   "stdout": "last\n",
+   "stderr": "",
+   "status": 0
+  },
+  "case-newlines": {
+   "hash": "9bc0727c60590e4f",
+   "stdout": "one\n",
+   "stderr": "",
+   "status": 0
+  },
+  "case-status": {
+   "hash": "7cae4b2cba7f2205",
+   "stdout": "1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "case-question": {
+   "hash": "de361247b979bf72",
+   "stdout": "two\n",
+   "stderr": "",
+   "status": 0
+  },
+  "case-empty-word": {
+   "hash": "1ab05d73894ad224",
+   "stdout": "empty\n",
+   "stderr": "",
+   "status": 0
+  },
+  "case-esac-word": {
+   "hash": "6bfc8323b9ec19a8",
+   "stdout": "",
+   "stderr": "sh: 1: Syntax error: \")\" unexpected\n",
+   "status": 2
+  },
+  "function": {
+   "hash": "fa048d32513bb389",
+   "stdout": "hi\n",
+   "stderr": "",
+   "status": 0
+  },
+  "function-args": {
+   "hash": "32754d416eea5cc7",
+   "stdout": "2 a b c\n",
+   "stderr": "",
+   "status": 0
+  },
+  "function-positional-restored": {
+   "hash": "b1d2257352f7748a",
+   "stdout": "inner\nouter\n",
+   "stderr": "",
+   "status": 0
+  },
+  "function-return": {
+   "hash": "315be5f1459a83f4",
+   "stdout": "3\n",
+   "stderr": "",
+   "status": 0
+  },
+  "function-return-default": {
+   "hash": "513be9489279ac5c",
+   "stdout": "1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "function-status": {
+   "hash": "2a4c6d6dc6bfbe01",
+   "stdout": "1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "function-globals": {
+   "hash": "243591bb115877a7",
+   "stdout": "set\n",
+   "stderr": "",
+   "status": 0
+  },
+  "function-recursion": {
+   "hash": "9363bc3fc7cb00e8",
+   "stdout": "3\n2\n1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "function-redefine": {
+   "hash": "a2a01e3ce234cb3b",
+   "stdout": "2\n",
+   "stderr": "",
+   "status": 0
+  },
+  "function-subshell-body": {
+   "hash": "0aa30576c532143c",
+   "stdout": "inner\nouter\n",
+   "stderr": "",
+   "status": 0
+  },
+  "function-redirect": {
+   "hash": "c3d2b6edec2124f1",
+   "stdout": "body\n",
+   "stderr": "",
+   "status": 0
+  },
+  "function-newline-body": {
+   "hash": "c103cb606cc7b64e",
+   "stdout": "nl\n",
+   "stderr": "",
+   "status": 0
+  },
+  "function-name-dash": {
+   "hash": "ee9225f704714d56",
+   "stdout": "",
+   "stderr": "sh: 1: Syntax error: Bad function name\n",
+   "status": 2
+  },
+  "function-over-builtin": {
+   "hash": "23dd42c22d6737a8",
+   "stdout": "fn:hi\nreal\n",
+   "stderr": "",
+   "status": 0
+  },
+  "function-local": {
+   "hash": "d4c351615d7a44f3",
+   "stdout": "l\ng\n",
+   "stderr": "",
+   "status": 0
+  },
+  "function-local-nested": {
+   "hash": "230026c7e72029b2",
+   "stdout": "g:f\nf:changed\ng\n",
+   "stderr": "",
+   "status": 0
+  },
+  "function-dollar-zero": {
+   "hash": "8f2db4635f2f9b81",
+   "stdout": "sh\n",
+   "stderr": "",
+   "status": 0
+  },
+  "background-wait": {
+   "hash": "54b9767334ff4dfb",
+   "stdout": "bg\n",
+   "stderr": "",
+   "status": 0
+  },
+  "background-status": {
+   "hash": "1ac34c93171cd0dc",
+   "stdout": "1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "background-bang": {
+   "hash": "cc30e0906e0d30fa",
+   "stdout": "7\n",
+   "stderr": "",
+   "status": 0
+  },
+  "background-var-isolated": {
+   "hash": "44e19450329483cb",
+   "stdout": "1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "background-pid-set": {
+   "hash": "e51faca2e248b61e",
+   "stdout": "has-pid\n",
+   "stderr": "",
+   "status": 0
+  },
+  "background-stdin-null": {
+   "hash": "4b94119a2bd9581a",
+   "stdout": "",
+   "stderr": "",
+   "status": 0
+  },
+  "background-group": {
+   "hash": "5e0c2b38ab4194fc",
+   "stdout": "a\nb\n",
+   "stderr": "",
+   "status": 0
+  },
+  "background-loop": {
+   "hash": "e7f94c0ca671917c",
+   "stdout": "1\n2\n",
+   "stderr": "",
+   "status": 0
+  },
+  "wait-all": {
+   "hash": "7fc2e7f4d14b6c55",
+   "stdout": "0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "async-then-sync": {
+   "hash": "79d489d75ca72de9",
+   "stdout": "sync\n",
+   "stderr": "",
+   "status": 0
+  },
+  "semicolon-after-amp": {
+   "hash": "f6b0a329cf30380c",
+   "stdout": "",
+   "stderr": "sh: 1: Syntax error: \";\" unexpected\n",
+   "status": 2
+  },
+  "syntax-fi": {
+   "hash": "810f31e5ae211116",
+   "stdout": "",
+   "stderr": "sh: 1: Syntax error: \"fi\" unexpected\n",
+   "status": 2
+  },
+  "syntax-done": {
+   "hash": "f166f43787418acd",
+   "stdout": "",
+   "stderr": "sh: 1: Syntax error: \"done\" unexpected\n",
+   "status": 2
+  },
+  "syntax-unclosed-if": {
+   "hash": "25a67c438da1cd4f",
+   "stdout": "",
+   "stderr": "sh: 1: Syntax error: end of file unexpected (expecting \"fi\")\n",
+   "status": 2
+  },
+  "syntax-unclosed-quote": {
+   "hash": "ee0041b89b89b594",
+   "stdout": "",
+   "stderr": "sh: 1: Syntax error: Unterminated quoted string\n",
+   "status": 2
+  },
+  "syntax-unclosed-dquote": {
+   "hash": "409891d645c7e41b",
+   "stdout": "",
+   "stderr": "sh: 1: Syntax error: Unterminated quoted string\n",
+   "status": 2
+  },
+  "syntax-lone-paren": {
+   "hash": "f7590a7c53f9dd7e",
+   "stdout": "",
+   "stderr": "sh: 1: Syntax error: \")\" unexpected\n",
+   "status": 2
+  },
+  "syntax-andand-start": {
+   "hash": "24088450b18788ea",
+   "stdout": "",
+   "stderr": "sh: 1: Syntax error: \"&&\" unexpected\n",
+   "status": 2
+  },
+  "syntax-pipe-end": {
+   "hash": "4652eb6192b41ed3",
+   "stdout": "",
+   "stderr": "sh: 1: Syntax error: end of file unexpected\n",
+   "status": 2
+  },
+  "syntax-dsemi": {
+   "hash": "2ea5f8c298d5f3bd",
+   "stdout": "",
+   "stderr": "sh: 1: Syntax error: \";;\" unexpected\n",
+   "status": 2
+  },
+  "syntax-empty-subshell": {
+   "hash": "fa8345ab94f73208",
+   "stdout": "",
+   "stderr": "sh: 1: Syntax error: \")\" unexpected\n",
+   "status": 2
+  },
+  "syntax-later-line": {
+   "hash": "b002d724854c74ea",
+   "stdout": "first\n",
+   "stderr": "sh: 2: Syntax error: \"then\" unexpected\n",
+   "status": 2
+  },
+  "syntax-redirect-missing": {
+   "hash": "21b78c36c0eda64a",
+   "stdout": "",
+   "stderr": "sh: 1: Syntax error: end of file unexpected\n",
+   "status": 2
+  },
+  "syntax-bad-for": {
+   "hash": "5949e703c7d395ab",
+   "stdout": "",
+   "stderr": "sh: 1: Syntax error: Bad for loop variable\n",
+   "status": 2
+  },
+  "syntax-case-missing-esac": {
+   "hash": "065bceb53b44542f",
+   "stdout": "",
+   "stderr": "sh: 1: Syntax error: end of file unexpected (expecting \")\")\n",
+   "status": 2
+  },
+  "syntax-brace-close": {
+   "hash": "40f6916b78ce91e8",
+   "stdout": "",
+   "stderr": "sh: 1: Syntax error: \"}\" unexpected\n",
+   "status": 2
+  },
+  "reserved-as-arg": {
+   "hash": "0c52c7d52ce47714",
+   "stdout": "if then fi do done case esac\n",
+   "stderr": "",
+   "status": 0
+  },
+  "reserved-quoted-command": {
+   "hash": "ec4668d2abd20e9a",
+   "stdout": "127\n",
+   "stderr": "",
+   "status": 0
+  },
+  "brace-not-reserved-mid": {
+   "hash": "d2c2fd7e647b7fbb",
+   "stdout": "{ }\n",
+   "stderr": "",
+   "status": 0
+  },
+  "line-continuation": {
+   "hash": "231a0442f966f718",
+   "stdout": "ab\n",
+   "stderr": "",
+   "status": 0
+  },
+  "exit-in-loop": {
+   "hash": "a29a610e1c8d063a",
+   "stdout": "1\n",
+   "stderr": "",
+   "status": 9
+  },
+  "exit-status-default": {
+   "hash": "cb81a62a378169f8",
+   "stdout": "",
+   "stderr": "",
+   "status": 1
+  },
+  "exit-large": {
+   "hash": "480b0d3a3dce9b71",
+   "stdout": "",
+   "stderr": "",
+   "status": 44
+  },
+  "exit-negative": {
+   "hash": "4ca85fba2624a1ce",
+   "stdout": "",
+   "stderr": "sh: 1: exit: Illegal number: -1\n",
+   "status": 2
+  },
+  "exit-not-number": {
+   "hash": "58885e21a0132cb3",
+   "stdout": "",
+   "stderr": "sh: 1: exit: Illegal number: abc\n",
+   "status": 2
+  },
+  "last-status-script": {
+   "hash": "98151954f217a510",
+   "stdout": "",
+   "stderr": "",
+   "status": 1
+  },
+  "dollar-question-after-pipeline": {
+   "hash": "42ac2c84436c76fb",
+   "stdout": "0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "long-script": {
+   "hash": "7c1856447e3ad5fd",
+   "stdout": "3\nthree\n",
+   "stderr": "",
+   "status": 0
+  }
+ }
+}

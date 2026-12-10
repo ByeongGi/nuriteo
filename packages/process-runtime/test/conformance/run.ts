@@ -24,7 +24,7 @@ const args = process.argv.slice(2);
 const verbose = args.includes("--verbose");
 const filterAt = args.indexOf("--filter");
 const filter = filterAt === -1 ? undefined : args[filterAt + 1];
-const only = args.filter((arg, index) => !arg.startsWith("--") && index !== filterAt + 1);
+const only = args.filter((arg, index) => !arg.startsWith("--") && (filterAt === -1 || index !== filterAt + 1));
 
 const encoder = new TextEncoder();
 

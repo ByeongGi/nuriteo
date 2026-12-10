@@ -10,6 +10,8 @@ export type GlobFlags = {
   readonly period?: boolean;
   /** `FNM_CASEFOLD`, for `find -iname`: ASCII letters match either case. */
   readonly casefold?: boolean;
+  /** Only `!` negates a bracket expression, as in dash; glibc's fnmatch also takes `^`. */
+  readonly bangOnly?: boolean;
 };
 
 const CLASSES: Readonly<Record<string, string>> = {
@@ -57,7 +59,7 @@ export function globUnescape(pattern: string): string {
 function bracket(pattern: string, start: number, flags: GlobFlags): { readonly regex: string; readonly end: number } | undefined {
   let at = start + 1;
   let negate = false;
-  if (pattern[at] === "!" || pattern[at] === "^") {
+  if (pattern[at] === "!" || (pattern[at] === "^" && flags.bangOnly !== true)) {
     negate = true;
     at += 1;
   }
@@ -142,7 +144,7 @@ const cache = new Map<string, RegExp>();
 
 /** A regex that matches exactly the strings `pattern` matches. */
 export function compileGlob(pattern: string, flags: GlobFlags = {}): RegExp {
-  const key = `${flags.pathname === true ? "p" : ""}${flags.period === true ? "." : ""}${flags.casefold === true ? "i" : ""}\0${pattern}`;
+  const key = `${flags.pathname === true ? "p" : ""}${flags.period === true ? "." : ""}${flags.casefold === true ? "i" : ""}${flags.bangOnly === true ? "!" : ""}\0${pattern}`;
   let regex = cache.get(key);
   if (regex === undefined) {
     regex = new RegExp(`^(?:${globSource(pattern, flags)})$`, flags.casefold === true ? "i" : "");
