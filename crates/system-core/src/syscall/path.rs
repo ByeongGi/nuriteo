@@ -26,7 +26,9 @@ impl Cx<'_> {
             if !walker.attr(dir).is_dir() {
                 return Err(Errno::ENOTDIR);
             }
-            walker.require_dir_writable(dir)?;
+            if !walker.permits(dir, MAY_WRITE | MAY_EXEC) {
+                return Err(Errno::EACCES);
+            }
             let dir = dir.inode().ok_or(Errno::EOPNOTSUPP)?;
             let perm = a.mode.bits() & !self.proc().umask.bits();
             let linkable = !flags.has(open::O_EXCL);

@@ -525,3 +525,36 @@ fn proc_stat_reports_a_process_blocked_in_a_syscall_as_sleeping() {
         "a call held on the park slot leaves the thread running"
     );
 }
+
+#[test]
+fn o_tmpfile_works_in_a_removed_directory_that_linkat_cannot_name_into() {
+    let mut session = Session::new();
+    let mut mkdir = FrameBuilder::new(nr::MKDIRAT, 1);
+    mkdir
+        .arg(0, i64::from(at::AT_FDCWD))
+        .input(1, &cstr("/tmp/removed"))
+        .arg(2, 0o755);
+    assert_eq!(session.ret(&mkdir), 0);
+    let dir = session.open("/tmp/removed", open::O_RDONLY | open::O_DIRECTORY);
+    let mut rmdir = FrameBuilder::new(nr::UNLINKAT, 1);
+    rmdir
+        .arg(0, i64::from(at::AT_FDCWD))
+        .input(1, &cstr("/tmp/removed"))
+        .arg(2, i64::from(at::AT_REMOVEDIR));
+    assert_eq!(session.ret(&rmdir), 0);
+    let mut tmpfile = FrameBuilder::new(nr::OPENAT, 1);
+    tmpfile
+        .arg(0, dir)
+        .input(1, &cstr("."))
+        .arg(2, i64::from(open::O_TMPFILE | open::O_RDWR))
+        .arg(3, 0o600);
+    let fd = session.ret(&tmpfile);
+    assert!(fd >= 0, "O_TMPFILE in a removed directory: {fd}");
+    let mut link = FrameBuilder::new(nr::LINKAT, 1);
+    link.arg(0, fd)
+        .input(1, &cstr(""))
+        .arg(2, dir)
+        .input(3, &cstr("x"))
+        .arg(4, i64::from(at::AT_EMPTY_PATH));
+    assert_eq!(session.ret(&link), errno(Errno::ENOENT));
+}
