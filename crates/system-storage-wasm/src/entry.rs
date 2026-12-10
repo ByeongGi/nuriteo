@@ -1,4 +1,6 @@
+use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::RefCell;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use system_storage::{
     Device, DeviceError, Error, FileKind, FileStore, Ino, NewInode, NodeKind, Policy, RenameMode,
@@ -15,6 +17,28 @@ unsafe extern "C" {
     fn flush(name: *const u8, name_len: usize) -> i32;
     fn remove(name: *const u8, name_len: usize) -> i32;
 }
+
+/// Counts live heap bytes so a measurement can attribute memory to the index.
+struct Counting;
+
+static LIVE: AtomicUsize = AtomicUsize::new(0);
+
+// SAFETY: forwards to the system allocator and only adds bookkeeping.
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        LIVE.fetch_add(layout.size(), Ordering::Relaxed);
+        // SAFETY: the caller upholds `GlobalAlloc::alloc`'s contract.
+        unsafe { System.alloc(layout) }
+    }
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        LIVE.fetch_sub(layout.size(), Ordering::Relaxed);
+        // SAFETY: `ptr` came from `alloc` with this layout.
+        unsafe { System.dealloc(ptr, layout) }
+    }
+}
+
+#[global_allocator]
+static ALLOCATOR: Counting = Counting;
 
 struct HostDevice;
 
@@ -221,6 +245,12 @@ pub extern "C" fn st_buffer(len: usize) -> *mut u8 {
 #[unsafe(no_mangle)]
 pub extern "C" fn st_buffer_len() -> usize {
     BUFFER.with_borrow(Vec::len)
+}
+
+/// Heap bytes allocated and not yet freed.
+#[unsafe(no_mangle)]
+pub extern "C" fn st_heap_bytes() -> f64 {
+    LIVE.load(Ordering::Relaxed) as f64
 }
 
 /// Opens the store; `pack_cap` of zero keeps the default.
