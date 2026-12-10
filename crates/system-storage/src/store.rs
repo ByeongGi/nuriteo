@@ -5,8 +5,8 @@ use crate::codec::{Reader, Writer, crc32c};
 use crate::data::FileData;
 use crate::device::{Device, read_file, read_full, write_all};
 use crate::fs::{
-    Attr, DirEntry, Error, FileKind, FileStore, Ino, Maintenance, NewInode, RenameMode, SetAttr,
-    Timespec, Usage,
+    Attr, DirEntry, Error, FileKind, FileStore, Ino, Maintenance, NewInode, NodeKind, RenameMode,
+    SetAttr, Timespec, Usage,
 };
 use crate::record::{self, DataState, Extent, Move, Parsed, Pos, Record, get_extents, put_extents};
 use crate::tree::{Body, Dir, Inode, Meta, MetaOp, Tree};
@@ -1226,14 +1226,61 @@ impl<D: Device> FileStore for Store<D> {
         Ok(ino)
     }
 
+    fn tmpfile(
+        &mut self,
+        dir: Ino,
+        node: NewInode,
+        linkable: bool,
+        now: Timespec,
+    ) -> Result<Ino, Error> {
+        let ino = Ino(self.image.tree.next_ino);
+        self.image.tree.tmpfile(dir, ino, &node, linkable, now)?;
+        Ok(ino)
+    }
+
+    /// The journal never saw an unnamed [`FileStore::tmpfile`] inode, so naming one logs it as
+    /// created at its birth time under its first name, then restores the link's times on the
+    /// directory and the inode; its data follows.
     fn link(&mut self, parent: Ino, name: &[u8], ino: Ino, now: Timespec) -> Result<(), Error> {
-        self.meta(MetaOp::Link {
+        let op = MetaOp::Link {
             parent,
             name: name.to_vec(),
             ino,
             now,
-        })
-        .map(drop)
+        };
+        if self.image.tree.get(ino)?.meta.nlink > 0 {
+            return self.meta(op).map(drop);
+        }
+        self.emit_data();
+        self.image.tree.apply(&op)?;
+        let meta = self.image.tree.get(ino)?.meta.clone();
+        let node = NewInode {
+            kind: NodeKind::Regular,
+            perm: meta.perm,
+            uid: meta.uid,
+            gid: meta.gid,
+        };
+        let dir_set = SetAttr {
+            mtime: Some(now),
+            ..SetAttr::default()
+        };
+        let set = SetAttr {
+            atime: Some(meta.atime),
+            mtime: Some(meta.mtime),
+            ..SetAttr::default()
+        };
+        self.log(&Record::Meta(MetaOp::Create {
+            parent,
+            name: name.to_vec(),
+            ino,
+            node,
+            now: meta.btime,
+        }));
+        for (ino, set) in [(parent, dir_set), (ino, set)] {
+            self.log(&Record::Meta(MetaOp::SetAttr { ino, set, now }));
+        }
+        self.dirty_data.insert(ino);
+        Ok(())
     }
 
     fn unlink(&mut self, parent: Ino, name: &[u8], now: Timespec) -> Result<Vec<Ino>, Error> {

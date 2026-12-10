@@ -92,6 +92,18 @@ impl FileStore for MemStore {
         Ok(ino)
     }
 
+    fn tmpfile(
+        &mut self,
+        dir: Ino,
+        node: NewInode,
+        linkable: bool,
+        now: Timespec,
+    ) -> Result<Ino, Error> {
+        let ino = Ino(self.tree.next_ino);
+        self.tree.tmpfile(dir, ino, &node, linkable, now)?;
+        Ok(ino)
+    }
+
     fn link(&mut self, parent: Ino, name: &[u8], ino: Ino, now: Timespec) -> Result<(), Error> {
         self.tree
             .apply(&MetaOp::Link {
