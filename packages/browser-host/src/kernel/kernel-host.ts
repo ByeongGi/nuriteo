@@ -182,6 +182,20 @@ export class KernelHost implements KernelHandler<HostEvent> {
   }
 
   /**
+   * Installs a root-owned executable placeholder at each path, a direct child of `/bin` or
+   * `/usr/bin`, for a built-in program the runner provides; `nuriteo_spawn` of the path then
+   * starts it. Idempotent.
+   *
+   * @throws an `Error` with `errno` for any other path.
+   */
+  installPrograms(paths: Iterable<string>): void {
+    for (const path of paths) {
+      const ret = this.#call(() => this.#module.installProgram(path));
+      if (ret < 0) throw Object.assign(new Error(`installing ${path} failed with errno ${-ret}`), { errno: -ret });
+    }
+  }
+
+  /**
    * Calls `listener` with inotify events on the absolute `path` (resolved as init, following a
    * final symlink) whose bits are in `mask`, plus `IN_IGNORED` and `IN_Q_OVERFLOW`. Listeners on
    * one node share a kernel subscription watching the union of their masks. Returns the function

@@ -6,8 +6,8 @@ import type { Program, ProgramContext } from "../src/index.ts";
 
 const { at: AT, open: O, signal: SIG, termios: T } = SYSCALL_FLAGS;
 
-/** User-owned: the kernel seeds `/` as root's, and no host path writes there (see the report). */
-export const BIN = "/home/user/.local/bin";
+/** Where the kernel worker installs the runner's programs at boot. */
+export const BIN = "/bin";
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();

@@ -33,7 +33,6 @@ try {
   const result = await page.evaluate(
     async ({ runs, spawns, entry }) => {
       const { KernelWorkerClient } = await import("/packages/browser-host/src/kernel/kernel-worker-client.ts");
-      const { installPrograms } = await import("/packages/browser-host/src/kernel/install-programs.ts");
       const { AsyncClient, attachChannel } = await import("/packages/protocol/src/kernel-channel/index.ts");
       const { asyncSys, waitStatus } = await import("/packages/protocol/src/sys/index.ts");
       const { SYSCALL_FLAGS } = await import("/packages/protocol/src/syscall-abi.ts");
@@ -55,7 +54,6 @@ try {
         const shell = asyncSys(new AsyncClient(attachChannel(opened.endpoint)));
         const reader = asyncSys(new AsyncClient(attachChannel((await client.thread(opened.task)).endpoint)));
         for (let fd = 0; fd < 3; fd += 1) await shell.openat(AT.AT_FDCWD, "/dev/null", O.O_RDWR, 0);
-        await installPrograms(shell, PROGRAMS.keys());
         return { kernelWorker, client, shell, reader };
       };
       const drain = async (reader, fd) => {

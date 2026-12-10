@@ -6,7 +6,7 @@ import type { ProcessSnapshot } from "./process-host.ts";
 
 export type KernelWasmSource = WebAssembly.Module | ArrayBuffer | Uint8Array<ArrayBuffer>;
 
-/** The worker module processes run in and the image paths it has programs for. */
+/** The worker module processes run in and the image paths it has programs for; boot installs a placeholder at each. */
 export type RunnerConfig = { readonly entry: string; readonly programs: readonly string[] };
 
 /** Messages to the kernel worker. Each but `panic` gets exactly one `reply` with its `id`. */

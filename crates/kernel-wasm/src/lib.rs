@@ -359,6 +359,15 @@ pub extern "C" fn kernel_watch(len: u32, mask: u32) -> i32 {
     })
 }
 
+/// Installs a built-in program's placeholder at the path in the first `len` bytes of
+/// [`kernel_buffer`], a direct child of `/bin` or `/usr/bin`; returns `0` or `-errno`.
+#[must_use]
+#[unsafe(no_mangle)]
+pub extern "C" fn kernel_install_program(len: u32) -> i32 {
+    let path = with_scratch(|scratch| scratch.get(..length(len)).unwrap_or(scratch).to_vec());
+    with_driver(|driver| driver.install_program(&path).map_or_else(errno_ret, |()| 0))
+}
+
 /// Ends a host subscription; returns `1` when it existed.
 #[must_use]
 #[unsafe(no_mangle)]

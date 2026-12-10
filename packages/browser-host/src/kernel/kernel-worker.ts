@@ -60,6 +60,7 @@ async function execute(command: Exclude<KernelCommand, { kind: "panic" }>): Prom
         onPortEvent: (event) => port.post({ kind: "port", ...event })
       });
       host = booted;
+      booted.kernel.installPrograms(command.runner?.programs ?? []);
       booted.kernel.run().catch((error: unknown) => port.post({ kind: "died", message: describe(error) }));
       return null;
     }

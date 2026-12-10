@@ -341,6 +341,17 @@ impl Driver {
         self.kernel.watch_events().collect()
     }
 
+    /// Installs a built-in program's placeholder at `path` in `/bin` or `/usr/bin`.
+    ///
+    /// # Errors
+    ///
+    /// As [`Kernel::install_program`].
+    pub fn install_program(&mut self, path: &[u8]) -> Result<(), Errno> {
+        let installed = self.kernel.install_program(path);
+        self.collect();
+        installed
+    }
+
     /// `ENOSYS` calls by syscall number, in ascending number order.
     pub fn enosys_counts(&self) -> impl Iterator<Item = (u32, u64)> + '_ {
         self.kernel.enosys_counts()

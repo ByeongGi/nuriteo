@@ -59,7 +59,10 @@ export class KernelWorkerClient {
     });
   }
 
-  /** With `runner`, `nuriteo_spawn` starts each child in a worker running `runner.entry`. */
+  /**
+   * With `runner`, `nuriteo_spawn` starts each child in a worker running `runner.entry`, and each
+   * of `runner.programs` (paths in `/bin` or `/usr/bin`) gets an executable placeholder.
+   */
   async boot(wasm: KernelWasmSource, options: { readonly cpuCount?: number; readonly runner?: RunnerConfig } = {}): Promise<void> {
     await this.#request({
       kind: "boot",

@@ -32,7 +32,7 @@ mod vfs;
 pub mod wait;
 
 #[cfg(feature = "kernel")]
-pub use kernel::Kernel;
+pub use kernel::{Kernel, PROGRAM_PLACEHOLDER};
 #[cfg(feature = "kernel")]
 pub use task::{ImageKind, Pid, ProcessImage, TaskId};
 #[cfg(feature = "kernel")]

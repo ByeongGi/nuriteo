@@ -18,9 +18,13 @@ use crate::task::control::{Started, Sys};
 use crate::task::signal::{Actions, SigSet, Signal};
 use crate::task::{Child, Cred, ExitStatus, Life, Pid, ProcessImage, TaskId, Tasks};
 use crate::vfs::watch::{Owner, WatchEvent, WatchId};
-use crate::vfs::{Follow, Update, Vfs, Walker};
+use crate::vfs::{Follow, Kind, Node, Update, Vfs, Walker};
 use crate::wait::WaitKey;
 use crate::wait::{CallState, Reply, Resume, Slot, SysOutcome, WaitQueues};
+
+/// A built-in program's bytes: no `#!`, ELF, or wasm magic, so `nuriteo_spawn` resolves it as
+/// a script image by its own path and the host picks the program.
+pub const PROGRAM_PLACEHOLDER: &[u8] = b"nuriteo built-in program\n";
 
 /// A virtual Linux kernel driven by request frames, one call at a time.
 ///
@@ -378,6 +382,52 @@ impl Kernel {
     /// a full queue reports one overflow, as an inotify instance does.
     pub fn watch_events(&mut self) -> impl Iterator<Item = WatchEvent> + '_ {
         self.vfs.watches.drain_host()
+    }
+
+    /// Installs a built-in program's placeholder at `path`, a direct child of `/bin` or
+    /// `/usr/bin`: a root-owned file of mode 0755 holding [`PROGRAM_PLACEHOLDER`], replacing
+    /// what an earlier install left. No process may write there; this is the host's way in.
+    ///
+    /// # Errors
+    ///
+    /// `EINVAL` for any other path, and `EEXIST` when something other than a regular file
+    /// holds the name.
+    pub fn install_program(&mut self, path: &[u8]) -> Result<(), Errno> {
+        let (dir, name) = [&b"/bin/"[..], b"/usr/bin/"]
+            .into_iter()
+            .find_map(|dir| Some((&dir[..dir.len() - 1], path.strip_prefix(dir)?)))
+            .ok_or(Errno::EINVAL)?;
+        if name.is_empty() || name.contains(&b'/') || name == b"." || name == b".." {
+            return Err(Errno::EINVAL);
+        }
+        let mut parent = self.vfs.root().inode().expect("the root is stored");
+        for part in dir
+            .split(|byte| *byte == b'/')
+            .filter(|part| !part.is_empty())
+        {
+            parent = self
+                .vfs
+                .entry(parent, part)
+                .expect("/bin and /usr/bin are seeded");
+        }
+        let now = self.host.now();
+        match self.vfs.entry(parent, name) {
+            Some(id) => {
+                let Node::File(data) = &mut self.vfs.inode_mut(id).node else {
+                    return Err(Errno::EEXIST);
+                };
+                data.clear();
+                data.extend_from_slice(PROGRAM_PLACEHOLDER);
+                self.vfs.modified(id, now);
+            }
+            None => {
+                let kind = Kind::File(PROGRAM_PLACEHOLDER.to_vec());
+                self.vfs
+                    .create(parent, name.to_vec(), kind, 0o755, Cred::ROOT, now);
+            }
+        }
+        self.settle();
+        Ok(())
     }
 
     /// Counts of `ENOSYS` calls by syscall number, in ascending number order.

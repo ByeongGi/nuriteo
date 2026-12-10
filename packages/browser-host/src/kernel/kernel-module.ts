@@ -93,6 +93,7 @@ type Exports = {
   readonly kernel_watch: (len: number, mask: number) => number;
   readonly kernel_unwatch: (watch: number) => number;
   readonly kernel_watch_events: () => number;
+  readonly kernel_install_program: (len: number) => number;
 };
 
 const EXPORTED_FUNCTIONS = [
@@ -119,7 +120,8 @@ const EXPORTED_FUNCTIONS = [
   "kernel_listeners",
   "kernel_watch",
   "kernel_unwatch",
-  "kernel_watch_events"
+  "kernel_watch_events",
+  "kernel_install_program"
 ] as const;
 
 /** Byte offsets of `ReplyHeader` in crates/kernel-wasm/src/lib.rs. */
@@ -403,6 +405,13 @@ export class KernelModule {
     const at = this.#exports.kernel_scratch();
     this.#refresh();
     return inotifyEvents(this.#bytes.slice(at, at + length));
+  }
+
+  /** Installs a built-in program's placeholder at `path` in `/bin` or `/usr/bin`: 0, or `-errno`. */
+  installProgram(path: string): number {
+    const encoded = utf8.encode(path);
+    this.#write(encoded);
+    return this.#exports.kernel_install_program(encoded.byteLength);
   }
 
   #write(data: Uint8Array): void {

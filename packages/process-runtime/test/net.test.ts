@@ -5,7 +5,6 @@ import { AsyncClient, attachChannel, ERRNO, SyscallError } from "../../protocol/
 import { SYSCALL_FLAGS } from "../../protocol/src/syscall-abi.ts";
 import { asyncSys, waitStatus } from "../../protocol/src/sys/index.ts";
 import type { AsyncSys, InotifyEvent, SockAddr } from "../../protocol/src/sys/index.ts";
-import { installPrograms } from "../../browser-host/src/kernel/install-programs.ts";
 import type { PortEvent } from "../../browser-host/src/kernel/kernel-host.ts";
 import { ProcessHost } from "../../browser-host/src/kernel/process-host.ts";
 import { nodeWorkerRunners } from "../../browser-host/src/kernel/worker-runner.ts";
@@ -37,6 +36,7 @@ const host = await ProcessHost.boot(new Uint8Array(fs.readFileSync(KERNEL_WASM))
     return relay;
   }
 });
+host.kernel.installPrograms(NET_PROGRAMS.keys());
 const serving = host.kernel.run();
 // The kernel runs on this thread, and Node does not count a pending Atomics.waitAsync as work: a
 // call parked until a kernel timer fires would otherwise let the process exit under it.
@@ -52,7 +52,6 @@ const opened = host.spawn();
 const shell = asyncSys(new AsyncClient(attachChannel(opened.endpoint)));
 const reader = client(opened.task);
 for (const fd of [0, 1, 2]) assert.equal(await shell.openat(AT.AT_FDCWD, "/dev/null", O.O_RDWR, 0), fd);
-await installPrograms(shell, NET_PROGRAMS.keys());
 
 type Child = { readonly pid: number; readonly out: Lines };
 
