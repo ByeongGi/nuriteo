@@ -610,3 +610,31 @@ fn a_store_holding_a_file_where_a_mountpoint_belongs_fails_boot_with_the_path() 
         ("/tmp", system_core::abi::Errno::ENOTDIR)
     );
 }
+
+#[test]
+fn a_second_boot_keeps_edited_seed_files_and_restores_missing_ones() {
+    let device = SharedDevice::new(MemDevice::new());
+    let mut first = Session::on_device(&device);
+    assert_eq!(first.ret(&FrameBuilder::new(nr::SYNC, 1)), 0);
+    drop(first);
+    let mut store = device.open();
+    let etc = store.lookup(Ino::ROOT, b"etc").expect("seeded");
+    let hosts = store.lookup(etc, b"hosts").expect("seeded");
+    store
+        .truncate(hosts, 0, Timespec::default())
+        .expect("truncate");
+    store
+        .write(hosts, 0, b"10.0.0.1 db\n", Timespec::default())
+        .expect("write");
+    store
+        .unlink(etc, b"hostname", Timespec::default())
+        .expect("unlink");
+    store.commit().expect("commit");
+    drop(store);
+    let mut second = Session::on_device(&device);
+    assert_eq!(
+        second.read_file("/etc/hosts"),
+        Ok(b"10.0.0.1 db\n".to_vec())
+    );
+    assert_eq!(second.read_file("/etc/hostname"), Ok(b"nuriteo\n".to_vec()));
+}

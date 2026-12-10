@@ -285,3 +285,26 @@ fn fsync_and_sync_make_root_files_survive_a_reboot() {
         "sync reports no failure"
     );
 }
+
+#[test]
+fn a_process_exit_commits_what_it_wrote() {
+    let device = SharedDevice::new(MemDevice::new());
+    let mut session = Session::on_device(&device);
+    session.write_file("/home/user/exit", b"written before exit");
+    assert_eq!(
+        Session::on_device(&device.copy()).read_file("/home/user/exit"),
+        Err(errno(Errno::ENOENT))
+    );
+    let mut exit = FrameBuilder::new(nr::EXIT_GROUP, 1);
+    exit.arg(0, 0);
+    assert!(matches!(
+        session
+            .kernel
+            .submit(session.task, system_core::wait::Slot::Sync, exit.build()),
+        system_core::wait::SysOutcome::Exited
+    ));
+    assert_eq!(
+        Session::on_device(&device.copy()).read_file("/home/user/exit"),
+        Ok(b"written before exit".to_vec())
+    );
+}
