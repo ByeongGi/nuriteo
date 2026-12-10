@@ -44,8 +44,11 @@ pub(crate) fn join(client: &SocketRef, server: &SocketRef) {
     s.peer_cred = Some(c.cred);
 }
 
-/// Whether the listener of a pending TCP client still waits for room; `false` drops it.
-fn still_waiting(waiter: &std::rc::Weak<std::cell::RefCell<Socket>>, listener: &SocketRef) -> bool {
+/// Whether a TCP client is still waiting for room in `listener`'s backlog.
+pub(crate) fn still_waiting(
+    waiter: &std::rc::Weak<std::cell::RefCell<Socket>>,
+    listener: &SocketRef,
+) -> bool {
     waiter.upgrade().is_some_and(|client| {
         matches!(&client.borrow().link, Link::Pending(Pending::Listener(target))
             if std::ptr::eq(target.as_ptr(), Rc::as_ptr(listener)))

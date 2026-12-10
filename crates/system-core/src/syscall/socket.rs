@@ -700,14 +700,10 @@ impl Cx<'_> {
                 };
                 waiter
             };
-            let Some(client) = next.upgrade() else {
-                continue;
-            };
-            let waiting = matches!(&client.borrow().link,
-                Link::Pending(Pending::Listener(target)) if std::ptr::eq(target.as_ptr(), Rc::as_ptr(listener)));
-            if !waiting {
+            if !conn::still_waiting(&next, listener) {
                 continue;
             }
+            let client = next.upgrade().expect("checked by still_waiting");
             let server = self.spawn_child(&listener.borrow());
             let dest = client.borrow().remote.clone();
             server.borrow_mut().local = dest;

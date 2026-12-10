@@ -1,6 +1,7 @@
 //! Moving bytes through sockets: `sendto`, `sendmsg`, `recvfrom`, `recvmsg`, and `read` and
 //! `write` on a socket, with `SCM_RIGHTS` descriptor passing on Unix sockets.
 
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::rc::Rc;
 
 use super::{CallResult, Cx, Stop, count};
@@ -51,10 +52,10 @@ impl Cx<'_> {
         let data = bufs.concat();
         let kind = sock.borrow().kind;
         let result = match kind {
-            Kind::Stream if tcp && !control.is_empty() => {
-                self.stream_send(&sock, &data, fds, flags, dest, nonblock, Some(control))
+            Kind::Stream => {
+                let late = tcp.then_some(control);
+                self.stream_send(&sock, &data, fds, flags, dest, nonblock, late)
             }
-            Kind::Stream => self.stream_send(&sock, &data, fds, flags, dest, nonblock, None),
             Kind::Seqpacket => self.seqpacket_send(&sock, &data, fds, flags, nonblock),
             Kind::Dgram => self.dgram_send(&sock, &data, fds, dest, nonblock),
         };
@@ -264,15 +265,13 @@ impl Cx<'_> {
         }
         if !sock.borrow().bound {
             let source = match (canonical(dest).ip(), domain) {
-                (std::net::IpAddr::V4(_), Domain::Inet6) => {
-                    std::net::IpAddr::V6(std::net::Ipv4Addr::LOCALHOST.to_ipv6_mapped())
-                }
-                (std::net::IpAddr::V4(_), _) => std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
-                (std::net::IpAddr::V6(_), _) => std::net::IpAddr::V6(std::net::Ipv6Addr::LOCALHOST),
+                (IpAddr::V4(_), Domain::Inet6) => IpAddr::V6(Ipv4Addr::LOCALHOST.to_ipv6_mapped()),
+                (IpAddr::V4(_), _) => IpAddr::V4(Ipv4Addr::LOCALHOST),
+                (IpAddr::V6(_), _) => IpAddr::V6(Ipv6Addr::LOCALHOST),
             };
             let request = crate::socket::net::BindRequest {
                 proto: Proto::Udp,
-                addr: std::net::SocketAddr::new(source, 0),
+                addr: SocketAddr::new(source, 0),
                 v6only,
                 reuseaddr: false,
                 reuseport: false,
@@ -280,13 +279,11 @@ impl Cx<'_> {
             };
             let port = self.net.bind(sock, request)?;
             let any = match domain {
-                Domain::Inet6 => std::net::IpAddr::V6(std::net::Ipv6Addr::UNSPECIFIED),
-                Domain::Inet | Domain::Unix => {
-                    std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED)
-                }
+                Domain::Inet6 => IpAddr::V6(Ipv6Addr::UNSPECIFIED),
+                Domain::Inet | Domain::Unix => IpAddr::V4(Ipv4Addr::UNSPECIFIED),
             };
             let mut s = sock.borrow_mut();
-            s.local = Some(SockAddr::Inet(std::net::SocketAddr::new(any, port)));
+            s.local = Some(SockAddr::Inet(SocketAddr::new(any, port)));
             s.bound = true;
         }
         let from = {
@@ -298,13 +295,13 @@ impl Cx<'_> {
                 .expect("bound above");
             let ip = if local.ip().is_unspecified() {
                 match canonical(dest).ip() {
-                    std::net::IpAddr::V4(_) => std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
-                    std::net::IpAddr::V6(_) => std::net::IpAddr::V6(std::net::Ipv6Addr::LOCALHOST),
+                    IpAddr::V4(_) => IpAddr::V4(Ipv4Addr::LOCALHOST),
+                    IpAddr::V6(_) => IpAddr::V6(Ipv6Addr::LOCALHOST),
                 }
             } else {
                 local.ip()
             };
-            std::net::SocketAddr::new(ip, local.port())
+            SocketAddr::new(ip, local.port())
         };
         let receiver = self.net.find(Proto::Udp, dest, |other| {
             other
@@ -717,7 +714,7 @@ impl Cx<'_> {
 
 /// The destination of a UDP `sendto`; IPv4-mapped destinations reach IPv4 from dual-stack
 /// sockets.
-fn udp_dest(domain: Domain, bytes: &[u8], v6only: bool) -> Result<std::net::SocketAddr, Errno> {
+fn udp_dest(domain: Domain, bytes: &[u8], v6only: bool) -> Result<SocketAddr, Errno> {
     let addr = match domain {
         Domain::Inet => {
             let addr = parse_v4(bytes)?;
@@ -725,7 +722,7 @@ fn udp_dest(domain: Domain, bytes: &[u8], v6only: bool) -> Result<std::net::Sock
                 Some(so::AF_INET | so::AF_UNSPEC) => {}
                 _ => return Err(Errno::EAFNOSUPPORT),
             }
-            std::net::SocketAddr::V4(addr)
+            SocketAddr::V4(addr)
         }
         Domain::Inet6 => {
             if family_of(bytes) == Some(so::AF_INET) {
@@ -735,7 +732,7 @@ fn udp_dest(domain: Domain, bytes: &[u8], v6only: bool) -> Result<std::net::Sock
             if addr.ip().to_ipv4_mapped().is_some() && v6only {
                 return Err(Errno::ENETUNREACH);
             }
-            std::net::SocketAddr::V6(addr)
+            SocketAddr::V6(addr)
         }
         Domain::Unix => unreachable!("Unix sockets send by name"),
     };
