@@ -60,6 +60,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm build:kernel-wasm
       - run: pnpm test:kernel-host
+      - run: pnpm build:storage-wasm
+      - run: pnpm test:storage
 
   rust:
     name: Rust
