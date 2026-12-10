@@ -7,7 +7,7 @@ mod common;
 use std::net::SocketAddr;
 
 use common::{call, errno};
-use system_core::abi::{Errno, FrameBuilder, SockaddrIn, nr, socket as so};
+use system_core::abi::{Errno, FrameBuilder, Pollfd, SockaddrIn, Timespec, nr, poll, socket as so};
 use system_core::host::{PortEvent, Remote, TestHost, TestNotices};
 use system_core::wait::{Slot, SysOutcome};
 use system_core::{Kernel, Pid, TaskId};
@@ -75,6 +75,27 @@ impl Rig {
         let (ret, out) = call(&mut self.kernel, self.main, &frame);
         let len = usize::try_from(ret).unwrap_or(0);
         (ret, out[..len].to_vec())
+    }
+
+    /// `ppoll` with no wait: the `revents` of `fd`.
+    fn poll(&mut self, fd: i64) -> i64 {
+        let mut entry = vec![0; Pollfd::SIZE];
+        Pollfd {
+            fd: i32::try_from(fd).expect("small"),
+            events: poll::POLLIN | poll::POLLOUT,
+            revents: 0,
+        }
+        .encode(&mut entry);
+        let mut timeout = vec![0; Timespec::SIZE];
+        Timespec::default().encode(&mut timeout);
+        let mut frame = FrameBuilder::new(nr::PPOLL, 1);
+        frame
+            .inout(0, &entry)
+            .arg(1, 1)
+            .input(2, &timeout)
+            .arg(4, 8);
+        let (_, out) = call(&mut self.kernel, self.main, &frame);
+        i64::from(Pollfd::decode(&out).revents)
     }
 
     fn shutdown(&mut self, fd: i64, how: u32) -> i64 {
@@ -153,7 +174,17 @@ fn refused_greeting_and_reset_remotes_reach_the_guest() {
         rig.addr_call(nr::CONNECT, refused, addr("10.0.0.1:1")),
         errno(Errno::EINPROGRESS)
     );
+    assert_eq!(
+        rig.poll(refused),
+        0,
+        "nothing to report while the host answers"
+    );
     rig.notices.pump(&mut rig.kernel);
+    assert_eq!(
+        rig.poll(refused),
+        i64::from(poll::POLLIN | poll::POLLOUT | poll::POLLERR | poll::POLLHUP),
+        "a refused connect is writable with an error"
+    );
     let mut so_error = FrameBuilder::new(nr::GETSOCKOPT, 1);
     so_error
         .arg(0, refused)
@@ -166,6 +197,11 @@ fn refused_greeting_and_reset_remotes_reach_the_guest() {
 
     let greeted = rig.socket(so::AF_INET, so::SOCK_STREAM | so::SOCK_NONBLOCK);
     rig.addr_call(nr::CONNECT, greeted, addr("10.0.0.2:2"));
+    assert_eq!(
+        rig.poll(greeted),
+        0,
+        "not writable before the relay connects"
+    );
     rig.notices.pump(&mut rig.kernel);
     assert_eq!(rig.read(greeted), (11, b"220 ready\r\n".to_vec()));
     assert_eq!(rig.read(greeted), (0, Vec::new()));

@@ -4,7 +4,7 @@
 
 use std::net::Ipv6Addr;
 
-use system_core::abi::{epoll, fcntl, ioctl, open, socket as so};
+use system_core::abi::{epoll, fcntl, ioctl, open, signal, socket as so};
 
 use crate::script::{
     Arg, Expect, Normalizer, Script, Spawn, TaskLabel, cwd, inet, inet6, p, pipe_fds, rights, sys,
@@ -1154,4 +1154,31 @@ pub(super) fn socket_epoll(s: &mut Script) {
     for fd in [fresh, udp, unix, srv, cli, ep] {
         s.step(sys::close(fd));
     }
+}
+
+/// Writing to a socket whose peer is gone raises `SIGPIPE`, which kills a child with the default
+/// action; `MSG_NOSIGNAL` gets `EPIPE` instead.
+pub(super) fn socket_sigpipe(s: &mut Script) {
+    let child = TaskLabel(2);
+    let pair = s.step(sys::socketpair(UNIX, STREAM, 0));
+    let (a, b) = pipe_fds(&pair);
+    s.step(sys::spawn(
+        Spawn::new(child)
+            .sigdefault(crate::script::sigset(&[signal::SIGPIPE]))
+            .action(crate::script::FileAction::Close(b.clone())),
+    ));
+    s.step(sys::close(b));
+    s.step_with(
+        child,
+        sys::sendto(a.clone(), b"quiet", so::MSG_NOSIGNAL, None),
+        Expect::Same,
+    );
+    s.step(sys::close(a.clone()));
+    s.step_with(
+        child,
+        sys::sendto(a.clone(), b"quiet", so::MSG_NOSIGNAL, None),
+        Expect::Same,
+    );
+    s.step_with(child, sys::write(a, b"loud"), Expect::Same);
+    s.step(sys::wait4(Arg::Int(-1), 0));
 }

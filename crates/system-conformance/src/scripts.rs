@@ -150,6 +150,7 @@ const SCRIPTS: &[(&str, Builder)] = &[
     ("socketpair_across_spawn", sockets::socketpair_across_spawn),
     ("socket_options", sockets::socket_options),
     ("socket_epoll", sockets::socket_epoll),
+    ("socket_sigpipe", sockets::socket_sigpipe),
 ];
 
 /// Names of every hand-written script.
