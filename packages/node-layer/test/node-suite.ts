@@ -23,7 +23,11 @@ const AREAS = [
   { area: "signals", pattern: /^test-(signal-|process-kill-|process-remove-all-signal|sigint-)/, cap: 20 },
   { area: "tty", pattern: /^test-(tty|ttywrap)-/, cap: 20 },
   { area: "zlib", pattern: /^test-zlib/, cap: 100 },
-  { area: "crypto", pattern: /^test-crypto-(hash|hmac|oneshot-hash|default-shake|random)/, cap: 40 }
+  { area: "crypto", pattern: /^test-crypto-(hash|hmac|oneshot-hash|default-shake|random)/, cap: 40 },
+  { area: "net", pattern: /^test-net-/, cap: 80 },
+  { area: "http", pattern: /^test-http-/, cap: 100 },
+  { area: "dgram", pattern: /^test-dgram-/, cap: 40 },
+  { area: "dns", pattern: /^test-dns/, cap: 20 }
 ] as const;
 type Area = (typeof AREAS)[number]["area"];
 
@@ -35,7 +39,8 @@ const mod = (names: string): RegExp => new RegExp(`require\\(['"](node:)?(${name
  */
 const PREFILTER: readonly { readonly reason: string; readonly pattern: RegExp; readonly except?: readonly Area[] }[] = [
   { reason: "needs CLI flags or env (// Flags: / // Env: header)", pattern: /^\/\/ (Flags|Env):/m },
-  { reason: "needs sockets/net/http/dns", pattern: /require\(['"](node:)?(net|http|https|http2|tls|dgram|dns)['"]\)|common\/(net|dns|udp|http2|tls)/ },
+  { reason: "needs TLS, HTTPS, or HTTP/2", pattern: /require\(['"](node:)?(https|http2|tls)['"]\)|common\/(http2|tls)|hasCrypto/ },
+  { reason: "needs sockets/net/http/dns", pattern: /require\(['"](node:)?(net|http|dgram|dns)['"]\)|common\/(net|dns|udp)/, except: ["net", "http", "dgram", "dns"] },
   { reason: "needs crypto beyond digests and random", pattern: /require\(['"](node:)?crypto['"]\)|common\/crypto|\bcrypto\.\w|globalThis\.crypto|webcrypto/, except: ["crypto", "zlib"] },
   { reason: "needs worker_threads", pattern: /new Worker\(/ },
   { reason: "needs internals", pattern: /require\(['"]internal\/|internalBinding\(/ },
