@@ -67,6 +67,12 @@ const text = new TextDecoder();
   assert.deepEqual([arg(request, 0), arg(request, 2), arg(request, 3)], [-100n, 0o102n, 0o644n]);
   assert.deepEqual([...request.input(arg(request, 1), 7)], [...utf8.encode("/tmp/a"), 0], "path is sent NUL-terminated");
 
+  for (const path of ["/tmp/\u00e9", "/tmp/\u{1f600}x", "/\u007f"]) {
+    sys.openat(-100, path, 0, 0);
+    const bytes = [...utf8.encode(path), 0];
+    assert.deepEqual([...kernel.last.input(arg(kernel.last, 1), bytes.length)], bytes, `${JSON.stringify(path)} is sent as UTF-8`);
+  }
+
   sys.openat(-100, new Uint8Array([0x2f, 0x62]), 0, 0);
   assert.equal(kernel.last.inLen, 3, "a byte path gets a NUL too");
 
