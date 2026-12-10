@@ -398,8 +398,13 @@ impl Session {
     fn take(&mut self, task: TaskId) -> Option<Taken> {
         let mut frame = FrameBuilder::new(nr::NURITEO_SIGTAKE, task.as_u32());
         frame.output(0, NuriteoSignal::SIZE);
-        let SysOutcome::Done(reply) = self.kernel.submit(task, Slot::Sync, frame.build()) else {
-            return None;
+        let reply = match self.kernel.submit(task, Slot::Sync, frame.build()) {
+            SysOutcome::Done(reply) => reply,
+            SysOutcome::Blocked => {
+                self.kernel.cancel(task, Slot::Sync);
+                return None;
+            }
+            SysOutcome::Exited => return None,
         };
         if reply.ret <= 0 {
             return None;

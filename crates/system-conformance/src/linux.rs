@@ -731,8 +731,14 @@ impl<'s> Coordinator<'s> {
             if self.exits.is_empty() {
                 return;
             }
+            let parents: BTreeSet<i64> = self
+                .labels
+                .keys()
+                .filter_map(|label| self.ids.get(*label))
+                .map(|id| id.pid)
+                .collect();
             for pid in std::mem::take(&mut self.exits) {
-                wait_gone(pid);
+                wait_gone(pid, &parents);
             }
         }
     }
@@ -785,17 +791,24 @@ fn blocked_mask(tid: i64) -> u64 {
         .expect("status has SigBlk")
 }
 
-/// Waits until `pid` is a zombie or gone, so its parent has been notified.
-fn wait_gone(pid: libc::pid_t) {
+/// Waits until `pid` is a zombie of a script process or gone, so its parent has been notified
+/// and the reaper has collected it when it was orphaned.
+fn wait_gone(pid: libc::pid_t, parents: &BTreeSet<i64>) {
     let deadline = Instant::now() + CHILD_LIMIT;
     while Instant::now() < deadline {
         let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
             return;
         };
-        let state = stat
+        let mut fields = stat
             .rsplit_once(") ")
-            .and_then(|(_, rest)| rest.chars().next());
-        if matches!(state, Some('Z' | 'X')) {
+            .map_or("", |(_, rest)| rest)
+            .split(' ');
+        let state = fields.next();
+        let parent: i64 = fields
+            .next()
+            .and_then(|ppid| ppid.parse().ok())
+            .unwrap_or(0);
+        if matches!(state, Some("Z" | "X")) && parents.contains(&parent) {
             return;
         }
         std::thread::sleep(Duration::from_millis(1));
