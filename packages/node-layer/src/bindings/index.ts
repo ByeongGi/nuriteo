@@ -26,6 +26,7 @@ import { childBindings } from "./child.ts";
 import { cryptoBinding } from "./crypto.ts";
 import { fsBinding, fsDirBinding } from "./fs.ts";
 import { fsEventBinding } from "./fs-event.ts";
+import { httpParserBinding } from "./http-parser.ts";
 import { contextifyBinding, moduleWrapBinding, modulesBinding } from "./modules.ts";
 import type { ResourceProbe } from "./process.ts";
 import { constantsBinding, osBinding, processMethodsBinding, signalWrapBinding, uvBinding } from "./process.ts";
@@ -57,13 +58,6 @@ const LATER = {
 
 const stub = (reason: string, members?: () => BindingObject): BindingSpec =>
   members === undefined ? { kind: "stub", reason } : { kind: "stub", reason, members };
-
-/** HTTP methods as llhttp lists them; _http_common reads these at load. */
-const HTTP_METHODS = [
-  "DELETE", "GET", "HEAD", "POST", "PUT", "CONNECT", "OPTIONS", "TRACE", "COPY", "LOCK", "MKCOL", "MOVE", "PROPFIND", "PROPPATCH",
-  "SEARCH", "UNLOCK", "BIND", "REBIND", "UNBIND", "ACL", "REPORT", "MKACTIVITY", "CHECKOUT", "MERGE", "M-SEARCH", "NOTIFY",
-  "SUBSCRIBE", "UNSUBSCRIBE", "PATCH", "PURGE", "MKCALENDAR", "LINK", "UNLINK", "SOURCE", "QUERY"
-];
 
 export function bindingSpecs(rt: Runtime, hooks: BindingHooks): ReadonlyMap<string, BindingSpec> {
   const implemented = (create: () => BindingObject): BindingSpec => ({ kind: "implemented", create });
@@ -120,7 +114,7 @@ export function bindingSpecs(rt: Runtime, hooks: BindingHooks): ReadonlyMap<stri
     ["tcp_wrap", implemented(() => tcpBinding(rt))],
     ["udp_wrap", stub(LATER.net, () => ({ constants: { UV_UDP_IPV6ONLY: 1, UV_UDP_REUSEADDR: 4, UV_UDP_REUSEPORT: 64 } }))],
     ["cares_wrap", stub(LATER.net, () => ({ ChannelWrap: class ChannelWrap {}, GetAddrInfoReqWrap: class GetAddrInfoReqWrap {}, GetNameInfoReqWrap: class GetNameInfoReqWrap {}, QueryReqWrap: class QueryReqWrap {}, AF_INET: 2, AF_INET6: 10, AF_UNSPEC: 0, AI_ADDRCONFIG: 0x20, AI_ALL: 0x10, AI_V4MAPPED: 0x8, DNS_ORDER_VERBATIM: 0, DNS_ORDER_IPV4_FIRST: 1, DNS_ORDER_IPV6_FIRST: 2 }))],
-    ["http_parser", stub(LATER.net, () => ({ methods: [...HTTP_METHODS], allMethods: [...HTTP_METHODS] }))],
+    ["http_parser", implemented(() => httpParserBinding(rt, hooks.native))],
     ["js_stream", stub(LATER.net)],
     ["js_udp_wrap", stub(LATER.net)],
     ["stream_pipe", stub(LATER.net)],
