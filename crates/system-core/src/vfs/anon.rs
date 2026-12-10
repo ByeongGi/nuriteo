@@ -123,6 +123,14 @@ impl Vfs {
         ino
     }
 
+    pub(crate) fn socket_inode(&self, ino: u64) -> &SocketInode {
+        &self.anon.sockets[&ino]
+    }
+
+    pub(crate) fn pipe_inode(&self, ino: u64) -> &PipeInode {
+        &self.anon.pipes[&ino]
+    }
+
     pub(crate) fn socket_inode_mut(&mut self, ino: u64) -> &mut SocketInode {
         self.anon
             .sockets

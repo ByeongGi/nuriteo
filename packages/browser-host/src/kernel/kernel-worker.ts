@@ -1,5 +1,8 @@
+import { opfsSlotDirectory } from "../storage-opfs/opfs-directory.ts";
+import { SlotDevice } from "../storage-opfs/slot-device.ts";
+import { KernelBootError } from "./kernel-module.ts";
 import { parseCommand } from "./kernel-worker-protocol.ts";
-import type { KernelCommand, KernelEvent, RunnerConfig } from "./kernel-worker-protocol.ts";
+import type { KernelCommand, KernelEvent, RunnerConfig, StorageConfig } from "./kernel-worker-protocol.ts";
 import { ProcessHost, SpawnRefused } from "./process-host.ts";
 import type { RunnerFactory } from "./process-host.ts";
 import { browserWorkerRunners, nodeWorkerRunners } from "./worker-runner.ts";
@@ -39,6 +42,29 @@ async function runners(config: RunnerConfig | undefined): Promise<RunnerFactory>
   return isNode ? nodeWorkerRunners(options) : browserWorkerRunners(options);
 }
 
+/** The project's OPFS store, opened under the project's Web Lock, which stays held until the worker ends. */
+type ProjectStorage = { readonly device: SlotDevice; readonly release: () => void };
+
+async function openProject(config: StorageConfig): Promise<ProjectStorage> {
+  const release = await new Promise<() => void>((resolve, reject) => {
+    navigator.locks
+      .request(`vk-storage:${config.project}`, { ifAvailable: true }, (lock) => {
+        if (lock === null) {
+          reject(new KernelBootError("held-elsewhere", `project ${config.project} is open in another tab`));
+          return undefined;
+        }
+        return new Promise<void>((held) => resolve(held));
+      })
+      .catch(reject);
+  });
+  try {
+    return { device: await SlotDevice.open(await opfsSlotDirectory(config.project)), release };
+  } catch (error) {
+    release();
+    throw new KernelBootError("device", `opening the store of ${config.project}: ${describe(error)}`);
+  }
+}
+
 const port = await workerPort();
 let host: ProcessHost | undefined;
 const watches = new Map<number, () => void>();
@@ -53,12 +79,21 @@ async function execute(command: Exclude<KernelCommand, { kind: "panic" }>): Prom
   switch (command.kind) {
     case "boot": {
       if (host !== undefined) throw new Error("kernel is already booted");
-      const booted = await ProcessHost.boot(command.wasm, {
-        ...(command.cpuCount === undefined ? {} : { cpuCount: command.cpuCount }),
-        factory: await runners(command.runner),
-        onDeath: (error, panic) => port.post({ kind: "died", message: panic ?? describe(error) }),
-        onPortEvent: (event) => port.post({ kind: "port", ...event })
-      });
+      const storage = command.storage === undefined ? undefined : await openProject(command.storage);
+      let booted: ProcessHost;
+      try {
+        booted = await ProcessHost.boot(command.wasm, {
+          ...(command.cpuCount === undefined ? {} : { cpuCount: command.cpuCount }),
+          ...(storage === undefined ? {} : { storage: storage.device }),
+          factory: await runners(command.runner),
+          onDeath: (error, panic) => port.post({ kind: "died", message: panic ?? describe(error) }),
+          onPortEvent: (event) => port.post({ kind: "port", ...event })
+        });
+      } catch (error) {
+        storage?.device.close();
+        storage?.release();
+        throw error;
+      }
       host = booted;
       booted.kernel.installPrograms(command.runner?.programs ?? []);
       booted.kernel.run().catch((error: unknown) => port.post({ kind: "died", message: describe(error) }));
@@ -76,9 +111,18 @@ async function execute(command: Exclude<KernelCommand, { kind: "panic" }>): Prom
       return { ...running().kernel.server.stats };
     case "processes":
       return running().snapshot();
-    case "stop":
-      running().kernel.server.stop();
+    case "sync":
+      running().kernel.sync();
       return null;
+    case "stop": {
+      const { kernel } = running();
+      try {
+        kernel.sync();
+      } finally {
+        kernel.server.stop();
+      }
+      return null;
+    }
     case "watch": {
       lastWatch += 1;
       const watch = lastWatch;
@@ -106,6 +150,13 @@ port.listen((data) => {
   }
   execute(command).then(
     (value) => port.post({ kind: "reply", id: command.id, ok: true, value }),
-    (error: unknown) => port.post({ kind: "reply", id: command.id, ok: false, message: describe(error) })
+    (error: unknown) =>
+      port.post({
+        kind: "reply",
+        id: command.id,
+        ok: false,
+        message: describe(error),
+        ...(error instanceof KernelBootError ? { failure: error.failure } : {})
+      })
   );
 });

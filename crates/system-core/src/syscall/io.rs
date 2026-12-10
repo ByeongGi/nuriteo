@@ -5,25 +5,16 @@ use std::rc::Rc;
 use super::{CallResult, Cx, SysResult, count};
 use crate::abi::{Cloexec, Errno, Fd, IoctlRequest, OpenFlags, Whence, inotify, open};
 use crate::file::{Device, FileKind, OpenFile};
-use crate::vfs::{Backing, FileType, Fs, Node, Vnode};
+use crate::vfs::{Backing, FileType, Fs, Vnode};
 
 /// Largest chunk the host fills per `random` call; browsers cap `getRandomValues` at 64 KiB.
 pub(super) const RANDOM_CHUNK: usize = 65_536;
 
 /// The largest regular file, as the filesystem's `s_maxbytes`: past it `ftruncate` fails and
-/// a write stops with `EFBIG`, as Linux treats a filesystem with a smaller maximum. File bytes
-/// live dense in the kernel's memory, which a 32-bit wasm module caps at 4 GiB in all.
+/// a write stops with `EFBIG`, as Linux treats a filesystem with a smaller maximum. `/tmp`
+/// holds file bytes dense in the kernel's memory, which a 32-bit wasm module caps at 4 GiB in
+/// all; every filesystem shares the limit so a file moves between them unchanged.
 pub(super) const MAX_FILE_BYTES: u64 = 1 << 30;
-
-/// Grows `data` to `len` zeroed bytes, or fails with `ENOSPC` when the kernel's memory cannot
-/// hold them, as a full tmpfs does; never aborts on a failed allocation.
-pub(super) fn grow(data: &mut Vec<u8>, len: usize) -> Result<(), Errno> {
-    if let Some(more) = len.checked_sub(data.len()).filter(|more| *more > 0) {
-        data.try_reserve_exact(more).map_err(|_| Errno::ENOSPC)?;
-    }
-    data.resize(len, 0);
-    Ok(())
-}
 
 impl Cx<'_> {
     /// `read`, `readv`, `pread64`, and `preadv`: `offset` of `None` uses and advances the file
@@ -71,12 +62,7 @@ impl Cx<'_> {
 
     fn read_at(&mut self, file: &OpenFile, buf: &mut [u8], offset: u64) -> Result<usize, Errno> {
         let data: &[u8] = match &file.kind {
-            FileKind::Regular(id) => match &self.vfs.inode(*id).node {
-                Node::File(data) => data,
-                Node::Dir(_) | Node::Symlink(_) | Node::CharDev(_) | Node::Socket => {
-                    unreachable!("regular open files point at files")
-                }
-            },
+            FileKind::Regular(id) => return self.vfs.read(*id, offset, buf),
             FileKind::Proc(_, data) => data,
             FileKind::Device(_, Device::Null) => return Ok(0),
             FileKind::Device(_, Device::Zero | Device::Full) => {
@@ -183,28 +169,21 @@ impl Cx<'_> {
         };
         let now = self.now();
         let append = file.flags.get().has(open::O_APPEND);
-        let inode = self.vfs.inode_mut(id);
-        let Node::File(data) = &mut inode.node else {
-            unreachable!("regular open files point at files")
+        let start = if append {
+            self.vfs.inode_attr(id).size
+        } else {
+            offset
         };
-        let start = if append { data.len() as u64 } else { offset };
         if buf.is_empty() {
             return Ok((start, 0));
         }
         if start >= MAX_FILE_BYTES {
             return Err(Errno::EFBIG);
         }
-        let start = usize::try_from(start).expect("below MAX_FILE_BYTES");
-        let room = usize::try_from(MAX_FILE_BYTES).expect("fits usize") - start;
+        let room = usize::try_from(MAX_FILE_BYTES - start).expect("fits usize");
         let buf = &buf[..buf.len().min(room)];
-        let end = start + buf.len();
-        if data.len() < end {
-            grow(data, end)?;
-        }
-        data[start..end].copy_from_slice(buf);
-        inode.mtime = now;
-        inode.ctime = now;
-        Ok((end as u64, buf.len()))
+        self.vfs.write(id, start, buf, now)?;
+        Ok((start + buf.len() as u64, buf.len()))
     }
 
     pub(super) fn lseek(&mut self, fd: Fd, offset: i64, whence: Whence) -> SysResult {
@@ -226,7 +205,7 @@ impl Cx<'_> {
             (_, Whence::Cur) => current.checked_add(offset),
             (FileKind::Directory(_) | FileKind::Proc(..), _) => return Err(Errno::EINVAL),
             (FileKind::Regular(id), whence) => {
-                let size = i64::try_from(self.vfs.inode(*id).size()).expect("sizes fit in i64");
+                let size = i64::try_from(self.vfs.inode_attr(*id).size).expect("sizes fit in i64");
                 match whence {
                     Whence::End => size.checked_add(offset),
                     Whence::Data if (0..size).contains(&offset) => Some(offset),
@@ -377,10 +356,27 @@ impl Cx<'_> {
             | FileKind::PtyMaster(..)
             | FileKind::PtySlave(..) => return Err(Errno::EINVAL),
         };
+        self.syncfs_node(node)
+    }
+
+    /// Commits the filesystem holding `node` when the host stores it.
+    pub(super) fn syncfs_node(&mut self, node: Vnode) -> SysResult {
         let mount = self.vfs.mount_of(node);
         if self.vfs.mount_entry(mount).fs == Fs::Memfs(Backing::Storage) {
-            self.host.storage().commit(&[]).map_err(|_| Errno::EIO)?;
+            self.vfs.commit()?;
         }
+        Ok(0)
+    }
+
+    /// `syncfs`: commits the filesystem holding `fd`'s file, which may be any open file.
+    pub(super) fn syncfs(&mut self, fd: Fd) -> SysResult {
+        let node = self.file_raw(fd)?.kind.vnode();
+        self.syncfs_node(node)
+    }
+
+    /// `sync`: commits every stored filesystem; like Linux it reports no failure.
+    pub(super) fn sync(&mut self) -> SysResult {
+        self.vfs.commit().ok();
         Ok(0)
     }
 }

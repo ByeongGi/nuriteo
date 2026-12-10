@@ -132,10 +132,17 @@ impl std::fmt::Debug for Driver {
 }
 
 impl Driver {
-    /// Boots a kernel on `host`; the host names no task until it creates a process.
+    /// Boots a kernel on `host` with `/` in memory; the host names no task until it creates a
+    /// process.
     pub fn new(host: impl Host + 'static) -> Self {
+        Self::with_kernel(Kernel::new(host))
+    }
+
+    /// Drives a booted `kernel`.
+    #[must_use]
+    pub fn with_kernel(kernel: Kernel) -> Self {
         Self {
-            kernel: Kernel::new(host),
+            kernel,
             request: Vec::new(),
             current: None,
             completions: VecDeque::new(),
@@ -339,6 +346,15 @@ impl Driver {
     /// Events for host subscriptions, oldest first.
     pub fn watch_events(&mut self) -> Vec<WatchEvent> {
         self.kernel.watch_events().collect()
+    }
+
+    /// Commits `/` now.
+    ///
+    /// # Errors
+    ///
+    /// `EIO` when the device fails.
+    pub fn sync(&mut self) -> Result<(), Errno> {
+        self.kernel.sync()
     }
 
     /// Installs a built-in program's placeholder at `path` in `/bin` or `/usr/bin`.

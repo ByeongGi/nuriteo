@@ -2,11 +2,12 @@
 
 #![allow(dead_code)]
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use system_core::abi::{Errno, FrameBuilder, Sigaction, Timespec, at, nr, open};
-use system_core::host::{BlobId, Extent, Host, Storage, StorageError, StorageImage, TestHost};
+use system_core::host::{Host, TestHost};
+use system_core::storage::{Device, DeviceError, MemDevice, Policy, Store};
 use system_core::wait::{Slot, SysOutcome};
 use system_core::{Kernel, Pid, ProcessImage, TaskId};
 
@@ -94,11 +95,9 @@ pub fn openat(path: &str, flags: u32, mode: i64) -> FrameBuilder {
 #[derive(Debug, Default)]
 pub struct Record {
     pub random_chunks: Vec<usize>,
-    pub commits: u32,
-    pub fail_commits: bool,
 }
 
-/// A [`TestHost`] that records random requests and storage commits.
+/// A [`TestHost`] that records random requests.
 pub struct RecordingHost {
     inner: TestHost,
     record: Rc<RefCell<Record>>,
@@ -127,9 +126,6 @@ impl Host for RecordingHost {
     fn wake_at(&mut self, deadline: Timespec) {
         self.inner.wake_at(deadline);
     }
-    fn storage(&mut self) -> &mut dyn Storage {
-        self
-    }
     fn cpu_count(&self) -> u32 {
         self.inner.cpu_count()
     }
@@ -147,23 +143,65 @@ impl Host for RecordingHost {
     }
 }
 
-impl Storage for RecordingHost {
-    fn read(&mut self, blob: BlobId, off: u64, buf: &mut [u8]) -> Result<usize, StorageError> {
-        self.inner.storage().read(blob, off, buf)
-    }
-    fn append(&mut self, bytes: &[u8]) -> Result<Extent, StorageError> {
-        self.inner.storage().append(bytes)
-    }
-    fn commit(&mut self, journal: &[u8]) -> Result<(), StorageError> {
-        let mut record = self.record.borrow_mut();
-        record.commits += 1;
-        if record.fail_commits {
-            return Err(StorageError::Io);
+/// A memory device that outlives the kernel using it, so a test can reopen what a kernel left,
+/// and that fails every call once told to.
+#[derive(Debug, Clone, Default)]
+pub struct SharedDevice {
+    pub files: Rc<RefCell<MemDevice>>,
+    pub failing: Rc<Cell<bool>>,
+}
+
+impl SharedDevice {
+    fn check(&self) -> Result<(), DeviceError> {
+        if self.failing.get() {
+            return Err(DeviceError::new(-5, "device failed"));
         }
-        self.inner.storage().commit(journal)
+        Ok(())
     }
-    fn load(&mut self) -> Result<StorageImage, StorageError> {
-        self.inner.storage().load()
+
+    /// A copy of what the device holds now, for a reboot that must not disturb the kernel still
+    /// using this one.
+    pub fn copy(&self) -> Self {
+        Self {
+            files: Rc::new(RefCell::new(self.files.borrow().clone())),
+            failing: Rc::new(Cell::new(false)),
+        }
+    }
+
+    /// Opens the store the device holds, as a boot does.
+    pub fn open(&self) -> Store<Self> {
+        Store::open(self.clone(), Policy::default()).expect("the store opens")
+    }
+}
+
+impl Device for SharedDevice {
+    fn list(&mut self) -> Result<Vec<String>, DeviceError> {
+        self.check()?;
+        self.files.borrow_mut().list()
+    }
+    fn len(&mut self, name: &str) -> Result<Option<u64>, DeviceError> {
+        self.check()?;
+        self.files.borrow_mut().len(name)
+    }
+    fn read_at(&mut self, name: &str, off: u64, buf: &mut [u8]) -> Result<usize, DeviceError> {
+        self.check()?;
+        self.files.borrow_mut().read_at(name, off, buf)
+    }
+    fn write_at(&mut self, name: &str, off: u64, data: &[u8]) -> Result<(), DeviceError> {
+        self.check()?;
+        self.files.borrow_mut().write_at(name, off, data)
+    }
+    fn truncate(&mut self, name: &str, len: u64) -> Result<(), DeviceError> {
+        self.check()?;
+        self.files.borrow_mut().truncate(name, len)
+    }
+    fn flush(&mut self, name: &str) -> Result<(), DeviceError> {
+        self.check()?;
+        self.files.borrow_mut().flush(name)
+    }
+    fn remove(&mut self, name: &str) -> Result<(), DeviceError> {
+        self.check()?;
+        self.files.borrow_mut().remove(name)
     }
 }
 
@@ -179,7 +217,17 @@ impl Session {
     }
 
     pub fn with_host(host: impl Host + 'static) -> Self {
-        let mut kernel = Kernel::new(host);
+        Self::booted(Kernel::new(host))
+    }
+
+    /// A kernel whose `/` is the store on `device`.
+    pub fn on_device(device: &SharedDevice) -> Self {
+        let kernel =
+            Kernel::with_root(TestHost::default(), Box::new(device.open())).expect("the seeds fit");
+        Self::booted(kernel)
+    }
+
+    fn booted(mut kernel: Kernel) -> Self {
         let task = first(&mut kernel);
         Self { kernel, task }
     }

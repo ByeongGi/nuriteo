@@ -445,7 +445,8 @@ impl Sys<'_> {
         self.exit_with(pid, status, Started::Yes);
     }
 
-    /// Ends `pid`; a process whose runner never started is not stopped on the host.
+    /// Ends `pid`; a process whose runner never started is not stopped on the host. Commits `/`
+    /// before the parent learns of the exit.
     pub(crate) fn exit_with(&mut self, pid: Pid, status: ExitStatus, started: Started) {
         let Some(process) = self.tasks.get_mut(pid) else {
             return;
@@ -493,6 +494,9 @@ impl Sys<'_> {
         {
             self.hangup_if_stopped(self.pgid(pid));
         }
+        // The parent's wait returns only once the child's writes survive a reload; a device
+        // failure leaves them pending for the commit timer.
+        self.vfs.commit().ok();
         self.notify_exit(pid, status);
     }
 

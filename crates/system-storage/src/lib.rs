@@ -42,6 +42,8 @@ mod codec;
 mod data;
 mod device;
 mod fs;
+#[cfg(target_arch = "wasm32")]
+mod host_device;
 mod mem;
 mod record;
 mod store;
@@ -53,5 +55,7 @@ pub use fs::{
     Attr, DirEntry, Error, FileKind, FileStore, Ino, Maintenance, NewInode, NodeKind, RenameMode,
     SetAttr, Timespec, Usage,
 };
+#[cfg(target_arch = "wasm32")]
+pub use host_device::HostDevice;
 pub use mem::MemStore;
 pub use store::{FORMAT_VERSION, Policy, Stats, Store};

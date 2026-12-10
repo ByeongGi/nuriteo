@@ -6,8 +6,8 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 
 | Status | Count |
 |---|---|
-| implemented | 109 |
-| enosys | 185 |
+| implemented | 111 |
+| enosys | 183 |
 | not_planned | 15 |
 
 ## Extension calls
@@ -103,7 +103,7 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 78 | `readlinkat` | implemented |
 | 79 | `newfstatat` | implemented |
 | 80 | `fstat` | implemented |
-| 81 | `sync` | enosys |
+| 81 | `sync` | implemented |
 | 82 | `fsync` | implemented |
 | 83 | `fdatasync` | implemented |
 | 84 | `sync_file_range` | enosys |
@@ -273,7 +273,7 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 264 | `name_to_handle_at` | enosys |
 | 265 | `open_by_handle_at` | enosys |
 | 266 | `clock_adjtime` | enosys |
-| 267 | `syncfs` | enosys |
+| 267 | `syncfs` | implemented |
 | 268 | `setns` | not_planned |
 | 269 | `sendmmsg` | enosys |
 | 270 | `process_vm_readv` | enosys |

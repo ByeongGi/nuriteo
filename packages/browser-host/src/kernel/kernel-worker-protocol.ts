@@ -1,7 +1,7 @@
 import { isTaskId } from "../../../protocol/src/kernel-channel/index.ts";
 import type { KernelServerStats, OpenedChannel, TaskId } from "../../../protocol/src/kernel-channel/index.ts";
 import type { InotifyEvent, SockAddr } from "../../../protocol/src/sys/socket.ts";
-import type { PortEvent } from "./kernel-module.ts";
+import type { BootFailure, PortEvent } from "./kernel-module.ts";
 import type { ProcessSnapshot } from "./process-host.ts";
 
 export type KernelWasmSource = WebAssembly.Module | ArrayBuffer | Uint8Array<ArrayBuffer>;
@@ -9,9 +9,20 @@ export type KernelWasmSource = WebAssembly.Module | ArrayBuffer | Uint8Array<Arr
 /** The worker module processes run in and the image paths it has programs for; boot installs a placeholder at each. */
 export type RunnerConfig = { readonly entry: string; readonly programs: readonly string[] };
 
+/** Where `/` persists: the OPFS store of `project`, which one worker at a time may hold. */
+export type StorageConfig = { readonly project: string };
+
 /** Messages to the kernel worker. Each but `panic` gets exactly one `reply` with its `id`. */
 export type KernelCommand =
-  | { readonly kind: "boot"; readonly id: number; readonly wasm: KernelWasmSource; readonly cpuCount?: number; readonly runner?: RunnerConfig }
+  | {
+      readonly kind: "boot";
+      readonly id: number;
+      readonly wasm: KernelWasmSource;
+      readonly cpuCount?: number;
+      readonly runner?: RunnerConfig;
+      readonly storage?: StorageConfig;
+    }
+  | { readonly kind: "sync"; readonly id: number }
   | { readonly kind: "spawn"; readonly id: number; readonly parent?: number }
   | { readonly kind: "thread"; readonly id: number; readonly sibling: number }
   | { readonly kind: "release"; readonly id: number; readonly task: TaskId }
@@ -30,7 +41,7 @@ export type KernelCommand =
  */
 export type KernelEvent =
   | { readonly kind: "reply"; readonly id: number; readonly ok: true; readonly value: unknown }
-  | { readonly kind: "reply"; readonly id: number; readonly ok: false; readonly message: string }
+  | { readonly kind: "reply"; readonly id: number; readonly ok: false; readonly message: string; readonly failure?: BootFailure }
   | { readonly kind: "died"; readonly message: string }
   | ({ readonly kind: "port" } & PortEvent)
   | { readonly kind: "watch"; readonly watch: number; readonly event: InotifyEvent };
@@ -69,14 +80,18 @@ export function parseCommand(value: unknown): KernelCommand {
     case "boot": {
       const cpuCount = optionalInteger(record, "cpuCount");
       const runner = record["runner"] === undefined ? undefined : runnerConfig(record["runner"]);
+      const storage = record["storage"] === undefined ? undefined : storageConfig(record["storage"]);
       return {
         kind,
         id: integer(record, "id"),
         wasm: wasmSource(record["wasm"]),
         ...(cpuCount === undefined ? {} : { cpuCount }),
-        ...(runner === undefined ? {} : { runner })
+        ...(runner === undefined ? {} : { runner }),
+        ...(storage === undefined ? {} : { storage })
       };
     }
+    case "sync":
+      return { kind, id: integer(record, "id") };
     case "spawn": {
       const parent = optionalInteger(record, "parent");
       return parent === undefined ? { kind, id: integer(record, "id") } : { kind, id: integer(record, "id"), parent };
@@ -105,6 +120,18 @@ export function parseCommand(value: unknown): KernelCommand {
     default:
       throw new TypeError(`unknown kernel command ${String(kind)}`);
   }
+}
+
+function storageConfig(value: unknown): StorageConfig {
+  const { project } = fields(value);
+  if (typeof project !== "string" || project.length === 0) throw new TypeError("storage needs a project name");
+  return { project };
+}
+
+const BOOT_FAILURES: readonly BootFailure[] = ["held-elsewhere", "corrupt", "version", "device", "seed"];
+
+function bootFailure(value: unknown): BootFailure | undefined {
+  return BOOT_FAILURES.find((failure) => failure === value);
 }
 
 function runnerConfig(value: unknown): RunnerConfig {
@@ -153,7 +180,9 @@ export function parseEvent(value: unknown): KernelEvent {
   if (record["kind"] === "watch") return { kind: "watch", watch: integer(record, "watch"), event: inotifyEvent(record["event"]) };
   if (record["kind"] !== "reply") throw new TypeError(`unknown kernel event ${String(record["kind"])}`);
   const id = integer(record, "id");
-  return record["ok"] === true ? { kind: "reply", id, ok: true, value: record["value"] } : { kind: "reply", id, ok: false, message: String(record["message"]) };
+  if (record["ok"] === true) return { kind: "reply", id, ok: true, value: record["value"] };
+  const failure = bootFailure(record["failure"]);
+  return { kind: "reply", id, ok: false, message: String(record["message"]), ...(failure === undefined ? {} : { failure }) };
 }
 
 export function parseOpened(value: unknown): OpenedChannel {
