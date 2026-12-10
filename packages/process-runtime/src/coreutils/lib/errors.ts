@@ -48,6 +48,11 @@ export function errnoOf(error: unknown): number | undefined {
 export function strerror(error: unknown): string {
   const errno = errnoOf(error);
   if (errno === undefined) throw error;
+  return errnoMessage(errno);
+}
+
+/** glibc's text for `errno`. */
+export function errnoMessage(errno: number): string {
   return STRERROR[errno] ?? `Unknown error ${errno}`;
 }
 

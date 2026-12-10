@@ -2,6 +2,7 @@ import { SYSCALL_FLAGS } from "../../../protocol/src/syscall-abi.ts";
 import { fnmatch } from "../shell/pattern.ts";
 import { bin, utf8Bin } from "./lib/bytes.ts";
 import { DT, joinPath, readDir } from "./lib/dir.ts";
+import type { DirEntry } from "./lib/dir.ts";
 import { errnoOf, strerror, UtilExit } from "./lib/errors.ts";
 import { chunks, closeInput, openInput, readAll } from "./lib/io.ts";
 import { Matcher, parseRegexes, RegexError } from "./lib/regex.ts";
@@ -422,7 +423,7 @@ export default utility({
     };
 
     const walk = (path: string, display: string) => {
-      let entries;
+      let entries: DirEntry[];
       try {
         entries = readDir(run.sys, path);
       } catch (error) {
