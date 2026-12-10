@@ -38,6 +38,7 @@ jobs:
       - run: pnpm check:module-loader-builtins
       - run: pnpm test:module-loader
       - run: pnpm test:node-layer-constants
+      - run: pnpm test:node-layer-serdes
       - run: pnpm check:node-layer-native
       - run: pnpm test:node-runtime
       - run: pnpm test:preview
