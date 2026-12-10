@@ -9,6 +9,7 @@ import { SYSCALL_FLAGS } from "../../../protocol/src/syscall-abi.ts";
 import { asyncSys, waitStatus } from "../../../protocol/src/sys/index.ts";
 import type { AsyncSys } from "../../../protocol/src/sys/index.ts";
 import { KernelWorkerClient } from "../../../browser-host/src/kernel/kernel-worker-client.ts";
+import type { ProcessSnapshot } from "../../../browser-host/src/kernel/process-host.ts";
 import { NODE_PATH } from "../../../process-runtime/src/exec.ts";
 import { PROGRAM_PATHS } from "../../../node-layer/test/programs.ts";
 import { connectServiceWorker, servePort } from "../../src/helper/bridge.ts";
@@ -204,6 +205,47 @@ const vk = {
       }
     }
     return { files, links, bytes: at - 4 - manifestLength, ms: performance.now() - started };
+  },
+
+  /** Every regular file under `dir` in the kernel, by path relative to it, as hex SHA-256 and size. */
+  async digests(dir: string): Promise<Record<string, { readonly sha256: string; readonly size: number }>> {
+    const { sys: target } = booted();
+    const out: Record<string, { readonly sha256: string; readonly size: number }> = {};
+    const walk = async (relative: string): Promise<void> => {
+      const fd = await target.openat(AT.AT_FDCWD, `${dir}/${relative}`, O.O_RDONLY | O.O_DIRECTORY | O.O_CLOEXEC, 0);
+      const names: { name: string; directory: boolean }[] = [];
+      try {
+        for (let batch = await target.getdents64(fd, 65536); batch.length > 0; batch = await target.getdents64(fd, 65536)) {
+          for (const entry of batch) if (entry.d_name !== "." && entry.d_name !== "..") names.push({ name: entry.d_name, directory: entry.d_type === 4 });
+        }
+      } finally {
+        await target.close(fd);
+      }
+      for (const { name, directory } of names) {
+        const path = relative === "" ? name : `${relative}/${name}`;
+        if (directory) {
+          await walk(path);
+          continue;
+        }
+        const file = await target.openat(AT.AT_FDCWD, `${dir}/${path}`, O.O_RDONLY | O.O_CLOEXEC, 0);
+        const parts: Uint8Array<ArrayBuffer>[] = [];
+        try {
+          for (let part = await target.read(file, 1 << 20); part.byteLength > 0; part = await target.read(file, 1 << 20)) parts.push(new Uint8Array(part));
+        } finally {
+          await target.close(file);
+        }
+        const bytes = new Uint8Array(await new Blob(parts).arrayBuffer());
+        const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+        out[path] = { sha256: [...hash].map((byte) => byte.toString(16).padStart(2, "0")).join(""), size: bytes.byteLength };
+      }
+    };
+    await walk("");
+    return out;
+  },
+
+  /** The host's processes, threads, channels and runners, for leak checks. */
+  processes(): Promise<ProcessSnapshot> {
+    return booted().kernel.processes();
   },
 
   async mkdirs(path: string): Promise<void> {

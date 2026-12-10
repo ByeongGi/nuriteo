@@ -7,6 +7,7 @@ import { Builtins, isCallable } from "./builtins.ts";
 import type { BuiltinSources } from "./builtins.ts";
 import { NodeCliError, parseNodeCommand } from "./cli.ts";
 import { NODE_RELEASE, NODE_VERSIONS, PRIVATE_SYMBOLS, PER_ISOLATE_SYMBOLS } from "./generated/node-data.ts";
+import { hideWorkerScope } from "./host.ts";
 import type { Host } from "./host.ts";
 import type { Kernel } from "./kernel.ts";
 import { Loop } from "./loop.ts";
@@ -16,10 +17,16 @@ import { defaultSubstitutionTable } from "../../module-loader/src/resolver/resol
 import { substitutionEnvironment } from "../../module-loader/src/substitution/table.ts";
 import { BindingRegistry } from "./registry.ts";
 import { SignalRouter } from "./signal-router.ts";
+import { PortHub } from "./bindings/messaging.ts";
+import type { MessageCodec } from "./bindings/port-inbox.ts";
+import { LocalEnv, ProcessEnv, SharedEnv } from "./env.ts";
+import { mainThreadShared, parseThreadPayload, ThreadClient } from "./threads.ts";
+import type { ThreadRole, Threads } from "./threads.ts";
 import type { BindingUse } from "./registry.ts";
 import type { Runtime, SymbolTable } from "./runtime.ts";
 
 const SIG = SYSCALL_FLAGS.signal;
+const ALL_SIGNALS = (1n << 64n) - 1n;
 const encoder = new TextEncoder();
 
 export type RunNodeOptions = {
@@ -43,36 +50,73 @@ export type LayerUsage = {
   readonly compiledBuiltins: () => readonly string[];
 };
 
-function symbolTable(entries: readonly (readonly [string, string])[], key: "name" | "description"): SymbolTable {
-  return Object.fromEntries(entries.map(([name, description]) => [key === "name" ? name : description, Symbol(description)]));
+/** The process whose loop a pending WebAssembly compile keeps alive; exec can replace it in the same worker. */
+let wasmLoop: Loop | undefined;
+
+/**
+ * node::SpinEventLoop drains the platform's tasks before it lets the loop end, so a pending
+ * `WebAssembly.compile` or `instantiate` keeps the process alive. Each pending one holds a ref.
+ */
+function holdLoopForWasm(loop: Loop): void {
+  const installed = wasmLoop !== undefined;
+  wasmLoop = loop;
+  if (installed) return;
+  const wasm = WebAssembly as unknown as Record<string, unknown>;
+  for (const name of ["compile", "instantiate", "compileStreaming", "instantiateStreaming"]) {
+    const original = wasm[name];
+    if (typeof original !== "function") continue;
+    const held = function (this: unknown, ...args: unknown[]): Promise<unknown> {
+      const token = {};
+      const owner = wasmLoop;
+      owner?.ref(token);
+      return Promise.resolve(Reflect.apply(original, this, args)).finally(() => owner?.unref(token));
+    };
+    Object.defineProperty(held, "name", { value: name });
+    Object.defineProperty(held, "length", { value: original.length });
+    Object.defineProperty(wasm, name, { value: held, writable: true, configurable: true, enumerable: false });
+  }
 }
 
-/** `process.env`: string values only, as node_env_var.cc's interceptors enforce. */
-function environment(initial: Readonly<Record<string, string>>): Record<string, string> {
-  const values = new Map(Object.entries(initial));
-  return new Proxy(Object.create(null) as Record<string, string>, {
-    get: (_target, key) => (typeof key === "string" ? values.get(key) : undefined),
-    set(_target, key, value: unknown) {
-      if (typeof key === "symbol") throw new TypeError("Cannot convert a Symbol value to a string");
-      values.set(key, String(value));
-      return true;
+/**
+ * Inbox messages go through Node's own v8 Serializer: the plain one, which writes typed arrays as
+ * the engine's clone does, so a Buffer arrives as a Uint8Array. Loaded once Node's lib can be.
+ */
+const codecs = new WeakMap<Runtime, MessageCodec>();
+function messageCodec(runtime: Runtime): MessageCodec | undefined {
+  const cached = codecs.get(runtime);
+  if (cached !== undefined || runtime.requireBuiltin === undefined) return cached;
+  type Serializer = { writeHeader(): void; writeValue(value: unknown): boolean; releaseBuffer(): Uint8Array };
+  type Deserializer = { readHeader(): void; readValue(): unknown };
+  const v8 = runtime.requireBuiltin("v8") as { Serializer: new () => Serializer; Deserializer: new (bytes: Uint8Array) => Deserializer };
+  const codec: MessageCodec = {
+    encode(value) {
+      try {
+        const serializer = new v8.Serializer();
+        serializer.writeHeader();
+        // V8 reports a value it skipped (a WebAssembly.Module without a transfer id) as false.
+        return serializer.writeValue(value) === true ? serializer.releaseBuffer() : undefined;
+      } catch {
+        return undefined;
+      }
     },
-    has: (_target, key) => typeof key === "string" && values.has(key),
-    deleteProperty: (_target, key) => typeof key === "string" && (values.delete(key), true),
-    ownKeys: () => [...values.keys()],
-    getOwnPropertyDescriptor: (_target, key) =>
-      typeof key === "string" && values.has(key) ? { value: values.get(key), writable: true, enumerable: true, configurable: true } : undefined,
-    defineProperty(_target, key, descriptor) {
-      if (typeof key === "symbol" || !("value" in descriptor)) return false;
-      values.set(key, String(descriptor.value));
-      return true;
+    decode(bytes) {
+      const deserializer = new v8.Deserializer(bytes);
+      deserializer.readHeader();
+      return deserializer.readValue();
     }
-  });
+  };
+  codecs.set(runtime, codec);
+  return codec;
+}
+
+function symbolTable(entries: readonly (readonly [string, string])[], key: "name" | "description"): SymbolTable {
+  return Object.fromEntries(entries.map(([name, description]) => [key === "name" ? name : description, Symbol(description)]));
 }
 
 /** The object CreateProcessObject builds in C++: its prototype is the one Node rebases onto EventEmitter. */
 function processObject(
   config: Runtime["config"],
+  env: Record<string, string>,
   exitInfo: Int32Array,
   privateSymbols: SymbolTable,
   writeStderr: (text: string) => void
@@ -86,7 +130,7 @@ function processObject(
     platform: "linux",
     release: { ...NODE_RELEASE },
     _rawDebug: (...args: unknown[]) => writeStderr(`${args.map(String).join(" ")}\n`),
-    env: environment(config.env),
+    env,
     argv: [...config.argv],
     execArgv: [...config.execArgv]
   });
@@ -114,9 +158,15 @@ export function runNode(options: RunNodeOptions): void {
     }
   };
 
+  const role: ThreadRole = context.thread === undefined ? { kind: "main" } : { kind: "worker", payload: parseThreadPayload(context.thread) };
+  const worker = role.kind === "worker" ? role.payload : undefined;
   let command;
   try {
-    command = parseNodeCommand(context.argv);
+    // A worker thread runs what its parent's Worker sends it; its command line is only the options.
+    command =
+      worker === undefined
+        ? parseNodeCommand(context.argv, context.env["NODE_OPTIONS"])
+        : parseNodeCommand([context.argv[0] ?? "node", ...worker.execArgv, "-e", ""], worker.env instanceof SharedArrayBuffer ? undefined : worker.env["NODE_OPTIONS"]);
   } catch (error) {
     if (!(error instanceof NodeCliError)) throw error;
     writeStderr(`${error.message}\n`);
@@ -138,6 +188,7 @@ export function runNode(options: RunNodeOptions): void {
       loop.stop();
       for (const hook of onExitHooks) hook();
       options.onExit?.(code, { bindingUse: () => registry.use(), compiledBuiltins: () => builtins.compiled() });
+      threads.ports?.finAll(worker?.envPort, code);
     }
     return context.exit(code);
   };
@@ -175,25 +226,41 @@ export function runNode(options: RunNodeOptions): void {
   };
 
   const loop = new Loop({ host, kernel, onUncaught: (error) => onFatal(error, false), onIdle: () => onIdle() });
+  holdLoopForWasm(loop);
+  if (host.ports !== undefined) hideWorkerScope();
   const signals = new SignalRouter(context.signals, loop);
-  signals.resetAll();
-  sys.rt_sigprocmask(SIG.SIG_SETMASK, 0n);
+  if (worker === undefined) {
+    signals.resetAll();
+    sys.rt_sigprocmask(SIG.SIG_SETMASK, 0n);
+  } else {
+    // Worker threads take no signals (is_not_main_thread.js); handlers are process-wide and stay the main thread's.
+    sys.rt_sigprocmask(SIG.SIG_SETMASK, ALL_SIGNALS);
+  }
 
   const config: Runtime["config"] = {
-    argv: command.argv,
-    execArgv: command.execArgv,
+    argv: worker === undefined ? command.argv : [command.argv[0] ?? "node"],
+    execArgv: worker?.execArgv ?? command.execArgv,
     execPath: context.image.path,
     // The substitution table's variables are defaults the process's own environment overrides.
-    env: { ...substitutionEnvironment(defaultSubstitutionTable()), ...context.env },
+    env: worker === undefined ? { ...substitutionEnvironment(defaultSubstitutionTable()), ...context.env } : worker.env instanceof SharedArrayBuffer ? {} : worker.env,
     options: command.options
   };
-  const process = processObject(config, exitInfo, privateSymbols, writeStderr);
+  const env = new ProcessEnv(worker?.env instanceof SharedArrayBuffer ? new SharedEnv(worker.env) : new LocalEnv(config.env));
+  const process = processObject(config, env.proxy, exitInfo, privateSymbols, writeStderr);
+  const threads: Threads = {
+    role,
+    shared: worker?.shared ?? mainThreadShared(sys.getpid(), Math.random().toString(36).slice(2)),
+    ports: host.ports === undefined ? undefined : new PortHub({ host, loop, perIsolateSymbols, perContextExports, privateSymbols, codec: () => messageCodec(runtime) }, host.ports),
+    client: new ThreadClient(context.host),
+    shareEnv: () => env.share()
+  };
   const runtime: Runtime = {
     host,
     kernel,
     signals,
     loop,
     config,
+    threads,
     privateSymbols,
     perIsolateSymbols,
     builtinIds: builtins.ids,
@@ -270,15 +337,15 @@ export function runNode(options: RunNodeOptions): void {
     "internal/bootstrap/node",
     "internal/bootstrap/web/exposed-wildcard",
     "internal/bootstrap/web/exposed-window-or-worker",
-    "internal/bootstrap/switches/is_main_thread",
-    "internal/bootstrap/switches/does_own_process_state"
+    worker === undefined ? "internal/bootstrap/switches/is_main_thread" : "internal/bootstrap/switches/is_not_main_thread",
+    worker === undefined ? "internal/bootstrap/switches/does_own_process_state" : "internal/bootstrap/switches/does_not_own_process_state"
   ]) {
     builtins.compile(id)(process, requireBuiltin, internalBinding, primordials);
   }
   options.onBootstrapped?.();
   loop.callback(() => {
     runtime.esm = installEsm(runtime);
-    builtins.compile(`internal/main/${command.main}`)(process, requireBuiltin, internalBinding, primordials);
+    builtins.compile(worker === undefined ? `internal/main/${command.main}` : "internal/main/worker_thread")(process, requireBuiltin, internalBinding, primordials);
   });
   loop.start();
 }

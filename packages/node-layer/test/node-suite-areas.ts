@@ -1,0 +1,49 @@
+// The areas of Node's test/parallel the layer samples, and what a test needs that the layer lacks.
+export const AREAS = [
+  { area: "fs", pattern: /^test-fs-/, cap: 110 },
+  { area: "path", pattern: /^test-path/, cap: 40 },
+  { area: "events", pattern: /^test-event/, cap: 40 },
+  { area: "util", pattern: /^test-util/, cap: 40 },
+  { area: "buffer", pattern: /^test-buffer/, cap: 50 },
+  { area: "stream", pattern: /^test-stream/, cap: 80 },
+  { area: "timers", pattern: /^test-timers/, cap: 40 },
+  { area: "string_decoder", pattern: /^test-string-decoder/, cap: 40 },
+  { area: "url", pattern: /^test-(url|whatwg-url)/, cap: 40 },
+  { area: "os", pattern: /^test-os/, cap: 40 },
+  { area: "child_process", pattern: /^test-child-process-/, cap: 120 },
+  { area: "signals", pattern: /^test-(signal-|process-kill-|process-remove-all-signal|sigint-)/, cap: 20 },
+  { area: "tty", pattern: /^test-(tty|ttywrap)-/, cap: 20 },
+  { area: "zlib", pattern: /^test-zlib/, cap: 100 },
+  { area: "crypto", pattern: /^test-crypto-(hash|hmac|oneshot-hash|default-shake|random)/, cap: 40 },
+  { area: "worker", pattern: /^test-(worker|broadcastchannel|message-?(channel|port))/, cap: 120 }
+] as const;
+export type Area = (typeof AREAS)[number]["area"];
+
+const mod = (names: string): RegExp => new RegExp(`require\\(['"](node:)?(${names})['"]\\)`);
+
+/**
+ * Source features the layer does not provide yet; a test matching one is skipped before it runs.
+ * A rule naming `except` does not apply to tests of those areas, which exercise the part that exists.
+ */
+const PREFILTER: readonly { readonly reason: string; readonly pattern: RegExp; readonly except?: readonly Area[] }[] = [
+  { reason: "needs CLI flags or env (// Flags: / // Env: header)", pattern: /^\/\/ (Flags|Env):/m },
+  { reason: "needs sockets/net/http/dns", pattern: /require\(['"](node:)?(net|http|https|http2|tls|dgram|dns)['"]\)|common\/(net|dns|udp|http2|tls)/ },
+  { reason: "needs crypto beyond digests and random", pattern: /require\(['"](node:)?crypto['"]\)|common\/crypto|\bcrypto\.\w|globalThis\.crypto|webcrypto/, except: ["crypto", "zlib"] },
+  { reason: "needs worker_threads", pattern: /new Worker\(/, except: ["worker"] },
+  { reason: "needs internals", pattern: /require\(['"]internal\/|internalBinding\(/ },
+  { reason: "needs ESM", pattern: /\bimport\(|\.mjs['"`]/ },
+  { reason: "needs inspector", pattern: mod("inspector") },
+  { reason: "needs vm contexts", pattern: mod("vm") },
+  { reason: "needs fs.watch", pattern: /\.(watch|watchFile|unwatchFile)\(/ },
+  { reason: "needs process.binding", pattern: /process\.binding\(/ },
+  { reason: "needs cluster", pattern: mod("cluster") },
+  { reason: "needs fixtures outside the slice", pattern: /fixtures\.(path|readSync|fileURL|readKey)\(\s*[^'"\s)]|fixturesDir/ }
+];
+
+export function prefilter(source: string, area: Area | undefined): string | undefined {
+  return PREFILTER.find((rule) => !(area !== undefined && rule.except?.includes(area)) && rule.pattern.test(source))?.reason;
+}
+
+export function areaOf(name: string): Area | undefined {
+  return AREAS.find((entry) => entry.pattern.test(name))?.area;
+}

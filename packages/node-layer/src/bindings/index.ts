@@ -1,5 +1,6 @@
 // Every binding Node's lib/ asks for, as implemented or as a stub naming the unit that fills it.
 import type { BindingObject, BindingSpec } from "../registry.ts";
+import { requireBuiltin } from "../runtime.ts";
 import type { Runtime } from "../runtime.ts";
 import { bufferBinding, encodingBinding, stringDecoderBinding } from "./buffer.ts";
 import {
@@ -10,7 +11,6 @@ import {
   credentialsBinding,
   diagnosticsChannelBinding,
   errorsBinding,
-  messagingBinding,
   mksnapshotBinding,
   optionsBinding,
   performanceBinding,
@@ -19,17 +19,20 @@ import {
   timersBinding,
   traceEventsBinding,
   typesBinding,
-  utilBinding,
-  workerBinding
+  utilBinding
 } from "./core.ts";
 import { childBindings } from "./child.ts";
 import { cryptoBinding } from "./crypto.ts";
 import { fsBinding, fsDirBinding } from "./fs.ts";
+import { messagingBinding } from "./messaging.ts";
 import { contextifyBinding, moduleWrapBinding, modulesBinding } from "./modules.ts";
 import type { ResourceProbe } from "./process.ts";
 import { constantsBinding, osBinding, processMethodsBinding, signalWrapBinding, uvBinding } from "./process.ts";
+import { serdesBinding } from "./serdes.ts";
 import { streamBindings } from "./stream.ts";
 import { urlBinding } from "./url.ts";
+import { wasiBinding } from "./wasi.ts";
+import { workerBinding } from "./worker.ts";
 import { zlibBinding } from "./zlib.ts";
 
 export type BindingHooks = {
@@ -86,7 +89,7 @@ export function bindingSpecs(rt: Runtime, hooks: BindingHooks): ReadonlyMap<stri
     ["options", implemented(() => optionsBinding(rt))],
     ["mksnapshot", implemented(mksnapshotBinding)],
     ["performance", implemented(() => performanceBinding(rt, hooks.startNow))],
-    ["worker", implemented(workerBinding)],
+    ["worker", implemented(() => workerBinding(rt))],
     ["async_context_frame", implemented(asyncContextFrameBinding)],
     ["diagnostics_channel", implemented(diagnosticsChannelBinding)],
     ["messaging", implemented(() => messagingBinding(rt))],
@@ -146,23 +149,7 @@ export function bindingSpecs(rt: Runtime, hooks: BindingHooks): ReadonlyMap<stri
     ["zlib", implemented(() => zlibBinding(rt, hooks.native))],
     ["http2", stub(LATER.net)],
     ["quic", stub(LATER.net)],
-    // node:test builds a DefaultSerializer at load and takes the V8 header from it (version 15:
-    // 0xFF 0x0F); every other method is a stub.
-    ["serdes", stub(LATER.engine, () => ({
-        Serializer: class Serializer {
-          #bytes: number[] = [];
-          _setTreatArrayBufferViewsAsHostObjects(): void {}
-          writeHeader(): void {
-            this.#bytes.push(0xff, 0x0f);
-          }
-          releaseBuffer(): Uint8Array {
-            const out = Uint8Array.from(this.#bytes);
-            this.#bytes = [];
-            return out;
-          }
-        },
-        Deserializer: class Deserializer {}
-      }))],
+    ["serdes", implemented(() => serdesBinding((id) => requireBuiltin(rt, id)))],
     ["heap_utils", stub(LATER.engine)],
     ["v8", stub(LATER.engine, () => ({ cachedDataVersionTag: () => 0, setFlagsFromString() {}, setHeapSnapshotNearHeapLimit() {} }))],
     ["internal_only_v8", stub(LATER.engine)],
@@ -175,7 +162,7 @@ export function bindingSpecs(rt: Runtime, hooks: BindingHooks): ReadonlyMap<stri
     ["icu", stub(LATER.unsupported)],
     ["sea", stub(LATER.unsupported, () => ({ isSea: () => false, isExperimentalSeaWarningNeeded: () => false }))],
     ["webstorage", stub(LATER.unsupported)],
-    ["wasi", stub(LATER.unsupported)],
+    ["wasi", implemented(() => wasiBinding(rt))],
     ["sqlite", stub(LATER.unsupported)]
   ]);
 }

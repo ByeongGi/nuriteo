@@ -6,47 +6,9 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { DEFAULT_ENV, openSession } from "./harness.ts";
+import { AREAS, areaOf, prefilter } from "./node-suite-areas.ts";
+import type { Area } from "./node-suite-areas.ts";
 import type { GuestRun, Session } from "./harness.ts";
-
-const AREAS = [
-  { area: "fs", pattern: /^test-fs-/, cap: 110 },
-  { area: "path", pattern: /^test-path/, cap: 40 },
-  { area: "events", pattern: /^test-event/, cap: 40 },
-  { area: "util", pattern: /^test-util/, cap: 40 },
-  { area: "buffer", pattern: /^test-buffer/, cap: 50 },
-  { area: "stream", pattern: /^test-stream/, cap: 80 },
-  { area: "timers", pattern: /^test-timers/, cap: 40 },
-  { area: "string_decoder", pattern: /^test-string-decoder/, cap: 40 },
-  { area: "url", pattern: /^test-(url|whatwg-url)/, cap: 40 },
-  { area: "os", pattern: /^test-os/, cap: 40 },
-  { area: "child_process", pattern: /^test-child-process-/, cap: 120 },
-  { area: "signals", pattern: /^test-(signal-|process-kill-|process-remove-all-signal|sigint-)/, cap: 20 },
-  { area: "tty", pattern: /^test-(tty|ttywrap)-/, cap: 20 },
-  { area: "zlib", pattern: /^test-zlib/, cap: 100 },
-  { area: "crypto", pattern: /^test-crypto-(hash|hmac|oneshot-hash|default-shake|random)/, cap: 40 }
-] as const;
-type Area = (typeof AREAS)[number]["area"];
-
-const mod = (names: string): RegExp => new RegExp(`require\\(['"](node:)?(${names})['"]\\)`);
-
-/**
- * Source features the layer does not provide yet; a test matching one is skipped before it runs.
- * A rule naming `except` does not apply to tests of those areas, which exercise the part that exists.
- */
-const PREFILTER: readonly { readonly reason: string; readonly pattern: RegExp; readonly except?: readonly Area[] }[] = [
-  { reason: "needs CLI flags or env (// Flags: / // Env: header)", pattern: /^\/\/ (Flags|Env):/m },
-  { reason: "needs sockets/net/http/dns", pattern: /require\(['"](node:)?(net|http|https|http2|tls|dgram|dns)['"]\)|common\/(net|dns|udp|http2|tls)/ },
-  { reason: "needs crypto beyond digests and random", pattern: /require\(['"](node:)?crypto['"]\)|common\/crypto|\bcrypto\.\w|globalThis\.crypto|webcrypto/, except: ["crypto", "zlib"] },
-  { reason: "needs worker_threads", pattern: /new Worker\(/ },
-  { reason: "needs internals", pattern: /require\(['"]internal\/|internalBinding\(/ },
-  { reason: "needs ESM", pattern: /\bimport\(|\.mjs['"`]/ },
-  { reason: "needs inspector", pattern: mod("inspector") },
-  { reason: "needs vm contexts", pattern: mod("vm") },
-  { reason: "needs fs.watch", pattern: /\.(watch|watchFile|unwatchFile)\(/ },
-  { reason: "needs process.binding", pattern: /process\.binding\(/ },
-  { reason: "needs cluster", pattern: mod("cluster") },
-  { reason: "needs fixtures outside the slice", pattern: /fixtures\.(path|readSync|fileURL|readKey)\(\s*[^'"\s)]|fixturesDir/ }
-];
 
 type Outcome =
   | { readonly kind: "pass" }
@@ -61,14 +23,6 @@ type TestResult = {
   readonly missing: Record<string, string[]>;
   readonly stderr: string;
 };
-
-function areaOf(name: string): Area | undefined {
-  return AREAS.find((entry) => entry.pattern.test(name))?.area;
-}
-
-function prefilter(source: string, area: Area | undefined): string | undefined {
-  return PREFILTER.find((rule) => !(area !== undefined && rule.except?.includes(area)) && rule.pattern.test(source))?.reason;
-}
 
 function literalFixtures(source: string): string[] {
   return [...source.matchAll(/fixtures\.(?:path|readSync|fileURL)\(\s*((?:'[^']*'|"[^"]*")(?:\s*,\s*(?:'[^']*'|"[^"]*"))*)/g)].map((match) =>
@@ -92,6 +46,9 @@ function select(parallelDir: string): void {
   }
   console.log(JSON.stringify({ tests, fixtures: [...fixtures].sort() }, null, 2));
 }
+
+/** A Node worker host gives the layer Node's own ports, not the engine's, so worker_threads runs only in Chrome. */
+const CHROME_ONLY = "worker_threads runs in Chrome only (pnpm test:node-suite-chrome)";
 
 const vendoredTest = path.resolve(import.meta.dirname, "../third_party/node/test");
 const GUEST_ROOT = "/workspace/node/test";
@@ -143,7 +100,7 @@ async function runAll(options: Options): Promise<TestResult[]> {
     const name = rel.slice("parallel/".length);
     const area = areaOf(name);
     if (area === undefined || (options.only !== undefined && !name.includes(options.only))) continue;
-    const reason = prefilter(fs.readFileSync(path.join(vendoredTest, rel), "utf8"), area);
+    const reason = area === "worker" ? CHROME_ONLY : prefilter(fs.readFileSync(path.join(vendoredTest, rel), "utf8"), area);
     if (reason !== undefined) results.push({ name, area, outcome: { kind: "skip", by: "prefilter", reason }, ms: 0, missing: {}, stderr: "" });
     else queue.push({ name, area });
   }

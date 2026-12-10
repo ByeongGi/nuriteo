@@ -165,6 +165,7 @@ export function parseSnapshot(value: unknown): ProcessSnapshot {
   return {
     channels: integer(record, "channels"),
     runners: integer(record, "runners"),
+    threads: integer(record, "threads"),
     processes: processes.map((entry: unknown) => {
       const process = fields(entry);
       const { tasks } = process;

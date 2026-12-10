@@ -112,7 +112,7 @@ async function serve(file: string, search = ""): Promise<string> {
   assert.deepEqual(prelinkOf(await serve("prelink/bundled.mjs")), ["esm.mjs", "lazy.mjs"], "a createRequire alias in an ES module counts");
   assert.deepEqual(prelinkOf(await serve("prelink/esm.mjs")), [], "no require, no prelink");
   const prelink = await host.load({ pathname: "/__vk_prelink/m.js", search: `?u=${encodeURIComponent(JSON.stringify(["/__vfs/x.mjs"]))}` });
-  assert.equal(decoder.decode(prelink.body), 'await Promise.allSettled(["/__vfs/x.mjs"].map((u)=>import(u)));\n', "failures are ignored, as an unreached require would be");
+  assert.equal(decoder.decode(prelink.body), 'await __vk_rt.loading(Promise.allSettled(["/__vfs/x.mjs"].map((u)=>import(u))));\n', "failures are ignored, as an unreached require would be");
   check("prelink: ES modules a served module reaches through literal requires load before it runs");
 }
 
