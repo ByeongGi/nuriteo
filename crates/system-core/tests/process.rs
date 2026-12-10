@@ -301,3 +301,17 @@ fn ppoll_unblocks_its_mask_atomically_and_restores_it() {
         "the handler restores the old mask"
     );
 }
+
+#[test]
+fn sigpending_rejects_a_large_set_size_before_touching_the_buffer() {
+    let mut rig = Rig::new();
+    let mut frame = FrameBuilder::new(nr::RT_SIGPENDING, 1);
+    frame.output(0, 8).arg(1, 16);
+    assert_eq!(
+        call(&mut rig.kernel, rig.shell, &frame).0,
+        errno(Errno::EINVAL)
+    );
+    let mut frame = FrameBuilder::new(nr::RT_SIGPENDING, 1);
+    frame.output(0, 4).arg(1, 4);
+    assert_eq!(call(&mut rig.kernel, rig.shell, &frame), (0, vec![0; 4]));
+}

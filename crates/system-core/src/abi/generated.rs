@@ -5263,7 +5263,7 @@ pub(super) fn decode_args<'f>(
             sigsetsize: uint(a[3]),
         }),
         nr::RT_SIGPENDING => Syscall::RtSigpending(RtSigpendingArgs {
-            set: r.output(a[0], len(a[1]))?,
+            set: r.output(a[0], len(a[1]).min(8))?,
             sigsetsize: uint(a[1]),
         }),
         nr::RT_SIGTIMEDWAIT => Syscall::RtSigtimedwait(RtSigtimedwaitArgs {

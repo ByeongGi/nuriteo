@@ -248,7 +248,10 @@ function argIndex(call, name) {
 }
 
 function regionLength(call, arg) {
-  if (arg.size.arg) return `len(a[${argIndex(call, arg.size.arg)}])`;
+  if (arg.size.arg) {
+    const length = `len(a[${argIndex(call, arg.size.arg)}])`;
+    return arg.size.max ? `${length}.min(${arg.size.max})` : length;
+  }
   if (arg.size.struct) return `${structName(arg.size.struct)}::SIZE as u64`;
   if (arg.size.fixed) return `${arg.size.fixed}`;
   throw new Error(`${call.name}.${arg.name}: unsupported size source`);

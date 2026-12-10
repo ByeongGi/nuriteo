@@ -3607,7 +3607,8 @@
           "type": "bytes",
           "dir": "out",
           "size": {
-            "arg": "sigsetsize"
+            "arg": "sigsetsize",
+            "max": 8
           },
           "written": "all"
         },
