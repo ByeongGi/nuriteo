@@ -27,7 +27,8 @@ function control(data: unknown): Control | undefined {
   return typeof data === "object" && data !== null && Object.hasOwn(data, CONTROL) ? (data as Control) : undefined;
 }
 
-type Message = { readonly data: unknown; readonly ports: readonly object[]; readonly type: "message" | "messageerror" };
+/** `close` is the entangled end's close, queued behind the messages it sent first. */
+type Message = { readonly data: unknown; readonly ports: readonly object[]; readonly type: "message" | "messageerror" | "close" };
 
 /**
  * One end as Node sees it. `queue` is Node's incoming queue: messages the engine delivered that
@@ -173,6 +174,10 @@ export class PortHub {
     return this.adopt(this.#host.broadcast(name), "broadcast");
   }
 
+  isClosed(port: object): boolean {
+    return this.#states.get(port)?.closed === true;
+  }
+
   isPort(value: unknown): boolean {
     return typeof value === "object" && value !== null && this.#states.get(value)?.kind === "port";
   }
@@ -203,7 +208,9 @@ export class PortHub {
     const state = this.#states.get(port);
     if (state === undefined || state.closed) return;
     const peer = this.#localPeer(port);
-    if (notifyPeer && peer !== undefined) this.close(peer, false);
+    const peerState = peer === undefined ? undefined : this.#states.get(peer);
+    if (notifyPeer && peer !== undefined && peerState?.receiving === true) this.#enqueue(peer, peerState, { data: undefined, ports: [], type: "close" });
+    else if (notifyPeer && peer !== undefined) this.close(peer, false);
     else if (notifyPeer && state.kind === "port") this.#host.post(port, { [CONTROL]: "close" }, []);
     // A closing handle keeps the loop alive in libuv, but the close a peer hears arrives as a
     // message on its own port: it keeps the loop alive only while ref'd, and runs only while receiving.
@@ -354,6 +361,7 @@ export class PortHub {
   }
 
   #dispatch(port: object, message: Message): void {
+    if (message.type === "close") return this.close(port, false);
     const emitMessage = this.#rt.perContextExports["emitMessage"];
     if (typeof emitMessage !== "function") return;
     this.#rt.loop.callback(() => Reflect.apply(emitMessage, port, [message.data, message.ports, message.type]));
@@ -545,6 +553,10 @@ export function messagingBinding(rt: Runtime): BindingObject {
     stopMessagePort: (port: object) => hub.stop(port),
     checkMessagePort: (value: unknown) => hub.isPort(value),
     drainMessagePort: (port: object) => hub.drain(port),
+    moveMessagePortToContext: (port: object) => {
+      if (hub.isClosed(port)) throw nodeError(Error, "ERR_CLOSED_MESSAGE_PORT", "Cannot send data on closed MessagePort");
+      throw nodeError(Error, "ERR_NODE_LAYER_BINDING_NOT_IMPLEMENTED", "moveMessagePortToContext needs a second realm, which a worker cannot create (design 8.5)");
+    },
     receiveMessageOnPort: (port: object) => {
       if (!hub.isPort(port)) throw nodeError(TypeError, "ERR_INVALID_ARG_TYPE", 'The "port" argument must be a MessagePort instance');
       return hub.receive(port);
