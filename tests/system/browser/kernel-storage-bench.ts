@@ -55,10 +55,16 @@ try {
   const page = await browser.newPage();
   const headers = { "Cross-Origin-Resource-Policy": "same-origin" };
   await page.route("**/kernel_wasm.wasm", (route) => route.fulfill({ body: fs.readFileSync(wasmPath), headers: { ...headers, "Content-Type": "application/wasm" } }));
-  await page.route("**/bench-tree.bin", (route) => route.fulfill({ body: tree, headers: { ...headers, "Content-Type": "application/octet-stream" } }));
+  const PART = 32 << 20;
+  await page.route("**/bench-tree/*", (route) => {
+    const index = Number(new URL(route.request().url()).pathname.split("/").pop());
+    route.fulfill({ body: tree.subarray(index * PART, (index + 1) * PART), headers: { ...headers, "Content-Type": "application/octet-stream" } });
+  });
+  page.on("console", (message) => console.error(`page: ${message.text()}`));
+  page.on("crash", () => console.error("page: the renderer crashed"));
   await page.goto(baseUrl, { waitUntil: "load" });
   const rows = await page.evaluate(
-    async ({ runs, durationMs }) => {
+    async ({ runs, durationMs, parts, size }) => {
       const { KernelWorkerClient } = await import("/packages/browser-host/src/kernel/kernel-worker-client.ts");
       const { AsyncClient, attachChannel } = await import("/packages/protocol/src/kernel-channel/index.ts");
       const { asyncSys } = await import("/packages/protocol/src/sys/index.ts");
@@ -66,7 +72,13 @@ try {
       const { removeOpfsProject } = await import("/packages/browser-host/src/storage-opfs/opfs-directory.ts");
       const { open: O, at: AT } = SYSCALL_FLAGS;
       const wasm = await WebAssembly.compileStreaming(fetch("/kernel_wasm.wasm"));
-      const packed = await (await fetch("/bench-tree.bin")).arrayBuffer();
+      const packedBytes = new Uint8Array(size);
+      for (let index = 0, at = 0; index < parts; index += 1) {
+        const part = new Uint8Array(await (await fetch(`/bench-tree/${index}`)).arrayBuffer());
+        packedBytes.set(part, at);
+        at += part.length;
+      }
+      const packed = packedBytes.buffer;
       const file = "/workspace/bench/f4k";
       const boot = async (storage) => {
         const started = performance.now();
@@ -151,12 +163,14 @@ try {
           await main.close(fd);
           const before = await kernel.client.storageStats();
           const snapshot = before.device === undefined ? undefined : structuredClone(before.device);
-          const loaded = await guest(kernel.client, { script: "unpack", root: "/workspace/node_modules", tree: packed.slice(0) });
+          const copy = packed.slice(0);
+          const loaded = await guest(kernel.client, { script: "unpack", root: "/workspace/node_modules", tree: copy }, [copy]);
           const syncStarted = performance.now();
           await kernel.client.sync();
           const syncMs = performance.now() - syncStarted;
           const after = await kernel.client.storageStats();
           const walked = await guest(kernel.client, { script: "walk", root: "/workspace/node_modules" });
+          const walkedStats = await kernel.client.storageStats();
           const statUs = await perCall(kernel.client, "newfstatat");
           const openReadCloseUs = await perCall(kernel.client, "openReadClose");
           await kernel.client.stop();
@@ -174,6 +188,12 @@ try {
             listMs: +walked.listMs.toFixed(1),
             statMs: +walked.statMs.toFixed(1),
             readAllMs: +walked.readMs.toFixed(1),
+            ...(walkedStats.device === undefined
+              ? {}
+              : {
+                  walkReadCalls: walkedStats.device.read.calls - after.device.read.calls,
+                  walkReadMs: +(walkedStats.device.read.ms - after.device.read.ms).toFixed(1)
+                }),
             checksum: walked.checksum,
             statUs: +statUs.toFixed(2),
             openReadCloseUs: +openReadCloseUs.toFixed(2)
@@ -199,7 +219,7 @@ try {
       }
       return out;
     },
-    { runs, durationMs }
+    { runs, durationMs, parts: Math.ceil(tree.length / (32 << 20)), size: tree.length }
   );
   for (const row of rows) console.log(JSON.stringify(row));
   const median = (values: number[]) => {

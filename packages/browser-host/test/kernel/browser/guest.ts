@@ -145,8 +145,10 @@ addEventListener("message", (event: MessageEvent<unknown>) => {
       started = performance.now();
       const sizes = found.map((file) => sys.newfstatat(AT.AT_FDCWD, file, 0).st_size);
       const statMs = performance.now() - started;
-      started = performance.now();
-      const contents = found.map((file, at) => {
+      let checksum = 0;
+      let readMs = 0;
+      found.forEach((file, at) => {
+        const began = performance.now();
         const fd = sys.openat(AT.AT_FDCWD, file, O.O_RDONLY, 0);
         const size = sizes[at] ?? 0;
         const out = new Uint8Array(size);
@@ -157,10 +159,9 @@ addEventListener("message", (event: MessageEvent<unknown>) => {
           done += part.byteLength;
         }
         sys.close(fd);
-        return out;
+        readMs += performance.now() - began;
+        checksum = (checksum + fnv1a(out)) >>> 0;
       });
-      const readMs = performance.now() - started;
-      const checksum = contents.reduce((total, bytes) => (total + fnv1a(bytes)) >>> 0, 0);
       postMessage({ kind: "result", listMs, statMs, readMs, files: found.length, checksum });
       return;
     }
