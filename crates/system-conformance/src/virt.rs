@@ -20,6 +20,10 @@ pub const ROOT: &str = "/tmp/conformance";
 /// User and group the virtual kernel runs processes as.
 const USER: u32 = 1000;
 
+/// Clock jumps one step may take before it counts as never returning, as the Linux runner's
+/// time limit does.
+const MAX_JUMPS: usize = 1000;
+
 /// A kernel with the scratch directory set up, driven one step at a time.
 #[derive(Debug)]
 pub struct Session {
@@ -140,9 +144,11 @@ impl Session {
 
     /// Lets time pass until step `index` returns, or gives up when no deadline is pending.
     fn finish(&mut self, index: usize, now: usize) {
+        let mut jumps = 0;
         while self.outcomes[index].is_none() {
+            jumps += 1;
             match self.clock.wake_request() {
-                Some(wake) if wake > self.clock.monotonic() => {
+                Some(wake) if wake > self.clock.monotonic() && jumps <= MAX_JUMPS => {
                     self.clock.advance_to(wake);
                     self.kernel.tick();
                     self.collect(now);
