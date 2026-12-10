@@ -12,6 +12,7 @@ export const BIN = "/bin";
 
 export const NODE_PATH = `${BIN}/node`;
 export const SH_PATH = `${BIN}/sh`;
+export const BASH_PATH = `${BIN}/bash`;
 export const ENV_PATH = "/usr/bin/env";
 
 /** glibc's search path for `execvp` when `PATH` is unset. */

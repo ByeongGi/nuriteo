@@ -1,0 +1,101 @@
+{
+ "reference": "coreutils 9.1-1, dash 0.5.12-2, diffutils 1:3.8-4, findutils 4.9.0-4, grep 3.8-5, sed 4.9-1+deb12u1",
+ "cases": {
+  "empty": {
+   "hash": "b2596d2f97d1a151",
+   "stdout": "sub\nx.js\ny.json\n",
+   "stderr": "",
+   "status": 0
+  },
+  "not-empty": {
+   "hash": "9f719c0bc8d3d6f7",
+   "stdout": "status 1\n",
+   "stderr": "rmdir: failed to remove 'dir': Directory not empty\n",
+   "status": 0
+  },
+  "ignore-non-empty": {
+   "hash": "14be0d4756e77d64",
+   "stdout": "status 0\nsub\nx.js\ny.json\n",
+   "stderr": "",
+   "status": 0
+  },
+  "missing": {
+   "hash": "4c975065bc02adf9",
+   "stdout": "status 1\n",
+   "stderr": "rmdir: failed to remove 'nope': No such file or directory\n",
+   "status": 0
+  },
+  "file": {
+   "hash": "ba12117019f2d8fd",
+   "stdout": "status 1\n",
+   "stderr": "rmdir: failed to remove 'a.txt': Not a directory\n",
+   "status": 0
+  },
+  "symlink-to-dir": {
+   "hash": "a710aef8ebce85ec",
+   "stdout": "status 1\n",
+   "stderr": "rmdir: failed to remove 'dirlink': Not a directory\n",
+   "status": 0
+  },
+  "parents": {
+   "hash": "e69ffa00e6eb3405",
+   "stdout": "status 2\n",
+   "stderr": "ls: cannot access 'a': No such file or directory\n",
+   "status": 0
+  },
+  "parents-verbose": {
+   "hash": "a1c2bab98125ec8f",
+   "stdout": "rmdir: removing directory, 'a/b/c'\nrmdir: removing directory, 'a/b'\nrmdir: removing directory, 'a'\n",
+   "stderr": "",
+   "status": 0
+  },
+  "parents-stops-at-non-empty": {
+   "hash": "321f24232ccdfc9c",
+   "stdout": "status 1\ndir\n",
+   "stderr": "rmdir: failed to remove directory 'dir': Directory not empty\n",
+   "status": 0
+  },
+  "parents-ignore": {
+   "hash": "9fe71367995fbd93",
+   "stdout": "status 0\nsub\nx.js\ny.json\n",
+   "stderr": "",
+   "status": 0
+  },
+  "parents-trailing-slash": {
+   "hash": "44fcbde8a17cda39",
+   "stdout": "status 0\n",
+   "stderr": "ls: cannot access 'a': No such file or directory\n",
+   "status": 2
+  },
+  "verbose": {
+   "hash": "01ff4b228c303031",
+   "stdout": "rmdir: removing directory, 'dir/empty'\n",
+   "stderr": "",
+   "status": 0
+  },
+  "dot": {
+   "hash": "ece3c861082731d0",
+   "stdout": "status 1\n",
+   "stderr": "rmdir: failed to remove '.': Invalid argument\n",
+   "status": 0
+  },
+  "readonly-parent": {
+   "hash": "1071949a7b284070",
+   "stdout": "status 1\n",
+   "stderr": "rmdir: failed to remove 't/u': Permission denied\n",
+   "status": 0
+  },
+  "no-operand": {
+   "hash": "1698049902c56501",
+   "stdout": "status 1\n",
+   "stderr": "rmdir: missing operand\nTry 'rmdir --help' for more information.\n",
+   "status": 0
+  },
+  "bad-option": {
+   "hash": "ae863a8d9124ebbe",
+   "stdout": "status 1\n",
+   "stderr": "rmdir: invalid option -- 'z'\nTry 'rmdir --help' for more information.\n",
+   "status": 0
+  }
+ }
+}

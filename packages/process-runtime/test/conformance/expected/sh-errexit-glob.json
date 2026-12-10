@@ -1,0 +1,377 @@
+{
+ "reference": "coreutils 9.1-1, dash 0.5.12-2, diffutils 1:3.8-4, findutils 4.9.0-4, grep 3.8-5, sed 4.9-1+deb12u1",
+ "cases": {
+  "e-simple": {
+   "hash": "4166fd3a00ebb0c7",
+   "stdout": "a\n",
+   "stderr": "",
+   "status": 1
+  },
+  "e-if-test": {
+   "hash": "7294aae703faf420",
+   "stdout": "survived\n",
+   "stderr": "",
+   "status": 0
+  },
+  "e-while-test": {
+   "hash": "e55db1d4cbc8ae97",
+   "stdout": "survived\n",
+   "stderr": "",
+   "status": 0
+  },
+  "e-and-left": {
+   "hash": "c83b3e0f442a3c2b",
+   "stdout": "survived\n",
+   "stderr": "",
+   "status": 0
+  },
+  "e-or-left": {
+   "hash": "f758987920dfbae4",
+   "stdout": "rescued\nsurvived\n",
+   "stderr": "",
+   "status": 0
+  },
+  "e-and-last": {
+   "hash": "a72d000d3b04811d",
+   "stdout": "",
+   "stderr": "",
+   "status": 1
+  },
+  "e-bang": {
+   "hash": "fbba641ec83d58d5",
+   "stdout": "survived\n",
+   "stderr": "",
+   "status": 0
+  },
+  "e-pipeline-middle": {
+   "hash": "dca7b85052d23fed",
+   "stdout": "survived\n",
+   "stderr": "",
+   "status": 0
+  },
+  "e-pipeline-last": {
+   "hash": "1902948e7978e8d2",
+   "stdout": "",
+   "stderr": "",
+   "status": 1
+  },
+  "e-subshell": {
+   "hash": "2ae5bd41ad0a0acc",
+   "stdout": "",
+   "stderr": "",
+   "status": 1
+  },
+  "e-subshell-inner": {
+   "hash": "769d2308f79cd69c",
+   "stdout": "",
+   "stderr": "",
+   "status": 1
+  },
+  "e-group": {
+   "hash": "fd319c3f27add3d1",
+   "stdout": "",
+   "stderr": "",
+   "status": 1
+  },
+  "e-function": {
+   "hash": "fbcbf67fe7da328c",
+   "stdout": "",
+   "stderr": "",
+   "status": 1
+  },
+  "e-function-in-cond": {
+   "hash": "e3a5af3602f36bf8",
+   "stdout": "in-f\nt\nsurvived\n",
+   "stderr": "",
+   "status": 0
+  },
+  "e-function-or": {
+   "hash": "1b536f6a4d3adf3b",
+   "stdout": "in-f\nrescued\nsurvived\n",
+   "stderr": "",
+   "status": 0
+  },
+  "e-cmdsub-assignment": {
+   "hash": "e0f142be43956a6a",
+   "stdout": "",
+   "stderr": "",
+   "status": 1
+  },
+  "e-cmdsub-arg": {
+   "hash": "afb3ecd735abba57",
+   "stdout": "still\nsurvived\n",
+   "stderr": "",
+   "status": 0
+  },
+  "e-cmdsub-inner": {
+   "hash": "b5be969e478ff3e4",
+   "stdout": "",
+   "stderr": "",
+   "status": 1
+  },
+  "e-loop-body": {
+   "hash": "08ca9980aa15d1b3",
+   "stdout": "1\n",
+   "stderr": "",
+   "status": 1
+  },
+  "e-case": {
+   "hash": "5d2395ea0e855e66",
+   "stdout": "",
+   "stderr": "",
+   "status": 1
+  },
+  "e-return-status": {
+   "hash": "c90f953b467ff061",
+   "stdout": "",
+   "stderr": "",
+   "status": 2
+  },
+  "e-eval": {
+   "hash": "a625edb642cc9303",
+   "stdout": "",
+   "stderr": "",
+   "status": 1
+  },
+  "e-off": {
+   "hash": "6321cf029fb0f681",
+   "stdout": "survived\n",
+   "stderr": "",
+   "status": 0
+  },
+  "e-exit-status": {
+   "hash": "5ebdaab87a3f6d31",
+   "stdout": "",
+   "stderr": "",
+   "status": 7
+  },
+  "e-in-trap": {
+   "hash": "f4a141ffd8381512",
+   "stdout": "trap 1\n",
+   "stderr": "",
+   "status": 1
+  },
+  "e-and-chain-mid": {
+   "hash": "bc3fc7edd7279d4c",
+   "stdout": "survived\n",
+   "stderr": "",
+   "status": 0
+  },
+  "e-negated-function": {
+   "hash": "c84d746341cfe856",
+   "stdout": "inside\nsurvived\n",
+   "stderr": "",
+   "status": 0
+  },
+  "pipefail": {
+   "hash": "d34154b6524dfa6f",
+   "stdout": "",
+   "stderr": "sh: 1: set: Illegal option -o pipefail\n",
+   "status": 2
+  },
+  "pipefail-off": {
+   "hash": "b896dc72ec9fbe67",
+   "stdout": "0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "glob-star": {
+   "hash": "e7af7a416146eeca",
+   "stdout": "a.txt b.txt crlf.txt csv.txt lines.txt new.txt noeol.txt old.txt space name.txt tabs.txt utf8.txt words.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "glob-question": {
+   "hash": "93824f581e318426",
+   "stdout": "a.txt b.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "glob-bracket": {
+   "hash": "e9320ffbdd177f3a",
+   "stdout": "a.txt b.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "glob-bracket-negate": {
+   "hash": "7f07614593253d22",
+   "stdout": "[!ab].txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "glob-bracket-caret": {
+   "hash": "fd18312ffa5dcbca",
+   "stdout": "a.txt b.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "glob-class": {
+   "hash": "69ab891a6c04d815",
+   "stdout": "a.txt b.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "glob-range": {
+   "hash": "8a0e7282e261af27",
+   "stdout": "a.txt b.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "glob-no-match": {
+   "hash": "4a4a34288fa0636f",
+   "stdout": "*.nomatch\nzz*\n",
+   "stderr": "",
+   "status": 0
+  },
+  "glob-dotfiles-hidden": {
+   "hash": "0a8d7e60f405e8ce",
+   "stdout": "*hidden*\n.hidden\n",
+   "stderr": "",
+   "status": 0
+  },
+  "glob-dot-star": {
+   "hash": "e7e7123683a2b075",
+   "stdout": ". .. .hidden\n",
+   "stderr": "",
+   "status": 0
+  },
+  "glob-dir": {
+   "hash": "e39227d6d1d31f53",
+   "stdout": "dir/empty dir/sub dir/x.js dir/y.json\n",
+   "stderr": "",
+   "status": 0
+  },
+  "glob-dir-dotfiles": {
+   "hash": "91237972517a6247",
+   "stdout": "dir/. dir/.. dir/.dot\n",
+   "stderr": "",
+   "status": 0
+  },
+  "glob-two-levels": {
+   "hash": "e9442d7234b380a5",
+   "stdout": "dir/sub/deep.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "glob-star-dir": {
+   "hash": "96590170a26ec247",
+   "stdout": "dir/ dirlink/ ro/\n",
+   "stderr": "",
+   "status": 0
+  },
+  "glob-absolute": {
+   "hash": "0c8644aed2be7f62",
+   "stdout": "/tmp/t/sh-errexit-glob.glob-absolute/dir/sub\n",
+   "stderr": "",
+   "status": 0
+  },
+  "glob-quoted": {
+   "hash": "845acef07c8d3a1c",
+   "stdout": "*.txt *.txt *.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "glob-partly-quoted": {
+   "hash": "2986e3fec31d0b57",
+   "stdout": "a.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "glob-var": {
+   "hash": "20094529f1d8126f",
+   "stdout": "x.js *.js\n",
+   "stderr": "",
+   "status": 0
+  },
+  "glob-var-bracket": {
+   "hash": "fde6bfec15dda05f",
+   "stdout": "x.js y.json\n",
+   "stderr": "",
+   "status": 0
+  },
+  "glob-space-names": {
+   "hash": "52f0e4cf1b4a9934",
+   "stdout": "space name.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "glob-for": {
+   "hash": "0f0a26466d259a52",
+   "stdout": "<a.txt>\n<b.txt>\n<crlf.txt>\n<csv.txt>\n<lines.txt>\n<new.txt>\n<noeol.txt>\n<old.txt>\n<space name.txt>\n<tabs.txt>\n<utf8.txt>\n<words.txt>\n",
+   "stderr": "",
+   "status": 0
+  },
+  "glob-sorted": {
+   "hash": "523aec2f7b34c21b",
+   "stdout": "B C a b\n",
+   "stderr": "",
+   "status": 0
+  },
+  "glob-noglob": {
+   "hash": "7c8b945d96a943f5",
+   "stdout": "*.txt\na.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "glob-in-assignment-literal": {
+   "hash": "4c5628dafaa7d58a",
+   "stdout": "*.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "glob-cmdsub-result": {
+   "hash": "5b0c2b21782caecb",
+   "stdout": "*.json\ny.json\n",
+   "stderr": "",
+   "status": 0
+  },
+  "glob-escaped-in-var": {
+   "hash": "c7133b00ff9a2620",
+   "stdout": "q\\*q\n",
+   "stderr": "",
+   "status": 0
+  },
+  "glob-symlink": {
+   "hash": "4390a56339fc98c6",
+   "stdout": "link dirlink/x.js\n",
+   "stderr": "",
+   "status": 0
+  },
+  "glob-broken-symlink": {
+   "hash": "eab50fcdb9542cc7",
+   "stdout": "broken\n",
+   "stderr": "",
+   "status": 0
+  },
+  "glob-unreadable-ignored": {
+   "hash": "9966250116606d23",
+   "stdout": "ro/locked.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "glob-bracket-unclosed": {
+   "hash": "23617dd0c6e410b6",
+   "stdout": "[ab\n",
+   "stderr": "",
+   "status": 0
+  },
+  "glob-trailing-slash-file": {
+   "hash": "59d2ebda2ba3d56a",
+   "stdout": "a.tx*/\n",
+   "stderr": "",
+   "status": 0
+  },
+  "glob-case-sensitive": {
+   "hash": "61f8cfdae3ede646",
+   "stdout": "A*.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "glob-many": {
+   "hash": "5e69b49ad32144dc",
+   "stdout": "50\nf0 f1 f10\n",
+   "stderr": "",
+   "status": 0
+  }
+ }
+}

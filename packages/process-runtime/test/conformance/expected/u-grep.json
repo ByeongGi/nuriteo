@@ -1,0 +1,893 @@
+{
+ "reference": "coreutils 9.1-1, dash 0.5.12-2, diffutils 1:3.8-4, findutils 4.9.0-4, grep 3.8-5, sed 4.9-1+deb12u1",
+ "cases": {
+  "basic": {
+   "hash": "c3347d8ba1e30f9d",
+   "stdout": "alpha\n",
+   "stderr": "",
+   "status": 0
+  },
+  "no-match": {
+   "hash": "fc99a333cf7f57ce",
+   "stdout": "status 1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "stdin": {
+   "hash": "d8daef79d955e1a1",
+   "stdout": "abc\nbcd\n",
+   "stderr": "",
+   "status": 0
+  },
+  "stdin-dash": {
+   "hash": "6b142f24090ea974",
+   "stdout": "(standard input):cat\na.txt:alpha\na.txt:beta\na.txt:gamma\n",
+   "stderr": "",
+   "status": 0
+  },
+  "multiple-files": {
+   "hash": "2c3cbb8188de6ec4",
+   "stdout": "a.txt:alpha\na.txt:beta\na.txt:gamma\nwords.txt:pear\nwords.txt:apple\nwords.txt:apple\nwords.txt:Banana\n",
+   "stderr": "",
+   "status": 0
+  },
+  "ignore-case": {
+   "hash": "823811996cef6c0e",
+   "stdout": "Banana\napple\napple\n",
+   "stderr": "",
+   "status": 0
+  },
+  "invert": {
+   "hash": "81696d0743f698d3",
+   "stdout": "",
+   "stderr": "",
+   "status": 1
+  },
+  "invert-count": {
+   "hash": "35120c68cf184efd",
+   "stdout": "8\n",
+   "stderr": "",
+   "status": 0
+  },
+  "line-number": {
+   "hash": "7944aab631239605",
+   "stdout": "lines.txt:1:line 1\nlines.txt:2:line 2\nlines.txt:3:line 3\nlines.txt:4:line 4\nlines.txt:5:line 5\nlines.txt:6:line 6\nlines.txt:7:line 7\nlines.txt:8:line 8\nlines.txt:9:line 9\nlines.txt:10:line 10\nlines.txt:11:line 11\nlines.txt:12:line 12\nlines.txt:13:line 13\nlines.txt:14:line 14\nlines.txt:15:line 15\nlines.txt:16:line 16\nlines.txt:17:line 17\nlines.txt:18:line 18\nlines.txt:19:line 19\nlines.txt:20:line 20\na.txt:2:beta\n",
+   "stderr": "",
+   "status": 0
+  },
+  "count": {
+   "hash": "c35fff18b8c8a31d",
+   "stdout": "a.txt:3\nb.txt:0\nempty:0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "count-single": {
+   "hash": "212255b85f61a528",
+   "stdout": "20\n",
+   "stderr": "",
+   "status": 0
+  },
+  "files-with-matches": {
+   "hash": "404206bd3430e38e",
+   "stdout": "a.txt\nwords.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "files-without-match": {
+   "hash": "b7dfe0e8d537487c",
+   "stdout": "b.txt\nempty\nstatus 0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "quiet": {
+   "hash": "76a71b6795fffd4f",
+   "stdout": "0\n1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "quiet-missing-match": {
+   "hash": "4d27a9764b34cfc0",
+   "stdout": "0\n",
+   "stderr": "grep: nope: No such file or directory\n",
+   "status": 0
+  },
+  "silent": {
+   "hash": "196022a5d86bf52a",
+   "stdout": "a.txt:alpha\n2\n",
+   "stderr": "",
+   "status": 0
+  },
+  "only-matching": {
+   "hash": "10ba9902d825f4f0",
+   "stdout": "a.txt:lpha\nb.txt:line\n",
+   "stderr": "",
+   "status": 0
+  },
+  "only-matching-n": {
+   "hash": "04885e626f98b98d",
+   "stdout": "2:e\n",
+   "stderr": "",
+   "status": 0
+  },
+  "byte-offset": {
+   "hash": "e3b004743782d45e",
+   "stdout": "6:beta\n7:e\n",
+   "stderr": "",
+   "status": 0
+  },
+  "word": {
+   "hash": "800840a6ec3e5797",
+   "stdout": "fig\nfig\nfig\n1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "word-retry": {
+   "hash": "3fbb53768f46f64a",
+   "stdout": "foo\n",
+   "stderr": "",
+   "status": 0
+  },
+  "line-regexp": {
+   "hash": "4d194289d33199d6",
+   "stdout": "apple\napple\n1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "no-filename": {
+   "hash": "870323e49a587c4a",
+   "stdout": "alpha\nbeta\ngamma\n",
+   "stderr": "",
+   "status": 0
+  },
+  "with-filename": {
+   "hash": "328075f72ad58222",
+   "stdout": "a.txt:alpha\n",
+   "stderr": "",
+   "status": 0
+  },
+  "regexp-option": {
+   "hash": "8573f298a6bcd93f",
+   "stdout": "alpha\ngamma\n",
+   "stderr": "",
+   "status": 0
+  },
+  "regexp-dash-pattern": {
+   "hash": "dd47abb9a85255ec",
+   "stdout": "-3\n",
+   "stderr": "",
+   "status": 0
+  },
+  "multi-pattern-newline": {
+   "hash": "f3b7d129fa2349f3",
+   "stdout": "alpha\ngamma\n",
+   "stderr": "",
+   "status": 0
+  },
+  "file-option": {
+   "hash": "ce210c1501b6563b",
+   "stdout": "a.txt:beta\nb.txt:four five\n",
+   "stderr": "",
+   "status": 0
+  },
+  "file-option-empty": {
+   "hash": "309f5715c61523b8",
+   "stdout": "1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "file-option-missing": {
+   "hash": "ede6777e3479c313",
+   "stdout": "2\n",
+   "stderr": "grep: nope: No such file or directory\n",
+   "status": 0
+  },
+  "empty-pattern": {
+   "hash": "a53575b60857fbf5",
+   "stdout": "3\n",
+   "stderr": "",
+   "status": 0
+  },
+  "max-count": {
+   "hash": "1a3a74c619c6c6e1",
+   "stdout": "line 1\nline 2\n1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "max-count-zero": {
+   "hash": "6962476383dfa1cd",
+   "stdout": "1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "after-context": {
+   "hash": "71a25d7bec3ffc43",
+   "stdout": "line 5\nline 6\nline 7\n",
+   "stderr": "",
+   "status": 0
+  },
+  "before-context": {
+   "hash": "794485cd9483c2e3",
+   "stdout": "line 3\nline 4\nline 5\n",
+   "stderr": "",
+   "status": 0
+  },
+  "context": {
+   "hash": "a34f9c82f8727f2b",
+   "stdout": "line 2\nline 3\nline 4\n--\nline 8\nline 9\nline 10\n",
+   "stderr": "",
+   "status": 0
+  },
+  "context-merge": {
+   "hash": "583c6ed3a4c43e73",
+   "stdout": "line 1\nline 2\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8\n",
+   "stderr": "",
+   "status": 0
+  },
+  "context-number": {
+   "hash": "c972114db2fcef38",
+   "stdout": "9-line 9\n10:line 10\n11-line 11\n",
+   "stderr": "",
+   "status": 0
+  },
+  "context-files": {
+   "hash": "5f828caea17a2c52",
+   "stdout": "a.txt:alpha\na.txt:beta\na.txt:gamma\n--\nnoeol.txt:no newline at end\n",
+   "stderr": "",
+   "status": 0
+  },
+  "context-digits": {
+   "hash": "4d18bf47a3a58d29",
+   "stdout": "line 6\nline 7\nline 8\n",
+   "stderr": "",
+   "status": 0
+  },
+  "recursive": {
+   "hash": "1e80b6f4f8d7a3a2",
+   "stdout": "dir/sub/deep.txt:deep alpha\ndir/sub/deep.txt:deep beta\n",
+   "stderr": "",
+   "status": 0
+  },
+  "recursive-order": {
+   "hash": "c1bd2317a69f41a1",
+   "stdout": "dir/sub/z.js\ndir/sub/deep.txt\ndir/x.js\ndir/sub/z.js:1\ndir/sub/deep.txt:2\n",
+   "stderr": "",
+   "status": 0
+  },
+  "recursive-cwd": {
+   "hash": "d03671eea474304b",
+   "stdout": "dir/sub/deep.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "recursive-n": {
+   "hash": "36db5c16982f77dd",
+   "stdout": "./dir/sub/deep.txt:1:deep alpha\n",
+   "stderr": "",
+   "status": 0
+  },
+  "recursive-include": {
+   "hash": "05630fac4fd2b573",
+   "stdout": "dir/x.js:console.log('x');\n./dir/sub/deep.txt:deep alpha\n",
+   "stderr": "",
+   "status": 0
+  },
+  "recursive-exclude": {
+   "hash": "8a063fce31ce2c76",
+   "stdout": "dir/sub/deep.txt:deep alpha\ndir/sub/deep.txt:deep beta\n",
+   "stderr": "",
+   "status": 0
+  },
+  "recursive-exclude-dir": {
+   "hash": "8ec489bd45e70a1c",
+   "stdout": "dir/x.js:console.log('x');\n1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "recursive-symlink": {
+   "hash": "4dbef1a76679517e",
+   "stdout": "./dir/sub/deep.txt:deep beta\ndirlink/sub/deep.txt:deep beta\n1\n2\n",
+   "stderr": "grep: ./broken: No such file or directory\n",
+   "status": 0
+  },
+  "recursive-h": {
+   "hash": "f3f7096965c316a1",
+   "stdout": "deep alpha\ndeep beta\n",
+   "stderr": "",
+   "status": 0
+  },
+  "recursive-file-operand": {
+   "hash": "e7243340b9390482",
+   "stdout": "alpha\n",
+   "stderr": "",
+   "status": 0
+  },
+  "directory-operand": {
+   "hash": "657ea5a7dd91d93c",
+   "stdout": "a.txt:alpha\n2\n",
+   "stderr": "grep: dir: Is a directory\n",
+   "status": 0
+  },
+  "directory-skip": {
+   "hash": "c06feffa97401a69",
+   "stdout": "a.txt:alpha\n0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "missing-file": {
+   "hash": "e2cd0603be5eb1ec",
+   "stdout": "2\n",
+   "stderr": "grep: nope: No such file or directory\n",
+   "status": 0
+  },
+  "missing-and-match": {
+   "hash": "a27277133a6646b3",
+   "stdout": "a.txt:alpha\n2\n",
+   "stderr": "grep: nope: No such file or directory\n",
+   "status": 0
+  },
+  "no-pattern": {
+   "hash": "ba017a5c665acc9a",
+   "stdout": "2\n",
+   "stderr": "Usage: grep [OPTION]... PATTERNS [FILE]...\nTry 'grep --help' for more information.\n",
+   "status": 0
+  },
+  "bad-option": {
+   "hash": "6791d1515b7bf4e9",
+   "stdout": "2\n",
+   "stderr": "grep: invalid option -- 'k'\nUsage: grep [OPTION]... PATTERNS [FILE]...\nTry 'grep --help' for more information.\n",
+   "status": 0
+  },
+  "binary": {
+   "hash": "e7b95b6340cc59d6",
+   "stdout": "2\n0\n",
+   "stderr": "grep: bin.dat: binary file matches\n",
+   "status": 0
+  },
+  "binary-text": {
+   "hash": "09a0ea2dc70c3cb5",
+   "stdout": "^K^L^M^N^O^P^Q^R^S^T^U^V^W^X^Y^Z^[^\\^]^^^_ !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~^?M-^@M-^AM-^BM-^CM-^DM-^EM-^FM-^GM-^HM-^IM-^JM-^KM-^LM-^MM-^NM-^OM-^PM-^QM-^RM-^SM-^TM-^UM-^VM-^WM-^XM-^YM-^ZM-^[M-^\\M-^]M-^^M-^_M- M-!M-\"M-#M-$M-%M-&M-'M-(M-)M-*M-+M-,M--M-.M-/M-0M-1M-2M-3M-4M-5M-6M-7M-8M-9M-:M-;M-<M-=M->M-?M-@M-AM-BM-CM-DM-EM-FM-GM-HM-IM-JM-KM-LM-MM-NM-OM-PM-QM-RM-SM-TM-UM-VM-WM-XM-YM-ZM-[M-\\M-]M-^M-_M-`M-aM-bM-cM-dM-eM-fM-gM-hM-iM-jM-kM-lM-mM-nM-oM-pM-qM-rM-sM-tM-uM-vM-wM-xM-yM-zM-{M-|M-}M-~M-^?\n",
+   "stderr": "",
+   "status": 0
+  },
+  "binary-quiet-count": {
+   "hash": "4746f09ed2bf4553",
+   "stdout": "bin.dat\n0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "binary-stdin": {
+   "hash": "98d7f7f4f9f625a6",
+   "stdout": "",
+   "stderr": "grep: (standard input): binary file matches\n",
+   "status": 0
+  },
+  "binary-after-text": {
+   "hash": "04bdce0fcadc94d2",
+   "stdout": "",
+   "stderr": "grep: f: binary file matches\n",
+   "status": 0
+  },
+  "binary-option": {
+   "hash": "db88f1b457c57892",
+   "stdout": "1\n1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "null-data": {
+   "hash": "fcde4e1797937082",
+   "stdout": "two^@three^@",
+   "stderr": "",
+   "status": 0
+  },
+  "null-after-name": {
+   "hash": "8931fde526e1bd9e",
+   "stdout": "a.txt^@a.txt^@3$\nb.txt^@0$\n",
+   "stderr": "",
+   "status": 0
+  },
+  "crlf": {
+   "hash": "61cd6b7e7d9da18a",
+   "stdout": "1\n1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "noeol": {
+   "hash": "b8e17013a65f4205",
+   "stdout": "no newline at end\n",
+   "stderr": "",
+   "status": 0
+  },
+  "empty-file": {
+   "hash": "868201ed0fc3510a",
+   "stdout": "1\n0\n",
+   "stderr": "",
+   "status": 1
+  },
+  "space-name": {
+   "hash": "11bf32449689cfc8",
+   "stdout": "space name.txt:spaced\n",
+   "stderr": "",
+   "status": 0
+  },
+  "dotfile": {
+   "hash": "e0012af40c7209c3",
+   "stdout": "secret\n",
+   "stderr": "",
+   "status": 0
+  },
+  "color-always": {
+   "hash": "1909c4985c6f8017",
+   "stdout": "^[[35m^[[Ka.txt^[[m^[[K^[[36m^[[K:^[[m^[[K^[[32m^[[K2^[[m^[[K^[[36m^[[K:^[[m^[[K^[[32m^[[K6^[[m^[[K^[[36m^[[K:^[[m^[[K^[[01;31m^[[Kbeta^[[m^[[K$\n",
+   "stderr": "",
+   "status": 0
+  },
+  "color-always-o": {
+   "hash": "62554fe0ad451128",
+   "stdout": "^[[01;31m^[[Kl^[[m^[[K$\n",
+   "stderr": "",
+   "status": 0
+  },
+  "color-never": {
+   "hash": "c11c57a0cac95efb",
+   "stdout": "alpha\n",
+   "stderr": "",
+   "status": 0
+  },
+  "color-context": {
+   "hash": "7e94e3b4cd0f3a37",
+   "stdout": "^[[35m^[[Ka.txt^[[m^[[K^[[36m^[[K:^[[m^[[K^[[01;31m^[[Kalpha^[[m^[[K$\n^[[35m^[[Ka.txt^[[m^[[K^[[36m^[[K-^[[m^[[Kbeta$\n^[[35m^[[Ka.txt^[[m^[[K^[[36m^[[K:^[[m^[[K^[[01;31m^[[Kgamma^[[m^[[K$\nalpha$\n^[[01;31m^[[Kbeta^[[m^[[K$\ngamma$\n",
+   "stderr": "",
+   "status": 0
+  },
+  "fixed": {
+   "hash": "029ec08dd9082d1a",
+   "stdout": "a.b\n",
+   "stderr": "",
+   "status": 0
+  },
+  "fixed-multi": {
+   "hash": "5fdb60fd297ff8bf",
+   "stdout": "pear\nfig\nfig\nfig\n",
+   "stderr": "",
+   "status": 0
+  },
+  "fixed-icase-word": {
+   "hash": "db41110e6851f604",
+   "stdout": "Banana\n",
+   "stderr": "",
+   "status": 0
+  },
+  "fixed-only": {
+   "hash": "835cadd614d6d5dd",
+   "stdout": "a\na\na\na\na\n",
+   "stderr": "",
+   "status": 0
+  },
+  "fixed-x": {
+   "hash": "e485ccd2ed4d4b3a",
+   "stdout": "fig\nfig\nfig\n",
+   "stderr": "",
+   "status": 0
+  },
+  "fixed-empty": {
+   "hash": "e660a89e34d1188e",
+   "stdout": "3\n",
+   "stderr": "",
+   "status": 0
+  },
+  "basic-explicit": {
+   "hash": "ea5aacdfbe5dc5ef",
+   "stdout": "alpha\nbeta\ngamma\n",
+   "stderr": "",
+   "status": 0
+  },
+  "egrep-style": {
+   "hash": "fe3aa0d434e5d4c3",
+   "stdout": "alpha\ngamma\n",
+   "stderr": "",
+   "status": 0
+  },
+  "last-syntax-wins": {
+   "hash": "82cad53390db79b5",
+   "stdout": "2\n",
+   "stderr": "grep: conflicting matchers specified\n",
+   "status": 0
+  },
+  "label": {
+   "hash": "0c039ce5b40ef599",
+   "stdout": "in:abc\n",
+   "stderr": "",
+   "status": 0
+  },
+  "invert-files": {
+   "hash": "fc1de2fe21953a6f",
+   "stdout": "a.txt\nb.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "count-invert-max": {
+   "hash": "6cd01a70b15bf089",
+   "stdout": "a.txt:0\nb.txt:2\n",
+   "stderr": "",
+   "status": 0
+  },
+  "options-after-operands": {
+   "hash": "8cbbfd0df449d1c1",
+   "stdout": "1:alpha\n",
+   "stderr": "",
+   "status": 0
+  },
+  "double-dash": {
+   "hash": "d48b21f1ceae4640",
+   "stdout": "-3\n",
+   "stderr": "",
+   "status": 0
+  },
+  "long-options": {
+   "hash": "2e72effbb5565ae6",
+   "stdout": "1\na.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "readonly-file": {
+   "hash": "809c7da6cda2f9ae",
+   "stdout": "locked\n",
+   "stderr": "",
+   "status": 0
+  },
+  "symlink-file": {
+   "hash": "7cf0ca6d64eddc8e",
+   "stdout": "alpha\n2\n",
+   "stderr": "grep: broken: No such file or directory\n",
+   "status": 0
+  },
+  "help": {
+   "hash": "7e4a33a658c12734",
+   "stdout": "0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "re-bre-meta-literal": {
+   "hash": "27abfb8d38cfcb47",
+   "stdout": "a+b\na?b\n(c)\n{d}\n|\n",
+   "stderr": "",
+   "status": 0
+  },
+  "re-ere-meta": {
+   "hash": "0dc3e1cddb3df938",
+   "stdout": "aab\ny\ncdcd\nee\n",
+   "stderr": "",
+   "status": 0
+  },
+  "re-bre-gnu-ops": {
+   "hash": "c8aaf16238ceeff1",
+   "stdout": "aab\ny\nxy\n",
+   "stderr": "",
+   "status": 0
+  },
+  "re-bre-interval": {
+   "hash": "84ad001e47e2e9ed",
+   "stdout": "aa\naa\n0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "re-bre-interval-open": {
+   "hash": "def219e541de4e2a",
+   "stdout": "aaaa\nb\nb\n",
+   "stderr": "",
+   "status": 0
+  },
+  "re-ere-interval": {
+   "hash": "ba3cbbe9900a4e23",
+   "stdout": "aa\naa\na\n",
+   "stderr": "",
+   "status": 0
+  },
+  "re-ere-brace-literal": {
+   "hash": "c39484b0cebe12f7",
+   "stdout": "a{\nb{1\nc{x}\n",
+   "stderr": "",
+   "status": 0
+  },
+  "re-bre-brace-literal": {
+   "hash": "c3b7ff5a31ade458",
+   "stdout": "a{1}\n",
+   "stderr": "",
+   "status": 0
+  },
+  "re-bre-star-start": {
+   "hash": "0394ddcfde5e0d74",
+   "stdout": "*a\n*b\n*c\n",
+   "stderr": "",
+   "status": 0
+  },
+  "re-ere-star-start": {
+   "hash": "755594d7773f108b",
+   "stdout": "1\n",
+   "stderr": "grep: warning: * at start of expression\n",
+   "status": 0
+  },
+  "re-anchors-bre-literal": {
+   "hash": "86d47e10b2b72d8b",
+   "stdout": "a^b\nc$d\n",
+   "stderr": "",
+   "status": 0
+  },
+  "re-anchors-bre": {
+   "hash": "cdf15b77b357aa8b",
+   "stdout": "2\n",
+   "stderr": "",
+   "status": 0
+  },
+  "re-anchors-in-group": {
+   "hash": "aec7ba49bec3bd0a",
+   "stdout": "ab\n1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "re-anchors-ere": {
+   "hash": "56289a0c4c78efe5",
+   "stdout": "1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "re-dollar-alternation": {
+   "hash": "337e9fb203f59ce1",
+   "stdout": "a\n",
+   "stderr": "",
+   "status": 0
+  },
+  "re-bracket-close-first": {
+   "hash": "797f4f4e868d09dd",
+   "stdout": "]a]\n",
+   "stderr": "",
+   "status": 0
+  },
+  "re-bracket-negated-close": {
+   "hash": "543e6f79ceeb1cb3",
+   "stdout": "bc\n",
+   "stderr": "",
+   "status": 0
+  },
+  "re-bracket-backslash": {
+   "hash": "3d17da566e3f86ad",
+   "stdout": "\\\nn\n",
+   "stderr": "",
+   "status": 0
+  },
+  "re-bracket-classes": {
+   "hash": "85d137f75ce36205",
+   "stdout": "12DE\n",
+   "stderr": "",
+   "status": 0
+  },
+  "re-bracket-all-classes": {
+   "hash": "b18d80508d54f55b",
+   "stdout": "1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "re-bracket-range": {
+   "hash": "b66e5756a649070c",
+   "stdout": "a-bc\n-\n",
+   "stderr": "",
+   "status": 0
+  },
+  "re-bracket-equiv-coll": {
+   "hash": "f647129a1f91eb3c",
+   "stdout": "abba\n",
+   "stderr": "",
+   "status": 0
+  },
+  "re-bracket-dash-range": {
+   "hash": "0124ccad5171e81c",
+   "stdout": "-\n%\n",
+   "stderr": "",
+   "status": 0
+  },
+  "re-bad-class": {
+   "hash": "f641ec5b25d2112c",
+   "stdout": "2\n",
+   "stderr": "grep: Invalid character class name\n",
+   "status": 0
+  },
+  "re-bad-bracket": {
+   "hash": "4119b42e6aecf294",
+   "stdout": "2\n",
+   "stderr": "grep: Unmatched [, [^, [:, [., or [=\n",
+   "status": 0
+  },
+  "re-bad-range": {
+   "hash": "28571adac0a5d575",
+   "stdout": "2\n",
+   "stderr": "grep: Invalid range end\n",
+   "status": 0
+  },
+  "re-class-outside": {
+   "hash": "61dccff397ba8de3",
+   "stdout": "2\n",
+   "stderr": "grep: character class syntax is [[:space:]], not [:space:]\n",
+   "status": 0
+  },
+  "re-bad-group": {
+   "hash": "0cdbcfc018570ea9",
+   "stdout": "2\n2\n",
+   "stderr": "grep: Unmatched ( or \\(\ngrep: Unmatched ( or \\(\n",
+   "status": 0
+  },
+  "re-bad-close-bre": {
+   "hash": "ed9f02134bb2ad73",
+   "stdout": "2\n",
+   "stderr": "grep: Unmatched ) or \\)\n",
+   "status": 0
+  },
+  "re-ere-close-literal": {
+   "hash": "81487748aaa85075",
+   "stdout": "a)\n",
+   "stderr": "",
+   "status": 0
+  },
+  "re-bad-interval": {
+   "hash": "97238d9aec33c324",
+   "stdout": "2\n2\n2\n",
+   "stderr": "grep: Unmatched \\{\ngrep: Invalid content of \\{\\}\ngrep: Invalid content of \\{\\}\n",
+   "status": 0
+  },
+  "re-too-big": {
+   "hash": "a9255cfd496e0d1d",
+   "stdout": "2\n",
+   "stderr": "grep: Regular expression too big\n",
+   "status": 0
+  },
+  "re-trailing-backslash": {
+   "hash": "024f75d87ddc997e",
+   "stdout": "2\n",
+   "stderr": "grep: Trailing backslash\n",
+   "status": 0
+  },
+  "re-backref": {
+   "hash": "c0418e5729144fe7",
+   "stdout": "abbc\n",
+   "stderr": "",
+   "status": 0
+  },
+  "re-backref-ere": {
+   "hash": "86abc356dc7bfc6f",
+   "stdout": "aca\nbcb\n",
+   "stderr": "",
+   "status": 0
+  },
+  "re-backref-invalid": {
+   "hash": "2902a65e33db2ef2",
+   "stdout": "2\n",
+   "stderr": "grep: Invalid back reference\n",
+   "status": 0
+  },
+  "re-word-boundaries": {
+   "hash": "5220408cd6bc4515",
+   "stdout": "bcd\nfox\n",
+   "stderr": "",
+   "status": 0
+  },
+  "re-not-boundary": {
+   "hash": "66785a872ff984d5",
+   "stdout": "l\nl\n",
+   "stderr": "",
+   "status": 0
+  },
+  "re-word-classes": {
+   "hash": "386852169505d4f8",
+   "stdout": "ab, c\n",
+   "stderr": "",
+   "status": 0
+  },
+  "re-buffer-anchors": {
+   "hash": "fbe85dda82ddb7c6",
+   "stdout": "1\n0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "re-js-syntax-literal": {
+   "hash": "a2b30e598e60fa91",
+   "stdout": "(?:a)\nd\n",
+   "stderr": "",
+   "status": 0
+  },
+  "re-unknown-escape": {
+   "hash": "bc048f9e2e2204d8",
+   "stdout": "1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "re-dot-bytes": {
+   "hash": "002eaac7f51dcddb",
+   "stdout": "1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "re-icase-ascii": {
+   "hash": "8bd38c82787c33a9",
+   "stdout": "CAFe\nCaFX\n",
+   "stderr": "",
+   "status": 0
+  },
+  "re-icase-bracket": {
+   "hash": "0a485959cbf6231b",
+   "stdout": "AbC\n",
+   "stderr": "",
+   "status": 0
+  },
+  "re-icase-negated": {
+   "hash": "2f838f4762c926f6",
+   "stdout": "Bb\n",
+   "stderr": "",
+   "status": 0
+  },
+  "re-stacked-repeat": {
+   "hash": "2bd57330a648293d",
+   "stdout": "aab\nccc\n",
+   "stderr": "",
+   "status": 0
+  },
+  "re-leftmost-longest": {
+   "hash": "fb055cdb802fa3c7",
+   "stdout": "abc\n",
+   "stderr": "",
+   "status": 0
+  },
+  "re-leftmost-longest-bre": {
+   "hash": "4c0c78fe2961a2c7",
+   "stdout": "xy\n",
+   "stderr": "",
+   "status": 0
+  },
+  "re-leftmost-longest-nested": {
+   "hash": "0dbb2a3fde7ca229",
+   "stdout": "abcd\n",
+   "stderr": "",
+   "status": 0
+  },
+  "re-leftmost-longest-inner": {
+   "hash": "008df6ea3854d4fe",
+   "stdout": "xabcd\n",
+   "stderr": "",
+   "status": 0
+  },
+  "re-leftmost-longest-group": {
+   "hash": "d258e53277c1aa2c",
+   "stdout": "xab\n",
+   "stderr": "",
+   "status": 0
+  },
+  "re-empty-alternative": {
+   "hash": "1dd45231bb55082f",
+   "stdout": "1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "re-empty-group": {
+   "hash": "1249d9598b8b0f0d",
+   "stdout": "1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "re-word-empty": {
+   "hash": "8542f9f71b5a6bff",
+   "stdout": "2\n",
+   "stderr": "",
+   "status": 0
+  },
+  "re-only-empty-match": {
+   "hash": "d6a64500eb857223",
+   "stdout": "0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "re-utf8-pattern": {
+   "hash": "c4802cd26e9859f0",
+   "stdout": "",
+   "stderr": "",
+   "status": 1
+  }
+ }
+}

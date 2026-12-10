@@ -45,6 +45,20 @@ export type ProgramContext = {
   readonly trapFaults: (faults: Faults) => void;
 };
 
+/**
+ * Thrown by a program to end as a signal's default action would, without the signal having
+ * killed it: a writer that ignores SIGPIPE and got EPIPE, or a program run inside a shell's own
+ * process. The runner re-raises the signal on the process; a shell reports 128 plus it.
+ */
+export class Killed extends Error {
+  readonly signal: number;
+
+  constructor(signal: number) {
+    super(`killed by signal ${signal}`);
+    this.signal = signal;
+  }
+}
+
 /** A program's entry; its result is the exit code. */
 export type Program = (context: ProgramContext) => Promise<number> | number;
 
@@ -53,6 +67,7 @@ export type Programs = ReadonlyMap<string, Program>;
 
 /** The kernel's mark for a call a handler interrupted that must be submitted again. */
 const ERESTARTSYS = SYSCALL_FLAGS.signal.ERESTARTSYS;
+const SIG_UNBLOCK = SYSCALL_FLAGS.signal.SIG_UNBLOCK;
 const NOT_FOUND = 127;
 const FAILED = 1;
 const STDERR = 2;
@@ -163,6 +178,18 @@ export class Process {
     return hang();
   }
 
+  /** Ends by `signal`'s default action; exits 128 plus it should the signal be blocked. */
+  die(signal: number): never {
+    try {
+      this.signals.reset(signal);
+      this.#raw.rt_sigprocmask(SIG_UNBLOCK, 1n << BigInt(signal - 1));
+      this.#raw.kill(this.#raw.getpid(), signal);
+    } catch {
+      // Falls through to the exit status a shell would report.
+    }
+    return this.exit(128 + signal);
+  }
+
   /** Reports `error` on fd 2 and exits with status 1. */
   fail(error: unknown): never {
     this.report(describe(error));
@@ -216,6 +243,7 @@ export async function runProcess(
   try {
     code = await program(context);
   } catch (error) {
+    if (error instanceof Killed) return process.die(error.signal);
     return process.fail(error);
   }
   return process.exit(code);

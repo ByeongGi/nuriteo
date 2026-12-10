@@ -1,0 +1,47 @@
+{
+ "reference": "coreutils 9.1-1, dash 0.5.12-2, diffutils 1:3.8-4, findutils 4.9.0-4, grep 3.8-5, sed 4.9-1+deb12u1",
+ "cases": {
+  "print": {
+   "hash": "9beeffc3a01d1ac7",
+   "stdout": "nuriteo\n",
+   "stderr": "",
+   "status": 0
+  },
+  "short": {
+   "hash": "0e87dad03ce379d9",
+   "stdout": "nuriteo\nnuriteo\n",
+   "stderr": "",
+   "status": 0
+  },
+  "fqdn": {
+   "hash": "82c44e1ecaf597d7",
+   "stdout": "nuriteo\nnuriteo\nnuriteo\n",
+   "stderr": "",
+   "status": 0
+  },
+  "domain": {
+   "hash": "845eab2394ec2e80",
+   "stdout": "status 0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "last-wins": {
+   "hash": "eca2934e1effa722",
+   "stdout": "nuriteo\nnuriteo\n",
+   "stderr": "",
+   "status": 0
+  },
+  "set-refused": {
+   "hash": "be29f6684ca10826",
+   "stdout": "1\nnuriteo\n",
+   "stderr": "hostname: you must be root to change the host name\n",
+   "status": 0
+  },
+  "bad-option": {
+   "hash": "9c2736ffa79abb99",
+   "stdout": "Usage: hostname [-b] {hostname|-F file}         set host name (from file)\n       hostname [-a|-A|-d|-f|-i|-I|-s|-y]       display formatted name\n       hostname                                 display host name\n\n       {yp,nis,}domainname {nisdomain|-F file}  set NIS domain name (from file)\n       {yp,nis,}domainname                      display NIS domain name\n\n       dnsdomainname                            display dns domain name\n\n       hostname -V|--version|-h|--help          print info and exit\n\nProgram name:\n       {yp,nis,}domainname=hostname -y\n       dnsdomainname=hostname -d\n\nProgram options:\n    -a, --alias            alias names\n    -A, --all-fqdns        all long host names (FQDNs)\n    -b, --boot             set default hostname if none available\n    -d, --domain           DNS domain name\n    -f, --fqdn, --long     long host name (FQDN)\n    -F, --file             read host name or NIS domain name from given file\n    -i, --ip-address       addresses for the host name\n    -I, --all-ip-addresses all addresses for the host\n    -s, --short            short host name\n    -y, --yp, --nis        NIS/YP domain name\n\nDescription:\n   This command can get or set the host name or the NIS domain name. You can\n   also get the DNS domain or the FQDN (fully qualified domain name).\n   Unless you are using bind or NIS for host lookups you can change the\n   FQDN (Fully Qualified Domain Name) and the DNS domain name (which is\n   part of the FQDN) in the /etc/hosts file.\n255\n",
+   "stderr": "hostname: invalid option -- 'Z'\n",
+   "status": 0
+  }
+ }
+}

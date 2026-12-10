@@ -1,0 +1,485 @@
+{
+ "reference": "coreutils 9.1-1, dash 0.5.12-2, diffutils 1:3.8-4, findutils 4.9.0-4, grep 3.8-5, sed 4.9-1+deb12u1",
+ "cases": {
+  "plain": {
+   "hash": "013b7034251b9ad7",
+   "stdout": "a.txt\nb.txt\nbin.dat\nbroken\ncrlf.txt\ncsv.txt\ndir\ndirlink\nempty\nlines.txt\nlink\nnew.txt\nnoeol.txt\nold.txt\nro\nscript.sh\nspace name.txt\ntabs.txt\nutf8.txt\nwords.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "all": {
+   "hash": "0d9aaede8fc25539",
+   "stdout": ".\n..\n.hidden\na.txt\nb.txt\nbin.dat\nbroken\ncrlf.txt\ncsv.txt\ndir\ndirlink\nempty\nlines.txt\nlink\nnew.txt\nnoeol.txt\nold.txt\nro\nscript.sh\nspace name.txt\ntabs.txt\nutf8.txt\nwords.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "almost-all": {
+   "hash": "deb75d783997a8c8",
+   "stdout": ".hidden\na.txt\nb.txt\nbin.dat\nbroken\ncrlf.txt\ncsv.txt\ndir\ndirlink\nempty\nlines.txt\nlink\nnew.txt\nnoeol.txt\nold.txt\nro\nscript.sh\nspace name.txt\ntabs.txt\nutf8.txt\nwords.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "one-per-line": {
+   "hash": "160b176ceefe6706",
+   "stdout": "empty\nsub\nx.js\ny.json\n",
+   "stderr": "",
+   "status": 0
+  },
+  "operands-files-then-dirs": {
+   "hash": "29af92e3fe0df070",
+   "stdout": "a.txt\nb.txt\n\ndir:\nempty\nsub\nx.js\ny.json\n\ndir/sub:\ndeep.txt\nz.js\n",
+   "stderr": "",
+   "status": 0
+  },
+  "single-dir-no-header": {
+   "hash": "e8335a1ec20594d0",
+   "stdout": "deep.txt\nz.js\n",
+   "stderr": "",
+   "status": 0
+  },
+  "empty-dir": {
+   "hash": "7685637ac86c3e06",
+   "stdout": "status 0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "recursive": {
+   "hash": "345c1da1f26da0d8",
+   "stdout": ".:\na.txt\nb.txt\nbin.dat\nbroken\ncrlf.txt\ncsv.txt\ndir\ndirlink\nempty\nlines.txt\nlink\nnew.txt\nnoeol.txt\nold.txt\nro\nscript.sh\nspace name.txt\ntabs.txt\nutf8.txt\nwords.txt\n\n./dir:\nempty\nsub\nx.js\ny.json\n\n./dir/empty:\n\n./dir/sub:\ndeep.txt\nz.js\n\n./ro:\nlocked.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "recursive-all": {
+   "hash": "6bf19b50457963f9",
+   "stdout": "dir:\n.dot\nempty\nsub\nx.js\ny.json\n\ndir/empty:\n\ndir/sub:\ndeep.txt\nz.js\n",
+   "stderr": "",
+   "status": 0
+  },
+  "directory": {
+   "hash": "59412e33d7e4c3f9",
+   "stdout": ".\ndir\ndirlink\nro\n",
+   "stderr": "",
+   "status": 0
+  },
+  "directory-default": {
+   "hash": "a2cdabfd0e87d358",
+   "stdout": ".\n",
+   "stderr": "",
+   "status": 0
+  },
+  "long-numeric": {
+   "hash": "638030581519998e",
+   "stdout": "total 56\n-rw-r--r-- 1 1000 1000  17 Jan  2  2024 a.txt\n-rw-r--r-- 1 1000 1000  40 Jan  2  2024 b.txt\n-rw-r--r-- 1 1000 1000 256 Jan  2  2024 bin.dat\nlrwxrwxrwx 1 1000 1000   7 Jan  2  2024 broken -> nowhere\n-rw-r--r-- 1 1000 1000  11 Jan  2  2024 crlf.txt\n-rw-r--r-- 1 1000 1000  49 Jan  2  2024 csv.txt\ndrwxr-xr-x 4 1000 1000 140 Jan  2  2024 dir\nlrwxrwxrwx 1 1000 1000   3 Jan  2  2024 dirlink -> dir\n-rw-r--r-- 1 1000 1000   0 Jan  2  2024 empty\n-rw-r--r-- 1 1000 1000 151 Jan  2  2024 lines.txt\nlrwxrwxrwx 1 1000 1000   5 Jan  2  2024 link -> a.txt\n-rw-r--r-- 1 1000 1000   4 Mar  3  2025 new.txt\n-rw-r--r-- 1 1000 1000  23 Jan  2  2024 noeol.txt\n-rw-r--r-- 1 1000 1000   4 Jun  1  2023 old.txt\ndr-xr-xr-x 2 1000 1000  60 Jan  2  2024 ro\n-rwxr-xr-x 1 1000 1000  30 Jan  2  2024 script.sh\n-rw-r--r-- 1 1000 1000   7 Jan  2  2024 space name.txt\n-rw-r--r-- 1 1000 1000  17 Jan  2  2024 tabs.txt\n-rw-r--r-- 1 1000 1000  17 Jan  2  2024 utf8.txt\n-rw-r--r-- 1 1000 1000  51 Jan  2  2024 words.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "long-numeric-all-dir": {
+   "hash": "e7c8751871d014c5",
+   "stdout": "total 12\ndrwxr-xr-x 4 1000 1000 140 Jan  2  2024 .\ndrwxr-xr-x 4 1000 1000 460 Jan  2  2024 ..\n-rw-r--r-- 1 1000 1000   4 Jan  2  2024 .dot\ndrwxr-xr-x 2 1000 1000  40 Jan  2  2024 empty\ndrwxr-xr-x 2 1000 1000  80 Jan  2  2024 sub\n-rw-r--r-- 1 1000 1000  18 Jan  2  2024 x.js\n-rw-r--r-- 1 1000 1000  11 Jan  2  2024 y.json\n",
+   "stderr": "",
+   "status": 0
+  },
+  "long-dir-itself": {
+   "hash": "5c22e4664a51f0f2",
+   "stdout": "drwxr-xr-x 4 1000 1000 140 Jan  2  2024 dir\ndrwxr-xr-x 2 1000 1000  40 Jan  2  2024 dir/empty\ndr-xr-xr-x 2 1000 1000  60 Jan  2  2024 ro\n",
+   "stderr": "",
+   "status": 0
+  },
+  "long-symlinks": {
+   "hash": "bfe6008cc702736c",
+   "stdout": "lrwxrwxrwx 1 1000 1000 7 Jan  2  2024 broken -> nowhere\nlrwxrwxrwx 1 1000 1000 3 Jan  2  2024 dirlink -> dir\nlrwxrwxrwx 1 1000 1000 5 Jan  2  2024 link -> a.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "symlink-dir-operand": {
+   "hash": "19af07092adf9f80",
+   "stdout": "empty\nsub\nx.js\ny.json\n",
+   "stderr": "",
+   "status": 0
+  },
+  "symlink-dir-operand-long": {
+   "hash": "b69fc051f2066f86",
+   "stdout": "lrwxrwxrwx 1 1000 1000 3 Jan  2  2024 dirlink -> dir\n",
+   "stderr": "",
+   "status": 0
+  },
+  "long-human": {
+   "hash": "4d53164f012acbf0",
+   "stdout": "-rw-r--r-- 1 1000 1000 256 Jan  2  2024 bin.dat\n\ndir:\ntotal 8.0K\ndrwxr-xr-x 2 1000 1000 40 Jan  2  2024 empty\ndrwxr-xr-x 2 1000 1000 80 Jan  2  2024 sub\n-rw-r--r-- 1 1000 1000 18 Jan  2  2024 x.js\n-rw-r--r-- 1 1000 1000 11 Jan  2  2024 y.json\n",
+   "stderr": "",
+   "status": 0
+  },
+  "long-recursive": {
+   "hash": "d94abb02e30c74c1",
+   "stdout": "dir:\ntotal 8\ndrwxr-xr-x 2 1000 1000 40 Jan  2  2024 empty\ndrwxr-xr-x 2 1000 1000 80 Jan  2  2024 sub\n-rw-r--r-- 1 1000 1000 18 Jan  2  2024 x.js\n-rw-r--r-- 1 1000 1000 11 Jan  2  2024 y.json\n\ndir/empty:\ntotal 0\n\ndir/sub:\ntotal 8\n-rw-r--r-- 1 1000 1000 21 Jan  2  2024 deep.txt\n-rw-r--r-- 1 1000 1000 20 Jan  2  2024 z.js\n",
+   "stderr": "",
+   "status": 0
+  },
+  "time-sort": {
+   "hash": "438a7837824439a9",
+   "stdout": "new.txt\na.txt\nb.txt\nbin.dat\nbroken\ncrlf.txt\ncsv.txt\ndir\ndirlink\nempty\nlines.txt\nlink\nnoeol.txt\nro\nscript.sh\nspace name.txt\ntabs.txt\nutf8.txt\nwords.txt\nold.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "time-sort-reverse": {
+   "hash": "1aa14085e1cb4d53",
+   "stdout": "old.txt\na.txt\nnew.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "time-sort-long": {
+   "hash": "02866cf756e71d2b",
+   "stdout": "-rw-r--r-- 1 1000 1000  4 Mar  3  2025 new.txt\n-rw-r--r-- 1 1000 1000 40 Jan  2  2024 b.txt\n-rw-r--r-- 1 1000 1000  4 Jun  1  2023 old.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "size-sort": {
+   "hash": "fa781553857344f1",
+   "stdout": "bin.dat\nlines.txt\ndir\nro\nwords.txt\ncsv.txt\nb.txt\nscript.sh\nnoeol.txt\na.txt\ntabs.txt\nutf8.txt\ncrlf.txt\nbroken\nspace name.txt\nlink\nnew.txt\nold.txt\ndirlink\nempty\n",
+   "stderr": "",
+   "status": 0
+  },
+  "size-sort-long": {
+   "hash": "d45160e1cadc5921",
+   "stdout": "total 8\ndrwxr-xr-x 2 1000 1000 80 Jan  2  2024 sub\ndrwxr-xr-x 2 1000 1000 40 Jan  2  2024 empty\n-rw-r--r-- 1 1000 1000 18 Jan  2  2024 x.js\n-rw-r--r-- 1 1000 1000 11 Jan  2  2024 y.json\n",
+   "stderr": "",
+   "status": 0
+  },
+  "size-then-time": {
+   "hash": "7d83e10ec94db468",
+   "stdout": "new.txt\nbin.dat\nold.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "time-then-size": {
+   "hash": "647906ef3a6a5d7c",
+   "stdout": "bin.dat\nnew.txt\nold.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "reverse": {
+   "hash": "f6fa0f1c8ab3a802",
+   "stdout": "words.txt\nutf8.txt\ntabs.txt\nspace name.txt\nscript.sh\nro\nold.txt\nnoeol.txt\nnew.txt\nlink\nlines.txt\nempty\ndirlink\ndir\ncsv.txt\ncrlf.txt\nbroken\nbin.dat\nb.txt\na.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "reverse-recursive": {
+   "hash": "a35b755cc6b38b1a",
+   "stdout": "dir:\ny.json\nx.js\nsub\nempty\n\ndir/sub:\nz.js\ndeep.txt\n\ndir/empty:\n",
+   "stderr": "",
+   "status": 0
+  },
+  "classify": {
+   "hash": "d350830740680904",
+   "stdout": "a.txt\nb.txt\nbin.dat\nbroken@\ncrlf.txt\ncsv.txt\ndir/\ndirlink@\nempty\nlines.txt\nlink@\nnew.txt\nnoeol.txt\nold.txt\nro/\nscript.sh*\nspace name.txt\ntabs.txt\nutf8.txt\nwords.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "classify-long": {
+   "hash": "4880fd2dbe7abb31",
+   "stdout": "lrwxrwxrwx 1 1000 1000   7 Jan  2  2024 broken -> nowhere\nlrwxrwxrwx 1 1000 1000   3 Jan  2  2024 dirlink -> dir/\nlrwxrwxrwx 1 1000 1000   5 Jan  2  2024 link -> a.txt\n-rwxr-xr-x 1 1000 1000  30 Jan  2  2024 script.sh*\n\ndir:\ntotal 8\ndrwxr-xr-x 2 1000 1000 40 Jan  2  2024 empty/\ndrwxr-xr-x 2 1000 1000 80 Jan  2  2024 sub/\n-rw-r--r-- 1 1000 1000 18 Jan  2  2024 x.js\n-rw-r--r-- 1 1000 1000 11 Jan  2  2024 y.json\n",
+   "stderr": "",
+   "status": 0
+  },
+  "classify-dir-operand": {
+   "hash": "1dfd743906c3b524",
+   "stdout": "empty/\nsub/\nx.js\ny.json\n",
+   "stderr": "",
+   "status": 0
+  },
+  "size": {
+   "hash": "65a783461748fda2",
+   "stdout": "total 8\n0 empty\n0 sub\n4 x.js\n4 y.json\n",
+   "stderr": "",
+   "status": 0
+  },
+  "size-human": {
+   "hash": "c54524d009ab4365",
+   "stdout": "4.0K a.txt\n4.0K bin.dat\n\ndir:\ntotal 8.0K\n   0 empty\n   0 sub\n4.0K x.js\n4.0K y.json\n",
+   "stderr": "",
+   "status": 0
+  },
+  "size-one": {
+   "hash": "aba6eec267a87252",
+   "stdout": "4 a.txt\n0 empty\n",
+   "stderr": "",
+   "status": 0
+  },
+  "size-long": {
+   "hash": "43d7f0898ad20013",
+   "stdout": "4 -rw-r--r-- 1 1000 1000 17 Jan  2  2024 a.txt\n0 -rw-r--r-- 1 1000 1000  0 Jan  2  2024 empty\n",
+   "stderr": "",
+   "status": 0
+  },
+  "spaces-not-tty": {
+   "hash": "58c2a4367edb19ae",
+   "stdout": "a.txt\nspace name.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "dotfile-operand": {
+   "hash": "59ac90c627054fc8",
+   "stdout": ".hidden\ndir/.dot\n",
+   "stderr": "",
+   "status": 0
+  },
+  "missing": {
+   "hash": "5639d73bfa1903e3",
+   "stdout": "status 2\n",
+   "stderr": "ls: cannot access 'nope': No such file or directory\n",
+   "status": 0
+  },
+  "missing-mixed": {
+   "hash": "0d972f2a00bc3c83",
+   "stdout": "a.txt\n\ndir:\nempty\nsub\nx.js\ny.json\nstatus 2\n",
+   "stderr": "ls: cannot access 'nope': No such file or directory\n",
+   "status": 0
+  },
+  "broken-symlink-operand": {
+   "hash": "5e08b9794960d080",
+   "stdout": "broken\nstatus 0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "read-only-dir": {
+   "hash": "abc6a62c39508002",
+   "stdout": "total 4\n-r--r--r-- 1 1000 1000 7 Jan  2  2024 locked.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "color-always": {
+   "hash": "d447da56caf7007d",
+   "stdout": "a.txt\nb.txt\nbin.dat\n\u001b[0m\u001b[01;36mbroken\u001b[0m\ncrlf.txt\ncsv.txt\n\u001b[01;34mdir\u001b[0m\n\u001b[01;36mdirlink\u001b[0m\nempty\nlines.txt\n\u001b[01;36mlink\u001b[0m\nnew.txt\nnoeol.txt\nold.txt\n\u001b[01;34mro\u001b[0m\n\u001b[01;32mscript.sh\u001b[0m\nspace name.txt\ntabs.txt\nutf8.txt\nwords.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "color-always-classify": {
+   "hash": "73e03a2ce29b0f33",
+   "stdout": "\u001b[0m\u001b[01;34mempty\u001b[0m/\n\u001b[01;34msub\u001b[0m/\nx.js\ny.json\n",
+   "stderr": "",
+   "status": 0
+  },
+  "color-always-long": {
+   "hash": "01c45a7306ec73b1",
+   "stdout": "lrwxrwxrwx 1 1000 1000   7 Jan  2  2024 \u001b[0m\u001b[01;36mbroken\u001b[0m -> nowhere\nlrwxrwxrwx 1 1000 1000   3 Jan  2  2024 \u001b[01;36mdirlink\u001b[0m -> dir\n-rw-r--r-- 1 1000 1000   0 Jan  2  2024 empty\nlrwxrwxrwx 1 1000 1000   5 Jan  2  2024 \u001b[01;36mlink\u001b[0m -> a.txt\n-rwxr-xr-x 1 1000 1000  30 Jan  2  2024 \u001b[01;32mscript.sh\u001b[0m\n\ndir:\ntotal 8\ndrwxr-xr-x 2 1000 1000 40 Jan  2  2024 \u001b[01;34mempty\u001b[0m\ndrwxr-xr-x 2 1000 1000 80 Jan  2  2024 \u001b[01;34msub\u001b[0m\n-rw-r--r-- 1 1000 1000 18 Jan  2  2024 x.js\n-rw-r--r-- 1 1000 1000 11 Jan  2  2024 y.json\n",
+   "stderr": "",
+   "status": 0
+  },
+  "color-bare": {
+   "hash": "543ad46b6774193c",
+   "stdout": "\u001b[0m\u001b[01;34mempty\u001b[0m\n\u001b[01;34msub\u001b[0m\nx.js\ny.json\n",
+   "stderr": "",
+   "status": 0
+  },
+  "color-never": {
+   "hash": "031d96b3b02ff8e0",
+   "stdout": "empty\nsub\nx.js\ny.json\n",
+   "stderr": "",
+   "status": 0
+  },
+  "color-auto-not-tty": {
+   "hash": "bf9a3b1ea6a25a50",
+   "stdout": "empty\nsub\nx.js\ny.json\n",
+   "stderr": "",
+   "status": 0
+  },
+  "color-no-term": {
+   "hash": "e240be48739b0d2c",
+   "stdout": "empty\nsub\nx.js\ny.json\n",
+   "stderr": "",
+   "status": 0
+  },
+  "color-ls-colors-env": {
+   "hash": "017443e4b81671e8",
+   "stdout": "\u001b[0m\u001b[01;35mempty\u001b[0m\n\u001b[01;35msub\u001b[0m\n\u001b[33mx.js\u001b[0m\ny.json\n",
+   "stderr": "",
+   "status": 0
+  },
+  "color-always-recursive": {
+   "hash": "9e899c0400ea643c",
+   "stdout": "dir:\n\u001b[0m\u001b[01;34mempty\u001b[0m\n\u001b[01;34msub\u001b[0m\nx.js\ny.json\n\ndir/empty:\n\ndir/sub:\ndeep.txt\nz.js\n\nro:\nlocked.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "color-classify-long-links": {
+   "hash": "dec2640a977bc02e",
+   "stdout": "lrwxrwxrwx 1 1000 1000 7 Jan  2  2024 \u001b[0m\u001b[01;36mbroken\u001b[0m -> nowhere\nlrwxrwxrwx 1 1000 1000 3 Jan  2  2024 \u001b[01;36mdirlink\u001b[0m -> \u001b[01;34mdir\u001b[0m/\nlrwxrwxrwx 1 1000 1000 5 Jan  2  2024 \u001b[01;36mlink\u001b[0m -> a.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "color-ls-colors-orphan": {
+   "hash": "5df6cf0e9bd8f358",
+   "stdout": "lrwxrwxrwx 1 1000 1000 7 Jan  2  2024 \u001b[0m\u001b[31mbroken\u001b[0m -> \u001b[05mnowhere\u001b[0m\nlrwxrwxrwx 1 1000 1000 3 Jan  2  2024 \u001b[01;34mdirlink\u001b[0m -> \u001b[01;34mdir\u001b[0m\nlrwxrwxrwx 1 1000 1000 5 Jan  2  2024 link -> a.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "color-bad": {
+   "hash": "42713bac5c172204",
+   "stdout": "status 1\n",
+   "stderr": "ls: invalid argument 'sometimes' for '--color'\nValid arguments are:\n  - 'always', 'yes', 'force'\n  - 'never', 'no', 'none'\n  - 'auto', 'tty', 'if-tty'\nTry 'ls --help' for more information.\n",
+   "status": 0
+  },
+  "bad-option": {
+   "hash": "32a0f929ef5b48b3",
+   "stdout": "status 2\n",
+   "stderr": "ls: invalid option -- 'z'\nTry 'ls --help' for more information.\n",
+   "status": 0
+  },
+  "bad-long-option": {
+   "hash": "165fcc1a01390f77",
+   "stdout": "status 2\n",
+   "stderr": "ls: unrecognized option '--zzz'\nTry 'ls --help' for more information.\n",
+   "status": 0
+  },
+  "file-operand-long": {
+   "hash": "2fca5e72d732e4c1",
+   "stdout": "-rw-r--r-- 1 1000 1000  17 Jan  2  2024 a.txt\n-rw-r--r-- 1 1000 1000 256 Jan  2  2024 bin.dat\n-rw-r--r-- 1 1000 1000   0 Jan  2  2024 empty\n-rw-r--r-- 1 1000 1000   7 Jan  2  2024 space name.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "long-total-recursive-empty": {
+   "hash": "4f36e38130327fe8",
+   "stdout": "total 0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "dir-trailing-slash": {
+   "hash": "5d369f3b58632bbb",
+   "stdout": "empty\nsub\nx.js\ny.json\n",
+   "stderr": "",
+   "status": 0
+  },
+  "dot-dot": {
+   "hash": "1a0d1739b8317be9",
+   "stdout": ".\n..\n",
+   "stderr": "",
+   "status": 0
+  },
+  "columns-width-40": {
+   "hash": "2845b2748ea81a63",
+   "stdout": "a.txt\t  dirlink    ro\nb.txt\t  empty      script.sh\nbin.dat   lines.txt  space name.txt\nbroken\t  link\t     tabs.txt\ncrlf.txt  new.txt    utf8.txt\ncsv.txt   noeol.txt  words.txt\ndir\t  old.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "columns-width-30-dir": {
+   "hash": "5659da4dc1e2ddca",
+   "stdout": "empty  sub  x.js  y.json\n",
+   "stderr": "",
+   "status": 0
+  },
+  "columns-width-wide": {
+   "hash": "e820a75043bf217d",
+   "stdout": "a.txt  b.txt  bin.dat  broken  crlf.txt  csv.txt  dir  dirlink\tempty  lines.txt  link\tnew.txt  noeol.txt  old.txt  ro  script.sh  space name.txt  tabs.txt  utf8.txt\twords.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "columns-width-zero": {
+   "hash": "b9a68973fff08323",
+   "stdout": "a.txt  b.txt  bin.dat  broken  crlf.txt  csv.txt  dir  dirlink  empty  lines.txt  link  new.txt  noeol.txt  old.txt  ro  script.sh  space name.txt  tabs.txt  utf8.txt  words.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "columns-narrow": {
+   "hash": "4bd0f419cabd5f5d",
+   "stdout": "empty\nsub\nx.js\ny.json\n",
+   "stderr": "",
+   "status": 0
+  },
+  "across-width-40": {
+   "hash": "1cd60b4a4c4b1fb4",
+   "stdout": "a.txt\t   b.txt\t   bin.dat\nbroken\t   crlf.txt\t   csv.txt\ndir\t   dirlink\t   empty\nlines.txt  link\t\t   new.txt\nnoeol.txt  old.txt\t   ro\nscript.sh  space name.txt  tabs.txt\nutf8.txt   words.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "columns-size-classify": {
+   "hash": "4a9d439e0377dae4",
+   "stdout": "total 8\n0 empty/  0 sub/  4 x.js  4 y.json\n",
+   "stderr": "",
+   "status": 0
+  },
+  "columns-all": {
+   "hash": "bb2ffc0a6871ec72",
+   "stdout": ".\t bin.dat   dirlink    noeol.txt       tabs.txt\n..\t broken    empty      old.txt\t      utf8.txt\n.hidden  crlf.txt  lines.txt  ro\t      words.txt\na.txt\t csv.txt   link       script.sh\nb.txt\t dir\t   new.txt    space name.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "columns-color": {
+   "hash": "f921637825c38678",
+   "stdout": "a.txt     csv.txt    \u001b[0m\u001b[01;36mlink\u001b[0m       \u001b[01;32mscript.sh\u001b[0m\nb.txt     \u001b[01;34mdir\u001b[0m        new.txt    space name.txt\nbin.dat   \u001b[01;36mdirlink\u001b[0m    noeol.txt  tabs.txt\n\u001b[01;36mbroken\u001b[0m    empty      old.txt    utf8.txt\ncrlf.txt  lines.txt  \u001b[01;34mro\u001b[0m         words.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "columns-reverse": {
+   "hash": "058a9dedf566f91c",
+   "stdout": "words.txt\tro\t   lines.txt  crlf.txt\nutf8.txt\told.txt    empty      broken\ntabs.txt\tnoeol.txt  dirlink    bin.dat\nspace name.txt\tnew.txt    dir\t      b.txt\nscript.sh\tlink\t   csv.txt    a.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "columns-shell-escape": {
+   "hash": "036353e3eb59d918",
+   "stdout": "'#c'\t   crlf.txt  \"it's\"\t  ro\n'a$b'\t   csv.txt    lines.txt   script.sh\n a.txt\t   dir\t      link\t 'space name.txt'\n b.txt\t   dirlink    new.txt\t  tabs.txt\n bin.dat   d~\t      noeol.txt   utf8.txt\n broken    empty      old.txt\t  words.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "one-shell-escape": {
+   "hash": "4cbcffc4754011ed",
+   "stdout": "'#c'\n'a$b'\na.txt\nb.txt\nbin.dat\nbroken\ncrlf.txt\ncsv.txt\ndir\ndirlink\nd~\nempty\n\"it's\"\nlines.txt\nlink\nnew.txt\nnoeol.txt\nold.txt\nro\nscript.sh\n'space name.txt'\ntabs.txt\nutf8.txt\nwords.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "shell-escape-always": {
+   "hash": "2dbdc72c4fb160e0",
+   "stdout": "'empty'\n'sub'\n'x.js'\n'y.json'\n",
+   "stderr": "",
+   "status": 0
+  },
+  "shell-escape-utf8": {
+   "hash": "f4fa285990aa17a9",
+   "stdout": "utf8.txt\n a.txt\t'caf'$'\\303\\251'\n",
+   "stderr": "",
+   "status": 0
+  },
+  "long-shell-escape": {
+   "hash": "ff2cec15384f40e1",
+   "stdout": "-rw-r--r-- 1 1000 1000 17 Jan  2  2024  a.txt\nlrwxrwxrwx 1 1000 1000  5 Jan  2  2024  link -> a.txt\n-rw-r--r-- 1 1000 1000  7 Jan  2  2024 'space name.txt'\n",
+   "stderr": "",
+   "status": 0
+  },
+  "quoting-bad": {
+   "hash": "692a24d76a74de1b",
+   "stdout": "status 1\n",
+   "stderr": "ls: invalid argument 'bogus' for '--quoting-style'\nValid arguments are:\n  - 'literal'\n  - 'shell'\n  - 'shell-always'\n  - 'shell-escape'\n  - 'shell-escape-always'\n  - 'c'\n  - 'c-maybe'\n  - 'escape'\n  - 'locale'\n  - 'clocale'\nTry 'ls --help' for more information.\n",
+   "status": 0
+  },
+  "quoting-styles": {
+   "hash": "7f81d68f04fa6245",
+   "stdout": "\"a$b\"\n\"a.txt\"\n\"b.txt\"\n\"bin.dat\"\n\"broken\"\n\"caf\\303\\251\"\n\"crlf.txt\"\n\"csv.txt\"\n\"dir\"\n\"dirlink\"\n\"empty\"\n\"it's\"\n\"lines.txt\"\n\"link\"\n\"new.txt\"\n\"noeol.txt\"\n\"old.txt\"\n\"q\\\"r\"\n\"ro\"\n\"script.sh\"\n\"space name.txt\"\n\"tabs.txt\"\n\"utf8.txt\"\n\"words.txt\"\n\"x\\\\y\"\na$b\na.txt\nb.txt\nbin.dat\nbroken\ncaf\\303\\251\ncrlf.txt\ncsv.txt\ndir\ndirlink\nempty\nit's\nlines.txt\nlink\nnew.txt\nnoeol.txt\nold.txt\nq\"r\nro\nscript.sh\nspace\\ name.txt\ntabs.txt\nutf8.txt\nwords.txt\nx\\\\y\n'a$b'\na.txt\nb.txt\nbin.dat\nbroken\ncafé\ncrlf.txt\ncsv.txt\ndir\ndirlink\nempty\n\"it's\"\nlines.txt\nlink\nnew.txt\nnoeol.txt\nold.txt\n'q\"r'\nro\nscript.sh\n'space name.txt'\ntabs.txt\nutf8.txt\nwords.txt\n'x\\y'\n'a$b'\n'a.txt'\n'b.txt'\n'bin.dat'\n'broken'\n'café'\n'crlf.txt'\n'csv.txt'\n'dir'\n'dirlink'\n'empty'\n\"it's\"\n'lines.txt'\n'link'\n'new.txt'\n'noeol.txt'\n'old.txt'\n'q\"r'\n'ro'\n'script.sh'\n'space name.txt'\n'tabs.txt'\n'utf8.txt'\n'words.txt'\n'x\\y'\na$b\na.txt\nb.txt\nbin.dat\nbroken\ncafé\ncrlf.txt\ncsv.txt\ndir\ndirlink\nempty\nit's\nlines.txt\nlink\nnew.txt\nnoeol.txt\nold.txt\nq\"r\nro\nscript.sh\nspace name.txt\ntabs.txt\nutf8.txt\nwords.txt\nx\\y\n",
+   "stderr": "",
+   "status": 0
+  },
+  "width-bad": {
+   "hash": "161a79e7d640a522",
+   "stdout": "status 2\n",
+   "stderr": "ls: invalid line width: 'x'\n",
+   "status": 0
+  },
+  "long-overrides-columns": {
+   "hash": "bb386b2171952951",
+   "stdout": "total 8\n-rw-r--r-- 1 1000 1000 21 Jan  2  2024 deep.txt\n-rw-r--r-- 1 1000 1000 20 Jan  2  2024 z.js\ndeep.txt  z.js\n",
+   "stderr": "",
+   "status": 0
+  },
+  "recursive-dot-operand": {
+   "hash": "535ffc0492a7eae1",
+   "stdout": ".:\nempty\nsub\nx.js\ny.json\n\n./empty:\n\n./sub:\ndeep.txt\nz.js\n",
+   "stderr": "",
+   "status": 0
+  },
+  "unreadable-dir": {
+   "hash": "06c0f0a932124477",
+   "stdout": "status 2\n",
+   "stderr": "ls: cannot open directory 'dir/empty': Permission denied\n",
+   "status": 0
+  }
+ }
+}
