@@ -6,8 +6,8 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 
 | Status | Count |
 |---|---|
-| implemented | 92 |
-| enosys | 202 |
+| implemented | 93 |
+| enosys | 201 |
 | not_planned | 15 |
 
 ## Extension calls
@@ -120,7 +120,7 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 95 | `waitid` | implemented |
 | 96 | `set_tid_address` | implemented |
 | 97 | `unshare` | not_planned |
-| 98 | `futex` | enosys |
+| 98 | `futex` | implemented |
 | 99 | `set_robust_list` | enosys |
 | 100 | `get_robust_list` | enosys |
 | 101 | `nanosleep` | implemented |

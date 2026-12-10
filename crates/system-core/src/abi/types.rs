@@ -912,3 +912,16 @@ impl SpawnBlock {
         bytes
     }
 }
+
+/// The fourth `futex` argument, decoded by the operation it belongs to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FutexTimeout {
+    /// A wait with a null `timespec`: no time limit.
+    Forever,
+    /// A wait's `timespec`: relative for `FUTEX_WAIT`, absolute for `FUTEX_WAIT_BITSET`.
+    At(Timespec),
+    /// `val2` of a requeue: how many waiters move.
+    Value(u32),
+    /// An operation that ignores the argument.
+    Unused,
+}

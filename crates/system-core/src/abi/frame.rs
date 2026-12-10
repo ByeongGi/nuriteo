@@ -8,9 +8,9 @@
 
 use super::generated::{
     Errno, FRAME_ABI_VERSION, FRAME_ARG_COUNT, FRAME_HEADER_LENGTH, FRAME_MAGIC,
-    FRAME_MAX_DATA_LENGTH, Iovec, Syscall, Timespec, decode_args, limits,
+    FRAME_MAX_DATA_LENGTH, Iovec, NuriteoFutexWord, Syscall, Timespec, decode_args, futex, limits,
 };
-use super::types::{PathArg, SpawnRequest, sint, timespec_pair};
+use super::types::{FutexTimeout, PathArg, SpawnRequest, sint, timespec_pair, uint};
 
 const MAGIC: usize = 0;
 const ABI: usize = 4;
@@ -316,6 +316,38 @@ impl<'f> Regions<'f> {
     ) -> Result<&'f mut [u8], Errno> {
         let count = u64::try_from(sint(count)).unwrap_or(0);
         self.output(ptr, count * size as u64)
+    }
+
+    /// A `nuriteo_futex_word` record; a null pointer is `EFAULT`, as Linux faults reading it.
+    pub(super) fn futex_word(&self, ptr: i64) -> Result<NuriteoFutexWord, Errno> {
+        Ok(NuriteoFutexWord::decode(
+            self.input(ptr, NuriteoFutexWord::SIZE as u64)?,
+        ))
+    }
+
+    /// A `nuriteo_futex_word` record, or `None` for a null pointer.
+    pub(super) fn futex_word_or_null(&self, ptr: i64) -> Result<Option<NuriteoFutexWord>, Errno> {
+        if ptr == 0 {
+            return Ok(None);
+        }
+        self.futex_word(ptr).map(Some)
+    }
+
+    /// The fourth `futex` argument: a `timespec` pointer for the waits, `val2` for the
+    /// requeues, unused otherwise.
+    pub(super) fn futex_timeout(&self, op: i64, raw: i64) -> Result<FutexTimeout, Errno> {
+        let command =
+            sint(op).cast_unsigned() & !(futex::FUTEX_PRIVATE_FLAG | futex::FUTEX_CLOCK_REALTIME);
+        Ok(match command {
+            futex::FUTEX_WAIT | futex::FUTEX_WAIT_BITSET if raw == 0 => FutexTimeout::Forever,
+            futex::FUTEX_WAIT | futex::FUTEX_WAIT_BITSET => {
+                FutexTimeout::At(Timespec::decode(self.input(raw, Timespec::SIZE as u64)?))
+            }
+            futex::FUTEX_REQUEUE | futex::FUTEX_CMP_REQUEUE | futex::FUTEX_WAKE_OP => {
+                FutexTimeout::Value(uint(raw))
+            }
+            _ => FutexTimeout::Unused,
+        })
     }
 
     /// A `nuriteo_spawn` block of `len` bytes.

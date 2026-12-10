@@ -3552,7 +3552,51 @@
     {
       "name": "futex",
       "nr": 98,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "uaddr and uaddr2 point at nuriteo_futex_word records holding the guest address the key names and the word value the runner read; the kernel compares that value with val (val3 for FUTEX_CMP_REQUEUE) and fails with EAGAIN on a mismatch",
+      "args": [
+        {
+          "name": "uaddr",
+          "type": "futex_word",
+          "dir": "in",
+          "struct": "nuriteo_futex_word",
+          "size": {
+            "struct": "nuriteo_futex_word"
+          }
+        },
+        {
+          "name": "futex_op",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "val",
+          "type": "uint",
+          "dir": "in"
+        },
+        {
+          "name": "timeout",
+          "type": "futex_timeout",
+          "dir": "in",
+          "op": "futex_op"
+        },
+        {
+          "name": "uaddr2",
+          "type": "futex_word",
+          "dir": "in",
+          "struct": "nuriteo_futex_word",
+          "size": {
+            "struct": "nuriteo_futex_word"
+          },
+          "nullable": true
+        },
+        {
+          "name": "val3",
+          "type": "uint",
+          "dir": "in"
+        }
+      ],
+      "ret": "count"
     },
     {
       "name": "set_robust_list",

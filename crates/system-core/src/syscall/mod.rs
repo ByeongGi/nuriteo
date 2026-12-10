@@ -1,6 +1,7 @@
 //! Syscall handlers, grouped by what they operate on.
 
 mod fd;
+pub(crate) mod futex;
 mod inotify;
 mod io;
 mod path;
@@ -63,6 +64,7 @@ pub(crate) fn dispatch(
         host,
         next_id,
         waits,
+        futexes,
         ..
     } = kernel;
     let pid = tasks.pid_of(task).ok_or(Errno::ESRCH)?;
@@ -73,6 +75,7 @@ pub(crate) fn dispatch(
         vfs,
         host: host.as_mut(),
         waits,
+        futexes,
         next_id,
         state,
         woken,
@@ -111,6 +114,7 @@ pub(crate) fn dispatch(
         Syscall::Waitid(a) => cx.waitid(a.idtype, a.id, a.infop, a.options, a.rusage),
         Syscall::RtSigsuspend(a) => cx.sigsuspend(a.mask, a.sigsetsize),
         Syscall::RtSigtimedwait(a) => cx.sigtimedwait(a.set, a.info, a.timeout, a.sigsetsize),
+        Syscall::Futex(a) => cx.futex(a),
         call => cx.immediate(call).map_err(Stop::Fail),
     }
 }
@@ -204,6 +208,7 @@ impl Cx<'_> {
             | Syscall::Waitid(_)
             | Syscall::RtSigsuspend(_)
             | Syscall::RtSigtimedwait(_)
+            | Syscall::Futex(_)
             | Syscall::Read(_)
             | Syscall::Readv(_)
             | Syscall::Write(_)
@@ -227,6 +232,7 @@ struct Cx<'k> {
     vfs: &'k mut Vfs,
     host: &'k mut dyn Host,
     waits: &'k mut WaitQueues,
+    futexes: &'k mut futex::Futexes,
     next_id: &'k mut u64,
     state: &'k mut CallState,
     woken: &'k mut Vec<WaitKey>,
@@ -443,7 +449,14 @@ fn nonempty(path: &[u8]) -> Result<&[u8], Errno> {
 pub(crate) fn restartable(number: u32) -> bool {
     matches!(
         number,
-        nr::READ | nr::READV | nr::WRITE | nr::WRITEV | nr::WAIT4 | nr::WAITID | nr::IOCTL
+        nr::READ
+            | nr::READV
+            | nr::WRITE
+            | nr::WRITEV
+            | nr::WAIT4
+            | nr::WAITID
+            | nr::IOCTL
+            | nr::FUTEX
     )
 }
 

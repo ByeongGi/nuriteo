@@ -25,6 +25,7 @@ pub struct Kernel {
     pub(crate) host: Box<dyn Host>,
     pub(crate) next_id: u64,
     pub(crate) waits: WaitQueues,
+    pub(crate) futexes: syscall::futex::Futexes,
     enosys: BTreeMap<u32, u64>,
     /// The last host watch id handed out.
     last_watch: u32,
@@ -54,6 +55,7 @@ impl Kernel {
             host: Box::new(host),
             next_id: 1,
             waits: WaitQueues::default(),
+            futexes: syscall::futex::Futexes::default(),
             enosys: BTreeMap::new(),
             last_watch: 0,
         }

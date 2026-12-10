@@ -339,6 +339,13 @@ function argField(call, arg, index) {
   if (arg.type === "sigset") {
     return { type: "Option<u64>", decode: `r.sigset(${raw}, a[${argIndex(call, arg.size.arg)}])?` };
   }
+  if (arg.type === "futex_word") {
+    if (arg.nullable) return { type: "Option<NuriteoFutexWord>", decode: `r.futex_word_or_null(${raw})?` };
+    return { type: "NuriteoFutexWord", decode: `r.futex_word(${raw})?` };
+  }
+  if (arg.type === "futex_timeout") {
+    return { type: "FutexTimeout", decode: `r.futex_timeout(a[${argIndex(call, arg.op)}], ${raw})?` };
+  }
   if (arg.type === "spawn_block") {
     return { type: "SpawnRequest<'f>", borrows: true, decode: `r.spawn_block(${raw}, a[${argIndex(call, arg.size.arg)}])?` };
   }
@@ -419,7 +426,7 @@ const decodeArms = callTypes
 
 const typeImportNames = [
   "AccessMode", "AtFlags", "ClockId", "CloseRangeFlags", "DirFd", "Dup3Flags", "EpollCreateFlags", "EventFdFlags",
-  "FcntlCmd", "Fd", "GetrandomFlags", "Mode", "OpenFlags", "PathArg", "PipeFlags", "RenameFlags", "SpawnRequest", "StatxMask",
+  "FcntlCmd", "Fd", "FutexTimeout", "GetrandomFlags", "Mode", "OpenFlags", "PathArg", "PipeFlags", "RenameFlags", "SpawnRequest", "StatxMask",
   "Whence", "owner_id", "sint", "uint",
 ];
 const decoderText = callTypes.flatMap((entry) => entry.fields.map(({ field }) => `${field.type} ${field.decode}`)).join("\n");
