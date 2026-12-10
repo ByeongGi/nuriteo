@@ -1,5 +1,6 @@
 //! `/proc`: nodes synthesized from the process table and host facts on every lookup.
 
+use std::collections::BTreeSet;
 use std::fmt::Write;
 
 use super::{Attr, DevNumber, DirEntry, FileType, Link, Walker};
@@ -59,7 +60,7 @@ const PID_ENTRIES: [(&[u8], PidNode); 5] = [
 const USER_HZ: i64 = 100;
 
 /// Host facts `/proc` files and `sysinfo` report.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SystemInfo {
     pub(crate) cpus: u32,
     pub(crate) memory: u64,
@@ -67,6 +68,8 @@ pub(crate) struct SystemInfo {
     pub(crate) used: u64,
     pub(crate) uptime: Timespec,
     pub(crate) processes: usize,
+    /// Processes whose main thread waits in a blocking syscall, which Linux reports as `S`.
+    pub(crate) sleeping: BTreeSet<Pid>,
 }
 
 impl ProcNode {
@@ -314,9 +317,11 @@ impl Walker<'_> {
                         .collect()
                 })
             }
-            ProcNode::Pid(pid, PidNode::Stat) => self
-                .process(pid)
-                .map_or_else(Vec::new, |process| pid_stat(process).into_bytes()),
+            ProcNode::Pid(pid, PidNode::Stat) => {
+                self.process(pid).map_or_else(Vec::new, |process| {
+                    pid_stat(process, info.sleeping.contains(&process.pid)).into_bytes()
+                })
+            }
             ProcNode::Root | ProcNode::SelfLink | ProcNode::Pid(_, _) => Vec::new(),
         }
     }
@@ -391,13 +396,14 @@ fn uptime(info: &SystemInfo) -> Vec<u8> {
 }
 
 /// `/proc/<pid>/stat`: the 52 fields of Linux `do_task_stat`, with zeros for what the kernel
-/// does not track.
-fn pid_stat(process: &Process) -> String {
+/// does not track. The state is the main thread's: `S` while it waits in a syscall.
+fn pid_stat(process: &Process, sleeping: bool) -> String {
     let pid = process.pid.as_u32();
     let mut fields = vec![
         pid.to_string(),
         format!("({})", String::from_utf8_lossy(&process.comm())),
         match process.life {
+            Life::Running if sleeping => "S",
             Life::Running => "R",
             Life::Stopped => "T",
             Life::Zombie(_) => "Z",
