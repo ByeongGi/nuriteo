@@ -10,7 +10,6 @@ const chromePath = process.env.CHROME_PATH || "/Applications/Google Chrome.app/C
 if (!fs.existsSync(chromePath)) throw new Error(`Chrome not found at ${chromePath}`);
 const wasmPath = new URL("../../../target/wasm32-unknown-unknown/release/kernel_wasm.wasm", import.meta.url);
 const nativePath = new URL("../../../packages/node-layer/native/node-native.wasm", import.meta.url);
-const nativePath = new URL("../../../packages/node-layer/native/node-native.wasm", import.meta.url);
 if (!fs.existsSync(wasmPath)) throw new Error(`${wasmPath.pathname} is missing; run pnpm build:kernel-wasm`);
 execFileSync(process.execPath, [new URL("../../../packages/node-layer/scripts/build-lib.ts", import.meta.url).pathname], { stdio: "inherit" });
 const runs = Number(process.env["NODE_LAYER_CHROME_RUNS"] ?? 5);

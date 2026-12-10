@@ -215,13 +215,15 @@ export class Loop {
 
   /**
    * uv_run runs due timers before it polls and checks: a timer already due when the loop gets here
-   * runs now, before immediates queued after it, whichever host task would have fired it first.
+   * runs now, before immediates queued after it, whichever host task would have fired it first. A
+   * loop that is not alive does not iterate, so an unref'd timer alone never runs this way.
    */
   #takeDueTimer(): void {
-    if (this.#timer.kind !== "armed" || this.#timer.due > this.#now) return;
+    if (this.#timer.kind !== "armed" || this.#timer.due > this.#now || !this.alive()) return;
     this.#timer.handle.cancel();
     this.#timer = { kind: "idle" };
-    this.#queue.push(() => this.#runTimers());
+    const at = this.#now;
+    this.#queue.push(() => this.#runTimers(at));
   }
 
   #queueImmediates(): boolean {
@@ -235,14 +237,17 @@ export class Loop {
     return true;
   }
 
-  /** As Environment::RunTimers: a timer that throws is reported, then the rest still run. */
-  #runTimers(): void {
+  /**
+   * As Environment::RunTimers: a timer that throws is reported, then the rest still run. `at` is the
+   * loop time the timers were found due at, as uv__run_timers uses the iteration's cached time.
+   */
+  #runTimers(at?: number): void {
     const processTimers = this.callbacks.processTimers;
     if (processTimers === undefined) return;
     let next = 0;
     for (let done = false; !done && !this.#stopped; ) {
       try {
-        next = processTimers(this.updateTime());
+        next = processTimers(at ?? this.updateTime());
         done = true;
       } catch (error) {
         this.#onUncaught(error);
