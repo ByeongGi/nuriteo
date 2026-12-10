@@ -77,19 +77,23 @@ impl Sys<'_> {
         if ignored && !blocked {
             return;
         }
-        match task {
-            Some(task) => self
-                .tasks
-                .task_mut(task)
-                .expect("checked above")
-                .pending
-                .push(signal, info),
-            None => self
-                .tasks
-                .get_mut(pid)
-                .expect("checked above")
-                .shared
-                .push(signal, info),
+        let woken = match task {
+            Some(task) => {
+                self.tasks
+                    .task_mut(task)
+                    .expect("checked above")
+                    .pending
+                    .push(signal, info);
+                vec![task]
+            }
+            None => {
+                let process = self.tasks.get_mut(pid).expect("checked above");
+                process.shared.push(signal, info);
+                process.tasks.clone()
+            }
+        };
+        for task in woken {
+            self.waits.fire(WaitKey::Signal(task));
         }
         self.settle(pid);
     }

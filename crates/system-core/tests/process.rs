@@ -315,3 +315,25 @@ fn sigpending_rejects_a_large_set_size_before_touching_the_buffer() {
     frame.output(0, 4).arg(1, 4);
     assert_eq!(call(&mut rig.kernel, rig.shell, &frame), (0, vec![0; 4]));
 }
+
+#[test]
+fn sigtimedwait_wakes_when_a_blocked_signal_arrives() {
+    let mut rig = Rig::new();
+    let child = rig.child(rig.shell);
+    rig.block(child, signal::SIGUSR2);
+    let mut frame = FrameBuilder::new(nr::RT_SIGTIMEDWAIT, 1);
+    frame
+        .input(0, &bit(signal::SIGUSR2).to_le_bytes())
+        .output(1, Siginfo::SIZE)
+        .arg(3, 8);
+    let parked = rig.kernel.submit(child, Slot::Sync, frame.build());
+    assert!(matches!(parked, SysOutcome::Blocked), "{parked:?}");
+    let pid = rig.pid(child);
+    assert_eq!(
+        rig.raw(rig.shell, nr::TKILL, &[pid, i64::from(signal::SIGUSR2)]),
+        0
+    );
+    let replies: Vec<_> = rig.kernel.completions().collect();
+    assert_eq!(replies.len(), 1, "the wait returned");
+    assert_eq!(replies[0].ret, i64::from(signal::SIGUSR2));
+}

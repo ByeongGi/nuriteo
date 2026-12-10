@@ -7,6 +7,7 @@ use crate::task::control::Target;
 use crate::task::signal::{Action, SigSet, Signal, info};
 use crate::task::{Pid, TaskId};
 use crate::time;
+use crate::wait::WaitKey;
 
 /// Byte offset of the `siginfo` in a `nuriteo_sigtake` output.
 const TAKE_INFO: usize = NuriteoSignal::SIZE - Siginfo::SIZE;
@@ -249,7 +250,7 @@ impl Cx<'_> {
         if self.expired() {
             return Err(Errno::EAGAIN.into());
         }
-        Err(Stop::Block(Vec::new()))
+        Err(Stop::Block(vec![WaitKey::Signal(self.task)]))
     }
 
     pub(super) fn sigaltstack(&mut self, ss: Option<StackT>, old: Option<&mut [u8]>) -> SysResult {
