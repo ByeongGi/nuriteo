@@ -54,12 +54,13 @@ export function u64(view: DataView, at: number): bigint {
   return view.getBigUint64(at, true);
 }
 
+/** Reads the two halves as numbers: a BigInt per field made Stat decoding cost more than its syscall. */
 export function i64(view: DataView, at: number): number {
-  const value = view.getBigInt64(at, true);
-  if (value < BigInt(Number.MIN_SAFE_INTEGER) || value > BigInt(Number.MAX_SAFE_INTEGER)) {
-    throw new RangeError(`i64 field at ${at} holds ${value}, outside the safe integer range`);
+  const value = view.getInt32(at + 4, true) * 2 ** 32 + view.getUint32(at, true);
+  if (!Number.isSafeInteger(value)) {
+    throw new RangeError(`i64 field at ${at} holds ${view.getBigInt64(at, true)}, outside the safe integer range`);
   }
-  return Number(value);
+  return value;
 }
 
 export function setU64(view: DataView, at: number, value: bigint): void {
