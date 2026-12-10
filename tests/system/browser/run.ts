@@ -7,3 +7,4 @@ await import("./non-js-tooling.test.ts");
 await import("./recovery.test.ts");
 await import("./soak.test.ts");
 await import("./static-cjs-factory-csp.test.ts");
+await import("./kernel-channel.test.ts");
