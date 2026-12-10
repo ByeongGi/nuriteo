@@ -11,11 +11,14 @@
  * Other knobs: CACHE=no-store (default immutable), ENTRY (a site path; default the marked
  * bundle), PROGRAMS (comma-separated workload names), COLD=0 to skip cold runs.
  */
+import { chromium } from "@playwright/test";
+import type { Browser, Page } from "@playwright/test";
+import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import type { Session } from "../../../packages/module-loader/test/browser/harness.ts";
 import type { SpawnBatch, SpawnSample } from "../../../packages/module-loader/test/browser/page.ts";
+import type { TestServer } from "../../../packages/module-loader/test/browser/server.ts";
 
 const RUNS = Number(process.env["RUNS"] ?? "5");
 const SPAWNS = Number(process.env["SPAWNS"] ?? "30");
@@ -54,7 +57,29 @@ function quantile(values: readonly number[], q: number): number {
 const total = (sample: SpawnSample): number => sample.reaped - sample.start;
 const ms = (value: number): string => value.toFixed(1);
 
+const CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+const chromePath = process.env["CHROME_PATH"] ?? (fs.existsSync(CHROME) ? CHROME : undefined);
+
+/** One side: its checkout's test server (which builds that checkout's bundles) and its own browser. */
+type Session = { readonly server: TestServer; readonly browser: Browser; readonly page: Page };
 type Side = { readonly name: string; readonly session: Session };
+
+async function bootPage(page: Page): Promise<void> {
+  await page.waitForFunction(() => Reflect.get(globalThis, "__vkPageReady") === true);
+  const booted = await page.evaluate((entry) => window.vk.boot({ processWorker: entry }), ENTRY);
+  if (!booted.isolated || !booted.controlled) throw new Error(`page not ready: ${JSON.stringify(booted)}`);
+}
+
+async function open(root: string): Promise<Session> {
+  const { startServer } = (await import(path.join(root, "packages/module-loader/test/browser/server.ts"))) as typeof import("../../../packages/module-loader/test/browser/server.ts");
+  const server = await startServer({ runtimeCache: CACHE });
+  const browser = await chromium.launch(chromePath === undefined ? { headless: true } : { headless: true, executablePath: chromePath });
+  const page = await browser.newPage();
+  page.on("pageerror", (error) => console.error(`page error: ${error.message}`));
+  await page.goto(server.url);
+  await bootPage(page);
+  return { server, browser, page };
+}
 
 async function boot(session: Session): Promise<void> {
   await session.page.evaluate(
@@ -79,8 +104,7 @@ console.log(`load average ${os.loadavg().map((value) => value.toFixed(2)).join("
 const sides: Side[] = [];
 try {
   for (const [name, root] of SIDES) {
-    const { openSession } = (await import(path.join(root, "packages/module-loader/test/browser/harness.ts"))) as typeof import("../../../packages/module-loader/test/browser/harness.ts");
-    const session = await openSession({ processWorker: ENTRY }, { runtimeCache: CACHE });
+    const session = await open(root);
     await boot(session);
     sides.push({ name, session });
   }
@@ -103,8 +127,7 @@ try {
       for (const workload of WORKLOADS) {
         for (const side of run % 2 === 0 ? sides : [...sides].reverse()) {
           await side.session.page.reload();
-          await side.session.page.waitForFunction(() => Reflect.get(globalThis, "__vkPageReady") === true);
-          await side.session.page.evaluate((entry) => window.vk.boot({ processWorker: entry }), ENTRY);
+          await bootPage(side.session.page);
           await boot(side.session);
           const result = await batch(side, workload, 1);
           errors += result.errors;
@@ -135,5 +158,8 @@ try {
     }
   }
 } finally {
-  for (const side of sides) await side.session.close();
+  for (const { session } of sides) {
+    await session.browser.close();
+    await session.server.close();
+  }
 }
