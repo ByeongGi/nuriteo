@@ -1012,6 +1012,13 @@ mod tests {
             ]
         );
         assert_eq!(tree.links(d).unwrap(), vec![(Ino::ROOT, b"d".to_vec())]);
+        let x = mk(&mut tree, Ino::ROOT, b"x", NodeKind::Regular);
+        rename(&mut tree, (Ino::ROOT, b"x"), (d, b"x"), RenameMode::Replace).unwrap();
+        assert_eq!(
+            tree.links(x).unwrap(),
+            vec![(d, b"x".to_vec())],
+            "a moved file is listed where it went"
+        );
         assert!(tree.links(Ino::ROOT).unwrap().is_empty());
         tree.check().unwrap();
         let mut rebuilt = tree.clone();
