@@ -1,9 +1,8 @@
 import type { Stat } from "../../../protocol/src/sys/index.ts";
-import { errnoText, quote, strerror } from "./lib/errors.ts";
+import { attempt, errnoText, quote, strerror } from "./lib/errors.ts";
 import { fileType, humanSize, isDir, joinPath, lsTime, modeString, Names, now, readDir, readLink, statPath, tryStat } from "./lib/fs.ts";
 import { utility } from "./lib/util.ts";
 import type { Run } from "./lib/util.ts";
-import { attempt } from "./lib/errors.ts";
 
 type Quoting = "literal" | "shell" | "shell-always" | "shell-escape" | "shell-escape-always" | "c" | "escape";
 const QUOTINGS: readonly Quoting[] = ["literal", "shell", "shell-always", "shell-escape", "shell-escape-always", "c", "escape"];
