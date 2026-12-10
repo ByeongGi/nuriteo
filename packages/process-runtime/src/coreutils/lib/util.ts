@@ -23,6 +23,8 @@ export type Util = {
   /** `-NUM` is this option's value (`head -5`). */
   readonly digits?: string;
   readonly parse?: false;
+  /** What follows a usage error's message, when not `Try 'NAME --help' for more information.` (grep adds its synopsis, diff and cmp prefix their name). */
+  readonly usageHint?: string;
   readonly main: (run: Run) => number | Promise<number>;
 };
 
@@ -72,6 +74,13 @@ export class Run {
     this.status = status;
   }
 
+  /** `name: message` on stderr without changing the status (grep's `warning: ...`). */
+  warn(message: string): void {
+    const status = this.status;
+    this.error(message);
+    this.status = status;
+  }
+
   /** `error`, then the end of the utility with `status`. */
   fail(message: string, status = 1): never {
     this.error(message, status);
@@ -83,12 +92,13 @@ export class Run {
     this.error(`${path}: ${strerror(error)}`, status);
   }
 
-  /** A usage error, worded as getopt words it, then the `--help` hint. */
-  usage(message: string): never {
+  /** A usage error, worded as getopt words it (none for a bare synopsis), then the `--help` hint. */
+  usage(message?: string): never {
     this.out.flush();
     const status = this.util.usageStatus ?? 1;
+    const { name, usageHint } = this.util;
     try {
-      writeAll(this.sys, 2, utf8(`${this.util.name}: ${message}\nTry '${this.util.name} --help' for more information.\n`));
+      writeAll(this.sys, 2, utf8(`${message === undefined ? "" : `${name}: ${message}\n`}${usageHint ?? `Try '${name} --help' for more information.\n`}`));
     } catch {
       // As above.
     }
