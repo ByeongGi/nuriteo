@@ -312,7 +312,6 @@ impl Pty {
                 signals.push(signal);
                 if !self.lflag(t::NOFLSH) {
                     self.flush_input();
-                    self.flush_output();
                 }
                 if self.lflag(t::ECHO) {
                     self.echo(byte);
@@ -560,11 +559,11 @@ mod tests {
     }
 
     #[test]
-    fn interrupt_flushes_and_raises_sigint() {
+    fn interrupt_flushes_input_and_keeps_echoes_the_master_can_read() {
         let mut pty = pty();
         assert_eq!(type_in(&mut pty, b"partial\x03"), vec![Signal::INT]);
         assert_eq!(pty.slave_unread(), 0);
-        assert_eq!(pty.master_read(64), b"^C");
+        assert_eq!(pty.master_read(64), b"partial^C");
     }
 
     #[test]
