@@ -53,7 +53,7 @@ waitFor('port').then((port) => {
 
 const errors = `
 const net = require('node:net');
-const show = (label, error) => console.log(label, error.code, error.syscall, error.errno, error.message.replace(/\\d{4,5}$/, 'PORT'));
+const show = (label, error) => console.log(label, error.code, error.syscall, error.errno === -require('node:os').constants.errno[error.code], error.message.replace(/\\d{4,5}/g, 'PORT'));
 const freePort = () => new Promise((resolve) => {
   const probe = net.createServer().listen(0, '127.0.0.1', () => { const { port } = probe.address(); probe.close(() => resolve(port)); });
 });
@@ -81,12 +81,16 @@ const freePort = () => new Promise((resolve) => {
   await new Promise((resolve) => {
     const server = net.createServer((socket) => socket.destroy());
     server.listen(0, '127.0.0.1', () => {
-      const client = net.connect(server.address().port, '127.0.0.1');
+      const client = net.connect({ port: server.address().port, host: '127.0.0.1', allowHalfOpen: true });
+      client.on('error', () => {});
       client.on('end', () => {
-        const keepWriting = () => client.write(Buffer.alloc(1024), () => setTimeout(keepWriting, 5));
+        const keepWriting = () => client.write(Buffer.alloc(1024), (error) => {
+          if (!error) return setTimeout(keepWriting, 5);
+          console.log('write after peer closed', error.syscall, ['EPIPE', 'ECONNRESET'].includes(error.code));
+          server.close(resolve);
+        });
         keepWriting();
       });
-      client.on('error', (error) => { console.log('write after peer closed', error.syscall, ['EPIPE', 'ECONNRESET'].includes(error.code)); server.close(resolve); });
     });
   });
 

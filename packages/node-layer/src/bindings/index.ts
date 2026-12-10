@@ -136,7 +136,7 @@ export function bindingSpecs(rt: Runtime, hooks: BindingHooks): ReadonlyMap<stri
     ["spawn_sync", implemented(() => children().spawn_sync)],
     ["tcp_wrap", implemented(() => tcpBinding(rt))],
     ["udp_wrap", stub(LATER.net, () => ({ constants: { UV_UDP_IPV6ONLY: 1, UV_UDP_REUSEADDR: 4, UV_UDP_REUSEPORT: 64 } }))],
-    ["cares_wrap", stub(LATER.net, () => ({ AF_INET: 2, AF_INET6: 10, AF_UNSPEC: 0, AI_ADDRCONFIG: 0x20, AI_ALL: 0x10, AI_V4MAPPED: 0x8, DNS_ORDER_VERBATIM: 0, DNS_ORDER_IPV4_FIRST: 1, DNS_ORDER_IPV6_FIRST: 2 }))],
+    ["cares_wrap", stub(LATER.net, () => ({ ChannelWrap: class ChannelWrap {}, GetAddrInfoReqWrap: class GetAddrInfoReqWrap {}, GetNameInfoReqWrap: class GetNameInfoReqWrap {}, QueryReqWrap: class QueryReqWrap {}, AF_INET: 2, AF_INET6: 10, AF_UNSPEC: 0, AI_ADDRCONFIG: 0x20, AI_ALL: 0x10, AI_V4MAPPED: 0x8, DNS_ORDER_VERBATIM: 0, DNS_ORDER_IPV4_FIRST: 1, DNS_ORDER_IPV6_FIRST: 2 }))],
     ["http_parser", stub(LATER.net, () => ({ methods: [...HTTP_METHODS], allMethods: [...HTTP_METHODS] }))],
     ["js_stream", stub(LATER.net)],
     ["js_udp_wrap", stub(LATER.net)],
