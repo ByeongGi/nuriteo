@@ -37,7 +37,9 @@ async function open(command: OpenCommand): Promise<OpenResult> {
           const store = await StorageStore.instantiate(command.wasm, device);
           const instantiated = performance.now();
           const memoryBeforeOpen = store.memoryBytes;
+          const heapBeforeOpen = store.heapBytes;
           store.open(command.packCap ?? 0);
+          const heapAfterOpen = store.heapBytes;
           const done = performance.now();
           await device.refill();
           let release = () => {};
@@ -50,6 +52,8 @@ async function open(command: OpenCommand): Promise<OpenResult> {
             timings: { lockMs: locked - started, deviceMs: opened - locked, instantiateMs: instantiated - opened, storeOpenMs: done - instantiated },
             memoryBeforeOpen,
             memoryAfterOpen: store.memoryBytes,
+            heapBeforeOpen,
+            heapAfterOpen,
             slots: device.slots
           });
           await held;

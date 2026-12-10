@@ -107,6 +107,7 @@
     "bench:storage-chrome": "node tests/system/browser/storage-opfs-bench.ts",
     "bench:kernel-channel": "node packages/protocol/test/kernel-channel/bench.ts",
     "test:storage": "node packages/browser-host/test/storage/run.ts",
+    "test:storage-mutations": "node crates/system-storage/mutations.ts",
     "test:storage-browser": "node tests/system/browser/storage-opfs.test.ts",
     "test:node-runtime": "node packages/node-runtime/test/run.ts",
     "test:browser-host": "node packages/browser-host/test/run.ts",

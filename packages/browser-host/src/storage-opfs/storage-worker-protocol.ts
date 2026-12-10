@@ -12,7 +12,7 @@ export type OpenCommand = {
 export type OpenTimings = { readonly lockMs: number; readonly deviceMs: number; readonly instantiateMs: number; readonly storeOpenMs: number };
 
 export type OpenResult =
-  | { readonly kind: "opened"; readonly timings: OpenTimings; readonly memoryBeforeOpen: number; readonly memoryAfterOpen: number; readonly slots: number }
+  | { readonly kind: "opened"; readonly timings: OpenTimings; readonly memoryBeforeOpen: number; readonly memoryAfterOpen: number; readonly heapBeforeOpen: number; readonly heapAfterOpen: number; readonly slots: number }
   | { readonly kind: "held-elsewhere" }
   | { readonly kind: "failed"; readonly message: string };
 

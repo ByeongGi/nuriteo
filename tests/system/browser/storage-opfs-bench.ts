@@ -165,13 +165,20 @@ try {
         return {
           write: { putMs: put.ms, commitMs: commit.ms, files: put.value.files, bytes: put.value.bytes },
           stats,
-          replay: { storeOpenMs: replay.timings.storeOpenMs, openTimings: replay.timings, wallMs: replay.wallMs, memoryDelta: replay.memoryAfterOpen - replay.memoryBeforeOpen },
+          replay: {
+            storeOpenMs: replay.timings.storeOpenMs,
+            openTimings: replay.timings,
+            wallMs: replay.wallMs,
+            memoryDelta: replay.memoryAfterOpen - replay.memoryBeforeOpen,
+            heapDelta: replay.heapAfterOpen - replay.heapBeforeOpen
+          },
           checkpointMs: checkpoint.ms,
           fromCheckpoint: {
             storeOpenMs: fromCheckpoint.timings.storeOpenMs,
             openTimings: fromCheckpoint.timings,
             wallMs: fromCheckpoint.wallMs,
             memoryDelta: fromCheckpoint.memoryAfterOpen - fromCheckpoint.memoryBeforeOpen,
+            heapDelta: fromCheckpoint.heapAfterOpen - fromCheckpoint.heapBeforeOpen,
             memoryAfterOpen: fromCheckpoint.memoryAfterOpen
           },
           readAll: { ms: readAll.ms, files: readAll.value.files, bytes: readAll.value.bytes },
@@ -215,6 +222,8 @@ try {
           checkpointWallMs: summary((r) => r.fromCheckpoint.wallMs),
           readAllMs: summary((r) => r.readAll.ms),
           compactMs: summary((r) => r.compact.ms),
+          heapBytesPerFileReplay: summary((r) => r.replay.heapDelta / files.length),
+          heapBytesPerFileCheckpoint: summary((r) => r.fromCheckpoint.heapDelta / files.length),
           wasmMemoryGrowthPerInodeReplay: summary((r) => r.replay.memoryDelta / inodes),
           wasmMemoryGrowthPerInodeCheckpoint: summary((r) => r.fromCheckpoint.memoryDelta / inodes)
         },

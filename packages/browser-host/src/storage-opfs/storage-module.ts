@@ -29,6 +29,7 @@ type Exports = {
   readonly memory: WebAssembly.Memory;
   readonly st_buffer: (len: number) => number;
   readonly st_buffer_len: () => number;
+  readonly st_heap_bytes: () => number;
   readonly st_open: (packCap: bigint) => number;
   readonly st_close: () => void;
   readonly st_put: (pathLen: number, kind: number, sec: bigint) => bigint;
@@ -122,6 +123,11 @@ export class StorageStore {
   /** Bytes of wasm linear memory; it only grows. */
   get memoryBytes(): number {
     return this.exports.memory.buffer.byteLength;
+  }
+
+  /** Heap bytes the module has allocated and not freed; the argument buffer keeps its capacity. */
+  get heapBytes(): number {
+    return this.exports.st_heap_bytes();
   }
 
   /** Opens or recovers the store; `packCap` 0 keeps the store's default. */
