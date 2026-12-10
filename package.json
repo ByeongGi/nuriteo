@@ -104,6 +104,7 @@
     "test:kernel-host": "node packages/browser-host/test/kernel/run.ts",
     "bench:kernel-host": "node packages/browser-host/test/kernel/bench.ts",
     "bench:kernel-host-chrome": "node tests/system/browser/kernel-host-bench.ts",
+    "bench:storage-chrome": "node tests/system/browser/storage-opfs-bench.ts",
     "bench:kernel-channel": "node packages/protocol/test/kernel-channel/bench.ts",
     "test:storage": "node packages/browser-host/test/storage/run.ts",
     "test:storage-browser": "node tests/system/browser/storage-opfs.test.ts",
