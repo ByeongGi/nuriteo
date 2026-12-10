@@ -12,7 +12,12 @@
     "magic.PIPEFS_MAGIC": "libc does not define it; the pipe fstatfs differential script checks f_type",
     "magic.ANON_INODE_FS_MAGIC": "libc does not define it; the eventfd fstatfs differential script checks f_type",
     "signal.SA_RESTORER": "libc does not export SA_RESTORER for aarch64; the arm64 uapi value is checked by the rt_sigaction differential scripts",
-    "signal.ERESTARTSYS": "kernel-internal; a reply of -ERESTARTSYS tells the runner to take the signal, run its handler, and resubmit the same frame"
+    "signal.ERESTARTSYS": "kernel-internal; a reply of -ERESTARTSYS tells the runner to take the signal, run its handler, and resubmit the same frame",
+    "spawn.SPAWN_CLOSE": "NURITEO spawn block action kinds; no libc value",
+    "spawn.SPAWN_DUP2": "NURITEO spawn block action kinds; no libc value",
+    "spawn.SPAWN_OPEN": "NURITEO spawn block action kinds; no libc value",
+    "spawn.SPAWN_CHDIR": "NURITEO spawn block action kinds; no libc value",
+    "spawn.SPAWN_FCHDIR": "NURITEO spawn block action kinds; no libc value"
   },
   "frame": {
     "magic": "CCON",
@@ -453,6 +458,18 @@
       "SS_DISABLE": 2,
       "MINSIGSTKSZ": 5120,
       "ERESTARTSYS": 512
+    },
+    "spawn": {
+      "POSIX_SPAWN_RESETIDS": 1,
+      "POSIX_SPAWN_SETPGROUP": 2,
+      "POSIX_SPAWN_SETSIGDEF": 4,
+      "POSIX_SPAWN_SETSIGMASK": 8,
+      "POSIX_SPAWN_SETSID": 128,
+      "SPAWN_CLOSE": 1,
+      "SPAWN_DUP2": 2,
+      "SPAWN_OPEN": 3,
+      "SPAWN_CHDIR": 4,
+      "SPAWN_FCHDIR": 5
     }
   },
   "structs": {
@@ -1284,6 +1301,94 @@
           "offset": 24,
           "size": 8,
           "type": "u64"
+        }
+      ]
+    },
+    "nuriteo_spawn_attr": {
+      "size": 40,
+      "align": 8,
+      "libc": null,
+      "doc": "Head of the nuriteo_spawn block. It is followed by argc NUL-terminated argv strings, envc NUL-terminated envp strings, then nactions actions. Each action is a nuriteo_spawn_action; SPAWN_OPEN and SPAWN_CHDIR append a NUL-terminated path. Values are little-endian and unaligned.",
+      "fields": [
+        {
+          "name": "flags",
+          "offset": 0,
+          "size": 4,
+          "type": "u32"
+        },
+        {
+          "name": "pgroup",
+          "offset": 4,
+          "size": 4,
+          "type": "i32"
+        },
+        {
+          "name": "sigmask",
+          "offset": 8,
+          "size": 8,
+          "type": "u64"
+        },
+        {
+          "name": "sigdefault",
+          "offset": 16,
+          "size": 8,
+          "type": "u64"
+        },
+        {
+          "name": "argc",
+          "offset": 24,
+          "size": 4,
+          "type": "u32"
+        },
+        {
+          "name": "envc",
+          "offset": 28,
+          "size": 4,
+          "type": "u32"
+        },
+        {
+          "name": "nactions",
+          "offset": 32,
+          "size": 4,
+          "type": "u32"
+        }
+      ]
+    },
+    "nuriteo_spawn_action": {
+      "size": 20,
+      "align": 4,
+      "libc": null,
+      "doc": "One file action: kind is a SPAWN_* value; fd is the target descriptor, src the dup2 source, flags and mode the open arguments.",
+      "fields": [
+        {
+          "name": "kind",
+          "offset": 0,
+          "size": 4,
+          "type": "u32"
+        },
+        {
+          "name": "fd",
+          "offset": 4,
+          "size": 4,
+          "type": "i32"
+        },
+        {
+          "name": "src",
+          "offset": 8,
+          "size": 4,
+          "type": "i32"
+        },
+        {
+          "name": "flags",
+          "offset": 12,
+          "size": 4,
+          "type": "u32"
+        },
+        {
+          "name": "mode",
+          "offset": 16,
+          "size": 4,
+          "type": "u32"
         }
       ]
     }
@@ -4606,8 +4711,36 @@
       "name": "nuriteo_spawn",
       "nr": 32769,
       "extension": true,
-      "status": "enosys",
-      "doc": "posix_spawn-shaped process creation (design 8.2)"
+      "status": "implemented",
+      "doc": "posix_spawn of dirfd-relative path with the nuriteo_spawn_attr block: file actions, process group, session, signal mask and defaults; O_CLOEXEC descriptors close; returns the child pid (design 8.2)",
+      "args": [
+        {
+          "name": "dirfd",
+          "type": "dirfd",
+          "dir": "in"
+        },
+        {
+          "name": "path",
+          "type": "path",
+          "dir": "in",
+          "size": "nul"
+        },
+        {
+          "name": "block",
+          "type": "spawn_block",
+          "dir": "in",
+          "size": {
+            "arg": "block_len"
+          }
+        },
+        {
+          "name": "block_len",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "block"
+        }
+      ],
+      "ret": "pid"
     },
     {
       "name": "nuriteo_sigtake",

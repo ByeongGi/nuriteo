@@ -6,8 +6,8 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 
 | Status | Count |
 |---|---|
-| implemented | 88 |
-| enosys | 206 |
+| implemented | 89 |
+| enosys | 205 |
 | not_planned | 15 |
 
 ## Extension calls
@@ -15,7 +15,7 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | Number | Name | Status | Meaning |
 |---|---|---|---|
 | 0x8000 | `nuriteo_readfile` | implemented | openat(dirfd, path, O_RDONLY | O_CLOEXEC) + fstat + read until EOF or buf is full + close, in one round trip; returns the bytes read |
-| 0x8001 | `nuriteo_spawn` | enosys | posix_spawn-shaped process creation (design 8.2) |
+| 0x8001 | `nuriteo_spawn` | implemented | posix_spawn of dirfd-relative path with the nuriteo_spawn_attr block: file actions, process group, session, signal mask and defaults; O_CLOEXEC descriptors close; returns the child pid (design 8.2) |
 | 0x8002 | `nuriteo_sigtake` | implemented | dequeues the next signal the caller's handler must run: applies the handler mask and SA_RESETHAND, writes nuriteo_signal (the mask to restore after the handler, then the siginfo), and returns the signal number, or 0 when none is deliverable |
 
 ## Linux calls

@@ -10,7 +10,7 @@ use super::generated::{
     Errno, FRAME_ABI_VERSION, FRAME_ARG_COUNT, FRAME_HEADER_LENGTH, FRAME_MAGIC,
     FRAME_MAX_DATA_LENGTH, Iovec, Syscall, Timespec, decode_args, limits,
 };
-use super::types::{PathArg, sint, timespec_pair};
+use super::types::{PathArg, SpawnRequest, sint, timespec_pair};
 
 const MAGIC: usize = 0;
 const ABI: usize = 4;
@@ -316,6 +316,11 @@ impl<'f> Regions<'f> {
     ) -> Result<&'f mut [u8], Errno> {
         let count = u64::try_from(sint(count)).unwrap_or(0);
         self.output(ptr, count * size as u64)
+    }
+
+    /// A `nuriteo_spawn` block of `len` bytes.
+    pub(super) fn spawn_block(&self, ptr: i64, len: i64) -> Result<SpawnRequest<'f>, Errno> {
+        SpawnRequest::decode(self.input(ptr, super::frame::len(len))?)
     }
 
     /// A signal mask argument: `None` for a null pointer.

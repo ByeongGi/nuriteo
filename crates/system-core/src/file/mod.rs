@@ -186,7 +186,7 @@ pub(crate) struct FdEntry {
 }
 
 /// Descriptor slots; allocation always takes the lowest free number.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct FdTable {
     slots: Vec<Option<FdEntry>>,
 }

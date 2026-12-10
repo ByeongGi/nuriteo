@@ -704,6 +704,11 @@ fn flag_values_match_libc() {
     assert_eq!(abi::signal::SS_ONSTACK, libc::SS_ONSTACK as u32, "SS_ONSTACK");
     assert_eq!(abi::signal::SS_DISABLE, libc::SS_DISABLE as u32, "SS_DISABLE");
     assert_eq!(abi::signal::MINSIGSTKSZ, libc::MINSIGSTKSZ as u32, "MINSIGSTKSZ");
+    assert_eq!(abi::spawn::POSIX_SPAWN_RESETIDS, libc::POSIX_SPAWN_RESETIDS as u32, "POSIX_SPAWN_RESETIDS");
+    assert_eq!(abi::spawn::POSIX_SPAWN_SETPGROUP, libc::POSIX_SPAWN_SETPGROUP as u32, "POSIX_SPAWN_SETPGROUP");
+    assert_eq!(abi::spawn::POSIX_SPAWN_SETSIGDEF, libc::POSIX_SPAWN_SETSIGDEF as u32, "POSIX_SPAWN_SETSIGDEF");
+    assert_eq!(abi::spawn::POSIX_SPAWN_SETSIGMASK, libc::POSIX_SPAWN_SETSIGMASK as u32, "POSIX_SPAWN_SETSIGMASK");
+    assert_eq!(abi::spawn::POSIX_SPAWN_SETSID, libc::POSIX_SPAWN_SETSID as u32, "POSIX_SPAWN_SETSID");
 }
 
 #[rustfmt::skip]

@@ -7,6 +7,7 @@ mod pipe;
 mod poll;
 mod process;
 mod signal;
+mod spawn;
 mod stat;
 mod system;
 mod time;
@@ -187,6 +188,7 @@ impl Cx<'_> {
             Syscall::RtSigpending(a) => cx.sigpending(a.set, a.sigsetsize),
             Syscall::Sigaltstack(a) => cx.sigaltstack(a.ss, a.old_ss),
             Syscall::NuriteoSigtake(a) => cx.sigtake(a.info),
+            Syscall::NuriteoSpawn(a) => cx.spawn(a),
             Syscall::Unimplemented(_) => Err(Errno::ENOSYS),
             Syscall::Wait4(_)
             | Syscall::Waitid(_)

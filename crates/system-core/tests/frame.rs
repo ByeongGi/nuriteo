@@ -232,16 +232,17 @@ fn extension_calls_share_the_syscall_table() {
         ("nuriteo_readfile", Status::Implemented, true)
     );
     let spawn = syscall_info(nr::NURITEO_SPAWN).expect("listed");
-    assert_eq!((spawn.status, spawn.extension), (Status::Enosys, true));
+    assert_eq!((spawn.status, spawn.extension), (Status::Implemented, true));
     assert!(!syscall_info(nr::OPENAT).expect("listed").extension);
 
     let mut session = Session::new();
     assert_eq!(
-        session.ret(&FrameBuilder::new(nr::NURITEO_SPAWN, 1)),
-        errno(Errno::ENOSYS)
+        session.ret(&FrameBuilder::new(nr::EXECVE, 1)),
+        errno(Errno::ENOSYS),
+        "processes start with nuriteo_spawn, not execve"
     );
     let counts: Vec<(u32, u64)> = session.kernel.enosys_counts().collect();
-    assert_eq!(counts, vec![(nr::NURITEO_SPAWN, 1)]);
+    assert_eq!(counts, vec![(nr::EXECVE, 1)]);
 }
 
 #[test]

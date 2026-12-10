@@ -25,6 +25,12 @@ impl Pid {
         Self(raw)
     }
 
+    /// The pid numbered `raw`, as a syscall returned it.
+    #[must_use]
+    pub fn from_raw(raw: u32) -> Self {
+        Self(raw)
+    }
+
     /// Returns the numeric id.
     #[must_use]
     pub fn as_u32(self) -> u32 {
@@ -37,6 +43,12 @@ impl Pid {
 pub struct TaskId(u32);
 
 impl TaskId {
+    /// The main task of process `pid`: its task id equals the pid.
+    #[must_use]
+    pub fn main(pid: Pid) -> Self {
+        Self(pid.0)
+    }
+
     pub(crate) fn from_raw(raw: u32) -> Self {
         Self(raw)
     }

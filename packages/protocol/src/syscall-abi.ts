@@ -753,5 +753,17 @@ export const SYSCALL_FLAGS = Object.freeze({
     "SS_DISABLE": 2,
     "MINSIGSTKSZ": 5120,
     "ERESTARTSYS": 512
+  }),
+  "spawn": Object.freeze({
+    "POSIX_SPAWN_RESETIDS": 1,
+    "POSIX_SPAWN_SETPGROUP": 2,
+    "POSIX_SPAWN_SETSIGDEF": 4,
+    "POSIX_SPAWN_SETSIGMASK": 8,
+    "POSIX_SPAWN_SETSID": 128,
+    "SPAWN_CLOSE": 1,
+    "SPAWN_DUP2": 2,
+    "SPAWN_OPEN": 3,
+    "SPAWN_CHDIR": 4,
+    "SPAWN_FCHDIR": 5
   })
 });

@@ -32,7 +32,7 @@ pub mod wait;
 #[cfg(feature = "kernel")]
 pub use kernel::Kernel;
 #[cfg(feature = "kernel")]
-pub use task::{Pid, ProcessImage, TaskId};
+pub use task::{ImageKind, Pid, ProcessImage, TaskId};
 
 /// In-memory filesystem shared by guest processes.
 pub mod fs;

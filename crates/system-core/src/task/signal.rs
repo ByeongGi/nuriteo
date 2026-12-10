@@ -266,6 +266,17 @@ impl Actions {
     pub(crate) fn set(&mut self, signal: Signal, action: Action) {
         self.0[index(signal)] = action;
     }
+
+    /// The table after exec: caught signals return to `SIG_DFL`, ignored ones stay ignored.
+    pub(crate) fn exec(&self) -> Self {
+        let mut actions = Self::default();
+        for (slot, old) in actions.0.iter_mut().zip(&self.0) {
+            if old.handler == Handler::Ignore {
+                slot.handler = Handler::Ignore;
+            }
+        }
+        actions
+    }
 }
 
 fn index(signal: Signal) -> usize {
