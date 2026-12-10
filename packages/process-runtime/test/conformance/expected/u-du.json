@@ -1,0 +1,161 @@
+{
+ "reference": "coreutils 9.1-1, dash 0.5.12-2, diffutils 1:3.8-4, findutils 4.9.0-4, grep 3.8-5, sed 4.9-1+deb12u1",
+ "cases": {
+  "file": {
+   "hash": "f58e8d952d8a9886",
+   "stdout": "4\ta.txt\n4\tbin.dat\n0\tempty\n",
+   "stderr": "",
+   "status": 0
+  },
+  "summarize": {
+   "hash": "d01c32c8af75950e",
+   "stdout": "20\tdir\n",
+   "stderr": "",
+   "status": 0
+  },
+  "summarize-human": {
+   "hash": "63e728a1c43673d2",
+   "stdout": "20K\tdir\n4.0K\tbin.dat\n",
+   "stderr": "",
+   "status": 0
+  },
+  "summarize-bytes": {
+   "hash": "d9a5ae8576f46b32",
+   "stdout": "334\tdir\n17\ta.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "kilobytes": {
+   "hash": "afff231a1836489d",
+   "stdout": "20\tdir\n",
+   "stderr": "",
+   "status": 0
+  },
+  "total": {
+   "hash": "6b4a391544cccaec",
+   "stdout": "4\ta.txt\n4\tb.txt\n8\ttotal\n",
+   "stderr": "",
+   "status": 0
+  },
+  "total-summarize": {
+   "hash": "540fb93cd964a80e",
+   "stdout": "8\tdir/sub\n0\tdir/empty\n8\ttotal\n",
+   "stderr": "",
+   "status": 0
+  },
+  "total-human": {
+   "hash": "1dfaa53f240f7cc8",
+   "stdout": "4.0K\ta.txt\n4.0K\tbin.dat\n8.0K\ttotal\n",
+   "stderr": "",
+   "status": 0
+  },
+  "all-one-entry-dir": {
+   "hash": "2134f46c23035016",
+   "stdout": "4\tt/u/f\n4\tt/u\n4\tt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "all-bytes": {
+   "hash": "6dd2e0034af28920",
+   "stdout": "21\tdir/sub/deep.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "depth-zero": {
+   "hash": "0e44cec8a30b22ad",
+   "stdout": "20\tdir\n",
+   "stderr": "",
+   "status": 0
+  },
+  "max-depth": {
+   "hash": "e448c20a38df45cd",
+   "stdout": "0\tt/u\n0\tt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "chain": {
+   "hash": "0262c3248a8bf160",
+   "stdout": "4\tt/u/v\n4\tt/u\n4\tt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "empty-dir": {
+   "hash": "f0f7cd7c68db60ce",
+   "stdout": "0\tdir/empty\n",
+   "stderr": "",
+   "status": 0
+  },
+  "default-dot": {
+   "hash": "4fa292ca826c9b05",
+   "stdout": "8\t.\n",
+   "stderr": "",
+   "status": 0
+  },
+  "default-dot-summarize": {
+   "hash": "ec34b6d92e7f90f6",
+   "stdout": "8\t.\n",
+   "stderr": "",
+   "status": 0
+  },
+  "hard-link-once": {
+   "hash": "fb67cb144aebd780",
+   "stdout": "4\tt\n336\tt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "hard-link-twice-operands": {
+   "hash": "b1ed0aabe55ad320",
+   "stdout": "4\tbin.dat\n",
+   "stderr": "",
+   "status": 0
+  },
+  "repeated-operand": {
+   "hash": "1f52143ede10c232",
+   "stdout": "8\tdir/sub\n",
+   "stderr": "",
+   "status": 0
+  },
+  "missing": {
+   "hash": "56fbd6ffda185bb9",
+   "stdout": "status 1\n",
+   "stderr": "du: cannot access 'nope': No such file or directory\n",
+   "status": 0
+  },
+  "missing-mixed": {
+   "hash": "11061cbf27e36eb4",
+   "stdout": "4\ta.txt\nstatus 1\n",
+   "stderr": "du: cannot access 'nope': No such file or directory\n",
+   "status": 0
+  },
+  "summarize-with-all": {
+   "hash": "2618d503a8d22458",
+   "stdout": "status 1\n",
+   "stderr": "du: cannot both summarize and show all entries\nTry 'du --help' for more information.\n",
+   "status": 0
+  },
+  "bad-depth": {
+   "hash": "afa623a7075f6cf3",
+   "stdout": "status 1\n",
+   "stderr": "du: invalid maximum depth 'x'\nTry 'du --help' for more information.\n",
+   "status": 0
+  },
+  "bad-option": {
+   "hash": "a944d438a279d014",
+   "stdout": "status 1\n",
+   "stderr": "du: invalid option -- 'z'\nTry 'du --help' for more information.\n",
+   "status": 0
+  },
+  "symlink-operand": {
+   "hash": "a1a4ac7208b2da4b",
+   "stdout": "5\tlink\n",
+   "stderr": "",
+   "status": 0
+  },
+  "unreadable-dir": {
+   "hash": "0e436af7f1437f91",
+   "stdout": "0\tt/u\n0\tt\nstatus 1\n",
+   "stderr": "du: cannot read directory 't/u': Permission denied\n",
+   "status": 0
+  }
+ }
+}
