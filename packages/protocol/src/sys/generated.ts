@@ -9,6 +9,9 @@
 //   range throws RangeError.
 // - u8[N] struct fields are fixed C strings and decode to string up to the first NUL, except
 //   fields the table marks "encoding": "bytes" (termios c_cc), which decode to Uint8Array.
+// - Names are bytes, and a name that is not UTF-8 decodes to a string with U+FFFD in it: a
+//   trailing name such as d_name also decodes to <name>_bytes, and a call that returns a C
+//   string (getcwd) has a <name>_bytes twin that returns it as bytes without the NUL.
 // - An output the kernel writes only "when ret > 0" decodes to null otherwise.
 // - Scalar arguments and return values are numbers; the transport rejects unsafe integers.
 // - exit and exit_group return never: the kernel ends the process and sends no reply.
@@ -30,6 +33,7 @@ import { inout, input, iovecIn, iovecOut, output } from "../kernel-channel/frame
 import type { CallSpec, Path, StructCodec, StructDecoder } from "./runtime.ts";
 import {
   advanceBytes,
+  cbytes,
   concat,
   cstr,
   cstring,
@@ -116,6 +120,7 @@ export type LinuxDirent64 = {
   readonly d_reclen: number;
   readonly d_type: number;
   readonly d_name: string;
+  readonly d_name_bytes: Uint8Array;
 };
 
 export const LinuxDirent64: StructDecoder<LinuxDirent64> = {
@@ -127,7 +132,8 @@ export const LinuxDirent64: StructDecoder<LinuxDirent64> = {
       d_off: i64(view, 8),
       d_reclen: view.getUint16(16, true),
       d_type: view.getUint8(18),
-      d_name: cstr(bytes.subarray(19))
+      d_name: cstr(bytes.subarray(19)),
+      d_name_bytes: cbytes(bytes.subarray(19))
     };
   }
 };
@@ -738,6 +744,7 @@ export const SockaddrIn6: StructDecoder<SockaddrIn6> = {
 export type SockaddrUn = {
   readonly sun_family: number;
   readonly sun_path: string;
+  readonly sun_path_bytes: Uint8Array;
 };
 
 export const SockaddrUn: StructDecoder<SockaddrUn> = {
@@ -746,7 +753,8 @@ export const SockaddrUn: StructDecoder<SockaddrUn> = {
     const view = fields(bytes);
     return {
       sun_family: view.getUint16(0, true),
-      sun_path: cstr(bytes.subarray(2))
+      sun_path: cstr(bytes.subarray(2)),
+      sun_path_bytes: cbytes(bytes.subarray(2))
     };
   }
 };
@@ -835,6 +843,7 @@ export type InotifyEvent = {
   readonly cookie: number;
   readonly len: number;
   readonly name: string;
+  readonly name_bytes: Uint8Array;
 };
 
 export const InotifyEvent: StructDecoder<InotifyEvent> = {
@@ -846,7 +855,8 @@ export const InotifyEvent: StructDecoder<InotifyEvent> = {
       mask: view.getUint32(4, true),
       cookie: view.getUint32(8, true),
       len: view.getUint32(12, true),
-      name: cstr(bytes.subarray(16))
+      name: cstr(bytes.subarray(16)),
+      name_bytes: cbytes(bytes.subarray(16))
     };
   }
 };
@@ -985,6 +995,7 @@ function ioctlArg(request: IoctlRequest): FrameArg {
 /** The 111 implemented syscalls, named as in Linux, with typed arguments and results. */
 export type Sys = {
   getcwd(size: number): string;
+  getcwd_bytes(size: number): Uint8Array;
   eventfd2(initval: number, flags: number): number;
   epoll_create1(flags: number): number;
   epoll_ctl(epfd: number, op: number, fd: number, event: EpollEvent | null): void;
@@ -1105,6 +1116,14 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
       return [output(size_), size_];
     },
     (result) => cstr(written(result, 0))
+  ),
+  getcwd_bytes: spec<Sys["getcwd_bytes"]>(
+    17,
+    (room, [size]) => {
+      const size_ = fit(size, room);
+      return [output(size_), size_];
+    },
+    (result) => cbytes(written(result, 0))
   ),
   eventfd2: spec<Sys["eventfd2"]>(
     19,

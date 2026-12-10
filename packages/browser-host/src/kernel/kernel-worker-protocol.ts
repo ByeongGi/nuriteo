@@ -184,9 +184,14 @@ function sockAddr(value: unknown): SockAddr {
   throw new TypeError("port event needs a socket address");
 }
 
+function nameBytes(value: unknown): Uint8Array {
+  if (!(value instanceof Uint8Array)) throw new TypeError("an inotify event's name_bytes must be a Uint8Array");
+  return value;
+}
+
 function inotifyEvent(value: unknown): InotifyEvent {
   const record = fields(value);
-  return { wd: integer(record, "wd"), mask: integer(record, "mask"), cookie: integer(record, "cookie"), name: String(record["name"]) };
+  return { wd: integer(record, "wd"), mask: integer(record, "mask"), cookie: integer(record, "cookie"), name: String(record["name"]), name_bytes: nameBytes(record["name_bytes"]) };
 }
 
 export function parseEvent(value: unknown): KernelEvent {

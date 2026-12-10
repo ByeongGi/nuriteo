@@ -292,7 +292,7 @@ fn render_returned(step: &Step, outcome: &Outcome, run: &Run, normalizer: Normal
 /// Bytes read, shown whole when short and as a length and checksum when long.
 fn render_text(bytes: &[u8]) -> String {
     if bytes.len() <= 512 {
-        return format!("len {} {:?}", bytes.len(), String::from_utf8_lossy(bytes));
+        return format!("len {} \"{}\"", bytes.len(), bytes.escape_ascii());
     }
     let sum = bytes.iter().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
         (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3)
@@ -562,11 +562,7 @@ fn render_dirents(mut bytes: &[u8]) -> String {
             .iter()
             .position(|byte| *byte == 0)
             .unwrap_or(name.len())];
-        names.push(format!(
-            "{}:{}",
-            String::from_utf8_lossy(name),
-            header.d_type
-        ));
+        names.push(format!("{}:{}", name.escape_ascii(), header.d_type));
         bytes = &bytes[reclen..];
     }
     names.sort();

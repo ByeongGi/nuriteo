@@ -2,7 +2,7 @@ import type { CallResult } from "../kernel-channel/client-slot.ts";
 import { msghdrIn, msghdrOut, sliceShared } from "../kernel-channel/frame.ts";
 import type { FrameMsghdrIn, FrameMsghdrOut } from "../kernel-channel/frame.ts";
 import { SYSCALL_FLAGS } from "../syscall-abi.ts";
-import { concat, fields, fitBuffers } from "./runtime.ts";
+import { cbytes, concat, fields, fitBuffers } from "./runtime.ts";
 
 const { socket: SO } = SYSCALL_FLAGS;
 
@@ -56,6 +56,8 @@ export type InotifyEvent = {
   readonly mask: number;
   readonly cookie: number;
   readonly name: string;
+  /** `name` as the kernel stored it, for a name that is not UTF-8. */
+  readonly name_bytes: Uint8Array;
 };
 
 /** `sizeof(struct sockaddr_storage)`: room for any address the kernel reports. */
@@ -358,13 +360,13 @@ export function inotifyEvents(bytes: Uint8Array): InotifyEvent[] {
     const length = view.getUint32(at + 12, true);
     const end = at + INOTIFY_HEADER + length;
     if (end > bytes.byteLength) throw new RangeError(`inotify event at ${at} runs past the ${bytes.byteLength}-byte buffer`);
-    const name = bytes.slice(at + INOTIFY_HEADER, end);
-    const nul = name.indexOf(0);
+    const name = cbytes(bytes.slice(at + INOTIFY_HEADER, end));
     events.push({
       wd: view.getInt32(at, true),
       mask: view.getUint32(at + 4, true),
       cookie: view.getUint32(at + 8, true),
-      name: text.decode(nul < 0 ? name : name.subarray(0, nul))
+      name: text.decode(name),
+      name_bytes: name
     });
     at = end;
   }

@@ -92,6 +92,12 @@ export function cstr(bytes: Uint8Array): string {
   return text.decode(end < 0 ? bytes.slice() : bytes.slice(0, end));
 }
 
+/** The bytes up to the first NUL, or the whole slice when it has none, as a view of `bytes`. */
+export function cbytes(bytes: Uint8Array): Uint8Array {
+  const end = bytes.indexOf(0);
+  return end < 0 ? bytes : bytes.subarray(0, end);
+}
+
 export function fields(bytes: Uint8Array): DataView {
   return new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 }
