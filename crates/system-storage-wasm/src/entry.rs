@@ -146,6 +146,7 @@ fn code(err: &Error) -> i32 {
     match err {
         Error::NotPermitted => -1,
         Error::NotFound => -2,
+        Error::Device(err) if err.code < 0 => err.code,
         Error::Device(_) => -5,
         Error::Exists => -17,
         Error::NotDir => -20,
@@ -167,7 +168,7 @@ fn set_buffer(bytes: &[u8]) {
 
 /// Runs `f` on the open store; on error leaves the message in the buffer and returns its code.
 fn with_store(f: impl FnOnce(&mut Store<HostDevice>, &[u8]) -> Result<i64, Error>) -> i64 {
-    let args = BUFFER.with_borrow(Clone::clone);
+    let args = BUFFER.with_borrow_mut(std::mem::take);
     let result = STORE.with_borrow_mut(|store| match store.as_mut() {
         Some(store) => f(store, &args),
         None => Err(Error::Invalid),
@@ -325,7 +326,8 @@ pub extern "C" fn st_get(path_len: i32) -> i64 {
         let size = store.attr(ino)?.size;
         let mut out = vec![0; usize::try_from(size).map_err(|_| Error::Invalid)?];
         let n = store.read(ino, 0, &mut out)?;
-        set_buffer(&out[..n]);
+        out.truncate(n);
+        BUFFER.with_borrow_mut(|b| *b = out);
         i64::try_from(n).map_err(|_| Error::Invalid)
     })
 }
