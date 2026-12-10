@@ -329,6 +329,10 @@ fn stored_time(time: Timespec) -> system_storage::Timespec {
     }
 }
 
+/// Target length from which tmpfs keeps a symlink in a page of its own instead of the inode
+/// (`SHORT_SYMLINK_LEN` counts the terminating NUL), so shorter targets report no blocks.
+const INLINE_SYMLINK: u64 = 128;
+
 fn kernel_time(time: system_storage::Timespec) -> Timespec {
     Timespec {
         tv_sec: time.sec,
@@ -600,6 +604,7 @@ impl Vfs {
             .unwrap_or_else(|_| panic!("inode {id:?} is referenced but missing"));
         let kind = FileType::stored(stored.kind);
         let blocks = match kind {
+            FileType::Symlink if stored.size < INLINE_SYMLINK => 0,
             FileType::Regular | FileType::Symlink => stored.size.div_ceil(4096) * 8,
             FileType::Directory
             | FileType::CharDev

@@ -487,6 +487,9 @@ fn render_statx(stx: &Statx, run: &Run, normalizer: Normalizer) -> String {
     if kind != mode::S_IFDIR {
         write!(out, " size {}", stx.stx_size).expect("write to string");
     }
+    if kind == mode::S_IFLNK {
+        write!(out, " blocks {}", stx.stx_blocks).expect("write to string");
+    }
     write!(
         out,
         " uid {} gid {} rdev {}:{} attributes {:#x}/{:#x}",
@@ -523,6 +526,9 @@ fn render_stat(stat: &Stat, run: &Run, normalizer: Normalizer) -> String {
     let mut out = format!("mode {:o} nlink {}", stat.st_mode, stat.st_nlink);
     if kind != mode::S_IFDIR {
         write!(out, " size {}", stat.st_size).expect("write to string");
+    }
+    if kind == mode::S_IFLNK {
+        write!(out, " blocks {}", stat.st_blocks).expect("write to string");
     }
     if kind == mode::S_IFCHR {
         write!(out, " rdev {:#x}", stat.st_rdev).expect("write to string");

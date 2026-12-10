@@ -362,8 +362,9 @@ impl Call {
 
 /// Which filesystem-specific values are erased before comparing.
 ///
-/// Inode and device numbers, `st_blocks`, `st_blksize`, `d_off`, directory sizes, and dirent
-/// order are always erased; they differ between Linux filesystems.
+/// Inode and device numbers, `st_blocks` of anything but a symlink, `st_blksize`, `d_off`,
+/// directory sizes, and dirent order are always erased; they differ between Linux filesystems.
+/// Scripts run on tmpfs, whose symlink blocks the virtual kernel matches.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Normalizer {
     /// Erase `st_atime` and `st_mtime`.

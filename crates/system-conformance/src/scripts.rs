@@ -57,6 +57,7 @@ const SCRIPTS: &[(&str, Builder)] = &[
     ("proc_links", special::proc_links),
     ("mount_boundaries", special::mount_boundaries),
     ("statx_variants", metadata::statx_variants),
+    ("symlink_blocks", metadata::symlink_blocks),
     ("ownership", metadata::ownership),
     ("access_checks", metadata::access_checks),
     ("vectored_io", io::vectored_io),
