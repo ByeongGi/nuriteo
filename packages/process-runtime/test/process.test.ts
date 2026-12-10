@@ -309,11 +309,14 @@ function onTerminal(slave: string): SpawnAction[] {
 {
   const victim = await hostProcess(machine.client);
   const [readEnd] = await victim.sys.pipe2(O.O_CLOEXEC);
-  const blocked = victim.sys.read(readEnd, 1);
+  const blocked = victim.sys.read(readEnd, 1).then(
+    () => undefined,
+    (error: unknown) => error
+  );
   await sleeping(victim.pid);
   await shell.kill(victim.pid, SIG.SIGKILL);
   const closed = (error: unknown): boolean => error instanceof ChannelClosedError && !(error instanceof KernelDiedError) && error.errno === ERRNO.ESRCH;
-  await assert.rejects(blocked, closed, "the blocked call of a killed process fails with ChannelClosedError");
+  assert.ok(closed(await blocked), "the blocked call of a killed process fails with ChannelClosedError");
   await assert.rejects(victim.sys.getpid(), closed, "and so does every later call");
   await assert.rejects(victim.reader.getpid(), closed, "on every channel of the process");
   assert.equal(await shell.getpid(), machine.shellPid, "the kernel lives on");
