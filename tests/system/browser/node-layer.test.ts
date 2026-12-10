@@ -129,6 +129,12 @@ try {
        const gz = zlib.gzipSync(input, { level: 9 }); gz[9] = 3;
        zlib.gunzip(gz, (error, back) => console.log(error, back.equals(input), gz.length, zlib.crc32(gz).toString(16), zlib.brotliCompressSync(input).length, zlib.zstdCompressSync(input).length));`
     );
+    await write(
+      "/workspace/chrome/hash.js",
+      `const crypto = require('crypto');
+       const input = Buffer.from('chrome hash '.repeat(5000));
+       console.log(crypto.createHash('sha256').update(input).digest('hex'), crypto.createHmac('sha512', 'key').update(input).digest('base64').slice(0, 24), crypto.randomUUID().length, crypto.randomBytes(4).length, typeof globalThis.crypto.getRandomValues);`
+    );
     await write("/workspace/chrome/fail.js", "process.on('exit', (c) => console.log('exit', c)); setTimeout(() => { throw new Error('boom in chrome'); }, 1);");
 
     const hello = [];
@@ -142,13 +148,15 @@ try {
     const work = await runGuest("/workspace/chrome/work.js");
     const fail = await runGuest("/workspace/chrome/fail.js");
     const zlibRun = await runGuest("/workspace/chrome/zlib.js");
+    const hashRun = await runGuest("/workspace/chrome/hash.js");
     kernelWorker.terminate();
     return {
       isolated: globalThis.crossOriginIsolated,
       hello: hello.map(({ code, stdout, stderr, firstLineMs, workerLoadMs, libLoadMs, bootMs, mainMs }) => ({ code, stdout: stdout.split(" ").slice(1).join(" "), stderr, firstLineMs, workerLoadMs, libLoadMs, bootMs, mainMs })),
       work: { code: work.code, stdout: work.stdout, stderr: work.stderr },
       fail: { code: fail.code, stdout: fail.stdout, stderr: fail.stderr },
-      zlib: { code: zlibRun.code, stdout: zlibRun.stdout, stderr: zlibRun.stderr }
+      zlib: { code: zlibRun.code, stdout: zlibRun.stdout, stderr: zlibRun.stderr },
+      hash: { code: hashRun.code, stdout: hashRun.stdout, stderr: hashRun.stderr }
     };
   }, runs);
 
@@ -166,6 +174,12 @@ try {
   // Host Node v24.17.0 prints these lines for the same programs.
   assert.equal(result.zlib.code, 0, `zlib exits 0: ${result.zlib.stderr}`);
   assert.equal(result.zlib.stdout, "null true 167 4033d52d 26 30\n", "gzip, gunzip, brotli, and zstd through node-native.wasm in Chrome");
+  assert.equal(result.hash.code, 0, `hash exits 0: ${result.hash.stderr}`);
+  assert.equal(
+    result.hash.stdout,
+    "de35bc93ae33b14acf75afa413c00237b8541417425ceff74786d89260b13f6d qpD1BEnZsHBfp5wbsvnZcU18 36 4 function\n",
+    "sha256, HMAC-SHA512, and the kernel's getrandom in Chrome"
+  );
   const sorted = (values: number[]): number[] => [...values].sort((a, b) => a - b);
   const firstLine = sorted(result.hello.map((run) => run.firstLineMs));
   const boot = sorted(result.hello.map((run) => Number(run.bootMs)));

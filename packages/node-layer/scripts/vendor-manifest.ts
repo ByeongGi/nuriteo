@@ -44,7 +44,9 @@ export const VENDORED_FILES = [
   "deps/zstd/lib/zstd.h",
   "deps/zstd/lib/zstd_errors.h",
   "deps/v8/LICENSE",
-  "deps/v8/include/v8-version.h"
+  "deps/v8/include/v8-version.h",
+  "deps/openssl/openssl/LICENSE.txt",
+  "deps/openssl/openssl/VERSION.dat"
 ] as const;
 
 /** Node's own tests run through the layer as a baseline, and the shims they need. */
