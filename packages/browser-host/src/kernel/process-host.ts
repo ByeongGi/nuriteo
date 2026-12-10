@@ -49,6 +49,8 @@ type HostedProcess = {
 export type ProcessSnapshot = {
   readonly processes: readonly { readonly pid: number; readonly tasks: readonly number[]; readonly runner: boolean }[];
   readonly channels: number;
+  /** Runners started whose `gone` has not settled: workers that still exist, whether or not the kernel still knows their process. */
+  readonly runners: number;
 };
 
 export type ProcessHostOptions = Omit<KernelHostOptions, "processes"> & { readonly factory: RunnerFactory };
@@ -62,6 +64,7 @@ export class ProcessHost {
   readonly kernel: KernelHost;
   readonly #factory: RunnerFactory;
   readonly #processes = new Map<number, HostedProcess>();
+  #runners = 0;
 
   private constructor(kernel: KernelHost, factory: RunnerFactory) {
     this.kernel = kernel;
@@ -128,7 +131,7 @@ export class ProcessHost {
       tasks: [...process.tasks.keys()],
       runner: process.runner !== undefined
     }));
-    return { processes, channels: this.kernel.server.channelCount };
+    return { processes, channels: this.kernel.server.channelCount, runners: this.#runners };
   }
 
   #start(pid: number, image: ProcessImage): number {
@@ -147,7 +150,11 @@ export class ProcessHost {
       return 0;
     }
     this.#processes.set(pid, process);
-    void process.runner.gone.then((end) => this.#ended(process, end));
+    this.#runners += 1;
+    void process.runner.gone.then((end) => {
+      this.#runners -= 1;
+      this.#ended(process, end);
+    });
     return 0;
   }
 

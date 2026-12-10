@@ -42,8 +42,8 @@ export async function nodeWorkerRunners(options: WorkerRunnerOptions): Promise<R
 
 /**
  * Runs each process in its own module `Worker`, posting the launch as its first message. A
- * browser reports no worker exit, so only a worker that fails to load before its program runs
- * settles `gone`; the runner turns every other failure into an exit itself.
+ * browser reports no worker exit, so `gone` settles only when the worker fails to load before its
+ * program runs or when the host terminates it; the runner turns every other failure into an exit.
  */
 export function browserWorkerRunners(options: WorkerRunnerOptions): RunnerFactory {
   return (launch): Runner => {
@@ -60,6 +60,12 @@ export function browserWorkerRunners(options: WorkerRunnerOptions): RunnerFactor
       gone.resolve("start-failed");
     });
     worker.postMessage(launch);
-    return { gone: gone.promise, terminate: () => worker.terminate() };
+    return {
+      gone: gone.promise,
+      terminate: () => {
+        worker.terminate();
+        gone.resolve("lost");
+      }
+    };
   };
 }

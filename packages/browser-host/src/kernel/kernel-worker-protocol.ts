@@ -104,6 +104,7 @@ export function parseSnapshot(value: unknown): ProcessSnapshot {
   if (!Array.isArray(processes)) throw new TypeError("process snapshot needs a process list");
   return {
     channels: integer(record, "channels"),
+    runners: integer(record, "runners"),
     processes: processes.map((entry: unknown) => {
       const process = fields(entry);
       const { tasks } = process;
