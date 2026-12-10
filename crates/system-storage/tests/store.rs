@@ -166,6 +166,39 @@ fn damage_in_the_last_commit_reads_as_a_torn_tail() {
 }
 
 #[test]
+fn records_after_a_torn_record_never_come_back() {
+    let mut store = Store::open(MemDevice::new(), small()).unwrap();
+    store.create(Ino::ROOT, b"f", file(), t(1)).unwrap();
+    store.commit().unwrap();
+    let torn_at = store.stats().journal_bytes;
+    store.create(Ino::ROOT, b"x", file(), t(2)).unwrap();
+    store.create(Ino::ROOT, b"y", file(), t(3)).unwrap();
+    store.commit().unwrap();
+    let mut dev = store.into_device();
+    let at = usize::try_from(torn_at).unwrap() + 12;
+    dev.files_mut().get_mut("journal-1").unwrap()[at] ^= 1;
+    let mut store = reopen(dev).unwrap();
+    assert_eq!(store.lookup(Ino::ROOT, b"x"), Err(Error::NotFound));
+    // 38 bytes of attributes plus a 17-byte commit end exactly where the abandoned `y` record
+    // starts, so leftover bytes would line up as whole records.
+    let set = system_storage::SetAttr {
+        perm: Some(0o700),
+        uid: Some(5),
+        ..Default::default()
+    };
+    store.set_attr(Ino::ROOT, set, t(4)).unwrap();
+    store.commit().unwrap();
+    assert_eq!(
+        store.stats().journal_bytes,
+        torn_at + 55,
+        "the new commit ends where `y` began"
+    );
+    let store = reopen(store.into_device()).unwrap();
+    assert_eq!(store.attr(Ino::ROOT).unwrap().perm, 0o700);
+    assert_eq!(store.lookup(Ino::ROOT, b"y"), Err(Error::NotFound));
+}
+
+#[test]
 fn a_damaged_checkpoint_is_reported() {
     let mut dev = committed_store(2);
     let mut store = reopen(dev).unwrap();
