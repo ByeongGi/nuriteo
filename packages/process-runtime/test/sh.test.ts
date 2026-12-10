@@ -179,6 +179,31 @@ async function childOf(parent: number): Promise<number> {
 }
 
 {
+  // 200 commands of every kind the shell runs differently: externals, builtins, in-process
+  // utilities, pipelines, subshells, substitutions, here-documents, background jobs.
+  const body = Array.from({ length: 20 }, (_, round) =>
+    [
+      `echo round ${round} > $D/leak`,
+      "cat $D/leak | cat | cat > /dev/null",
+      "x=$(echo sub; cat $D/leak)",
+      "( cd / && pwd > /dev/null )",
+      "{ echo grouped; } 2>&1 > /dev/null",
+      "basename /a/b/c > /dev/null",
+      "cat <<EOF > /dev/null\nhere $x\nEOF",
+      "sleep 0 & wait $!",
+      "f() { echo fn | cat; }; f > /dev/null",
+      "for i in 1 2; do : $((i+1)); done"
+    ].join("\n")
+  ).join("\n");
+  const script = `before=$(ls /proc/$$/fd)\n${body}\nafter=$(ls /proc/$$/fd)\n[ "$before" = "$after" ] && echo fds-same || echo "fds before: $before after: $after"`;
+  assert.equal(script.split("\n").filter((line) => line.trim() !== "" && !line.startsWith("here") && line !== "EOF").length >= 200, true, "at least 200 commands");
+  const run = await kernelSh(script);
+  assert.equal(run.stderr, "");
+  assert.equal(run.stdout, "fds-same\n", "the shell's descriptors after the script are the ones it had before");
+  check("a 200-command script leaves the shell's descriptor set as it found it");
+}
+
+{
   assert.deepEqual(await procPids(machine), [1, machine.shellPid], "no process besides the harness shell is left in /proc");
   for (let waited = 0; (await machine.client.processes()).runners > before.runners; waited += 20) {
     assert.ok(waited < 5_000, "every worker's exit event arrives");
