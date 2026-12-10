@@ -512,8 +512,8 @@ impl Vfs {
             .expect("a free pty index");
         let (dir, _) = seed::parent(self, "/dev/pts/x")?;
         let owner = Cred {
-            uid: cred.uid,
             gid: TTY_GROUP,
+            ..cred
         };
         let number = DevNumber {
             major: PTS_MAJOR,

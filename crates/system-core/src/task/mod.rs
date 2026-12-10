@@ -100,6 +100,8 @@ pub struct ProcessImage {
 pub(crate) struct Cred {
     pub(crate) uid: u32,
     pub(crate) gid: u32,
+    /// Supplementary groups: the primary group alone, as a login session has it.
+    pub(crate) groups: &'static [u32],
 }
 
 impl Cred {
@@ -107,10 +109,15 @@ impl Cred {
     pub(crate) const USER: Self = Self {
         uid: 1000,
         gid: 1000,
+        groups: &[1000],
     };
 
     /// Owner of the boot-time directories.
-    pub(crate) const ROOT: Self = Self { uid: 0, gid: 0 };
+    pub(crate) const ROOT: Self = Self {
+        uid: 0,
+        gid: 0,
+        groups: &[0],
+    };
 }
 
 /// Default file mode creation mask, as set by common Linux login shells.

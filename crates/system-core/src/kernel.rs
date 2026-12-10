@@ -333,6 +333,7 @@ impl Kernel {
             let cred = Cred {
                 uid: l.cred.uid,
                 gid: l.cred.gid,
+                groups: &[],
             };
             let ino = self.vfs.new_socket_inode(cred, self.host.now());
             let mut server = Socket::new(id, ino, l.domain, l.kind, l.protocol, l.cred);

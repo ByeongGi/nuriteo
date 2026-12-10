@@ -366,14 +366,15 @@ fn times_counts_ticks_since_boot_and_the_cpu_time_of_waited_children() {
 }
 
 #[test]
-fn getgroups_reports_no_supplementary_groups() {
+fn getgroups_reports_the_primary_group() {
     let mut session = Session::new();
     let mut count = FrameBuilder::new(nr::GETGROUPS, 1);
     count.arg(0, 0).arg(1, 0);
-    assert_eq!(session.ret(&count), 0);
+    assert_eq!(session.ret(&count), 1);
     let mut list = FrameBuilder::new(nr::GETGROUPS, 1);
     list.arg(0, 4).output(1, 16);
-    assert_eq!(session.ret(&list), 0);
+    let (ret, out) = session.run(&list);
+    assert_eq!((ret, &out[..4]), (1, &1000_u32.to_le_bytes()[..]));
     let mut negative = FrameBuilder::new(nr::GETGROUPS, 1);
     negative.arg(0, -1).arg(1, 0);
     assert_eq!(session.ret(&negative), errno(Errno::EINVAL));
