@@ -301,7 +301,7 @@ function planArgs(call: Call): Planned {
       case "ioctl_request":
         return { param: "...request: IoctlRequest", frame: "IOCTL[request[0]].request" };
       case "ioctl_arg":
-        outputs.push({ name, type: "Uint8Array", decode: () => ({ value: "result.outputs[0] ?? new Uint8Array()" }) });
+        outputs.push({ name, type: "Uint8Array", decode: () => ({ value: "result.outputs[0]?.slice() ?? new Uint8Array()" }) });
         return { frame: "ioctlArg(request)" };
       default:
         return { param: `${name}: number`, frame: name };
@@ -354,7 +354,7 @@ function planBytes(call: Call, arg: Arg, outputs: Output[]): Plan {
       })
     });
   } else if (records === undefined) {
-    outputs.push({ name, type: "Uint8Array", decode: (index) => ({ value: `outputAt(result, ${index})` }) });
+    outputs.push({ name, type: "Uint8Array", decode: (index) => ({ value: `outputAt(result, ${index}).slice()` }) });
   } else {
     throw new Error(`${call.name}.${name}: records ${records} need a ret-sized output`);
   }

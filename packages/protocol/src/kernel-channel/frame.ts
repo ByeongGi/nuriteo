@@ -208,8 +208,8 @@ export function writeRet(view: DataView, ret: number): void {
   setI64(view, FRAME_FIELD.ret, ret);
 }
 
-export function copyOutputs(frame: Uint8Array, outputs: readonly OutputSpan[]): Uint8Array[] {
-  return outputs.map((span) => frame.slice(span.offset, span.offset + span.length));
+export function outputViews(frame: Uint8Array, outputs: readonly OutputSpan[]): Uint8Array[] {
+  return outputs.map((span) => frame.subarray(span.offset, span.offset + span.length));
 }
 
 export type DecodedRequest = {

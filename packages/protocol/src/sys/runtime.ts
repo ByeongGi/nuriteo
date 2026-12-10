@@ -126,9 +126,9 @@ export function outputAt(result: CallResult, index: number): Uint8Array {
   return bytes;
 }
 
-/** The first `ret` bytes of an output the kernel fills up to its return value. */
+/** A copy of the first `ret` bytes of an output the kernel fills up to its return value. */
 export function written(result: CallResult, index: number): Uint8Array {
-  return outputAt(result, index).subarray(0, result.value);
+  return outputAt(result, index).slice(0, result.value);
 }
 
 export function structs<T>(bytes: Uint8Array, count: number, codec: StructDecoder<T>): T[] {
@@ -152,11 +152,11 @@ export function records<T>(bytes: Uint8Array, codec: StructDecoder<T>, lengthAt:
   return found;
 }
 
-/** Splits `count` bytes the kernel scattered over `buffers` in order, as `readv` fills them. */
+/** Copies out the `count` bytes the kernel scattered over `buffers` in order, as `readv` fills them. */
 export function spread(buffers: readonly Uint8Array[], count: number): Uint8Array[] {
   let left = count;
   return buffers.map((buffer) => {
-    const kept = buffer.subarray(0, Math.min(buffer.byteLength, left));
+    const kept = buffer.slice(0, Math.min(buffer.byteLength, left));
     left -= kept.byteLength;
     return kept;
   });

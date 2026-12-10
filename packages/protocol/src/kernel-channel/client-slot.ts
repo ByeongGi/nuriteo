@@ -1,5 +1,5 @@
 import { FrameError,KernelDiedError, SyscallError } from "./errors.ts";
-import { copyOutputs, encodeRequestInto, readRet } from "./frame.ts";
+import { encodeRequestInto, outputViews, readRet } from "./frame.ts";
 import type { EncodedFrame, FrameArg } from "./frame.ts";
 import { CHANNEL_WORD, ringDoorbell, SLOT_STATE } from "./layout.ts";
 import type { Channel, Slot } from "./layout.ts";
@@ -9,9 +9,16 @@ export type CallResult = {
   readonly outputs: readonly Uint8Array[];
 };
 
-export type Completion =
-  | { readonly kind: "ok"; readonly result: CallResult }
-  | { readonly kind: "error"; readonly error: SyscallError };
+/**
+ * Reads a reply while its slot still holds it. `result.outputs` are views into the slot, valid
+ * only until `decode` returns: copy any bytes that must outlive it.
+ */
+export type Decode<T> = (result: CallResult) => T;
+
+/** Copies every output out of the slot, for callers that keep the whole result. */
+export function copyResult(result: CallResult): CallResult {
+  return { value: result.value, outputs: result.outputs.map((bytes) => bytes.slice()) };
+}
 
 export type InFlight = {
   readonly nr: number;
@@ -45,24 +52,26 @@ export function isPending(channel: Channel, call: InFlight): boolean {
   return Atomics.load(channel.words, call.slot.stateIndex) === SLOT_STATE.request;
 }
 
-/** Call once the slot has left `request`. Returns the slot to `idle`. */
-export function takeResponse(channel: Channel, call: InFlight): Completion {
+/**
+ * Call once the slot has left `request`. Decodes a successful reply in place, then returns the
+ * slot to `idle`; the kernel never writes a slot that is not in `request`, so the views `decode`
+ * sees stay stable. Throws `SyscallError` for an error reply and `KernelDiedError` for death.
+ */
+export function takeResponse<T>(channel: Channel, call: InFlight, decode: Decode<T>): T {
   const { nr, slot, encoded } = call;
-  if (Atomics.load(channel.words, slot.stateIndex) !== SLOT_STATE.response) {
-    return { kind: "error", error: new KernelDiedError(nr) };
-  }
+  if (Atomics.load(channel.words, slot.stateIndex) !== SLOT_STATE.response) throw new KernelDiedError(nr);
   const ret = readRet(slot.frame.view);
-  const outputs = ret < 0 ? [] : copyOutputs(slot.frame.bytes, encoded.outputs);
-  if (Atomics.compareExchange(channel.words, slot.stateIndex, SLOT_STATE.response, SLOT_STATE.idle) !== SLOT_STATE.response) {
-    return { kind: "error", error: new KernelDiedError(nr) };
+  let decoded: T | undefined;
+  try {
+    if (ret >= 0) decoded = decode({ value: ret, outputs: outputViews(slot.frame.bytes, encoded.outputs) });
+  } finally {
+    if (Atomics.compareExchange(channel.words, slot.stateIndex, SLOT_STATE.response, SLOT_STATE.idle) !== SLOT_STATE.response) {
+      // A death that lands while decoding wins over the reply.
+      throw new KernelDiedError(nr);
+    }
   }
-  if (ret < 0) return { kind: "error", error: new SyscallError(nr, -ret) };
-  return { kind: "ok", result: { value: ret, outputs } };
-}
-
-export function settle(completion: Completion): CallResult {
-  if (completion.kind === "error") throw completion.error;
-  return completion.result;
+  if (ret < 0) throw new SyscallError(nr, -ret);
+  return decoded as T;
 }
 
 export async function waitAsyncWhilePending(channel: Channel, call: InFlight): Promise<void> {
