@@ -83,7 +83,7 @@ export function createFakeKernel(server: KernelServer<FakeHostEvent>, events: Fa
     handle(task, slot, frame) {
       let request;
       try {
-        request = decodeRequest(frame);
+        request = decodeRequest(frame.bytes);
       } catch (error) {
         if (error instanceof FrameError) return done(-error.errno);
         throw error;

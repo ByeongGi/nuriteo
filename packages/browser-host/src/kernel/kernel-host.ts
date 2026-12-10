@@ -1,5 +1,6 @@
 import { BLOCKED, done, EXITED, FRAME, FRAME_FIELD, isTaskId, KernelServer, retSizedTailStart } from "../../../protocol/src/kernel-channel/index.ts";
 import type { KernelHandler, OpenedChannel, Outcome, SlotName, TaskId } from "../../../protocol/src/kernel-channel/index.ts";
+import type { FrameView } from "../../../protocol/src/kernel-channel/frame.ts";
 import { KernelModule, SLOT_NUMBER, SUBMIT_OUTCOME } from "./kernel-module.ts";
 import type { Reply } from "./kernel-module.ts";
 
@@ -118,17 +119,18 @@ export class KernelHost implements KernelHandler<HostEvent> {
     }
   }
 
-  handle(task: TaskId, slot: SlotName, frame: Uint8Array): Outcome {
+  handle(task: TaskId, slot: SlotName, view: FrameView): Outcome {
     if (this.#dead) return BLOCKED;
+    const frame = view.bytes;
     try {
       const length = frameLength(frame);
       const tail = retSizedTailStart(frame, 0, frame.byteLength);
-      const outcome = this.#module.submit(task, SLOT_NUMBER[slot], frame.subarray(0, tail < 0 ? length : tail), length);
+      const outcome = this.#module.submit(task, SLOT_NUMBER[slot], view, tail < 0 ? length : tail, length);
       if (outcome === SUBMIT_OUTCOME.done) {
-        const reply = this.#module.reply();
-        if (reply.output.byteLength > 0) frame.set(reply.output, outputStart(frame));
+        const ret = this.#module.replyRet();
+        this.#module.copyReplyOutput(frame, outputStart(frame), ret);
         if (this.#module.pending() > 0) this.#drain();
-        return done(reply.ret);
+        return done(ret);
       }
       if (outcome === SUBMIT_OUTCOME.exited) {
         if (this.#module.pending() > 0) this.#drain();

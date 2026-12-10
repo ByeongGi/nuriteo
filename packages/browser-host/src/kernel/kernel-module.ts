@@ -1,6 +1,7 @@
 /** One instance of `kernel_wasm.wasm`: frames in, replies out, host services through imports. */
 
 import { replyOutputLength } from "../../../protocol/src/kernel-channel/index.ts";
+import type { FrameView } from "../../../protocol/src/kernel-channel/frame.ts";
 
 export const SLOT_NUMBER = Object.freeze({ sync: 0, park: 1 });
 
@@ -70,6 +71,8 @@ const EXPORTED_FUNCTIONS = [
 /** Byte offsets of `ReplyHeader` in crates/kernel-wasm/src/lib.rs. */
 const REPLY = Object.freeze({ ret: 0, task: 8, slot: 12, output: 16, outputLen: 20, pending: 24, frame: 28, frameLen: 32 });
 const ENOSYS_RECORD_BYTES = 16;
+/** Up to this many bytes a word loop beats creating a view for `TypedArray.set` (measured, V8). */
+const WORD_COPY_LIMIT = 384;
 const RANDOM_CHUNK = 65_536;
 const TWO_POW_32 = 2 ** 32;
 
@@ -90,6 +93,7 @@ export class KernelModule {
   readonly #replyAddress: number;
   #buffer: ArrayBuffer;
   #bytes: Uint8Array;
+  #words: Int32Array;
   #view: DataView;
   readonly #panic: PanicCell;
 
@@ -97,6 +101,7 @@ export class KernelModule {
     this.#exports = exports;
     this.#buffer = exports.memory.buffer;
     this.#bytes = new Uint8Array(this.#buffer);
+    this.#words = new Int32Array(this.#buffer);
     this.#view = new DataView(this.#buffer);
     exports.kernel_boot();
     this.#replyAddress = exports.kernel_reply();
@@ -146,11 +151,41 @@ export class KernelModule {
    * an output tail the kernel only writes, left as earlier frames left it. On `done`, read the
    * reply with `reply()`.
    */
-  submit(task: number, slot: SlotNumber, head: Uint8Array, length: number): number {
+  submit(task: number, slot: SlotNumber, frame: FrameView, head: number, length: number): number {
     const address = this.#exports.kernel_request(length);
     if (address === 0) throw new KernelModuleError(`frame of ${length} bytes exceeds the kernel's request buffer`);
-    this.#memory().set(head, address);
+    this.#refresh();
+    if (head <= WORD_COPY_LIMIT && (address & 3) === 0) {
+      const words = this.#words;
+      const source = frame.words;
+      const base = address >>> 2;
+      const whole = head >>> 2;
+      for (let at = 0; at < whole; at += 1) words[base + at] = source[at] ?? 0;
+      const bytes = this.#bytes;
+      for (let at = whole << 2; at < head; at += 1) bytes[address + at] = frame.bytes[at] ?? 0;
+    } else {
+      this.#bytes.set(frame.bytes.subarray(0, head), address);
+    }
     return this.#exports.kernel_submit(task, slot, length);
+  }
+
+  /** The return value of the reply in the header. */
+  replyRet(): number {
+    const view = this.#refresh();
+    const at = this.#replyAddress;
+    return view.getInt32(at + REPLY.ret + 4, true) * TWO_POW_32 + view.getUint32(at + REPLY.ret, true);
+  }
+
+  /** Copies the output bytes that carry the reply in the header back, to `target` at `offset`. */
+  copyReplyOutput(target: Uint8Array, offset: number, ret: number): void {
+    const view = this.#refresh();
+    const at = this.#replyAddress;
+    const frameLength = view.getUint32(at + REPLY.frameLen, true);
+    if (frameLength === 0) return;
+    const length = replyOutputLength(this.#bytes, view.getUint32(at + REPLY.frame, true), frameLength, ret);
+    if (length === 0) return;
+    const output = view.getUint32(at + REPLY.output, true);
+    target.set(this.#bytes.subarray(output, output + length), offset);
   }
 
   /** The reply `submit` or `nextCompletion` left in the header. */
@@ -217,16 +252,12 @@ export class KernelModule {
     this.#exports.kernel_inject_panic();
   }
 
-  #memory(): Uint8Array {
-    this.#refresh();
-    return this.#bytes;
-  }
-
   /** Growing wasm memory detaches the old buffer, so an empty view is the only sign to re-read it. */
   #refresh(): DataView {
     if (this.#bytes.byteLength === 0) {
       this.#buffer = this.#exports.memory.buffer;
       this.#bytes = new Uint8Array(this.#buffer);
+      this.#words = new Int32Array(this.#buffer);
       this.#view = new DataView(this.#buffer);
     }
     return this.#view;

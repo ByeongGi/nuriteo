@@ -51,12 +51,14 @@ export type EncodedFrame = {
   readonly outputs: readonly OutputSpan[];
 };
 
-export type FrameView = { readonly bytes: Uint8Array; readonly view: DataView };
+/** One frame's bytes three ways. `words` covers the whole 32-bit words; `byteOffset` must be a multiple of 4. */
+export type FrameView = { readonly bytes: Uint8Array; readonly view: DataView; readonly words: Int32Array };
 
 export function frameView(buffer: ArrayBufferLike, byteOffset: number, byteLength: number): FrameView {
   return {
     bytes: new Uint8Array(buffer, byteOffset, byteLength),
-    view: new DataView(buffer, byteOffset, byteLength)
+    view: new DataView(buffer, byteOffset, byteLength),
+    words: new Int32Array(buffer, byteOffset, byteLength >>> 2)
   };
 }
 

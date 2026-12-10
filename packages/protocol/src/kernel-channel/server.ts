@@ -1,4 +1,5 @@
 import { outputRegion, writeRet } from "./frame.ts";
+import type { FrameView } from "./frame.ts";
 import {
   CHANNEL_WORD,
   createChannel,
@@ -30,7 +31,7 @@ export function done(ret: number): Outcome {
  * `KernelServer.complete`; for `exited` no response is ever written.
  */
 export interface KernelHandler<HostEvent> {
-  handle(task: TaskId, slot: SlotName, frame: Uint8Array): Outcome;
+  handle(task: TaskId, slot: SlotName, frame: FrameView): Outcome;
   timer(now: number): void;
   hostEvent(event: HostEvent): void;
 }
@@ -275,7 +276,7 @@ export class KernelServer<HostEvent> {
 
   #dispatch(handler: KernelHandler<HostEvent>, entry: Entry, slotEntry: SlotEntry): void {
     const { channel } = entry;
-    const outcome = handler.handle(channel.task, slotEntry.slot.name, slotEntry.slot.frame.bytes);
+    const outcome = handler.handle(channel.task, slotEntry.slot.name, slotEntry.slot.frame);
     switch (outcome.kind) {
       case "done":
         if (entry.open) respond(channel, slotEntry.slot, outcome.ret);
