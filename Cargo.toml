@@ -1,5 +1,6 @@
 [workspace]
 members = [
+  "crates/kernel-wasm",
   "crates/nuriteo-server",
   "crates/system-conformance",
   "crates/system-core",
