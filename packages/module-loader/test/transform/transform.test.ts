@@ -37,6 +37,13 @@ const files: Record<string, string> = {
   "c.cjs": 'const named = 1;\nmodule.exports = { named, ...require("./r.cjs") };\n',
   "r.cjs": "exports.reexported = 2;\nexports.default = 3;\n",
   "plain.js": "module.exports = 1;\n",
+  "prelink/package.json": "{}",
+  "prelink/esm.mjs": "export const e = 1;\n",
+  "prelink/lazy.mjs": "export const l = 1;\n",
+  "prelink/via.cjs": 'module.exports = () => require("./lazy.mjs");\n',
+  "prelink/user.cjs": 'const e = require("./esm.mjs");\nconst via = require("./via.cjs");\ntry { require("./absent.mjs"); } catch {}\nmodule.exports = { e, via, json: require("./x.json"), computed: (n) => require(n) };\n',
+  "prelink/x.json": "{}",
+  "prelink/bundled.mjs": 'import { createRequire } from "node:module";\nconst __require = createRequire(import.meta.url);\nexport const user = __require("./user.cjs");\n',
   "detected/package.json": "{}",
   "detected/esm.js": "export default 1;\n",
   "detected/cjs.js": "module.exports = 1;\n",
@@ -74,7 +81,7 @@ async function serve(file: string, search = ""): Promise<string> {
     const target = parseModuleUrl(url.pathname, url.search);
     assert.equal(target?.kind === "unresolved" ? target.failure.code : undefined, code, `line ${line + 1} links to an error module`);
   }
-  assert.match(lines[13] ?? "", /^;function __vkd_\(s,o\)\{.*\}function __vk_meta\(\)\{.*\}import\*as __vk_self from"\/__vfs\/.*\/main\.js\?t=2";__vk_rt\.register\(/, "self import keeps the query");
+  assert.match(lines[13] ?? "", /^;function __vkd_\(s,o\)\{.*\}function __vk_meta\(\)\{.*\}import"\/__vk_prelink\/linked\.js";import\*as __vk_self from"\/__vfs\/.*\/main\.js\?t=2";__vk_rt\.register\(/, "the linked marker, then a self import that keeps the query");
   assert.equal(lines[14], `//# sourceURL=file://${root}/main.js`);
   check(`ESM transform: line count kept, width changed only on ${drift.widthChangedLines} static import lines (max shift ${drift.maxColumnShift}), shebang, hooks, JSON and error targets`);
 }
@@ -92,6 +99,21 @@ async function serve(file: string, search = ""): Promise<string> {
   const unknown = await host.load({ pathname: "/__node/nope.js", search: "" });
   assert.match(decoder.decode(unknown.body), /ERR_UNKNOWN_BUILTIN_MODULE/);
   check("facades: CommonJS names with re-exports, format by type and by detection, JSON, builtins, unknown extensions and builtins");
+}
+
+{
+  const prelinkOf = (code: string): readonly string[] => {
+    const url = /import"(\/__vk_prelink\/m\.js\?[^"]+)"/.exec(code)?.[1];
+    if (url === undefined) return [];
+    const target = parseModuleUrl(...(url.split(/(?=\?)/) as [string, string]));
+    return target?.kind === "prelink" ? target.urls.map((entry) => entry.slice(entry.lastIndexOf("/") + 1)) : [];
+  };
+  assert.deepEqual(prelinkOf(await serve("prelink/user.cjs")), ["esm.mjs", "lazy.mjs"], "literal requires, through CommonJS files; missing and computed ones are skipped");
+  assert.deepEqual(prelinkOf(await serve("prelink/bundled.mjs")), ["esm.mjs", "lazy.mjs"], "a createRequire alias in an ES module counts");
+  assert.deepEqual(prelinkOf(await serve("prelink/esm.mjs")), [], "no require, no prelink");
+  const prelink = await host.load({ pathname: "/__vk_prelink/m.js", search: `?u=${encodeURIComponent(JSON.stringify(["/__vfs/x.mjs"]))}` });
+  assert.equal(decoder.decode(prelink.body), 'await Promise.allSettled(["/__vfs/x.mjs"].map((u)=>import(u)));\n', "failures are ignored, as an unreached require would be");
+  check("prelink: ES modules a served module reaches through literal requires load before it runs");
 }
 
 {

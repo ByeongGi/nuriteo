@@ -210,8 +210,8 @@ const INVOCATIONS: readonly Invocation[] = [
     argv: ["node_modules/prettier/bin/prettier.cjs", "input/ugly.js"],
     timeoutMs: 120_000,
     gap: {
-      reason: "prettier's CLI loads its ES module entry with import(); ES modules are another unit",
-      stderr: /ERR_NODE_LAYER_ESM_NOT_SUPPORTED|needs ES module support/
+      reason: "prettier's CLI loads its ES module entry with import(), which needs the browser's module service; Chrome runs it and matches host Node (packages/module-loader/test/browser/node-esm.test.ts)",
+      stderr: /ERR_NODE_LAYER_ESM_NOT_SUPPORTED/
     }
   }
 ];

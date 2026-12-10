@@ -1,57 +1,64 @@
 /**
- * Real Vite 8: a project's node_modules copied into the kernel filesystem, and Vite's Node entry
- * imported in a guest worker with builtins as recording stubs. As in experiment P4, it links
- * and evaluates up to the native binding: Rolldown's napi-rs loader tries the native addon
- * (which fails with this package's ERR_DLOPEN_FAILED), then its wasm binding (which needs
- * node:wasi), and throws "Cannot find native binding". With addons stubbed, Vite evaluates
- * fully. Skips when the project is missing:
+ * Real Vite 8 on the real Node layer in Chrome: a project with `vite` and Rolldown's wasm
+ * binding (`@rolldown/binding-wasm32-wasi`, which Rolldown picks on linux/wasm32) installed is
+ * copied into the kernel filesystem, and `vite --version` and `vite build` run as `node`
+ * processes. Each must either succeed with host Node's output or stop at a unit this layer
+ * does not have yet; the test prints where. Skips when the project is missing:
  *
- *   VK_VITE_PROJECT=<dir with node_modules/vite@8> node packages/module-loader/test/browser/vite.test.ts
+ *   VK_VITE_PROJECT=<dir with package.json, index.html and node_modules> node packages/module-loader/test/browser/vite.test.ts
  */
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
 import { check } from "../report.ts";
-import { loadTree, newGuest, openSession, runIn } from "./harness.ts";
+import { loadTree, openSession, runNode } from "./harness.ts";
 
-const project = process.env["VK_VITE_PROJECT"] ?? "/private/tmp/claude-501/s/683499648818/scratchpad/vk-experiments/p4/project";
-const MOUNT = "/workspace/project";
+const project = process.env["VK_VITE_PROJECT"] ?? "/private/tmp/claude-501/s/683499648818/scratchpad/vk-node-esm/vite-proj";
+const MOUNT = "/workspace/vite-project";
+const VITE = "node_modules/vite/bin/vite.js";
 
-if (!fs.existsSync(path.join(project, "node_modules/vite/package.json"))) {
-  console.log(`  skip vite graph: no node_modules/vite under ${project} (set VK_VITE_PROJECT)`);
+/** What a run may stop at, as the first line of its error: each is a unit that has not landed here. */
+const KNOWN_STOPS: ReadonlyArray<readonly [RegExp, string]> = [
+  [/internalBinding\('cares_wrap'\)\.ChannelWrap is not implemented/, "node:dns needs cares_wrap (the net unit)"],
+  [/internalBinding\('wasi'\)\.WASI is not implemented|Cannot find native binding/, "Rolldown's wasm binding needs node:wasi"],
+  [/internalBinding\('worker'\)|worker_threads/, "Rolldown's wasm binding needs worker_threads for WASI threads"]
+];
+
+function stopOf(stderr: string): string | undefined {
+  return KNOWN_STOPS.find(([pattern]) => pattern.test(stderr))?.[1];
+}
+
+if (!fs.existsSync(path.join(project, "node_modules/@rolldown/binding-wasm32-wasi/package.json"))) {
+  console.log(`  skip vite: no node_modules/@rolldown/binding-wasm32-wasi under ${project} (set VK_VITE_PROJECT)`);
 } else {
-  const version: unknown = JSON.parse(fs.readFileSync(path.join(project, "node_modules/vite/package.json"), "utf8")).version;
+  const host = (args: readonly string[]) => spawnSync(process.execPath, [VITE, ...args], { cwd: project, encoding: "utf8", env: { ...process.env, NAPI_RS_FORCE_WASI: "1" } });
   const session = await openSession();
   const { page } = session;
   try {
-    const loaded = await loadTree(page, path.join(project, "node_modules"), `${MOUNT}/node_modules`);
-    await page.evaluate((dir) => window.vk.write(`${dir}/package.json`, '{"type":"module"}\n', "entries"), MOUNT);
-    await page.evaluate((dir) => window.vk.write(`${dir}/entry.js`, 'import * as vite from "vite";\nexport default () => Object.keys(vite);\n', "entries"), MOUNT);
-    console.log(`    node_modules in the kernel: ${loaded.files} files, ${loaded.links} symlinks, ${(loaded.bytes / 1e6).toFixed(1)} MB in ${(loaded.ms / 1000).toFixed(1)} s`);
-
-    await page.evaluate(() => window.vk.resetHostStats());
-    const real = await runIn(page, await newGuest(page, { cwd: MOUNT, platform: "darwin", arch: "arm64" }), `${MOUNT}/entry.js`);
-    const realStats = await page.evaluate(() => window.vk.hostStats());
-    assert.equal(real.outcome.ok, false, "Vite stops at the native binding");
-    assert.match(real.outcome.ok ? "" : real.outcome.error.message, /^Cannot find native binding/);
-    assert.match(real.outcome.ok ? "" : real.outcome.error.stack, /rolldown\/dist\/shared\/binding-[^/]+\.mjs/);
-    assert.ok(real.touched.some(([key]) => key.startsWith("node:wasi")), "the wasm binding was tried after the native one");
-    const addonCause = real.outcome.ok ? undefined : real.outcome.error.causes.find((cause) => cause.startsWith("Cannot load native addon"));
-    assert.match(addonCause ?? "", /binding-darwin-arm64.*\(package @rolldown\/binding-darwin-arm64@[^)]+\): native addons cannot run in the browser kernel/);
-    console.log(`    napi-rs load errors, last first: ${real.outcome.ok ? "" : real.outcome.error.causes.join(" <- ")}`);
-    check(
-      `vite ${String(version)} (darwin/arm64): linked ${realStats.loads} modules ${JSON.stringify(realStats.served)} and evaluated to Rolldown's "Cannot find native binding" in ${real.ms.toFixed(0)} ms`
-    );
-
-    await page.evaluate(() => window.vk.resetHostStats());
-    const stubbed = await runIn(page, await newGuest(page, { cwd: MOUNT, platform: "linux", arch: "wasm32", stubAddons: true }), `${MOUNT}/entry.js`);
-    const stubStats = await page.evaluate(() => window.vk.hostStats());
-    assert.equal(stubbed.outcome.ok, true, stubbed.outcome.ok ? "" : `${stubbed.outcome.error.stack}\ncauses: ${stubbed.outcome.error.causes.join(" <- ")}`);
-    const keys: unknown = stubbed.outcome.ok ? JSON.parse(stubbed.outcome.value) : [];
-    assert.ok(Array.isArray(keys) && keys.includes("createServer") && keys.includes("build") && keys.length >= 50, `vite exports ${JSON.stringify(keys)}`);
-    check(`vite with addons stubbed (linux/wasm32): evaluated fully, ${Array.isArray(keys) ? keys.length : 0} exports; ${stubStats.loads} requests, ${stubStats.cacheHits} from the helper cache; ${stubbed.stats["requires"]} CommonJS loads`);
-    console.log(`    touched builtins: ${stubbed.touched.slice(0, 8).map(([key, count]) => `${key}x${count}`).join(", ")}`);
+    const loaded = await loadTree(page, project, MOUNT);
+    console.log(`    project in the kernel: ${loaded.files} files, ${loaded.links} symlinks, ${(loaded.bytes / 1e6).toFixed(1)} MB in ${(loaded.ms / 1000).toFixed(1)} s`);
+    for (const args of [["--version"], ["build"]]) {
+      const expected = host(args);
+      assert.equal(expected.status, 0, `host Node with the wasm binding: ${expected.stderr}`);
+      const run = await runNode(page, [VITE, ...args], { cwd: MOUNT });
+      const label = `vite ${args.join(" ")}`;
+      if (run.status.kind === "exited" && run.status.code === 0 && run.stdout.length > 0) {
+        check(`${label}: succeeded in ${run.ms.toFixed(0)} ms: ${run.stdout.trim().split("\n").slice(-1)[0]}`);
+        continue;
+      }
+      const stop = stopOf(run.stderr);
+      assert.ok(stop !== undefined, `${label} stopped somewhere new (${JSON.stringify(run.status)}):\n${run.stdout}${run.stderr}`);
+      assert.deepEqual(run.status, { kind: "exited", code: 1 }, `${label} fails as Node fails, with status 1`);
+      check(`${label}: stops in ${run.ms.toFixed(0)} ms at "${stop}": ${run.stderr.split("\n")[0]}`);
+    }
+    const probe = 'try { await import("rolldown"); console.log("rolldown loaded"); } catch (e) { console.log(e.message, "<-", e.cause?.message); }\n';
+    await page.evaluate(([file, text]) => window.vk.write(file, text, "entries"), [`${MOUNT}/probe-rolldown.mjs`, probe] as const);
+    const rolldown = await runNode(page, ["probe-rolldown.mjs"], { cwd: MOUNT });
+    const rolldownStop = stopOf(rolldown.stdout);
+    assert.ok(rolldown.stdout.startsWith("rolldown loaded") || rolldownStop !== undefined, `import("rolldown"): ${rolldown.stdout}${rolldown.stderr}`);
+    check(`import("rolldown") past require(esm) of @emnapi/core (prelinked): ${rolldown.stdout.trim()}`);
   } finally {
     await session.close();
   }

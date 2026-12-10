@@ -74,7 +74,7 @@ async function sealHostLoader(): Promise<void> {
   const { registerHooks } = await import("node:module");
   registerHooks({
     resolve(specifier) {
-      throw new EsmNotSupportedError(specifier, "import()");
+      throw new EsmNotSupportedError(specifier, "import() of", "ES modules link through the browser's module service, and a Node worker has none");
     }
   });
 }

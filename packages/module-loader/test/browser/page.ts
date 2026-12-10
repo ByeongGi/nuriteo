@@ -1,24 +1,39 @@
 /**
- * The Chrome test page: boots the real wasm kernel in a worker, runs the module helper on the
- * main thread over the async syscall client, registers the service worker, loads host trees
- * into the kernel filesystem, and starts guest workers. Playwright drives it through `window.vk`.
+ * The Chrome test page: boots the real wasm kernel in a worker with Node's process worker as its
+ * runner, starts the module service (the helper in its own worker, or on this page for
+ * comparison), loads host trees into the kernel filesystem, and runs `node` as kernel processes.
+ * Playwright drives it through `window.vk`.
  */
 import { AsyncClient, attachChannel, ERRNO, SyscallError } from "../../../protocol/src/kernel-channel/index.ts";
 import { SYSCALL_FLAGS } from "../../../protocol/src/syscall-abi.ts";
-import { asyncSys } from "../../../protocol/src/sys/index.ts";
+import { asyncSys, waitStatus } from "../../../protocol/src/sys/index.ts";
 import type { AsyncSys } from "../../../protocol/src/sys/index.ts";
 import { KernelWorkerClient } from "../../../browser-host/src/kernel/kernel-worker-client.ts";
-import { connectServiceWorker } from "../../src/helper/bridge.ts";
+import { NODE_PATH } from "../../../process-runtime/src/exec.ts";
+import { PROGRAM_PATHS } from "../../../node-layer/test/programs.ts";
+import { connectServiceWorker, servePort } from "../../src/helper/bridge.ts";
 import { ModuleHost } from "../../src/helper/module-host.ts";
+import { startModuleService } from "../../src/helper/service.ts";
+import type { ModuleService } from "../../src/helper/service.ts";
 import { asyncKernelFs } from "../../src/kernel-fs.ts";
 import { Resolver } from "../../src/resolver/resolver.ts";
 import type { FsChange } from "../../src/resolver/resolver.ts";
-import type { ModuleRequest, ModuleResponse } from "../../src/helper/module-host.ts";
-import type { GuestInit, GuestResult, GuestRun } from "./guest.ts";
+import type { HostTimings, ModuleRequest, ModuleResponse } from "../../src/helper/module-host.ts";
 
 const { at: AT, open: O } = SYSCALL_FLAGS;
 
-type GuestOptions = { readonly cwd?: string; readonly platform?: string; readonly arch?: string; readonly stubAddons?: boolean };
+/** Where the module helper runs: its own worker (the product's choice) or this page. */
+export type HelperPlacement = "worker" | "page";
+/** `serviceWorker` defaults to "/sw.js"; "/sw.js?cache=storage" is the code-cache experiment (server.ts). */
+export type BootOptions = { readonly helper?: HelperPlacement; readonly processWorker?: string; readonly serviceWorker?: string };
+export type NodeRun = {
+  readonly status: ReturnType<typeof waitStatus>;
+  readonly stdout: string;
+  readonly stderr: string;
+  readonly ms: number;
+  readonly page: { readonly lateMs: number; readonly longestMs: number };
+};
+export type HostStats = HostTimings & { readonly served: Record<string, number>; readonly cacheEntries: number; readonly cacheBytes: number };
 type PackEntry = { readonly p: string; readonly k: "d" | "f" | "l"; readonly n?: number; readonly t?: string };
 
 let kernel: KernelWorkerClient | undefined;
@@ -33,14 +48,53 @@ class RecordingHost extends ModuleHost {
 }
 
 let host: RecordingHost | undefined;
-let disconnect: (() => void) | undefined;
-const guests = new Map<number, Worker>();
-let nextGuest = 1;
-let nextRun = 1;
+let service: ModuleService | undefined;
+let serviceWorkerUrl = "/sw.js";
 
-function booted(): { readonly kernel: KernelWorkerClient; readonly sys: AsyncSys; readonly host: RecordingHost } {
-  if (kernel === undefined || sys === undefined || host === undefined) throw new Error("vk.boot() first");
-  return { kernel, sys, host };
+async function startHelperWorker(client: KernelWorkerClient): Promise<ModuleService> {
+  return startModuleService({ endpoint: (await client.spawn()).endpoint, serviceWorkerUrl, helperWorkerUrl: "/packages/module-loader/src/helper/helper-worker.ts" });
+}
+
+/**
+ * How long this page's thread could not run while a process ran: the time each 4 ms tick came
+ * late, counted only past 10 ms of lateness (a dropped frame or worse), and the longest gap.
+ */
+function watchPageThread(): () => { readonly lateMs: number; readonly longestMs: number } {
+  let last = performance.now();
+  let lateMs = 0;
+  let longestMs = 0;
+  const timer = setInterval(() => {
+    const now = performance.now();
+    const gap = now - last;
+    last = now;
+    longestMs = Math.max(longestMs, gap);
+    if (gap > 14) lateMs += gap - 4;
+  }, 4);
+  return () => {
+    clearInterval(timer);
+    return { lateMs, longestMs };
+  };
+}
+let disconnect: (() => void) | undefined;
+/** Two threads of the page's process, so stdout and stderr drain at once without one blocking read queuing behind the other. */
+let readers: readonly [AsyncSys, AsyncSys] | undefined;
+
+function booted(): { readonly kernel: KernelWorkerClient; readonly sys: AsyncSys; readonly readers: readonly [AsyncSys, AsyncSys] } {
+  if (kernel === undefined || sys === undefined || readers === undefined) throw new Error("vk.boot() first");
+  return { kernel, sys, readers };
+}
+
+function pageHost(): RecordingHost {
+  if (host === undefined) throw new Error("this probe needs vk.boot({ helper: \"page\" })");
+  return host;
+}
+
+async function drain(from: AsyncSys, owner: AsyncSys, fd: number): Promise<string> {
+  const decoder = new TextDecoder();
+  let text = "";
+  for (let part = await from.read(fd, 65536); part.byteLength > 0; part = await from.read(fd, 65536)) text += decoder.decode(part.slice(), { stream: true });
+  await owner.close(fd);
+  return text + decoder.decode();
 }
 
 async function ignoreExists(call: Promise<unknown>): Promise<void> {
@@ -59,9 +113,11 @@ async function mkdirs(target: AsyncSys, path: string): Promise<void> {
   }
 }
 
-async function writeFile(target: AsyncSys, path: string, bytes: Uint8Array): Promise<void> {
-  const fd = await target.openat(AT.AT_FDCWD, path, O.O_CREAT | O.O_WRONLY | O.O_TRUNC, 0o644);
+async function writeFile(target: AsyncSys, path: string, bytes: Uint8Array, mode = 0o644): Promise<void> {
+  const fd = await target.openat(AT.AT_FDCWD, path, O.O_CREAT | O.O_WRONLY | O.O_TRUNC, mode);
   try {
+    // O_CREAT's mode applies only to a new file.
+    await target.fchmod(fd, mode);
     for (let done = 0; done < bytes.byteLength; ) done += await target.write(fd, bytes.subarray(done));
   } finally {
     await target.close(fd);
@@ -69,23 +125,59 @@ async function writeFile(target: AsyncSys, path: string, bytes: Uint8Array): Pro
 }
 
 const vk = {
-  async boot(): Promise<{ readonly isolated: boolean; readonly controlled: boolean }> {
+  async boot(options: BootOptions = {}): Promise<{ readonly isolated: boolean; readonly controlled: boolean }> {
     const worker = new Worker("/packages/browser-host/src/kernel/kernel-worker.ts", { type: "module" });
     const client = new KernelWorkerClient({
       postMessage: (command) => worker.postMessage(command),
       onMessage: (listener) => worker.addEventListener("message", (event) => listener(event.data))
     });
-    await client.boot(await WebAssembly.compileStreaming(fetch("/kernel_wasm.wasm")));
+    const native = await WebAssembly.compileStreaming(fetch("/packages/node-layer/native/node-native.wasm"));
+    const entry = new URL(options.processWorker ?? "/packages/node-layer/dist/test-process-worker.js", location.href).href;
+    await client.boot(await WebAssembly.compileStreaming(fetch("/kernel_wasm.wasm")), { runner: { entry, programs: [...PROGRAM_PATHS], shared: { native } } });
     kernel = client;
-    sys = asyncSys(new AsyncClient(attachChannel((await client.spawn()).endpoint)));
-    const files = asyncKernelFs(sys);
-    host = new RecordingHost({ files, resolver: new Resolver() });
+    const opened = await client.spawn();
+    sys = asyncSys(new AsyncClient(attachChannel(opened.endpoint)));
+    const thread = async (): Promise<AsyncSys> => asyncSys(new AsyncClient(attachChannel((await client.thread(opened.task)).endpoint)));
+    readers = [await thread(), await thread()];
+    for (let fd = 0; fd < 3; fd += 1) await sys.openat(AT.AT_FDCWD, "/dev/null", O.O_RDWR, 0);
     const container = navigator.serviceWorker;
-    disconnect = connectServiceWorker(host, container);
-    await container.register("/sw.js", { type: "module", scope: "/" });
-    await container.ready;
-    if (container.controller === null) await new Promise((resolve) => container.addEventListener("controllerchange", resolve, { once: true }));
+    serviceWorkerUrl = options.serviceWorker ?? serviceWorkerUrl;
+    if ((options.helper ?? "worker") === "worker") {
+      service = await startHelperWorker(client);
+    } else {
+      const pageSys = asyncSys(new AsyncClient(attachChannel((await client.spawn()).endpoint)));
+      const created = new RecordingHost({ files: asyncKernelFs(pageSys), resolver: new Resolver() });
+      host = created;
+      disconnect = connectServiceWorker((port) => servePort(created, port), container);
+      await container.register(serviceWorkerUrl, { type: "module", scope: "/" });
+      await container.ready;
+      if (container.controller === null) await new Promise((resolve) => container.addEventListener("controllerchange", resolve, { once: true }));
+    }
     return { isolated: crossOriginIsolated, controlled: container.controller !== null };
+  },
+
+  /** `node ...argv` as a kernel process with piped stdout and stderr; resolves when it exits. */
+  async node(argv: readonly string[], options: { readonly cwd?: string; readonly env?: readonly string[] } = {}): Promise<NodeRun> {
+    const { sys: main, readers: [outSide, errSide] } = booted();
+    const [outRead, outWrite] = await main.pipe2(O.O_CLOEXEC);
+    const [errRead, errWrite] = await main.pipe2(O.O_CLOEXEC);
+    const started = performance.now();
+    const watch = watchPageThread();
+    const pid = await main.nuriteo_spawn(AT.AT_FDCWD, NODE_PATH, {
+      argv: ["node", ...argv],
+      envp: ["HOME=/home/user", "PATH=/usr/local/bin:/usr/bin:/bin", ...(options.env ?? [])],
+      actions: [
+        { kind: "dup2", from: outWrite, to: 1 },
+        { kind: "dup2", from: errWrite, to: 2 },
+        { kind: "chdir", path: options.cwd ?? "/workspace" }
+      ]
+    });
+    await main.close(outWrite);
+    await main.close(errWrite);
+    const [stdout, stderr] = await Promise.all([drain(outSide, main, outRead), drain(errSide, main, errRead)]);
+    const status = waitStatus((await outSide.wait4(pid, 0)).wstatus ?? 0);
+    const ms = performance.now() - started;
+    return { status, stdout, stderr, ms, page: watch() };
   },
 
   /** Copies a host directory (served packed by the test server) to `mount` in the kernel. */
@@ -118,56 +210,16 @@ const vk = {
     await mkdirs(booted().sys, path);
   },
 
-  async write(path: string, text: string, change: FsChange["kind"] = "content"): Promise<void> {
-    const { sys: target, host: helper } = booted();
-    await writeFile(target, path, new TextEncoder().encode(text));
-    helper.invalidate({ kind: change, path });
+  async write(path: string, text: string, change: FsChange["kind"] = "content", mode = 0o644): Promise<void> {
+    const { sys: target } = booted();
+    await writeFile(target, path, new TextEncoder().encode(text), mode);
+    host?.invalidate({ kind: change, path });
+    service?.invalidate({ kind: change, path });
   },
 
-  async guest(options: GuestOptions = {}): Promise<number> {
-    const { kernel: client } = booted();
-    const worker = new Worker("/packages/module-loader/test/browser/guest.ts", { type: "module" });
-    const ready = new Promise<void>((resolve, reject) => {
-      worker.addEventListener("message", (event) => (event.data?.kind === "ready" ? resolve() : undefined));
-      worker.addEventListener("error", (event) => reject(new Error(`guest failed to start: ${event.message}`)));
-    });
-    const init: GuestInit = {
-      kind: "init",
-      endpoint: (await client.spawn()).endpoint,
-      cwd: options.cwd ?? "/",
-      platform: options.platform ?? "linux",
-      arch: options.arch ?? "wasm32",
-      stubAddons: options.stubAddons ?? false
-    };
-    worker.postMessage(init);
-    await ready;
-    const id = nextGuest++;
-    guests.set(id, worker);
-    return id;
-  },
-
-  run(guest: number, filename: string, asMain = false): Promise<GuestResult> {
-    const worker = guests.get(guest);
-    if (worker === undefined) throw new Error(`no guest ${guest}`);
-    const id = nextRun++;
-    return new Promise((resolve) => {
-      const listener = (event: MessageEvent<GuestResult>) => {
-        if (event.data.kind !== "result" || event.data.id !== id) return;
-        worker.removeEventListener("message", listener);
-        resolve(event.data);
-      };
-      worker.addEventListener("message", listener);
-      worker.postMessage({ kind: "run", id, filename, asMain } satisfies GuestRun);
-    });
-  },
-
-  kill(guest: number): void {
-    guests.get(guest)?.terminate();
-    guests.delete(guest);
-  },
-
-  hostStats() {
-    const { host: helper } = booted();
+  async hostStats(): Promise<HostStats> {
+    if (service !== undefined) return (await service.stats()) as HostStats;
+    const helper = pageHost();
     return { ...helper.timings, served: Object.fromEntries(helper.served), cacheEntries: helper.cacheEntries, cacheBytes: helper.cacheBytes };
   },
 
@@ -176,7 +228,8 @@ const vk = {
    * phase timings are then exclusive. Runs the list twice, cold then warm.
    */
   async replay(): Promise<{ readonly requests: number; readonly cold: Record<string, number>; readonly warm: Record<string, number> }> {
-    const { sys: target, host: recorded } = booted();
+    const { sys: target } = booted();
+    const recorded = pageHost();
     const replayed = new ModuleHost({ files: asyncKernelFs(target), resolver: new Resolver() });
     const pass = async (): Promise<Record<string, number>> => {
       Object.assign(replayed.timings, { loads: 0, loadMs: 0, cacheHits: 0, readMs: 0, resolveMs: 0, transformMs: 0, readBytes: 0, servedBytes: 0 });
@@ -191,7 +244,7 @@ const vk = {
 
   /** Serial fetches of one module URL through the service worker, against the helper's own time for the same loads. */
   async hopProbe(url: string, count: number): Promise<{ readonly fetchMs: number; readonly helperMs: number }> {
-    const { host: helper } = booted();
+    const helper = pageHost();
     await (await fetch(url)).arrayBuffer();
     const helperBefore = helper.timings.loadMs;
     const started = performance.now();
@@ -201,7 +254,7 @@ const vk = {
 
   /** One large file through the helper and through the service worker: the copy-heavy path. */
   async largeFileProbe(path: string): Promise<{ readonly bytes: number; readonly helperRawMs: number; readonly helperReadMs: number; readonly fetchRawMs: number; readonly helperModuleMs: number }> {
-    const { host: helper } = booted();
+    const helper = pageHost();
     const raw = new URL(`/__vfs-raw${path}`, location.origin);
     const module = new URL(`/__vfs${path}`, location.origin);
     let started = performance.now();
@@ -219,18 +272,25 @@ const vk = {
   },
 
   resetHostStats(): void {
-    const { host: helper } = booted();
+    const helper = pageHost();
     Object.assign(helper.timings, { loads: 0, loadMs: 0, cacheHits: 0, readMs: 0, resolveMs: 0, transformMs: 0, readBytes: 0, servedBytes: 0 });
     helper.served.clear();
     helper.requests.length = 0;
   },
 
   /** A new helper with empty caches, granted to the service worker in place of the old one. */
-  resetHost(): void {
-    const { sys: target } = booted();
+  async resetHost(): Promise<void> {
+    const { sys: target, kernel: client } = booted();
+    if (service !== undefined) {
+      service.stop();
+      service = await startHelperWorker(client);
+      return;
+    }
+    pageHost();
     disconnect?.();
-    host = new RecordingHost({ files: asyncKernelFs(target), resolver: new Resolver() });
-    disconnect = connectServiceWorker(host, navigator.serviceWorker);
+    const created = new RecordingHost({ files: asyncKernelFs(target), resolver: new Resolver() });
+    host = created;
+    disconnect = connectServiceWorker((port) => servePort(created, port), navigator.serviceWorker);
   },
 
   swStats(): Promise<{ readonly id: string; readonly requests: number; readonly portRequests: number; readonly retries: number; readonly respondMs: number }> {

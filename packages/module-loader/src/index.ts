@@ -11,3 +11,6 @@ export { EsmRuntime, RequireEsmNotLoadedError, translateLinkError } from "./runt
 export type { CommonJsLoader, EsmLoader, Filename } from "./runtime/contract.ts";
 export { DEFAULT_SUBSTITUTIONS, parseSubstitutionTable, substitutionEnvironment } from "./substitution/table.ts";
 export type { Substitution, SubstitutionTable } from "./substitution/table.ts";
+export { startModuleService } from "./helper/service.ts";
+export type { ModuleService, ModuleServiceOptions } from "./helper/service.ts";
+export { installModuleEndpoint, MODULE_PREFIXES } from "./service-worker/endpoint.ts";

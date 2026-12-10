@@ -428,10 +428,10 @@ console.log(typeof report);
     }
   },
   {
-    name: "esm-not-supported",
+    name: "esm-in-node-worker",
     main: "main.js",
     compare: "stdout",
-    divergence: "ES modules belong to another unit; import() and require() of ESM fail with ERR_NODE_LAYER_ESM_NOT_SUPPORTED",
+    divergence: "a Node worker has no module service, so import() fails with ERR_NODE_LAYER_ESM_NOT_SUPPORTED and require() of an ES module with ERR_VK_REQUIRE_ESM_NOT_LOADED; Chrome runs ES modules (tests/system/browser/node-esm.test.ts)",
     files: {
       "main.js": `
 import('./x.mjs').then(() => console.log('loaded'), (e) => console.log('import()', e.code));
