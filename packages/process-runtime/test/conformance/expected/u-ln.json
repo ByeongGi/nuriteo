@@ -1,0 +1,173 @@
+{
+ "reference": "coreutils 9.1-1, dash 0.5.12-2, diffutils 1:3.8-4, findutils 4.9.0-4, grep 3.8-5, sed 4.9-1+deb12u1",
+ "cases": {
+  "symbolic": {
+   "hash": "63f35aa107d67464",
+   "stdout": "symbolic link 'l' -> 'a.txt'\nalpha\nbeta\ngamma\n",
+   "stderr": "",
+   "status": 0
+  },
+  "symbolic-dangling": {
+   "hash": "3f137777bb8a814e",
+   "stdout": "'l' -> 'nowhere-else'\n",
+   "stderr": "",
+   "status": 0
+  },
+  "hard": {
+   "hash": "b8b5a171139ddcb8",
+   "stdout": "2 17\n2 17\nalpha\nbeta\ngamma\n",
+   "stderr": "",
+   "status": 0
+  },
+  "hard-exists": {
+   "hash": "64ae999dd5b61ecb",
+   "stdout": "status 1\n",
+   "stderr": "ln: failed to create hard link 'b.txt': File exists\n",
+   "status": 0
+  },
+  "symbolic-exists": {
+   "hash": "baa1d4b53fbc5ac8",
+   "stdout": "status 1\n",
+   "stderr": "ln: failed to create symbolic link 'b.txt': File exists\n",
+   "status": 0
+  },
+  "force": {
+   "hash": "3ba0de69a436af5c",
+   "stdout": "alpha\nbeta\ngamma\n2\n",
+   "stderr": "",
+   "status": 0
+  },
+  "force-symbolic": {
+   "hash": "746229fe4d6d56f2",
+   "stdout": "one two three\nfour five\n  indented line\n",
+   "stderr": "",
+   "status": 0
+  },
+  "into-dir": {
+   "hash": "4e1161f1f502f359",
+   "stdout": "'dir/a.txt' -> 'a.txt'\n",
+   "stderr": "",
+   "status": 0
+  },
+  "many-into-dir": {
+   "hash": "f8a4cb441f8d8735",
+   "stdout": "a.txt\nb.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "through-dirlink": {
+   "hash": "a82b407a083931af",
+   "stdout": "",
+   "stderr": "ln: 'dir/x.js' and 'dirlink/x.js' are the same file\n",
+   "status": 1
+  },
+  "no-dereference": {
+   "hash": "25596a3e3331a9d4",
+   "stdout": "'dirlink' -> 'dir/sub'\nempty\nsub\nx.js\ny.json\n",
+   "stderr": "",
+   "status": 0
+  },
+  "no-target-directory": {
+   "hash": "2520f32c8408553f",
+   "stdout": "status 1\n",
+   "stderr": "ln: failed to create symbolic link 'dir/empty': File exists\n",
+   "status": 0
+  },
+  "target-directory": {
+   "hash": "e77029b0db8ec157",
+   "stdout": "a.txt\nb.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "verbose": {
+   "hash": "47c9caea5ce05766",
+   "stdout": "'l' -> 'a.txt'\n'h' => 'a.txt'\n",
+   "stderr": "",
+   "status": 0
+  },
+  "relative": {
+   "hash": "066704b1a793916e",
+   "stdout": "'r' -> 'dir/sub/deep.txt'\n'dir/sub/r' -> '../../a.txt'\nalpha\nbeta\ngamma\n",
+   "stderr": "",
+   "status": 0
+  },
+  "relative-into-dir": {
+   "hash": "016de9fa4777b485",
+   "stdout": "'dir/sub/a.txt' -> '../../a.txt'\n",
+   "stderr": "",
+   "status": 0
+  },
+  "hard-dir": {
+   "hash": "98530f2f63b8f55f",
+   "stdout": "status 1\n",
+   "stderr": "ln: dir: hard link not allowed for directory\n",
+   "status": 0
+  },
+  "hard-missing": {
+   "hash": "d99d100f9bd48610",
+   "stdout": "status 1\n",
+   "stderr": "ln: failed to access 'nope': No such file or directory\n",
+   "status": 0
+  },
+  "hard-symlink": {
+   "hash": "c5fd892649da130a",
+   "stdout": "symbolic link\n",
+   "stderr": "",
+   "status": 0
+  },
+  "single-operand": {
+   "hash": "612e1ca6464d3714",
+   "stdout": "'a.txt' -> '../a.txt'\n",
+   "stderr": "",
+   "status": 0
+  },
+  "missing-operand": {
+   "hash": "a84501dff99149eb",
+   "stdout": "status 1\n",
+   "stderr": "ln: missing file operand\nTry 'ln --help' for more information.\n",
+   "status": 0
+  },
+  "same-file": {
+   "hash": "bf8faf1d1c99d6ba",
+   "stdout": "status 1\n",
+   "stderr": "ln: 'a.txt' and 'a.txt' are the same file\n",
+   "status": 0
+  },
+  "readonly-dir": {
+   "hash": "b6b4131397d14fba",
+   "stdout": "status 1\n",
+   "stderr": "ln: failed to create symbolic link 'ro/l': Permission denied\n",
+   "status": 0
+  },
+  "into-readonly-dir": {
+   "hash": "95a6f1e4796bbfaf",
+   "stdout": "status 1\nstatus 1\n",
+   "stderr": "ln: failed to create symbolic link 'ro/a.txt': Permission denied\nln: failed to create hard link 'ro/a.txt' => 'a.txt': Permission denied\n",
+   "status": 0
+  },
+  "force-onto-dir": {
+   "hash": "db039fb4289ad3c4",
+   "stdout": "status 1\n",
+   "stderr": "ln: dir/empty: cannot overwrite directory\n",
+   "status": 0
+  },
+  "many-target-file": {
+   "hash": "493482f55d16bf1b",
+   "stdout": "status 1\n",
+   "stderr": "ln: target 'empty': Not a directory\n",
+   "status": 0
+  },
+  "many-target-not-dir": {
+   "hash": "8c90817c0f1e20b5",
+   "stdout": "status 1\n",
+   "stderr": "ln: target 'c': No such file or directory\n",
+   "status": 0
+  },
+  "bad-option": {
+   "hash": "9d6faa91fade2d8b",
+   "stdout": "status 1\n",
+   "stderr": "ln: invalid option -- 'z'\nTry 'ln --help' for more information.\n",
+   "status": 0
+  }
+ }
+}

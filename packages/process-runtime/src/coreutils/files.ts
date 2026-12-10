@@ -5,6 +5,7 @@ export const FILES_UTILITIES: UtilityTable = {
   basename: async () => (await import("./basename.ts")).default,
   chmod: async () => (await import("./chmod.ts")).default,
   dirname: async () => (await import("./dirname.ts")).default,
+  ls: async () => (await import("./ls.ts")).default,
   ln: async () => (await import("./ln.ts")).default,
   mkdir: async () => (await import("./mkdir.ts")).default,
   pwd: async () => (await import("./pwd.ts")).default,

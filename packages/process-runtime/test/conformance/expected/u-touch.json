@@ -1,0 +1,209 @@
+{
+ "reference": "coreutils 9.1-1, dash 0.5.12-2, diffutils 1:3.8-4, findutils 4.9.0-4, grep 3.8-5, sed 4.9-1+deb12u1",
+ "cases": {
+  "create": {
+   "hash": "9509b7656406209f",
+   "stdout": "0 644 regular empty file\n",
+   "stderr": "",
+   "status": 0
+  },
+  "create-many": {
+   "hash": "72de7ffc67ef93f2",
+   "stdout": "x\ny z\n",
+   "stderr": "",
+   "status": 0
+  },
+  "no-create": {
+   "hash": "f5ceba75d44bfcc6",
+   "stdout": "status 0\n",
+   "stderr": "ls: cannot access 'nope': No such file or directory\n",
+   "status": 2
+  },
+  "existing-keeps-data": {
+   "hash": "870461a4759e4299",
+   "stdout": "alpha\nbeta\ngamma\n",
+   "stderr": "",
+   "status": 0
+  },
+  "date-iso": {
+   "hash": "fa7d33a9c808e181",
+   "stdout": "1588748889 2020-05-06 07:08:09.000000000 +0000\n",
+   "stderr": "",
+   "status": 0
+  },
+  "date-iso-t": {
+   "hash": "ee1e1ed3d3150829",
+   "stdout": "1588748889\n",
+   "stderr": "",
+   "status": 0
+  },
+  "date-iso-zulu": {
+   "hash": "afabc3a1459252bc",
+   "stdout": "1588748889\n",
+   "stderr": "",
+   "status": 0
+  },
+  "date-iso-offset": {
+   "hash": "7e0b32449a45d004",
+   "stdout": "1588741689\n",
+   "stderr": "",
+   "status": 0
+  },
+  "date-iso-fraction": {
+   "hash": "f654ca05d1ca3d08",
+   "stdout": "2020-05-06 07:08:09.250000000 +0000\n",
+   "stderr": "",
+   "status": 0
+  },
+  "date-only": {
+   "hash": "464ef6bbfa7221af",
+   "stdout": "1588723200\n",
+   "stderr": "",
+   "status": 0
+  },
+  "date-epoch": {
+   "hash": "01a84de99697ce2f",
+   "stdout": "1000000000 2001-09-09 01:46:40.000000000 +0000\n",
+   "stderr": "",
+   "status": 0
+  },
+  "date-epoch-zero": {
+   "hash": "545797d565972b5a",
+   "stdout": "0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "date-epoch-negative": {
+   "hash": "93738f57ad31195c",
+   "stdout": "-86400\n",
+   "stderr": "",
+   "status": 0
+  },
+  "date-epoch-fraction": {
+   "hash": "3f670235b9d15cb7",
+   "stdout": "1970-01-01 00:00:01.500000000 +0000\n",
+   "stderr": "",
+   "status": 0
+  },
+  "date-invalid": {
+   "hash": "f704b2cede84eb09",
+   "stdout": "status 1\n",
+   "stderr": "touch: invalid date format 'not a date'\n",
+   "status": 0
+  },
+  "date-creates": {
+   "hash": "226edc230eaa0594",
+   "stdout": "86400 0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "stamp-full": {
+   "hash": "c44e00760292540a",
+   "stdout": "1577934245\n",
+   "stderr": "",
+   "status": 0
+  },
+  "stamp-no-seconds": {
+   "hash": "50172afc7ef848fa",
+   "stdout": "1577934240\n",
+   "stderr": "",
+   "status": 0
+  },
+  "stamp-two-digit-year": {
+   "hash": "373bf6878aaf1e19",
+   "stdout": "915246240\n3092699040\n",
+   "stderr": "",
+   "status": 0
+  },
+  "stamp-invalid": {
+   "hash": "c303fdf42f7c5ba0",
+   "stdout": "status 1\n",
+   "stderr": "touch: invalid date format '2020'\n",
+   "status": 0
+  },
+  "stamp-invalid-month": {
+   "hash": "d6d8332baaf416ea",
+   "stdout": "status 1\n",
+   "stderr": "touch: invalid date format '202013020304'\n",
+   "status": 0
+  },
+  "reference": {
+   "hash": "22115ca2cc25fa8d",
+   "stdout": "1685620800 1685620800\n",
+   "stderr": "",
+   "status": 0
+  },
+  "reference-missing": {
+   "hash": "32f5c71788bdf5f0",
+   "stdout": "status 1\n",
+   "stderr": "touch: failed to get attributes of 'nope': No such file or directory\n",
+   "status": 0
+  },
+  "access-only": {
+   "hash": "b2ed4cacddb480cc",
+   "stdout": "1000 1704164645\n",
+   "stderr": "",
+   "status": 0
+  },
+  "modify-only": {
+   "hash": "b02f26c49c801390",
+   "stdout": "1704164645 1000\n",
+   "stderr": "",
+   "status": 0
+  },
+  "reference-modify-only": {
+   "hash": "38cf1c8d25404d15",
+   "stdout": "1704164645 1740974706\n",
+   "stderr": "",
+   "status": 0
+  },
+  "dir": {
+   "hash": "0171c4a1e0e062bb",
+   "stdout": "5000\n",
+   "stderr": "",
+   "status": 0
+  },
+  "symlink-follows": {
+   "hash": "e6c6646ac3c7dd25",
+   "stdout": "5000\n",
+   "stderr": "",
+   "status": 0
+  },
+  "broken-symlink-creates": {
+   "hash": "f5ded8688f635f2b",
+   "stdout": "regular empty file\n",
+   "stderr": "",
+   "status": 0
+  },
+  "readonly-dir": {
+   "hash": "588510a59024a4f2",
+   "stdout": "status 1\n",
+   "stderr": "touch: cannot touch 'ro/x': Permission denied\n",
+   "status": 0
+  },
+  "missing-dir": {
+   "hash": "331211a296084708",
+   "stdout": "status 1\n",
+   "stderr": "touch: cannot touch 'nope/x': No such file or directory\n",
+   "status": 0
+  },
+  "readonly-file-owner": {
+   "hash": "81e94a1c33b9520b",
+   "stdout": "7\n",
+   "stderr": "",
+   "status": 0
+  },
+  "no-operand": {
+   "hash": "07dba6fbccefb7d2",
+   "stdout": "status 1\n",
+   "stderr": "touch: missing file operand\nTry 'touch --help' for more information.\n",
+   "status": 0
+  },
+  "bad-option": {
+   "hash": "5cd6939640be7ee1",
+   "stdout": "status 1\n",
+   "stderr": "touch: invalid option -- 'z'\nTry 'touch --help' for more information.\n",
+   "status": 0
+  }
+ }
+}
