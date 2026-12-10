@@ -6,6 +6,7 @@ import { attachChannel, SyncClient } from "../../../protocol/src/kernel-channel/
 import type { ChannelEndpoint } from "../../../protocol/src/kernel-channel/index.ts";
 import { syncSys } from "../../../protocol/src/sys/index.ts";
 import { syncKernelFs } from "../../src/kernel-fs.ts";
+import { initSync as initCjsLexer } from "../../vendor/cjs-module-lexer/lexer.mjs";
 import { Resolver } from "../../src/resolver/resolver.ts";
 import { EsmRuntime } from "../../src/runtime/runtime.ts";
 import { FakeCommonJs } from "./fake-commonjs.ts";
@@ -39,6 +40,8 @@ let commonJs: FakeCommonJs | undefined;
 let resolver: Resolver | undefined;
 
 function init(message: GuestInit): void {
+  // The lexers decode their inlined wasm with Buffer when one exists; compile them before guest globals replace it.
+  initCjsLexer();
   const fs = syncKernelFs(syncSys(new SyncClient(attachChannel(message.endpoint))));
   resolver = new Resolver({ cwd: message.cwd });
   commonJs = new FakeCommonJs({ fs, resolver, stubAddons: message.stubAddons });

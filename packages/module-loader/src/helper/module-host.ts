@@ -33,6 +33,8 @@ export type ModuleRequest = { readonly pathname: string; readonly search: string
 /** Where a load's time went, summed over loads; for measurement only. */
 export type HostTimings = {
   loads: number;
+  /** Wall time inside `load`, summed; loads overlap, so this can exceed elapsed time. */
+  loadMs: number;
   cacheHits: number;
   readMs: number;
   resolveMs: number;
@@ -79,7 +81,9 @@ export type ModuleHostOptions = {
 };
 
 export class ModuleHost {
-  readonly timings: HostTimings = { loads: 0, cacheHits: 0, readMs: 0, resolveMs: 0, transformMs: 0, readBytes: 0, servedBytes: 0 };
+  readonly timings: HostTimings = { loads: 0, loadMs: 0, cacheHits: 0, readMs: 0, resolveMs: 0, transformMs: 0, readBytes: 0, servedBytes: 0 };
+  /** Responses by what they served: a module format, "builtin", "raw", or "error" for a module that fails to link. */
+  readonly served = new Map<string, number>();
   readonly #files: AsyncFileStore;
   readonly #resolver: Resolver;
   readonly #cache = new Map<string, CacheEntry>();
@@ -108,6 +112,7 @@ export class ModuleHost {
   /** Answers one module request. Never throws for a guest-visible problem: those become modules that fail as Node fails. */
   async load(request: ModuleRequest): Promise<ModuleResponse> {
     await this.#ready;
+    const started = performance.now();
     this.timings.loads += 1;
     const target = parseModuleUrl(request.pathname, request.search);
     let response: ModuleResponse;
@@ -129,7 +134,13 @@ export class ModuleHost {
         break;
     }
     this.timings.servedBytes += response.body.byteLength;
+    this.timings.loadMs += performance.now() - started;
+    if (target?.kind !== "module") this.#count(target === null ? "error" : target.kind === "unresolved" ? "error" : target.kind);
     return response;
+  }
+
+  #count(kind: string): void {
+    this.served.set(kind, (this.served.get(kind) ?? 0) + 1);
   }
 
   #builtin(name: string): ModuleResponse {
@@ -158,6 +169,7 @@ export class ModuleHost {
     const cached = this.#cache.get(key);
     if (cached !== undefined && (await this.#fresh(cached))) {
       this.timings.cacheHits += 1;
+      this.#count("cached");
       // The caller transfers the body, so the cached bytes stay put.
       return { ...cached.response, body: cached.response.body.slice() };
     }
@@ -198,6 +210,7 @@ export class ModuleHost {
     );
     const started = performance.now();
     const format = this.#decide(decision, bytes, path);
+    this.#count(typeof format === "string" ? format : "error");
     if (typeof format !== "string") return javascript(unresolvedModule(format));
     let response: ModuleResponse;
     switch (format) {

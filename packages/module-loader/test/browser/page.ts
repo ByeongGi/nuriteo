@@ -23,6 +23,7 @@ type PackEntry = { readonly p: string; readonly k: "d" | "f" | "l"; readonly n?:
 let kernel: KernelWorkerClient | undefined;
 let sys: AsyncSys | undefined;
 let host: ModuleHost | undefined;
+let disconnect: (() => void) | undefined;
 const guests = new Map<number, Worker>();
 let nextGuest = 1;
 let nextRun = 1;
@@ -70,7 +71,7 @@ const vk = {
     const files = asyncKernelFs(sys);
     host = new ModuleHost({ files, resolver: new Resolver() });
     const container = navigator.serviceWorker;
-    connectServiceWorker(host, container);
+    disconnect = connectServiceWorker(host, container);
     await container.register("/sw.js", { type: "module", scope: "/" });
     await container.ready;
     if (container.controller === null) await new Promise((resolve) => container.addEventListener("controllerchange", resolve, { once: true }));
@@ -157,12 +158,21 @@ const vk = {
 
   hostStats() {
     const { host: helper } = booted();
-    return { ...helper.timings, cacheEntries: helper.cacheEntries, cacheBytes: helper.cacheBytes };
+    return { ...helper.timings, served: Object.fromEntries(helper.served), cacheEntries: helper.cacheEntries, cacheBytes: helper.cacheBytes };
   },
 
   resetHostStats(): void {
     const { host: helper } = booted();
-    Object.assign(helper.timings, { loads: 0, cacheHits: 0, readMs: 0, resolveMs: 0, transformMs: 0, readBytes: 0, servedBytes: 0 });
+    Object.assign(helper.timings, { loads: 0, loadMs: 0, cacheHits: 0, readMs: 0, resolveMs: 0, transformMs: 0, readBytes: 0, servedBytes: 0 });
+    helper.served.clear();
+  },
+
+  /** A new helper with empty caches, granted to the service worker in place of the old one. */
+  resetHost(): void {
+    const { sys: target } = booted();
+    disconnect?.();
+    host = new ModuleHost({ files: asyncKernelFs(target), resolver: new Resolver() });
+    disconnect = connectServiceWorker(host, navigator.serviceWorker);
   },
 
   swStats(): Promise<{ readonly id: string; readonly requests: number; readonly portRequests: number; readonly retries: number }> {

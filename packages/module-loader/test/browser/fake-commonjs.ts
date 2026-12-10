@@ -13,6 +13,7 @@ import { toError } from "../../src/resolver/errors.ts";
 import { requireFormat } from "../../src/resolver/format.ts";
 import type { Resolver } from "../../src/resolver/resolver.ts";
 import type { CommonJsLoader, EsmLoader, Filename } from "../../src/runtime/contract.ts";
+import { parse as parseCjs } from "../../vendor/cjs-module-lexer/lexer.mjs";
 import { parse as parseEsm } from "../../vendor/es-module-lexer/lexer.js";
 
 type CommonJsModule = { id: string; filename: string; loaded: boolean; exports: unknown; require: Require | undefined };
@@ -118,7 +119,8 @@ export class FakeCommonJs implements CommonJsLoader {
         module.exports = JSON.parse(source);
       } else {
         if (this.#options.stubAddons && filename.endsWith(".wasi.cjs")) {
-          module.exports = this.stub(`addon:${basename(filename)}`);
+          // The binding's export names, as the experiment's stub had them: bundled loaders copy own keys.
+          module.exports = this.stub(`addon:${basename(filename)}`, 0, parseCjs(source).exports.filter((name) => !name.startsWith("__napi")));
         } else {
           module.require = this.makeRequire(filename);
           // The wrapper shares line 1, so line numbers match the file; frames name the path, as Node's CommonJS frames do.
@@ -180,20 +182,28 @@ export class FakeCommonJs implements CommonJsLoader {
     }
   }
 
-  /** Real members over a recording stub that also lists every key Node 24 has, so the export list matches. */
+  /**
+   * Real members over a recording stub that also lists every key Node 24 has, so the export
+   * list matches. The target is a function because some builtins are classes (`events`).
+   */
   withStub(name: string, keys: readonly string[], real: Record<string, unknown>): object {
     const stub = this.stub(`node:${name}`);
     const all = new Set([...keys, ...Object.keys(real)]);
-    return new Proxy(real, {
-      get: (target, key) => (key in target ? Reflect.get(target, key) : Reflect.get(stub, key)),
-      has: (_target, key) => typeof key === "string" && all.has(key),
-      ownKeys: () => [...all],
-      getOwnPropertyDescriptor: (target, key) =>
-        typeof key === "string" && all.has(key) ? { configurable: true, enumerable: true, writable: true, value: key in target ? Reflect.get(target, key) : Reflect.get(stub, key) } : undefined
+    const target = Object.assign(function builtin() {}, real);
+    return new Proxy(target, {
+      get: (object, key) => (Object.prototype.hasOwnProperty.call(real, key) || key === "prototype" ? Reflect.get(object, key) : Reflect.get(stub, key)),
+      has: (_object, key) => typeof key === "string" && all.has(key),
+      ownKeys: (object) => [...all, ...Reflect.ownKeys(object).filter((key) => Reflect.getOwnPropertyDescriptor(object, key)?.configurable === false)],
+      getOwnPropertyDescriptor: (object, key) => {
+        const own = Reflect.getOwnPropertyDescriptor(object, key);
+        if (own?.configurable === false) return own;
+        if (typeof key !== "string" || !all.has(key)) return undefined;
+        return { configurable: true, enumerable: true, writable: true, value: Object.prototype.hasOwnProperty.call(real, key) ? Reflect.get(object, key) : Reflect.get(stub, key) };
+      }
     });
   }
 
-  stub(path: string, depth = 0): object {
+  stub(path: string, depth = 0, keys: readonly string[] = []): object {
     const children = new Map<PropertyKey, object>();
     const assigned = new Map<PropertyKey, unknown>();
     const child = (key: PropertyKey, label: string) => {
@@ -225,7 +235,10 @@ export class FakeCommonJs implements CommonJsLoader {
       construct: () => {
         if (depth < 3) this.touch(`new ${path}`);
         return this.stub(`new ${path}`, depth + 1);
-      }
+      },
+      ownKeys: (target) => [...new Set([...keys, ...Reflect.ownKeys(target)])],
+      getOwnPropertyDescriptor: (target, key) =>
+        Reflect.getOwnPropertyDescriptor(target, key) ?? (typeof key === "string" && keys.includes(key) ? { configurable: true, enumerable: true, value: Reflect.get(proxy, key) } : undefined)
     });
     return proxy;
   }
