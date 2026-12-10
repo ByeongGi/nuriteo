@@ -1,0 +1,1013 @@
+{
+ "reference": "coreutils 9.1-1, dash 0.5.12-2, diffutils 1:3.8-4, findutils 4.9.0-4, grep 3.8-5, sed 4.9-1+deb12u1",
+ "cases": {
+  "substitute": {
+   "hash": "ee17c9a2fbd9b0ca",
+   "stdout": "Xlpha\nbetX\ngXmma\n",
+   "stderr": "",
+   "status": 0
+  },
+  "substitute-global": {
+   "hash": "77a9e83186166f05",
+   "stdout": "XlphX\nbetX\ngXmmX\n",
+   "stderr": "",
+   "status": 0
+  },
+  "substitute-nth": {
+   "hash": "b9cd36dc191ac6dd",
+   "stdout": "axa\npear\napple\nfig\napple\nBanxnx\ncherry\nfig\nfig\n10\n9\n-3\n",
+   "stderr": "",
+   "status": 0
+  },
+  "substitute-print": {
+   "hash": "f7e06112db557baa",
+   "stdout": "bEta\n",
+   "stderr": "",
+   "status": 0
+  },
+  "substitute-icase": {
+   "hash": "a54437ba5cc9c96a",
+   "stdout": "alpha\nx\ny\n",
+   "stderr": "",
+   "status": 0
+  },
+  "substitute-delimiters": {
+   "hash": "1208ea6ab2bbebc3",
+   "stdout": "/L,ha\nbet/\ng/mma\n",
+   "stderr": "",
+   "status": 0
+  },
+  "substitute-delimiter-escaped": {
+   "hash": "7fe9483cc6f00630",
+   "stdout": "a+b|c\n",
+   "stderr": "",
+   "status": 0
+  },
+  "substitute-ampersand": {
+   "hash": "2579f1e25ea8f6c0",
+   "stdout": "<a>&ph<a>\nb<e>t<a>\ng<a>mm<a>\n",
+   "stderr": "",
+   "status": 0
+  },
+  "substitute-groups": {
+   "hash": "de84e1bc861c5770",
+   "stdout": "lapha\nbeta\ngamma\nalpha\n[ebbe]ta\ngamma\n",
+   "stderr": "",
+   "status": 0
+  },
+  "substitute-newline": {
+   "hash": "186651d28a08bfdd",
+   "stdout": "a$\npha$\nb^Ita$\ngamma$\n",
+   "stderr": "",
+   "status": 0
+  },
+  "substitute-escapes": {
+   "hash": "b42e0b1f1acdd8e9",
+   "stdout": "Alpha\nBetA\nGAmma\n",
+   "stderr": "",
+   "status": 0
+  },
+  "substitute-case": {
+   "hash": "295ed045cdfc368f",
+   "stdout": "aLPHA!\nBETa!\nGaMMA!\n",
+   "stderr": "",
+   "status": 0
+  },
+  "substitute-case-lower": {
+   "hash": "cee2ce58fa35f0be",
+   "stdout": "Hello world\n",
+   "stderr": "",
+   "status": 0
+  },
+  "substitute-empty-matches": {
+   "hash": "4cf92d19363ba29a",
+   "stdout": "-a-b-c-\n-a-l-p-h-a-\n-e-t-a-\n-g-a-m-m-a-\n",
+   "stderr": "",
+   "status": 0
+  },
+  "substitute-empty-nth": {
+   "hash": "919bf2e8e9a292c0",
+   "stdout": "hXello\n",
+   "stderr": "",
+   "status": 0
+  },
+  "substitute-anchors": {
+   "hash": "79c00eb39bf6f671",
+   "stdout": "> alpha <\n> beta <\n> gamma <\n",
+   "stderr": "",
+   "status": 0
+  },
+  "substitute-write": {
+   "hash": "3a29fb315b4f4081",
+   "stdout": "Alpha\nbetA\ngAmma\nAlpha\nbetA\ngAmma\n",
+   "stderr": "",
+   "status": 0
+  },
+  "substitute-write-stdout": {
+   "hash": "045f09856d8e7982",
+   "stdout": "Alpha\nbetA\ngAmma\n",
+   "stderr": "",
+   "status": 0
+  },
+  "substitute-multiline-flag": {
+   "hash": "073648f53bffc3e8",
+   "stdout": "Y\nX\n",
+   "stderr": "",
+   "status": 0
+  },
+  "substitute-newline-in-ps": {
+   "hash": "60d7b90c70c02abd",
+   "stdout": "(X)\nc\n",
+   "stderr": "",
+   "status": 0
+  },
+  "substitute-dot-newline": {
+   "hash": "35832585fa6c65d3",
+   "stdout": "XY\n",
+   "stderr": "",
+   "status": 0
+  },
+  "substitute-longest": {
+   "hash": "e6b2dd77d78128a2",
+   "stdout": "Q\nXlpha\nbetX\ngXmma\n",
+   "stderr": "",
+   "status": 0
+  },
+  "delete": {
+   "hash": "d84759237d08b94e",
+   "stdout": "alpha\ngamma\n",
+   "stderr": "",
+   "status": 0
+  },
+  "print-n": {
+   "hash": "76373e2969451e79",
+   "stdout": "beta\nline 20\n",
+   "stderr": "",
+   "status": 0
+  },
+  "negate": {
+   "hash": "7be89f94e79d9d06",
+   "stdout": "beta\nalpha\nbeta\n",
+   "stderr": "",
+   "status": 0
+  },
+  "step": {
+   "hash": "2dde37f0413a229a",
+   "stdout": "1\n4\n@4\n7\n@8\n10\n",
+   "stderr": "",
+   "status": 0
+  },
+  "range-lines": {
+   "hash": "9030ffb60d894c5b",
+   "stdout": "3\n4\n5\n",
+   "stderr": "",
+   "status": 0
+  },
+  "range-regex": {
+   "hash": "60ae7e9ba7649ab6",
+   "stdout": "3\n4\n5\n9\n10\n",
+   "stderr": "",
+   "status": 0
+  },
+  "range-plus": {
+   "hash": "85bc62fb112ad89f",
+   "stdout": "4\n5\n6\n",
+   "stderr": "",
+   "status": 0
+  },
+  "range-multiple": {
+   "hash": "c207be0ed4e74ed9",
+   "stdout": "5\n6\n7\n8\n\nline 4\nline 5\nline 6\nline 7\nline 8\n",
+   "stderr": "",
+   "status": 0
+  },
+  "range-backwards": {
+   "hash": "f3721809a5db8255",
+   "stdout": "5\n",
+   "stderr": "",
+   "status": 0
+  },
+  "range-zero": {
+   "hash": "95bba83afe933d70",
+   "stdout": "1\nline 1$\nline 2$\nline 3$\nline 4$\nline 5$\nline 6$\nline 7$\nline 8$\nline 9$\nline 10$\n",
+   "stderr": "",
+   "status": 0
+  },
+  "range-reopen": {
+   "hash": "2b251404cd898168",
+   "stdout": "2\n3\n7\n8\n",
+   "stderr": "",
+   "status": 0
+  },
+  "range-to-last": {
+   "hash": "771d781717fdae88",
+   "stdout": "1\n2\n3\n4\n5\n6\n7\n",
+   "stderr": "",
+   "status": 0
+  },
+  "range-negated": {
+   "hash": "98d3489225a4c3e9",
+   "stdout": "2\n3\n4\n5\n6\n7\n8\n9\n",
+   "stderr": "",
+   "status": 0
+  },
+  "custom-delimiter-address": {
+   "hash": "68e127bfe2fcec98",
+   "stdout": "beta\n",
+   "stderr": "",
+   "status": 0
+  },
+  "address-icase": {
+   "hash": "282304be01e1ac76",
+   "stdout": "beta\n",
+   "stderr": "",
+   "status": 0
+  },
+  "append": {
+   "hash": "5bfc40d8ca2644ec",
+   "stdout": "alpha\nbeta\nnew line\ngamma\n",
+   "stderr": "",
+   "status": 0
+  },
+  "append-posix": {
+   "hash": "1590e34fd389d216",
+   "stdout": "alpha\nbeta\nfirst\nsecond\ngamma\n",
+   "stderr": "",
+   "status": 0
+  },
+  "append-last-noeol": {
+   "hash": "406737bb8379e8b0",
+   "stdout": "first$\nno newline at end$\nend$\n",
+   "stderr": "",
+   "status": 0
+  },
+  "append-every-noeol": {
+   "hash": "4f1c627237aac7f8",
+   "stdout": "first\nend\nno newline at end\nend\n",
+   "stderr": "",
+   "status": 0
+  },
+  "insert": {
+   "hash": "fb0d5b25890151cb",
+   "stdout": "header\nalpha\nbeta\ngamma\nalpha\n  indented\nbeta\ngamma\n",
+   "stderr": "",
+   "status": 0
+  },
+  "change": {
+   "hash": "42e11df7c7d888c3",
+   "stdout": "alpha\nchanged\ngamma\nboth\ngamma\nx\nx\ngamma\n",
+   "stderr": "",
+   "status": 0
+  },
+  "change-escape": {
+   "hash": "b2c845de096a4a72",
+   "stdout": "^Itab\\back$\nbeta$\ngamma$\n",
+   "stderr": "",
+   "status": 0
+  },
+  "transliterate": {
+   "hash": "8dbed74b218ca330",
+   "stdout": "xlphx\nyetx\ngxmmx\nalpha\nbeta\ngamma\n",
+   "stderr": "",
+   "status": 0
+  },
+  "transliterate-bad": {
+   "hash": "b32bacb6a30afd03",
+   "stdout": "1\n",
+   "stderr": "sed: -e expression #1, char 7: strings for `y' command are different lengths\n",
+   "status": 0
+  },
+  "hold": {
+   "hash": "2200762f78473632",
+   "stdout": "b\na\nd\nc\n",
+   "stderr": "",
+   "status": 0
+  },
+  "tac": {
+   "hash": "49363904dff978c0",
+   "stdout": "c\nb\na\n",
+   "stderr": "",
+   "status": 0
+  },
+  "hold-append": {
+   "hash": "ac1698ee2086d4ea",
+   "stdout": ",a,b,c\n",
+   "stderr": "",
+   "status": 0
+  },
+  "exchange": {
+   "hash": "9295465c21b4c7c0",
+   "stdout": "\na\nb\n",
+   "stderr": "",
+   "status": 0
+  },
+  "next": {
+   "hash": "d1f8553898875173",
+   "stdout": "1\n3\n5\n7\n9\n",
+   "stderr": "",
+   "status": 0
+  },
+  "next-print": {
+   "hash": "6683e43a3888d8a4",
+   "stdout": "b\n",
+   "stderr": "",
+   "status": 0
+  },
+  "next-at-end": {
+   "hash": "85c84157d84c94d7",
+   "stdout": "a\nXb\nc\n",
+   "stderr": "",
+   "status": 0
+  },
+  "append-next": {
+   "hash": "d19cde933a6fd774",
+   "stdout": "a+b\nc\n",
+   "stderr": "",
+   "status": 0
+  },
+  "append-next-end": {
+   "hash": "e4d20b4e3678caa8",
+   "stdout": "a\nb\nc\n",
+   "stderr": "",
+   "status": 0
+  },
+  "append-next-quiet": {
+   "hash": "85612257b878fffe",
+   "stdout": "a\na\nb\nb\nc\n",
+   "stderr": "",
+   "status": 0
+  },
+  "join-lines": {
+   "hash": "aed0090bf35f70b2",
+   "stdout": "a,b,c\n",
+   "stderr": "",
+   "status": 0
+  },
+  "uniq-like": {
+   "hash": "eefe8207f7a5f306",
+   "stdout": "a\nb\nc\n",
+   "stderr": "",
+   "status": 0
+  },
+  "print-first-line": {
+   "hash": "aafdfb085a452948",
+   "stdout": "a\nc\n",
+   "stderr": "",
+   "status": 0
+  },
+  "delete-first-line": {
+   "hash": "089962af6ea3859e",
+   "stdout": "c\n",
+   "stderr": "",
+   "status": 0
+  },
+  "quit": {
+   "hash": "47ad15e3885dfb5e",
+   "stdout": "alpha\nbeta\nalpha\n",
+   "stderr": "",
+   "status": 0
+  },
+  "quit-status": {
+   "hash": "a2c13fa4d40df19c",
+   "stdout": "alpha\nbeta\n5\n3\n",
+   "stderr": "",
+   "status": 0
+  },
+  "quit-append": {
+   "hash": "76b932278cc46d29",
+   "stdout": "alpha\nafter\n",
+   "stderr": "",
+   "status": 0
+  },
+  "line-number": {
+   "hash": "3879d5eeb2e32043",
+   "stdout": "20\n1\nalpha\n2\nbeta\n3\ngamma\n",
+   "stderr": "",
+   "status": 0
+  },
+  "list": {
+   "hash": "758bf01e44d78968",
+   "stdout": "a\\tb\\tc$\n1\\t2\\t3$\nx\\t\\tz$\ndos\\r$\nline\\r$\n",
+   "stderr": "",
+   "status": 0
+  },
+  "list-wrap": {
+   "hash": "17477af07d858438",
+   "stdout": "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopq\\\nrstuvwxyz$\nabcdefghi\\\njklmnopqr\\\nstuvwxyza\\\nbcdefghij\\\nklmnopqrs\\\ntuvwxyzab\\\ncdefghijk\\\nlmnopqrst\\\nuvwxyz$\nabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz$\n",
+   "stderr": "",
+   "status": 0
+  },
+  "list-bytes": {
+   "hash": "4d4ae3840534ec26",
+   "stdout": "caf\\303\\251$\nna\\303\\257ve \\342\\230\\203$\n\\000\\001\\002\\003\\004\\005\\006\\a\\b\\t$\n",
+   "stderr": "",
+   "status": 0
+  },
+  "list-option": {
+   "hash": "1b7c6d484774c68b",
+   "stdout": "alpha$\nbeta$\ngamma$\nline 1$\nline 2$\nline 3$\nline 4$\nline 5$\nline 6$\nline 7$\nline 8$\nline 9$\nline 10$\nline 11$\nline 12$\nline 13$\nline 14$\nline 15$\nline 16$\nline 17$\nline 18$\nline 19$\nline 20$\n",
+   "stderr": "",
+   "status": 0
+  },
+  "block": {
+   "hash": "e537cb3d1296b98a",
+   "stdout": "beta\nbeta\nALpha\nbetA\ngAmma\n",
+   "stderr": "",
+   "status": 0
+  },
+  "block-nested": {
+   "hash": "c687290dfa2fa393",
+   "stdout": "1\n3\n",
+   "stderr": "",
+   "status": 0
+  },
+  "branch": {
+   "hash": "648dc70dee0b3277",
+   "stdout": "ab\n",
+   "stderr": "",
+   "status": 0
+  },
+  "branch-end": {
+   "hash": "f984bacad9f4fa02",
+   "stdout": "alpha!\nbeta\ngamma!\n",
+   "stderr": "",
+   "status": 0
+  },
+  "test-branch": {
+   "hash": "bda1d1d84a36b0d8",
+   "stdout": "xb\nc-\nxlpha-\nbetx-\ngxmma-\n",
+   "stderr": "",
+   "status": 0
+  },
+  "read-file": {
+   "hash": "3603641d8b6c7844",
+   "stdout": "alpha\nbeta\none two three\nfour five\n  indented line\ngamma\nalpha\nbeta\ngamma\n",
+   "stderr": "",
+   "status": 0
+  },
+  "read-file-noeol": {
+   "hash": "4052d342bf0fa710",
+   "stdout": "alpha$\nfirst$\nno newline at endbeta$\ngamma$\n",
+   "stderr": "",
+   "status": 0
+  },
+  "read-line": {
+   "hash": "e99fdd47a4fcc081",
+   "stdout": "alpha\none two three\nbeta\nfour five\ngamma\n  indented line\nline 1\nline 2\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8\nline 9\nline 10\nline 11\nline 12\nline 13\nline 14\nline 15\nline 16\nline 17\nline 18\nline 19\nline 20\n",
+   "stderr": "",
+   "status": 0
+  },
+  "write-file": {
+   "hash": "b31b6d48c1280fa7",
+   "stdout": "alpha\nbeta\ngamma\npear\napple\napple\nBanana\nalpha\nbeta\ngamma\n",
+   "stderr": "",
+   "status": 0
+  },
+  "zap": {
+   "hash": "2a581a155d8f8319",
+   "stdout": "E\nE\nE\n",
+   "stderr": "",
+   "status": 0
+  },
+  "filename": {
+   "hash": "8c1852ffd526a814",
+   "stdout": "a.txt\n-\nx\n",
+   "stderr": "",
+   "status": 0
+  },
+  "comments": {
+   "hash": "59238b93181ffa3c",
+   "stdout": "b\n",
+   "stderr": "",
+   "status": 0
+  },
+  "hash-n": {
+   "hash": "67e5dc8079d42061",
+   "stdout": "beta\n",
+   "stderr": "",
+   "status": 0
+  },
+  "semicolons-spaces": {
+   "hash": "e7e19673c6cd1ad6",
+   "stdout": "beta\ngamma\n",
+   "stderr": "",
+   "status": 0
+  },
+  "multiple-expressions": {
+   "hash": "d58e44c3f5c2bc6a",
+   "stdout": "Alpha\nBetA\ngAmma\n",
+   "stderr": "",
+   "status": 0
+  },
+  "expressions-span-block": {
+   "hash": "001e54e0fadf5c07",
+   "stdout": "beta\n",
+   "stderr": "",
+   "status": 0
+  },
+  "script-file": {
+   "hash": "6f0d4ecd00c37fa4",
+   "stdout": "AlphA\nbetA\ngAmmA\nend\n",
+   "stderr": "",
+   "status": 0
+  },
+  "script-file-and-expression": {
+   "hash": "3fbe37dad063001c",
+   "stdout": "@lphA\nbet@\ng@mmA\n",
+   "stderr": "",
+   "status": 0
+  },
+  "quiet-long": {
+   "hash": "79f70d4446c20ace",
+   "stdout": "beta\ngamma\n",
+   "stderr": "",
+   "status": 0
+  },
+  "extended": {
+   "hash": "41f0e4ecfdc53d98",
+   "stdout": "<a>lph<a>\nb<e>t<a>\ng<a>mm<a>\naLpha\nbeta\ngamma\n",
+   "stderr": "",
+   "status": 0
+  },
+  "basic-meta": {
+   "hash": "04c8fae6b2faf7e5",
+   "stdout": "aX Y Z\n",
+   "stderr": "",
+   "status": 0
+  },
+  "multiple-files": {
+   "hash": "ab037e32b2c692c5",
+   "stdout": "alpha\n  indented line\n",
+   "stderr": "",
+   "status": 0
+  },
+  "separate": {
+   "hash": "adc9061028928320",
+   "stdout": "alpha\ngamma\none two three\n  indented line\nbeta\ngamma\nfour five\n  indented line\n",
+   "stderr": "",
+   "status": 0
+  },
+  "separate-F": {
+   "hash": "453c2d7d6042b6be",
+   "stdout": "a.txt\nb.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "stdin-dash": {
+   "hash": "8881cb13551d875e",
+   "stdout": ">in\n>alpha\n>beta\n>gamma\n",
+   "stderr": "",
+   "status": 0
+  },
+  "missing-file": {
+   "hash": "60ae88bbc7d77e4c",
+   "stdout": "2\n",
+   "stderr": "sed: can't read nope: No such file or directory\n",
+   "status": 0
+  },
+  "missing-and-present": {
+   "hash": "f1a93c899fce64a8",
+   "stdout": "alpha\nbeta\ngamma\n2\n",
+   "stderr": "sed: can't read nope: No such file or directory\n",
+   "status": 0
+  },
+  "directory-input": {
+   "hash": "37ca0d91fee7fac5",
+   "stdout": "4\n",
+   "stderr": "sed: read error on dir: Is a directory\n",
+   "status": 0
+  },
+  "noeol": {
+   "hash": "92fb7757167df407",
+   "stdout": "first$\nno newline at ENDfirst$\nno newline at end",
+   "stderr": "",
+   "status": 0
+  },
+  "noeol-p": {
+   "hash": "8cae6d970a8cfd93",
+   "stdout": "first$\nfirst$\nno newline at end$\nno newline at end",
+   "stderr": "",
+   "status": 0
+  },
+  "crlf": {
+   "hash": "594d26b2dda80dc6",
+   "stdout": "dos^M|$\nline^M|$\n",
+   "stderr": "",
+   "status": 0
+  },
+  "binary": {
+   "hash": "050c71184cea4c71",
+   "stdout": "^@^A^B^C^D^E^F^G^H\t\n^K^L^M^N^O^P^Q^R^S^T^U^V^W^X^Y^Z^[^\\^]^^^_ !\"#$%&'()*+,-./0123456789:;<=>?@aBCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~^?M-^@M-^AM-^BM-^CM-^DM-^EM-^FM-^GM-^HM-^IM-^JM-^KM-^LM-^MM-^NM-^OM-^PM-^QM-^RM-^SM-^TM-^UM-^VM-^WM-^XM-^YM-^ZM-^[M-^\\M-^]M-^^M-^_M- M-!M-\"M-#M-$M-%M-&M-'M-(M-)M-*M-+M-,M--M-.M-/M-0M-1M-2M-3M-4M-5M-6M-7M-8M-9M-:M-;M-<M-=M->M-?M-@M-AM-BM-CM-DM-EM-FM-GM-HM-IM-JM-KM-LM-MM-NM-OM-PM-QM-RM-SM-TM-UM-VM-WM-XM-YM-ZM-[M-\\M-]M-^M-_M-`M-aM-bM-cM-dM-eM-fM-gM-hM-iM-jM-kM-lM-mM-nM-oM-pM-qM-rM-sM-tM-uM-vM-wM-xM-yM-zM-{M-|M-}M-~M-^?",
+   "stderr": "",
+   "status": 0
+  },
+  "empty-input": {
+   "hash": "f9479ae6679966f7",
+   "stdout": "0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "empty-script": {
+   "hash": "2b5ae3d1e25488b8",
+   "stdout": "alpha\nbeta\ngamma\n",
+   "stderr": "",
+   "status": 0
+  },
+  "null-data": {
+   "hash": "a06cd0a30f83cfbd",
+   "stdout": ">one^@>two^@>three",
+   "stderr": "",
+   "status": 0
+  },
+  "space-name": {
+   "hash": "2ae7943e32b4ba6f",
+   "stdout": "1\nspaced\n",
+   "stderr": "",
+   "status": 0
+  },
+  "dotfile": {
+   "hash": "51cc52125e369898",
+   "stdout": "Secret\n",
+   "stderr": "",
+   "status": 0
+  },
+  "in-place": {
+   "hash": "ac66cf880ffa901a",
+   "stdout": "Alpha\nbetA\ngAmma\none two three\nfour five\n  indented line\n",
+   "stderr": "",
+   "status": 0
+  },
+  "in-place-suffix": {
+   "hash": "552ae03920356988",
+   "stdout": "Alpha\nbetA\ngAmma\nalpha\nbeta\ngamma\n",
+   "stderr": "",
+   "status": 0
+  },
+  "in-place-suffix-star": {
+   "hash": "16bab595daf1b478",
+   "stdout": "beta\ngamma\nalpha\nbeta\ngamma\n",
+   "stderr": "",
+   "status": 0
+  },
+  "in-place-long": {
+   "hash": "430bcbbfe42ff4e5",
+   "stdout": "alpha\nbeta\nalpha\nbeta\ngamma\n",
+   "stderr": "",
+   "status": 0
+  },
+  "in-place-separate": {
+   "hash": "0b0e48296b3fc576",
+   "stdout": "beta\ngamma!\nfour five\n  indented line!\n",
+   "stderr": "",
+   "status": 0
+  },
+  "in-place-quit": {
+   "hash": "f63413e87d090fd0",
+   "stdout": "line 1\nline 2\n",
+   "stderr": "",
+   "status": 0
+  },
+  "in-place-missing": {
+   "hash": "50e3a1a090bf7472",
+   "stdout": "2\n",
+   "stderr": "sed: can't read nope: No such file or directory\n",
+   "status": 0
+  },
+  "in-place-readonly-dir": {
+   "hash": "487d6c83f95aeb51",
+   "stdout": "4\nlocked\n",
+   "stderr": "sed: couldn't open temporary file ro/sedQDpFzm: Permission denied\n",
+   "status": 0
+  },
+  "in-place-noeol": {
+   "hash": "a36e4def5f93d1a1",
+   "stdout": "first.$\nno newline at end.",
+   "stderr": "",
+   "status": 0
+  },
+  "in-place-dev-stdout": {
+   "hash": "a8462d63737f6a1b",
+   "stdout": "Alpha\nbetA\ngAmma\nAlpha\nbetA\ngAmma\n",
+   "stderr": "",
+   "status": 0
+  },
+  "sandbox": {
+   "hash": "344a8a540246cda3",
+   "stdout": "1\n",
+   "stderr": "sed: -e expression #1, char 1: e/r/w commands disabled in sandbox mode\n",
+   "status": 0
+  },
+  "unbuffered": {
+   "hash": "12984a0a4dd11ac5",
+   "stdout": "alpha\nalpha\nbeta\nbeta\ngamma\ngamma\n",
+   "stderr": "",
+   "status": 0
+  },
+  "help": {
+   "hash": "a9b7c8ab4281c23a",
+   "stdout": "0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "err-unterminated-s": {
+   "hash": "2d39e6b004f3f436",
+   "stdout": "1\n1\n",
+   "stderr": "sed: -e expression #1, char 3: unterminated `s' command\nsed: -e expression #1, char 5: unterminated `s' command\n",
+   "status": 0
+  },
+  "err-unknown-s-option": {
+   "hash": "455cdc5ccfa56b02",
+   "stdout": "1\n",
+   "stderr": "sed: -e expression #1, char 7: unknown option to `s'\n",
+   "status": 0
+  },
+  "err-unknown-command": {
+   "hash": "e636e839355c687d",
+   "stdout": "1\n",
+   "stderr": "sed: -e expression #1, char 1: unknown command: `k'\n",
+   "status": 0
+  },
+  "err-second-expression": {
+   "hash": "015ff070267a628c",
+   "stdout": "1\n",
+   "stderr": "sed: -e expression #2, char 1: unknown command: `k'\n",
+   "status": 0
+  },
+  "err-unterminated-address": {
+   "hash": "542e7cffca935df3",
+   "stdout": "1\n",
+   "stderr": "sed: -e expression #1, char 4: unterminated address regex\n",
+   "status": 0
+  },
+  "err-unmatched-brace": {
+   "hash": "d4c7f479af4843ca",
+   "stdout": "1\n",
+   "stderr": "sed: -e expression #1, char 0: unmatched `{'\n",
+   "status": 0
+  },
+  "err-unexpected-brace": {
+   "hash": "b1f831f633d1dff0",
+   "stdout": "1\n",
+   "stderr": "sed: -e expression #1, char 1: unexpected `}'\n",
+   "status": 0
+  },
+  "err-extra-chars": {
+   "hash": "592f949aa913d1d5",
+   "stdout": "1\n",
+   "stderr": "sed: -e expression #1, char 2: extra characters after command\n",
+   "status": 0
+  },
+  "err-one-address": {
+   "hash": "8a4c565e24ae7f9a",
+   "stdout": "1\n",
+   "stderr": "sed: -e expression #1, char 4: command only uses one address\n",
+   "status": 0
+  },
+  "err-missing-command": {
+   "hash": "fd2264cbf5f801a8",
+   "stdout": "1\n",
+   "stderr": "sed: -e expression #1, char 1: missing command\n",
+   "status": 0
+  },
+  "err-missing-label": {
+   "hash": "dacae7cccb4a28b2",
+   "stdout": "4\n",
+   "stderr": "sed: can't find label for jump to `nowhere'\n",
+   "status": 0
+  },
+  "err-bad-reference": {
+   "hash": "6955e7da2b6bae5a",
+   "stdout": "1\n",
+   "stderr": "sed: -e expression #1, char 7: invalid reference \\1 on `s' command's RHS\n",
+   "status": 0
+  },
+  "err-bad-backref": {
+   "hash": "b01889984b22c4ef",
+   "stdout": "1\n",
+   "stderr": "sed: -e expression #1, char 12: Invalid back reference\n",
+   "status": 0
+  },
+  "err-regex-unmatched": {
+   "hash": "c73167a05a89c58f",
+   "stdout": "1\n1\n",
+   "stderr": "sed: -e expression #1, char 7: Unmatched ( or \\(\nsed: -e expression #1, char 8: Unmatched \\{\n",
+   "status": 0
+  },
+  "err-class-syntax": {
+   "hash": "67c4b317d32e6a15",
+   "stdout": "4\n",
+   "stderr": "sed: character class syntax is [[:space:]], not [:space:]\n",
+   "status": 0
+  },
+  "err-zero-address": {
+   "hash": "cd93c095d6d6c1d0",
+   "stdout": "1\n1\n",
+   "stderr": "sed: -e expression #1, char 2: invalid usage of line address 0\nsed: -e expression #1, char 4: invalid usage of line address 0\n",
+   "status": 0
+  },
+  "err-s-zero": {
+   "hash": "2eafb48cc7f02778",
+   "stdout": "1\n",
+   "stderr": "sed: -e expression #1, char 7: number option to `s' command may not be zero\n",
+   "status": 0
+  },
+  "err-multiple-g": {
+   "hash": "098cda23c1290747",
+   "stdout": "1\n",
+   "stderr": "sed: -e expression #1, char 8: multiple `g' options to `s' command\n",
+   "status": 0
+  },
+  "err-script-file-missing": {
+   "hash": "945e46a515ba131c",
+   "stdout": "4\n",
+   "stderr": "sed: couldn't open file nope: No such file or directory\n",
+   "status": 0
+  },
+  "err-script-file-line": {
+   "hash": "8adb4c1ac4ac6c03",
+   "stdout": "1\n",
+   "stderr": "sed: file s.sed line 2: unknown command: `k'\n",
+   "status": 0
+  },
+  "err-no-script": {
+   "hash": "edf065df98a9baef",
+   "stdout": "1\n",
+   "stderr": "Usage: sed [OPTION]... {script-only-if-no-other-script} [input-file]...\n\n  -n, --quiet, --silent\n                 suppress automatic printing of pattern space\n      --debug\n                 annotate program execution\n  -e script, --expression=script\n                 add the script to the commands to be executed\n  -f script-file, --file=script-file\n                 add the contents of script-file to the commands to be executed\n  --follow-symlinks\n                 follow symlinks when processing in place\n  -i[SUFFIX], --in-place[=SUFFIX]\n                 edit files in place (makes backup if SUFFIX supplied)\n  -l N, --line-length=N\n                 specify the desired line-wrap length for the `l' command\n  --posix\n                 disable all GNU extensions.\n  -E, -r, --regexp-extended\n                 use extended regular expressions in the script\n                 (for portability use POSIX -E).\n  -s, --separate\n                 consider files as separate rather than as a single,\n                 continuous long stream.\n      --sandbox\n                 operate in sandbox mode (disable e/r/w commands).\n  -u, --unbuffered\n                 load minimal amounts of data from the input files and flush\n                 the output buffers more often\n  -z, --null-data\n                 separate lines by NUL characters\n      --help     display this help and exit\n      --version  output version information and exit\n\nIf no -e, --expression, -f, or --file option is given, then the first\nnon-option argument is taken as the sed script to interpret.  All\nremaining arguments are names of input files; if no input files are\nspecified, then the standard input is read.\n\nGNU sed home page: <https://www.gnu.org/software/sed/>.\nGeneral help using GNU software: <https://www.gnu.org/gethelp/>.\n",
+   "status": 0
+  },
+  "err-bad-option": {
+   "hash": "11989f8d1ec5024d",
+   "stdout": "1\n",
+   "stderr": "sed: invalid option -- 'k'\nUsage: sed [OPTION]... {script-only-if-no-other-script} [input-file]...\n\n  -n, --quiet, --silent\n                 suppress automatic printing of pattern space\n      --debug\n                 annotate program execution\n  -e script, --expression=script\n                 add the script to the commands to be executed\n  -f script-file, --file=script-file\n                 add the contents of script-file to the commands to be executed\n  --follow-symlinks\n                 follow symlinks when processing in place\n  -i[SUFFIX], --in-place[=SUFFIX]\n                 edit files in place (makes backup if SUFFIX supplied)\n  -l N, --line-length=N\n                 specify the desired line-wrap length for the `l' command\n  --posix\n                 disable all GNU extensions.\n  -E, -r, --regexp-extended\n                 use extended regular expressions in the script\n                 (for portability use POSIX -E).\n  -s, --separate\n                 consider files as separate rather than as a single,\n                 continuous long stream.\n      --sandbox\n                 operate in sandbox mode (disable e/r/w commands).\n  -u, --unbuffered\n                 load minimal amounts of data from the input files and flush\n                 the output buffers more often\n  -z, --null-data\n                 separate lines by NUL characters\n      --help     display this help and exit\n      --version  output version information and exit\n\nIf no -e, --expression, -f, or --file option is given, then the first\nnon-option argument is taken as the sed script to interpret.  All\nremaining arguments are names of input files; if no input files are\nspecified, then the standard input is read.\n\nGNU sed home page: <https://www.gnu.org/software/sed/>.\nGeneral help using GNU software: <https://www.gnu.org/gethelp/>.\n",
+   "status": 0
+  },
+  "err-text-missing": {
+   "hash": "a433a741b5b8ded2",
+   "stdout": "1\n",
+   "stderr": "sed: -e expression #1, char 1: expected \\ after `a', `c' or `i'\n",
+   "status": 0
+  },
+  "err-no-previous-regex": {
+   "hash": "e8c688f0e941f694",
+   "stdout": "1\n",
+   "stderr": "sed: -e expression #1, char 0: no previous regular expression\n",
+   "status": 0
+  },
+  "empty-regex-reuses": {
+   "hash": "a17bbb43bcd20e48",
+   "stdout": "bEta\n",
+   "stderr": "",
+   "status": 0
+  },
+  "re-bre-literals": {
+   "hash": "075011861d4bfe8c",
+   "stdout": "X\n",
+   "stderr": "",
+   "status": 0
+  },
+  "re-bre-operators": {
+   "hash": "17d1204c51b715b8",
+   "stdout": "X\n",
+   "stderr": "",
+   "status": 0
+  },
+  "re-ere-operators": {
+   "hash": "64c514ab2eae876c",
+   "stdout": "X\n",
+   "stderr": "",
+   "status": 0
+  },
+  "re-ere-escaped-literals": {
+   "hash": "ac85af8efb7988a5",
+   "stdout": "X\n",
+   "stderr": "",
+   "status": 0
+  },
+  "re-star-start": {
+   "hash": "1c2e9395310926ff",
+   "stdout": "X*\n",
+   "stderr": "",
+   "status": 0
+  },
+  "re-anchor-literal": {
+   "hash": "159e1abf53f5051c",
+   "stdout": "X Y\n",
+   "stderr": "",
+   "status": 0
+  },
+  "re-ere-anchor-escaped": {
+   "hash": "953d0a1d8f01db27",
+   "stdout": "X Y\n",
+   "stderr": "",
+   "status": 0
+  },
+  "re-bracket-specials": {
+   "hash": "7f92103a1b2e47a7",
+   "stdout": "RBSSDD\n",
+   "stderr": "",
+   "status": 0
+  },
+  "re-bracket-escapes": {
+   "hash": "027462691e034936",
+   "stdout": "a<tab>b<nl>c\n",
+   "stderr": "",
+   "status": 0
+  },
+  "re-bracket-classes": {
+   "hash": "c69147a057396ad7",
+   "stdout": "ab______\n",
+   "stderr": "",
+   "status": 0
+  },
+  "re-bracket-negated": {
+   "hash": "6da28712eb431043",
+   "stdout": "abc...\n",
+   "stderr": "",
+   "status": 0
+  },
+  "re-backref": {
+   "hash": "d58e551f22f435db",
+   "stdout": "aab\nabb\n",
+   "stderr": "",
+   "status": 0
+  },
+  "re-backref-ere": {
+   "hash": "cd2ccc88749e245b",
+   "stdout": "x<abba>y\n",
+   "stderr": "",
+   "status": 0
+  },
+  "re-interval-bre": {
+   "hash": "0c04af75926d58b8",
+   "stdout": "a X X Xa\n",
+   "stderr": "",
+   "status": 0
+  },
+  "re-interval-ere": {
+   "hash": "bf2b7b49a24dc6a3",
+   "stdout": "XXa bY\n",
+   "stderr": "",
+   "status": 0
+  },
+  "re-word-boundaries": {
+   "hash": "f2599a9740e2f650",
+   "stdout": "XeLlY Zorld\n",
+   "stderr": "",
+   "status": 0
+  },
+  "re-word-classes": {
+   "hash": "60aa4c3d7f767dd1",
+   "stdout": "W_def!\n",
+   "stderr": "",
+   "status": 0
+  },
+  "re-buffer-anchors": {
+   "hash": "5f800439c4ba8161",
+   "stdout": "X\nY\n",
+   "stderr": "",
+   "status": 0
+  },
+  "re-escapes": {
+   "hash": "3264c1b14c9604af",
+   "stdout": "ABC^A\n",
+   "stderr": "",
+   "status": 0
+  },
+  "re-js-syntax": {
+   "hash": "a2b0f00fcf76bcfe",
+   "stdout": "X D1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "re-icase": {
+   "hash": "248281c95d0a9cc4",
+   "stdout": "xXd Y\n",
+   "stderr": "",
+   "status": 0
+  },
+  "re-stacked": {
+   "hash": "5fc19dba6ad8593f",
+   "stdout": "YXb bb\n",
+   "stderr": "",
+   "status": 0
+  },
+  "re-dot-bytes": {
+   "hash": "c4f6be830400f0b1",
+   "stdoutBase64": "WKkK",
+   "stderr": "",
+   "status": 0
+  },
+  "re-empty-alternation": {
+   "hash": "83eb4503c082b9f1",
+   "stdout": "[a] []\n",
+   "stderr": "",
+   "status": 0
+  },
+  "re-unset-group": {
+   "hash": "746f0388c4862b99",
+   "stdout": "[a][]\n",
+   "stderr": "",
+   "status": 0
+  }
+ }
+}

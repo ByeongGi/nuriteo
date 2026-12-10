@@ -8,7 +8,7 @@ export type Opt = {
   readonly key: string;
   readonly short?: string;
   readonly long?: string;
-  /** `optional` takes a value only as `--long=value`, as getopt's optional arguments do. */
+  /** `optional` takes a value only as `--long=value` or attached to the short option (`-iSUFFIX`), as getopt's optional arguments do. */
   readonly arg?: "required" | "optional";
   /** The placeholder shown in `--help`, such as `NUM`. */
   readonly value?: string;
@@ -101,6 +101,10 @@ export function parseArgs(table: readonly Opt[], args: readonly string[], settin
         const char = arg[index] as string;
         const opt = table.find((candidate) => candidate.short === char);
         if (opt === undefined) throw new UsageError(`invalid option -- '${char}'`);
+        if (opt.arg === "optional") {
+          given.push([opt.key, index + 1 < arg.length ? arg.slice(index + 1) : undefined]);
+          break;
+        }
         if (opt.arg !== "required") {
           given.push([opt.key, undefined]);
           continue;
