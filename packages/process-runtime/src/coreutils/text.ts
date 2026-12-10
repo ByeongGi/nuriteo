@@ -15,5 +15,6 @@ export const TEXT_UTILITIES: UtilityTable = {
   cut: async () => (await import("./cut.ts")).default,
   uniq: async () => (await import("./uniq.ts")).default,
   tee: async () => (await import("./tee.ts")).default,
-  yes: async () => (await import("./yes.ts")).default
+  yes: async () => (await import("./yes.ts")).default,
+  sort: async () => (await import("./sort.ts")).default
 };

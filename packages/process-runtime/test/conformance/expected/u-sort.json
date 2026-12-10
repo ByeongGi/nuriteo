@@ -1,0 +1,257 @@
+{
+ "reference": "coreutils 9.1-1, dash 0.5.12-2, diffutils 1:3.8-4, findutils 4.9.0-4, grep 3.8-5, sed 4.9-1+deb12u1",
+ "cases": {
+  "default": {
+   "hash": "6e2a8eea88be71ff",
+   "stdout": "\n c 3\nB 1\na\na 10\na 2\nb 2\n",
+   "stderr": "",
+   "status": 0
+  },
+  "reverse": {
+   "hash": "522fb2b982de5d74",
+   "stdout": "b 2\na 2\na 10\na\nB 1\n c 3\n\n",
+   "stderr": "",
+   "status": 0
+  },
+  "fold": {
+   "hash": "dfe8aeb5324a5ca8",
+   "stdout": "\n c 3\na\na 10\na 2\nB 1\nb 2\n-3\n10\n9\napple\napple\nBanana\ncherry\nfig\nfig\nfig\npear\n",
+   "stderr": "",
+   "status": 0
+  },
+  "key-numeric": {
+   "hash": "f4f2cff66b409a32",
+   "stdout": "\na\nB 1\na 2\nb 2\n c 3\na 10\n",
+   "stderr": "",
+   "status": 0
+  },
+  "key-text": {
+   "hash": "5e1bbfaa405f67fb",
+   "stdout": "\na\nB 1\na 10\na 2\nb 2\n c 3\n",
+   "stderr": "",
+   "status": 0
+  },
+  "separator": {
+   "hash": "e63f7b7c4ffdec91",
+   "stdout": "name,age,city\nbob,27,Lima\nann,31,Oslo\ncy,45,Pune\nbob,27,Lima\nann,31,Oslo\ncy,45,Pune\nname,age,city\ny:a\nw:a\nx:b\nz:b\n",
+   "stderr": "",
+   "status": 0
+  },
+  "separator-space": {
+   "hash": "c63d0c0fbcbc92bd",
+   "stdout": "\n c 3\na\nB 1\na 2\nb 2\na 10\n",
+   "stderr": "",
+   "status": 0
+  },
+  "blanks": {
+   "hash": "7b034c478cbc42f6",
+   "stdout": "\nB 1\na\na 10\na 2\nb 2\n c 3\n",
+   "stderr": "",
+   "status": 0
+  },
+  "unique": {
+   "hash": "f8ae54e85d1fdfa2",
+   "stdout": "-3\n10\n9\nBanana\napple\ncherry\nfig\npear\n\n c 3\na\na 10\na 2\nB 1\nb 2\n-3\n10\n9\napple\nBanana\ncherry\nfig\npear\n",
+   "stderr": "",
+   "status": 0
+  },
+  "stable": {
+   "hash": "4b25cfd4880cfd99",
+   "stdout": "\n c 3\na\na 10\na 2\nB 1\nb 2\n-3\n10\n9\nBanana\napple\napple\ncherry\nfig\nfig\nfig\npear\n",
+   "stderr": "",
+   "status": 0
+  },
+  "numeric": {
+   "hash": "ab6faa9c369fb7d2",
+   "stdout": "\n c 3\nB 1\na\na 10\na 2\nb 2\n-3\nBanana\napple\napple\ncherry\nfig\nfig\nfig\npear\n9\n10\n10\n9\npear\nfig\nfig\nfig\ncherry\napple\napple\nBanana\n-3\n",
+   "stderr": "",
+   "status": 0
+  },
+  "numeric-forms": {
+   "hash": "5ef6fa7f18d779c8",
+   "stdout": "-3\n-1.5\n-.5\n+4\n-0\n0\nabc\n.5\n1e3\n1.5\n1.50\n 2\n007\n9\n10\n",
+   "stderr": "",
+   "status": 0
+  },
+  "human": {
+   "hash": "24653892dff7c20b",
+   "stdout": "-1G\n-2K\n0\nabc\n1.5\n100\n1k\n1.5K\n2M\n",
+   "stderr": "",
+   "status": 0
+  },
+  "month": {
+   "hash": "09e3787e4480f9d6",
+   "stdout": "xyz\njan\nFeb\n  mar\nmay\nDEC\n",
+   "stderr": "",
+   "status": 0
+  },
+  "version": {
+   "hash": "b2be16977a39ab98",
+   "stdout": ".\n..\n.hid\na\na-1.2~rc1\na-1.2\na-1.9\na-1.10\nb\nfile.tar.gz\nfile-2.tar.gz\nfile-10.tar.gz\nv1.0.0\nv1.0.0-beta\n",
+   "stderr": "",
+   "status": 0
+  },
+  "general": {
+   "hash": "0398c50a27d5cb7d",
+   "stdout": "x\nnan\n-inf\n-1\n-0\n2.5\n3\n0x10\n1e3\ninf\n",
+   "stderr": "",
+   "status": 0
+  },
+  "dictionary": {
+   "hash": "556c920c9f2a6dbd",
+   "stdout": "A b\n.a\na_b\nb-c\n!z\n",
+   "stderr": "",
+   "status": 0
+  },
+  "ignore-nonprinting": {
+   "hash": "7abf43f4af83b9b2",
+   "stdout": "\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013a\n\u0001b\nc\n",
+   "stderr": "",
+   "status": 0
+  },
+  "key-reverse-mixed": {
+   "hash": "02d95df07003bc24",
+   "stdout": "b 2\na\na 2\na 10\nB 1\n c 3\n\n",
+   "stderr": "",
+   "status": 0
+  },
+  "key-char-positions": {
+   "hash": "5f71b87996096503",
+   "stdout": "xaa 10\nzab 1\nyba 2\nwcc  3\n",
+   "stderr": "",
+   "status": 0
+  },
+  "key-global-inheritance": {
+   "hash": "85639f26a6aff19e",
+   "stdout": " c 3\nb 2\na 2\na 10\nB 1\na\n\n",
+   "stderr": "",
+   "status": 0
+  },
+  "check": {
+   "hash": "aac37fdea66dc90e",
+   "stdout": "0\n1\n1\n",
+   "stderr": "sort: b.txt:2: disorder: four five\nsort: words.txt:2: disorder: apple\n",
+   "status": 0
+  },
+  "check-quiet": {
+   "hash": "9a9a091f3d261dfe",
+   "stdout": "1\n0\n1\n1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "check-stdin": {
+   "hash": "b50bf9f47e9c19cc",
+   "stdout": "1\n",
+   "stderr": "sort: -:3: disorder: b\n",
+   "status": 0
+  },
+  "output-file": {
+   "hash": "1720f03b4f7c525e",
+   "stdout": "-3\n10\n9\nBanana\napple\napple\ncherry\nfig\nfig\nfig\npear\n-3\n10\n9\nBanana\napple\napple\ncherry\nfig\nfig\nfig\npear\n",
+   "stderr": "",
+   "status": 0
+  },
+  "merge": {
+   "hash": "5f7da2ac7f922944",
+   "stdout": "alpha\nbeta\ngamma\none two three\nfour five\n  indented line\npear\napple\nfig\napple\n",
+   "stderr": "",
+   "status": 0
+  },
+  "multiple-files": {
+   "hash": "aa44af5b255769c5",
+   "stdout": "  indented line\nalpha\nbeta\nfirst\nfour five\ngamma\nno newline at end\none two three\nzz\n",
+   "stderr": "",
+   "status": 0
+  },
+  "zero-terminated": {
+   "hash": "e045a8183ef38bcd",
+   "stdout": "b 2\na 10\nB 1\na 2\n c 3\n\na\n\u0000a\u0000b\u0000c\u0000",
+   "stderr": "",
+   "status": 0
+  },
+  "no-trailing-newline": {
+   "hash": "6ff8cf7e2471360b",
+   "stdout": "first\nno newline at end\na\nb\n",
+   "stderr": "",
+   "status": 0
+  },
+  "crlf": {
+   "hash": "59f9c81ddc3c1390",
+   "stdout": "dos\r\nline\r\n",
+   "stderr": "",
+   "status": 0
+  },
+  "binary": {
+   "hash": "14906e5c44ee29b8",
+   "stdoutBase64": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0+P0BBQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZWltcXV5fYGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn+AgYKDhIWGh4iJiouMjY6PkJGSk5SVlpeYmZqbnJ2en6ChoqOkpaanqKmqq6ytrq+wsbKztLW2t7i5uru8vb6/wMHCw8TFxsfIycrLzM3Oz9DR0tPU1dbX2Nna29zd3t/g4eLj5OXm5+jp6uvs7e7v8PHy8/T19vf4+fr7/P3+/wpuYcOvdmUg4piDCmNhZsOpCg==",
+   "stderr": "",
+   "status": 0
+  },
+  "empty": {
+   "hash": "249c33509868e898",
+   "stdout": "status 0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "empty-lines": {
+   "hash": "cdc3997e153bc5ee",
+   "stdout": "\na\nb\n",
+   "stderr": "",
+   "status": 0
+  },
+  "names": {
+   "hash": "3a29f50cf770ef9f",
+   "stdout": "alpha\nbeta\ngamma\nsecret\nspaced\n",
+   "stderr": "",
+   "status": 0
+  },
+  "missing": {
+   "hash": "2bf12e28f1dbeb6d",
+   "stdout": "2\n2\n",
+   "stderr": "sort: cannot read: nope: No such file or directory\nsort: cannot read: nope: No such file or directory\n",
+   "status": 0
+  },
+  "directory": {
+   "hash": "9133da59914a2631",
+   "stdout": "2\n",
+   "stderr": "sort: read failed: dir: Is a directory\n",
+   "status": 0
+  },
+  "key-errors": {
+   "hash": "a890e859a6aab553",
+   "stdout": "2\n2\n2\n2\n2\n",
+   "stderr": "sort: field number is zero: invalid field specification '0'\nsort: character offset is zero: invalid field specification '1.0'\nsort: invalid number at field start: invalid count at start of 'x'\nsort: stray character in field spec: invalid field specification '1x'\nsort: invalid number after ',': invalid count at start of 'x'\n",
+   "status": 0
+  },
+  "end-char-zero": {
+   "hash": "c69cefdc5a59a3ea",
+   "stdout": "\n c 3\nB 1\na\na 10\na 2\nb 2\n",
+   "stderr": "",
+   "status": 0
+  },
+  "option-errors": {
+   "hash": "a0f835449a3abaca",
+   "stdout": "2\n2\n2\n",
+   "stderr": "sort: multi-character tab 'ab'\nsort: options '-gn' are incompatible\nsort: extra operand 'b.txt' not allowed with -c\n",
+   "status": 0
+  },
+  "bad-option": {
+   "hash": "c1ed317c29a68b2e",
+   "stdout": "2\n",
+   "stderr": "sort: invalid option -- 'j'\nTry 'sort --help' for more information.\n",
+   "status": 0
+  },
+  "output-unwritable": {
+   "hash": "b1cc22fc2da195af",
+   "stdout": "2\n",
+   "stderr": "sort: open failed: ro/new: Permission denied\n",
+   "status": 0
+  },
+  "large": {
+   "hash": "b6466d9ab494c882",
+   "stdout": "1\n10\n100\n50000\n49999\n50000\n",
+   "stderr": "",
+   "status": 0
+  }
+ }
+}
