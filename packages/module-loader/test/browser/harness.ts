@@ -5,7 +5,7 @@ import fs from "node:fs";
 
 import type { BootOptions, NodeRun } from "./page.ts";
 import { startServer } from "./server.ts";
-import type { TestServer } from "./server.ts";
+import type { ServerOptions, TestServer } from "./server.ts";
 
 const DEFAULT_CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 /** Installed Chrome when present (as the repository's other browser tests use), else Playwright's Chromium. */
@@ -19,8 +19,8 @@ export type Session = {
   close(): Promise<void>;
 };
 
-export async function openSession(boot: BootOptions = {}): Promise<Session> {
-  const server = await startServer();
+export async function openSession(boot: BootOptions = {}, serverOptions: ServerOptions = {}): Promise<Session> {
+  const server = await startServer(serverOptions);
   const browser = await chromium.launch(chromePath === undefined ? { headless: true } : { headless: true, executablePath: chromePath });
   const console: string[] = [];
   try {

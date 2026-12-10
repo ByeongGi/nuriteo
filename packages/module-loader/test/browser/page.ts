@@ -33,6 +33,11 @@ export type NodeRun = {
   readonly ms: number;
   readonly page: { readonly lateMs: number; readonly longestMs: number };
 };
+/** Wall-clock marks a process of the marked runner posts (node-layer/test/marked-process-worker.ts). */
+export type SpawnMarks = { readonly begun: number; readonly loaded: number; readonly entered: number; readonly exited: number };
+/** One spawn: from the `nuriteo_spawn` call to `wait4`'s return, and the marks between, on the shared wall clock. */
+export type SpawnSample = { readonly start: number; readonly reaped: number; readonly marks?: SpawnMarks };
+export type SpawnBatch = { readonly samples: readonly SpawnSample[]; readonly errors: number; readonly firstError?: string };
 export type HostStats = HostTimings & { readonly served: Record<string, number>; readonly cacheEntries: number; readonly cacheBytes: number };
 type PackEntry = { readonly p: string; readonly k: "d" | "f" | "l"; readonly n?: number; readonly t?: string };
 
@@ -76,6 +81,12 @@ function watchPageThread(): () => { readonly lateMs: number; readonly longestMs:
   };
 }
 let disconnect: (() => void) | undefined;
+const spawnMarks = new Map<string, SpawnMarks>();
+new BroadcastChannel("vk-spawn-marks").addEventListener("message", (event: MessageEvent<SpawnMarks & { readonly id: string }>) => {
+  const { id, ...marks } = event.data;
+  spawnMarks.set(id, marks);
+});
+let lastMark = 0;
 /** Two threads of the page's process, so stdout and stderr drain at once without one blocking read queuing behind the other. */
 let readers: readonly [AsyncSys, AsyncSys] | undefined;
 
@@ -178,6 +189,69 @@ const vk = {
     const status = waitStatus((await outSide.wait4(pid, 0)).wstatus ?? 0);
     const ms = performance.now() - started;
     return { status, stdout, stderr, ms, page: watch() };
+  },
+
+  /**
+   * `count` sequential spawns of `path` with `argv`, stdout and stderr piped and drained. A spawn
+   * counts as an error unless it exits 0 with `stdout` as given.
+   */
+  async spawnBatch(
+    path: string,
+    argv: readonly string[],
+    count: number,
+    options: { readonly cwd?: string; readonly env?: readonly string[]; readonly stdout?: string } = {}
+  ): Promise<SpawnBatch> {
+    const { sys: main, readers: [outSide, errSide] } = booted();
+    const timed: { readonly id: string; readonly start: number; readonly reaped: number }[] = [];
+    let errors = 0;
+    let firstError: string | undefined;
+    for (let index = 0; index < count; index += 1) {
+      lastMark += 1;
+      const id = String(lastMark);
+      const [outRead, outWrite] = await main.pipe2(O.O_CLOEXEC);
+      const [errRead, errWrite] = await main.pipe2(O.O_CLOEXEC);
+      const start = performance.timeOrigin + performance.now();
+      const pid = await main.nuriteo_spawn(AT.AT_FDCWD, path, {
+        argv: [...argv],
+        envp: ["HOME=/home/user", "PATH=/usr/local/bin:/usr/bin:/bin", `VK_SPAWN_MARK=${id}`, ...(options.env ?? [])],
+        actions: [
+          { kind: "dup2", from: outWrite, to: 1 },
+          { kind: "dup2", from: errWrite, to: 2 },
+          { kind: "chdir", path: options.cwd ?? "/workspace" }
+        ]
+      });
+      await main.close(outWrite);
+      await main.close(errWrite);
+      const [stdout, stderr] = await Promise.all([drain(outSide, main, outRead), drain(errSide, main, errRead)]);
+      const status = waitStatus((await outSide.wait4(pid, 0)).wstatus ?? 0);
+      const reaped = performance.timeOrigin + performance.now();
+      if (status.kind !== "exited" || status.code !== 0 || (options.stdout !== undefined && stdout !== options.stdout)) {
+        errors += 1;
+        firstError ??= `${argv.join(" ")}: ${JSON.stringify(status)} stdout ${JSON.stringify(stdout.slice(0, 200))} stderr ${JSON.stringify(stderr.slice(0, 400))}`;
+      }
+      timed.push({ id, start, reaped });
+    }
+    // A broadcast posted just before exit_group can arrive after the reap.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const samples = timed.map(({ id, start, reaped }): SpawnSample => {
+      const marks = spawnMarks.get(id);
+      spawnMarks.delete(id);
+      return marks === undefined ? { start, reaped } : { start, reaped, marks };
+    });
+    return firstError === undefined ? { samples, errors } : { samples, errors, firstError };
+  },
+
+  async readText(path: string): Promise<string> {
+    const { sys: target } = booted();
+    const fd = await target.openat(AT.AT_FDCWD, path, O.O_RDONLY, 0);
+    const decoder = new TextDecoder();
+    let text = "";
+    try {
+      for (let part = await target.read(fd, 65536); part.byteLength > 0; part = await target.read(fd, 65536)) text += decoder.decode(part.slice(), { stream: true });
+    } finally {
+      await target.close(fd);
+    }
+    return text + decoder.decode();
   },
 
   /** Copies a host directory (served packed by the test server) to `mount` in the kernel. */

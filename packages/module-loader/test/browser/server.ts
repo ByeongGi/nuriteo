@@ -111,7 +111,17 @@ function transpile(file: string): string {
 
 export type TestServer = { readonly url: string; readonly moduleRequests: () => number; close(): Promise<void> };
 
-export async function startServer(): Promise<TestServer> {
+/**
+ * `no-store` (the default) refetches every runtime asset; `immutable` serves the node layer's
+ * bundles, lib table and native module as the product serves its revisioned runtime assets.
+ */
+export type ServerOptions = { readonly runtimeCache?: "no-store" | "immutable" };
+
+/** The node layer's build outputs, which the product serves under a revision path. */
+const RUNTIME_ASSET = /^\/packages\/node-layer\/(?:dist|native)\//;
+const IMMUTABLE = { "Cache-Control": "public, max-age=31536000, immutable" };
+
+export async function startServer(options: ServerOptions = {}): Promise<TestServer> {
   buildNodeLayer();
   let moduleRequests = 0;
   const server = http.createServer((request, response) => {
@@ -132,9 +142,10 @@ export async function startServer(): Promise<TestServer> {
     const file = path.join(repoRoot, decodeURIComponent(url.pathname));
     if (!file.startsWith(`${repoRoot}/packages/`) || !fs.existsSync(file)) return send(404, "text/plain", "not found");
     if (file.endsWith(".ts")) return send(200, JS, transpile(file));
-    if (PROCESS_WORKER.test(url.pathname)) return send(200, JS, fs.readFileSync(file), { "Content-Security-Policy": processWorkerCsp(`http://${request.headers.host ?? ""}`) });
-    const type = file.endsWith(".js") || file.endsWith(".mjs") ? JS : file.endsWith(".wasm") ? "application/wasm" : "application/octet-stream";
-    send(200, type, fs.readFileSync(file));
+    const caching = options.runtimeCache === "immutable" && RUNTIME_ASSET.test(url.pathname) ? IMMUTABLE : {};
+    if (PROCESS_WORKER.test(url.pathname)) return send(200, JS, fs.readFileSync(file), { ...caching, "Content-Security-Policy": processWorkerCsp(`http://${request.headers.host ?? ""}`) });
+    const type = file.endsWith(".js") || file.endsWith(".mjs") ? JS : file.endsWith(".wasm") ? "application/wasm" : file.endsWith(".json") ? "application/json" : "application/octet-stream";
+    send(200, type, fs.readFileSync(file), caching);
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const address = server.address();

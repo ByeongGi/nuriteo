@@ -13,8 +13,12 @@ const repoRoot = path.resolve(packageRoot, "../..");
 const rolldownEntry = createRequire(createRequire(path.join(repoRoot, "package.json")).resolve("vite/package.json")).resolve("rolldown");
 const { rolldown } = (await import(pathToFileURL(rolldownEntry).href)) as typeof import("rolldown");
 
-/** Entry to output, relative to the package; a test entry adds the test programs. */
-export const WORKER_BUNDLES = { "src/process-worker.ts": "dist/process-worker.js", "test/process-worker.ts": "dist/test-process-worker.js" } as const;
+/** Entry to output, relative to the package; a test entry adds the test programs, the marked one spawn-phase marks. */
+export const WORKER_BUNDLES = {
+  "src/process-worker.ts": "dist/process-worker.js",
+  "test/process-worker.ts": "dist/test-process-worker.js",
+  "test/marked-process-worker.ts": "dist/marked-process-worker.js"
+} as const;
 
 for (const [entry, output] of Object.entries(WORKER_BUNDLES)) {
   const bundle = await rolldown({

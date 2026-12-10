@@ -1,0 +1,139 @@
+/**
+ * What a process costs to start in Chrome: wall time from `nuriteo_spawn` to `wait4` for `true`,
+ * `sh -c true`, `node -e 0` and `node hello.mjs`, run by the bundled runner with the phase marks
+ * of node-layer/test/marked-process-worker.ts, runtime assets served as the product serves them.
+ * Warm: RUNS batches of SPAWNS sequential spawns per program. Cold: the first spawn after a page
+ * load and kernel boot, RUNS times. With SIDES, each side is a checkout with its own server and
+ * browser, and batches alternate between them so load on the machine falls on both.
+ *
+ *   SIDES=before=<checkout>,after=<checkout> RUNS=5 SPAWNS=30 node tests/system/browser/spawn-cost-bench.ts
+ *
+ * Other knobs: CACHE=no-store (default immutable), ENTRY (a site path; default the marked
+ * bundle), PROGRAMS (comma-separated workload names), COLD=0 to skip cold runs.
+ */
+import os from "node:os";
+import path from "node:path";
+
+import type { Session } from "../../../packages/module-loader/test/browser/harness.ts";
+import type { SpawnBatch, SpawnSample } from "../../../packages/module-loader/test/browser/page.ts";
+
+const RUNS = Number(process.env["RUNS"] ?? "5");
+const SPAWNS = Number(process.env["SPAWNS"] ?? "30");
+const CACHE = process.env["CACHE"] === "no-store" ? "no-store" : "immutable";
+const ENTRY = process.env["ENTRY"] ?? "/packages/node-layer/dist/marked-process-worker.js";
+const COLD = process.env["COLD"] !== "0";
+const here = path.resolve(import.meta.dirname, "../../..");
+const SIDES: readonly (readonly [string, string])[] = (process.env["SIDES"] ?? `this=${here}`).split(",").map((side) => {
+  const [name = "", root = ""] = side.split("=");
+  return [name, path.resolve(root)] as const;
+});
+
+const DIR = "/workspace/bench";
+const HELLO = 'import os from "node:os";\nconsole.log("hello", os.platform());\n';
+type Workload = { readonly name: string; readonly path: string; readonly argv: readonly string[]; readonly stdout: string };
+const WORKLOADS: readonly Workload[] = [
+  { name: "true", path: "/bin/true", argv: ["true"], stdout: "" },
+  { name: "sh -c true", path: "/bin/sh", argv: ["sh", "-c", "true"], stdout: "" },
+  { name: "node -e 0", path: "/bin/node", argv: ["node", "-e", "0"], stdout: "" },
+  { name: "node hello.mjs", path: "/bin/node", argv: ["node", "hello.mjs"], stdout: "hello linux\n" }
+].filter((workload) => process.env["PROGRAMS"] === undefined || process.env["PROGRAMS"].split(",").includes(workload.name));
+
+/** Spans between consecutive marks; a missing mark leaves its span out. */
+const PHASES = [
+  ["worker start", (s: SpawnSample) => (s.marks === undefined ? undefined : s.marks.begun - s.start)],
+  ["runtime load", (s: SpawnSample) => (s.marks === undefined ? undefined : s.marks.loaded - s.marks.begun)],
+  ["launch", (s: SpawnSample) => (s.marks === undefined ? undefined : s.marks.entered - Math.max(s.marks.loaded, s.start))],
+  ["program", (s: SpawnSample) => (s.marks === undefined ? undefined : s.marks.exited - s.marks.entered)],
+  ["exit and reap", (s: SpawnSample) => (s.marks === undefined ? undefined : s.reaped - s.marks.exited)]
+] as const;
+
+function quantile(values: readonly number[], q: number): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))] ?? Number.NaN;
+}
+const total = (sample: SpawnSample): number => sample.reaped - sample.start;
+const ms = (value: number): string => value.toFixed(1);
+
+type Side = { readonly name: string; readonly session: Session };
+
+async function boot(session: Session): Promise<void> {
+  await session.page.evaluate(
+    async ({ dir, hello }) => {
+      await window.vk.mkdirs(dir);
+      await window.vk.write(`${dir}/hello.mjs`, hello);
+    },
+    { dir: DIR, hello: HELLO }
+  );
+}
+
+async function batch(side: Side, workload: Workload, count: number): Promise<SpawnBatch> {
+  const result = await side.session.page.evaluate(
+    ({ path: file, argv, count: spawns, cwd, stdout }) => window.vk.spawnBatch(file, argv, spawns, { cwd, stdout }),
+    { path: workload.path, argv: workload.argv, count, cwd: DIR, stdout: workload.stdout }
+  );
+  if (result.firstError !== undefined) console.error(`${side.name} ${workload.name}: ${result.errors} errors, first ${result.firstError}`);
+  return result;
+}
+
+console.log(`load average ${os.loadavg().map((value) => value.toFixed(2)).join(" ")}, ${os.cpus().length} cores; runs ${RUNS}, spawns ${SPAWNS}, cache ${CACHE}, entry ${ENTRY}`);
+const sides: Side[] = [];
+try {
+  for (const [name, root] of SIDES) {
+    const { openSession } = (await import(path.join(root, "packages/module-loader/test/browser/harness.ts"))) as typeof import("../../../packages/module-loader/test/browser/harness.ts");
+    const session = await openSession({ processWorker: ENTRY }, { runtimeCache: CACHE });
+    await boot(session);
+    sides.push({ name, session });
+  }
+  const warm = new Map<string, SpawnSample[][]>();
+  const cold = new Map<string, SpawnSample[]>();
+  let errors = 0;
+  let spawned = 0;
+  const key = (side: Side, workload: Workload): string => `${workload.name} | ${side.name}`;
+  for (const side of sides) for (const workload of WORKLOADS) await batch(side, workload, 3);
+  for (let run = 0; run < RUNS; run += 1) {
+    for (const workload of WORKLOADS) {
+      for (const side of run % 2 === 0 ? sides : [...sides].reverse()) {
+        const result = await batch(side, workload, SPAWNS);
+        errors += result.errors;
+        spawned += result.samples.length;
+        warm.set(key(side, workload), [...(warm.get(key(side, workload)) ?? []), [...result.samples]]);
+      }
+    }
+    if (COLD) {
+      for (const workload of WORKLOADS) {
+        for (const side of run % 2 === 0 ? sides : [...sides].reverse()) {
+          await side.session.page.reload();
+          await side.session.page.waitForFunction(() => Reflect.get(globalThis, "__vkPageReady") === true);
+          await side.session.page.evaluate((entry) => window.vk.boot({ processWorker: entry }), ENTRY);
+          await boot(side.session);
+          const result = await batch(side, workload, 1);
+          errors += result.errors;
+          spawned += result.samples.length;
+          cold.set(key(side, workload), [...(cold.get(key(side, workload)) ?? []), ...result.samples]);
+        }
+      }
+    }
+    console.log(`run ${run + 1}/${RUNS}: ${[...warm].map(([name, runs]) => `${name} ${ms(quantile((runs.at(-1) ?? []).map(total), 0.5))}`).join(", ")}`);
+  }
+  console.log(`\nspawns ${spawned}, errors ${errors}`);
+  for (const workload of WORKLOADS) {
+    console.log(`\n${workload.name}`);
+    for (const side of sides) {
+      const runs = warm.get(key(side, workload)) ?? [];
+      const medians = runs.map((samples) => quantile(samples.map(total), 0.5));
+      const pooled = runs.flat();
+      const marked = pooled.filter((sample) => sample.marks !== undefined).length;
+      const phases = PHASES.map(([name, span]) => `${name} ${ms(quantile(pooled.map(span).filter((value) => value !== undefined), 0.5))}`).join(", ");
+      console.log(
+        `  ${side.name} warm: median ${ms(quantile(medians, 0.5))} ms (run medians ${ms(Math.min(...medians))}-${ms(Math.max(...medians))}), pooled p10 ${ms(quantile(pooled.map(total), 0.1))} p90 ${ms(quantile(pooled.map(total), 0.9))} over ${pooled.length}; ${marked} marked: ${phases}`
+      );
+      const colds = cold.get(key(side, workload)) ?? [];
+      if (colds.length > 0) {
+        const coldPhases = PHASES.map(([name, span]) => `${name} ${ms(quantile(colds.map(span).filter((value) => value !== undefined), 0.5))}`).join(", ");
+        console.log(`  ${side.name} cold: median ${ms(quantile(colds.map(total), 0.5))} ms (${ms(Math.min(...colds.map(total)))}-${ms(Math.max(...colds.map(total)))}) over ${colds.length}: ${coldPhases}`);
+      }
+    }
+  }
+} finally {
+  for (const side of sides) await side.session.close();
+}
