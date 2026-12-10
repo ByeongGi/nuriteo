@@ -18,6 +18,10 @@ export const VENDORED_FILES = [
   "deps/minimatch/LICENSE.md",
   // Generator inputs: symbol names, option defaults, versions, and which constants Node exposes.
   "src/env_properties.h",
+  "src/async_wrap.h",
+  "src/node_exit_code.h",
+  "src/node.h",
+  "src/node_perf_common.h",
   "src/node_options.h",
   "src/node_options.cc",
   "src/node_constants.cc",

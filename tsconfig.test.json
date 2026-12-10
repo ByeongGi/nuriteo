@@ -5,6 +5,7 @@
   },
   "include": [
     "packages/protocol/test/**/*.ts",
-    "packages/browser-host/test/kernel/**/*.ts"
+    "packages/browser-host/test/kernel/**/*.ts",
+    "packages/node-layer/test/**/*.ts"
   ]
 }

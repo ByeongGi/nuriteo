@@ -1,0 +1,465 @@
+// buffer, string_decoder, and encoding_binding: byte and string conversions in plain JS.
+import { ENCODINGS } from "../generated/node-data.ts";
+import type { BindingObject } from "../registry.ts";
+import type { Runtime } from "../runtime.ts";
+import { requireBuiltin } from "../runtime.ts";
+
+type Encoding = (typeof ENCODINGS)[number];
+
+const encodingAt = (value: number): Encoding => ENCODINGS[value] ?? "utf8";
+
+const ALIASES: Readonly<Record<string, Encoding>> = { "utf-8": "utf8", binary: "latin1", ucs2: "utf16le", "ucs-2": "utf16le", "utf-16le": "utf16le" };
+
+/** An encoding name as Node's stream code passes it, mapped to the binding's enum. */
+export function encodingNamed(name: string): Encoding {
+  return ENCODINGS.find((encoding) => encoding === name) ?? ALIASES[name.toLowerCase()] ?? "utf8";
+}
+
+// Captured at import: Node's bootstrap replaces the globals with its own classes, which call back here.
+const HostTextDecoder = TextDecoder;
+const utf8Decoder = new HostTextDecoder("utf-8", { ignoreBOM: true });
+const utf16Decoder = new HostTextDecoder("utf-16le", { ignoreBOM: true });
+const encoder = new TextEncoder();
+
+/** The bytes of any ArrayBufferView, without copying. */
+export function bytesOf(view: ArrayBufferView): Uint8Array {
+  return view instanceof Uint8Array ? view : new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
+}
+
+function latin1(bytes: Uint8Array): string {
+  let text = "";
+  for (let at = 0; at < bytes.length; at += 8192) {
+    text += String.fromCharCode(...bytes.subarray(at, Math.min(at + 8192, bytes.length)));
+  }
+  return text;
+}
+
+const HEX = Array.from({ length: 256 }, (_value, byte) => byte.toString(16).padStart(2, "0"));
+
+function hex(bytes: Uint8Array): string {
+  let text = "";
+  for (const byte of bytes) text += HEX[byte];
+  return text;
+}
+
+const BASE64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+const BASE64_VALUE = new Int8Array(256).fill(-1);
+for (let i = 0; i < 64; i += 1) BASE64_VALUE[BASE64.charCodeAt(i)] = i;
+BASE64_VALUE["-".charCodeAt(0)] = 62;
+BASE64_VALUE["_".charCodeAt(0)] = 63;
+
+function base64(bytes: Uint8Array, url: boolean): string {
+  const alphabet = url ? "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_" : BASE64;
+  let text = "";
+  let at = 0;
+  for (; at + 2 < bytes.length; at += 3) {
+    const n = ((bytes[at] ?? 0) << 16) | ((bytes[at + 1] ?? 0) << 8) | (bytes[at + 2] ?? 0);
+    text += alphabet[n >> 18] + (alphabet[(n >> 12) & 63] ?? "") + (alphabet[(n >> 6) & 63] ?? "") + (alphabet[n & 63] ?? "");
+  }
+  const rest = bytes.length - at;
+  if (rest > 0) {
+    const n = ((bytes[at] ?? 0) << 16) | (rest === 2 ? (bytes[at + 1] ?? 0) << 8 : 0);
+    text += (alphabet[n >> 18] ?? "") + (alphabet[(n >> 12) & 63] ?? "");
+    if (rest === 2) text += alphabet[(n >> 6) & 63] ?? "";
+    if (!url) text += rest === 1 ? "==" : "=";
+  }
+  return text;
+}
+
+/** Node's lenient decoder: both alphabets, other characters skipped, stops at padding. */
+function base64Decode(text: string): Uint8Array {
+  const out = new Uint8Array(Math.ceil((text.length * 3) / 4));
+  let bits = 0;
+  let acc = 0;
+  let length = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code === 61) break;
+    const value = code < 256 ? (BASE64_VALUE[code] ?? -1) : -1;
+    if (value < 0) continue;
+    acc = (acc << 6) | value;
+    bits += 6;
+    if (bits >= 8) {
+      bits -= 8;
+      out[length++] = (acc >> bits) & 0xff;
+    }
+  }
+  return out.subarray(0, length);
+}
+
+function hexDecode(text: string): Uint8Array {
+  const out = new Uint8Array(text.length >>> 1);
+  let length = 0;
+  for (; length < out.length; length += 1) {
+    const value = Number.parseInt(text.slice(length * 2, length * 2 + 2), 16);
+    if (Number.isNaN(value) || !/^[0-9a-fA-F]{2}$/.test(text.slice(length * 2, length * 2 + 2))) break;
+    out[length] = value;
+  }
+  return out.subarray(0, length);
+}
+
+function ucs2Encode(text: string): Uint8Array {
+  const out = new Uint8Array(text.length * 2);
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    out[i * 2] = code & 0xff;
+    out[i * 2 + 1] = code >>> 8;
+  }
+  return out;
+}
+
+function latin1Encode(text: string): Uint8Array {
+  const out = new Uint8Array(text.length);
+  for (let i = 0; i < text.length; i += 1) out[i] = text.charCodeAt(i) & 0xff;
+  return out;
+}
+
+export function encodeString(text: string, encoding: Encoding): Uint8Array {
+  switch (encoding) {
+    case "utf8":
+    case "buffer":
+      return encoder.encode(text);
+    case "ascii":
+    case "latin1":
+      return latin1Encode(text);
+    case "utf16le":
+      return ucs2Encode(text);
+    case "base64":
+    case "base64url":
+      return base64Decode(text);
+    case "hex":
+      return hexDecode(text);
+  }
+}
+
+export function decodeBytes(bytes: Uint8Array, encoding: Encoding): string {
+  switch (encoding) {
+    case "utf8":
+    case "buffer":
+      return utf8Decoder.decode(bytes);
+    case "ascii": {
+      const masked = new Uint8Array(bytes.length);
+      for (let i = 0; i < bytes.length; i += 1) masked[i] = (bytes[i] ?? 0) & 0x7f;
+      return latin1(masked);
+    }
+    case "latin1":
+      return latin1(bytes);
+    case "utf16le":
+      return utf16Decoder.decode(bytes.subarray(0, bytes.length & ~1));
+    case "base64":
+      return base64(bytes, false);
+    case "base64url":
+      return base64(bytes, true);
+    case "hex":
+      return hex(bytes);
+  }
+}
+
+function utf8Length(text: string): number {
+  let length = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code < 0x80) length += 1;
+    else if (code < 0x800) length += 2;
+    else if (code >= 0xd800 && code <= 0xdbff && i + 1 < text.length && (text.charCodeAt(i + 1) & 0xfc00) === 0xdc00) {
+      length += 4;
+      i += 1;
+    } else length += 3;
+  }
+  return length;
+}
+
+function compareBytes(a: Uint8Array, b: Uint8Array): number {
+  const n = Math.min(a.length, b.length);
+  for (let i = 0; i < n; i += 1) {
+    const x = a[i] ?? 0;
+    const y = b[i] ?? 0;
+    if (x !== y) return x < y ? -1 : 1;
+  }
+  return a.length === b.length ? 0 : a.length < b.length ? -1 : 1;
+}
+
+/** src/node_buffer.cc IndexOfOffset. */
+function indexOfOffset(length: number, offset: number, needle: number, forward: boolean): number {
+  if (offset < 0) {
+    if (offset + length >= 0) return length + offset;
+    return forward || needle === 0 ? 0 : -1;
+  }
+  if (offset + needle <= length) return offset;
+  if (needle === 0) return length;
+  return forward ? -1 : length - 1;
+}
+
+function indexOfBytes(haystack: Uint8Array, needle: Uint8Array, offset: number, forward: boolean): number {
+  const start = indexOfOffset(haystack.length, offset, needle.length, forward);
+  if (needle.length === 0) return start;
+  if (start < 0 || haystack.length < needle.length) return -1;
+  const first = needle[0];
+  const matchesAt = (at: number): boolean => {
+    for (let j = 1; j < needle.length; j += 1) if (haystack[at + j] !== needle[j]) return false;
+    return true;
+  };
+  if (forward) {
+    for (let at = haystack.indexOf(first ?? 0, start); at >= 0 && at <= haystack.length - needle.length; at = haystack.indexOf(first ?? 0, at + 1)) {
+      if (matchesAt(at)) return at;
+    }
+    return -1;
+  }
+  for (let at = Math.min(start, haystack.length - needle.length); at >= 0; at -= 1) {
+    if (haystack[at] === first && matchesAt(at)) return at;
+  }
+  return -1;
+}
+
+function writeEncoded(target: ArrayBufferView, source: Uint8Array, offset: number, length: number): number {
+  const dest = bytesOf(target);
+  const count = Math.max(0, Math.min(source.length, length, dest.length - offset));
+  dest.set(source.subarray(0, count), offset);
+  return count;
+}
+
+const writer =
+  (encoding: Encoding) =>
+  (target: ArrayBufferView, text: string, offset = 0, length = target.byteLength - offset): number =>
+    writeEncoded(target, encodeString(text, encoding), offset, length);
+
+const slicer =
+  (encoding: Encoding) =>
+  (source: ArrayBufferView, start = 0, end = source.byteLength): string =>
+    decodeBytes(bytesOf(source).subarray(start, end), encoding);
+
+function swap(view: ArrayBufferView, size: number): void {
+  const bytes = bytesOf(view);
+  for (let at = 0; at + size <= bytes.length; at += size) bytes.subarray(at, at + size).reverse();
+}
+
+export function bufferBinding(rt: Runtime): BindingObject {
+  return {
+    kMaxLength: 2 ** 53 - 1,
+    kStringMaxLength: 2 ** 29 - 24,
+    setBufferPrototype() {},
+    createUnsafeArrayBuffer: (size: number) => new ArrayBuffer(size),
+    setDetachKey() {},
+    byteLengthUtf8: utf8Length,
+    copy(source: ArrayBufferView, target: ArrayBufferView, targetStart: number, sourceStart: number, count: number): number {
+      bytesOf(target).set(bytesOf(source).subarray(sourceStart, sourceStart + count), targetStart);
+      return count;
+    },
+    copyArrayBuffer(dest: ArrayBuffer, destOffset: number, source: ArrayBuffer, sourceOffset: number, count: number) {
+      new Uint8Array(dest, destOffset, count).set(new Uint8Array(source, sourceOffset, count));
+    },
+    compare: (a: ArrayBufferView, b: ArrayBufferView) => compareBytes(bytesOf(a), bytesOf(b)),
+    compareOffset: (source: ArrayBufferView, target: ArrayBufferView, targetStart: number, sourceStart: number, targetEnd: number, sourceEnd: number) =>
+      compareBytes(bytesOf(source).subarray(sourceStart, sourceEnd), bytesOf(target).subarray(targetStart, targetEnd)),
+    fill(target: ArrayBufferView, value: unknown, start: number, end: number, encoding?: string): number | undefined {
+      const dest = bytesOf(target);
+      if (start > end || end > dest.length) return -2;
+      const pattern =
+        typeof value === "string"
+          ? encodeString(value, encodingNamed(encoding ?? "utf8"))
+          : ArrayBuffer.isView(value)
+            ? bytesOf(value)
+            : Uint8Array.of(Number(value) & 255);
+      if (pattern.length === 0) return -1;
+      for (let at = start; at < end; at += pattern.length) dest.set(pattern.subarray(0, Math.min(pattern.length, end - at)), at);
+      return undefined;
+    },
+    indexOfBuffer: (haystack: ArrayBufferView, needle: ArrayBufferView, offset: number, _encoding: number, forward: boolean) =>
+      indexOfBytes(bytesOf(haystack), bytesOf(needle), offset, forward),
+    indexOfNumber: (haystack: ArrayBufferView, value: number, offset: number, forward: boolean) =>
+      indexOfBytes(bytesOf(haystack), Uint8Array.of(value & 255), offset, forward),
+    indexOfString: (haystack: ArrayBufferView, needle: string, offset: number, encoding: number, forward: boolean) =>
+      indexOfBytes(bytesOf(haystack), encodeString(needle, encodingAt(encoding)), offset, forward),
+    swap16: (view: ArrayBufferView) => swap(view, 2),
+    swap32: (view: ArrayBufferView) => swap(view, 4),
+    swap64: (view: ArrayBufferView) => swap(view, 8),
+    isUtf8(view: ArrayBufferView): boolean {
+      try {
+        new HostTextDecoder("utf-8", { fatal: true }).decode(view);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    isAscii: (view: ArrayBufferView) => bytesOf(view).every((byte) => byte < 0x80),
+    btoa(text: string): string | number {
+      for (let i = 0; i < text.length; i += 1) if (text.charCodeAt(i) > 0xff) return -1;
+      return rt.host.btoa(text);
+    },
+    atob(text: string): string | number {
+      const stripped = text.replace(/[\t\n\f\r ]/g, "");
+      try {
+        return rt.host.atob(stripped);
+      } catch {
+        return stripped.replace(/=+$/, "").length % 4 === 1 && /^[A-Za-z0-9+/=]*$/.test(stripped) ? -1 : -2;
+      }
+    },
+    asciiSlice: slicer("ascii"),
+    latin1Slice: slicer("latin1"),
+    utf8Slice: slicer("utf8"),
+    ucs2Slice: slicer("utf16le"),
+    hexSlice: slicer("hex"),
+    base64Slice: slicer("base64"),
+    base64urlSlice: slicer("base64url"),
+    asciiWriteStatic: writer("latin1"),
+    latin1WriteStatic: writer("latin1"),
+    utf8WriteStatic(target: ArrayBufferView, text: string, offset = 0, length = target.byteLength - offset): number {
+      const dest = bytesOf(target);
+      const window = dest.subarray(offset, offset + Math.max(0, Math.min(length, dest.length - offset)));
+      return encoder.encodeInto(text, window).written;
+    },
+    hexWrite: writer("hex"),
+    ucs2Write(target: ArrayBufferView, text: string, offset = 0, length = target.byteLength - offset): number {
+      return writeEncoded(target, ucs2Encode(text), offset, length & ~1);
+    },
+    base64Write: writer("base64"),
+    base64urlWrite: writer("base64url")
+  };
+}
+
+/** src/string_decoder.h field offsets inside the state buffer. */
+const DECODER = { start: 0, missing: 4, buffered: 5, encoding: 6, size: 7 } as const;
+
+/** Port of StringDecoder::DecodeData (src/string_decoder.cc) over a state buffer the JS owns. */
+function decodeChunk(state: Uint8Array, input: Uint8Array): string {
+  const encoding = encodingAt(state[DECODER.encoding] ?? 1);
+  if (encoding === "ascii" || encoding === "hex" || encoding === "latin1") return decodeBytes(input, encoding);
+  let data = input;
+  let prepend = "";
+  const missing = (): number => state[DECODER.missing] ?? 0;
+  const buffered = (): number => state[DECODER.buffered] ?? 0;
+  if (missing() > 0) {
+    if (encoding === "utf8") {
+      for (let i = 0; i < data.length && i < missing(); i += 1) {
+        if (((data[i] ?? 0) & 0xc0) !== 0x80) {
+          state[DECODER.missing] = 0;
+          state.set(data.subarray(0, i), DECODER.start + buffered());
+          state[DECODER.buffered] = buffered() + i;
+          data = data.subarray(i);
+          break;
+        }
+      }
+    }
+    const found = Math.min(data.length, missing());
+    state.set(data.subarray(0, found), DECODER.start + buffered());
+    data = data.subarray(found);
+    state[DECODER.missing] = missing() - found;
+    state[DECODER.buffered] = buffered() + found;
+    if (missing() === 0) {
+      prepend = decodeBytes(state.subarray(DECODER.start, DECODER.start + buffered()), encoding);
+      state[DECODER.buffered] = 0;
+    }
+  }
+  if (data.length === 0) return prepend;
+  const last = data[data.length - 1] ?? 0;
+  if (encoding === "utf8" && last & 0x80) {
+    for (let i = data.length - 1; ; i -= 1) {
+      state[DECODER.buffered] = buffered() + 1;
+      const byte = data[i] ?? 0;
+      if ((byte & 0xc0) === 0x80) {
+        if (buffered() >= 4 || i === 0) {
+          state[DECODER.buffered] = 0;
+          break;
+        }
+        continue;
+      }
+      if ((byte & 0xe0) === 0xc0) state[DECODER.missing] = 2;
+      else if ((byte & 0xf0) === 0xe0) state[DECODER.missing] = 3;
+      else if ((byte & 0xf8) === 0xf0) state[DECODER.missing] = 4;
+      else {
+        state[DECODER.buffered] = 0;
+        break;
+      }
+      if (buffered() >= missing()) {
+        state[DECODER.missing] = 0;
+        state[DECODER.buffered] = 0;
+      }
+      state[DECODER.missing] = missing() - buffered();
+      break;
+    }
+  } else if (encoding === "utf16le") {
+    if (data.length % 2 === 1) {
+      state[DECODER.buffered] = 1;
+      state[DECODER.missing] = 1;
+    } else if ((last & 0xfc) === 0xd8) {
+      state[DECODER.buffered] = 2;
+      state[DECODER.missing] = 2;
+    }
+  } else if (encoding === "base64" || encoding === "base64url") {
+    state[DECODER.buffered] = data.length % 3;
+    if (buffered() > 0) state[DECODER.missing] = 3 - buffered();
+  }
+  let body = data;
+  if (buffered() > 0) {
+    body = data.subarray(0, data.length - buffered());
+    state.set(data.subarray(data.length - buffered()), DECODER.start);
+  }
+  return prepend + (body.length > 0 ? decodeBytes(body, encoding) : "");
+}
+
+function flushDecoder(state: Uint8Array): string {
+  const encoding = encodingAt(state[DECODER.encoding] ?? 1);
+  if (encoding === "utf16le" && (state[DECODER.buffered] ?? 0) % 2 === 1) {
+    state[DECODER.missing] = (state[DECODER.missing] ?? 0) - 1;
+    state[DECODER.buffered] = (state[DECODER.buffered] ?? 0) - 1;
+  }
+  const count = state[DECODER.buffered] ?? 0;
+  if (count === 0) return "";
+  const text = decodeBytes(state.subarray(DECODER.start, DECODER.start + count), encoding);
+  state[DECODER.missing] = 0;
+  state[DECODER.buffered] = 0;
+  return text;
+}
+
+export function stringDecoderBinding(): BindingObject {
+  return {
+    kIncompleteCharactersStart: DECODER.start,
+    kIncompleteCharactersEnd: DECODER.missing,
+    kMissingBytes: DECODER.missing,
+    kBufferedBytes: DECODER.buffered,
+    kEncodingField: DECODER.encoding,
+    kNumFields: DECODER.size,
+    kSize: DECODER.size,
+    encodings: [...ENCODINGS],
+    decode: (state: Uint8Array, chunk: ArrayBufferView) => decodeChunk(state, bytesOf(chunk)),
+    flush: (state: Uint8Array) => flushDecoder(state)
+  };
+}
+
+export function encodingBinding(rt: Runtime): BindingObject {
+  const encodeIntoResults = new Uint32Array(2);
+  const invalidData = (encoding: string): Error => {
+    const errors = Object(requireBuiltin(rt, "internal/errors"));
+    const codes: unknown = Reflect.get(errors, "codes");
+    const Ctor: unknown = Reflect.get(Object(codes), "ERR_ENCODING_INVALID_ENCODED_DATA");
+    if (typeof Ctor !== "function") return new TypeError(`The encoded data was not valid for encoding ${encoding}`);
+    const made: unknown = Reflect.construct(Ctor, [encoding]);
+    return made instanceof Error ? made : new TypeError(`The encoded data was not valid for encoding ${encoding}`);
+  };
+  const decode = (view: ArrayBufferView, ignoreBOM: boolean, fatal: boolean, label: string): string => {
+    try {
+      return new HostTextDecoder(label, { ignoreBOM, fatal }).decode(view);
+    } catch {
+      throw invalidData(label);
+    }
+  };
+  return {
+    encodeIntoResults,
+    encodeInto(source: string, dest: Uint8Array) {
+      const { read, written } = encoder.encodeInto(source, dest);
+      encodeIntoResults[0] = read;
+      encodeIntoResults[1] = written;
+    },
+    encodeUtf8String: (text: string) => encoder.encode(text),
+    decodeUTF8: (view: ArrayBufferView, ignoreBOM: boolean, fatal: boolean) => decode(view, ignoreBOM, fatal, "utf-8"),
+    decodeLatin1: (view: ArrayBufferView) => latin1(bytesOf(view)),
+    toASCII(domain: string): string {
+      try {
+        return new rt.host.URL(`http://${domain}`).hostname;
+      } catch {
+        return "";
+      }
+    },
+    toUnicode: (domain: string) => domain
+  };
+}

@@ -354,6 +354,12 @@ function cliOptions(): { options: OptionInfo[]; aliases: [string, string[]][] } 
 
 // ---- versions
 
+function release(): { name: string; lts: string | undefined } {
+  const lts = /#define NODE_VERSION_LTS_CODENAME "([^"]*)"/.exec(read("src/node_version.h"))?.[1];
+  const isLts = /#define NODE_VERSION_IS_LTS 1/.test(read("src/node_version.h"));
+  return { name: "node", lts: isLts ? lts : undefined };
+}
+
 function versions(): Record<string, string> {
   const node = cDefines(read("src/node_version.h"));
   const uv = cDefines(read("deps/uv/include/uv/version.h"));
@@ -369,6 +375,51 @@ function versions(): Record<string, string> {
   };
 }
 
+// ---- Node's own enums
+
+/** `AsyncWrap::ProviderType`: NONE first, in macro order, crypto providers only with OpenSSL. */
+function asyncProviders(): string[] {
+  const header = preprocess(read("src/async_wrap.h"), () => false).join("\n");
+  const list = (macro: string): string[] => {
+    const start = header.indexOf(`#define ${macro}(V)`);
+    if (start < 0) return [];
+    const body = header.slice(start, header.indexOf("\n\n", start));
+    return [...body.matchAll(/V\((\w+)\)/g)].map((m) => m[1] ?? "");
+  };
+  return [...list("NODE_ASYNC_NON_CRYPTO_PROVIDER_TYPES"), ...list("NODE_ASYNC_CRYPTO_PROVIDER_TYPES")];
+}
+
+function exitCodes(): Record<string, number> {
+  const header = read("src/node_exit_code.h");
+  const start = header.indexOf("#define EXIT_CODE_LIST(V)");
+  const body = header.slice(start, header.indexOf("\n\n", start));
+  return Object.fromEntries([...body.matchAll(/V\((\w+),\s*(\d+)\)/g)].map((m) => [`k${m[1] ?? ""}`, Number(m[2])]));
+}
+
+/** `enum encoding` in node.h, as `string_decoder.encodings` lists it by value. */
+function encodings(): string[] {
+  const body = /enum encoding \{([^}]*)\}/.exec(read("src/node.h"))?.[1] ?? "";
+  const names: Record<string, string> = { ASCII: "ascii", UTF8: "utf8", BASE64: "base64", UCS2: "utf16le", BINARY: "latin1", HEX: "hex", BUFFER: "buffer", BASE64URL: "base64url" };
+  return body
+    .split(",")
+    .map((member) => member.trim())
+    .filter((member) => member !== "" && !member.includes("="))
+    .map((member) => {
+      const name = names[member];
+      if (name === undefined) throw new Error(`unknown encoding ${member}`);
+      return name;
+    });
+}
+
+/** The `V(NAME, "label")` entries of a list macro, in order. */
+function macroList(rel: string, macro: string): string[] {
+  const source = read(rel);
+  const start = source.indexOf(`#define ${macro}(V)`);
+  if (start < 0) throw new Error(`${macro} is not in ${rel}`);
+  const body = source.slice(start, source.indexOf("\n\n", start));
+  return [...body.matchAll(/V\((\w+),/g)].map((m) => m[1] ?? "");
+}
+
 // ---- output
 
 function render(): string {
@@ -380,6 +431,8 @@ function render(): string {
     "// scripts/linux-supplement.ts, and third_party/node. Do not edit by hand.",
     "",
     `export const NODE_VERSIONS = ${json(versions())} as const;`,
+    "",
+    `export const NODE_RELEASE = ${json(release())} as const;`,
     "",
     `export const PRIVATE_SYMBOLS = ${json(symbolList("PER_ISOLATE_PRIVATE_SYMBOL_PROPERTIES"))} as const;`,
     "",
@@ -395,12 +448,22 @@ function render(): string {
     `export const TRACE_CONSTANTS: Readonly<Record<string, number>> = ${json(constants["trace"])};`,
     `export const INTERNAL_CONSTANTS: Readonly<Record<string, number>> = ${json(constants["internal"])};`,
     "",
+    `export const ASYNC_PROVIDERS = ${json(asyncProviders())} as const;`,
+    "",
+    `export const EXIT_CODES = ${json(exitCodes())} as const;`,
+    "",
+    `export const ENCODINGS = ${json(encodings())} as const;`,
+    "",
+    `export const PERFORMANCE_MILESTONES = ${json(macroList("src/node_perf_common.h", "NODE_PERFORMANCE_MILESTONES"))} as const;`,
+    "",
+    `export const PERFORMANCE_ENTRY_TYPES = ${json(macroList("src/node_perf_common.h", "NODE_PERFORMANCE_ENTRY_TYPES"))} as const;`,
+    "",
     "/** libuv's error map on Linux: name, code, message. */",
     `export const UV_ERRORS: readonly (readonly [string, number, string])[] = ${json(uvErrors())};`,
     "",
     "export type CliOptionType = \"boolean\" | \"integer\" | \"uinteger\" | \"string\" | \"stringList\" | \"hostPort\" | \"v8\" | \"noop\";",
     "export type CliOptionValue = boolean | number | string | readonly string[] | { readonly host: string; readonly port: number } | undefined;",
-    "export type CliOption = { readonly name: string; readonly type: CliOptionType; readonly helpText: string; readonly envVarSettings: number; readonly defaultIsTrue: boolean; readonly value: CliOptionValue };",
+    "export type CliOption = { readonly name: string; readonly type: CliOptionType; readonly helpText: string; readonly envVarSettings: number; readonly defaultIsTrue: boolean; readonly value?: CliOptionValue };",
     "",
     "/** Every option Node's parser defines, with its default for this build (no OpenSSL, inspector, SQLite, ICU). */",
     `export const CLI_OPTIONS: readonly CliOption[] = ${json(options)};`,

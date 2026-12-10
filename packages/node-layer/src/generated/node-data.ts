@@ -9,6 +9,11 @@ export const NODE_VERSIONS = {
   "modules": "137"
 } as const;
 
+export const NODE_RELEASE = {
+  "name": "node",
+  "lts": "Krypton"
+} as const;
+
 export const PRIVATE_SYMBOLS = [
   [
     "arrow_message_private_symbol",
@@ -412,6 +417,108 @@ export const INTERNAL_CONSTANTS: Readonly<Record<string, number>> = {
   "EXTENSIONLESS_FORMAT_JAVASCRIPT": 0,
   "EXTENSIONLESS_FORMAT_WASM": 1
 };
+
+export const ASYNC_PROVIDERS = [
+  "NONE",
+  "DIRHANDLE",
+  "DNSCHANNEL",
+  "ELDHISTOGRAM",
+  "FILEHANDLE",
+  "FILEHANDLECLOSEREQ",
+  "BLOBREADER",
+  "FSEVENTWRAP",
+  "FSREQCALLBACK",
+  "FSREQPROMISE",
+  "GETADDRINFOREQWRAP",
+  "GETNAMEINFOREQWRAP",
+  "HEAPSNAPSHOT",
+  "HTTP2SESSION",
+  "HTTP2STREAM",
+  "HTTP2PING",
+  "HTTP2SETTINGS",
+  "HTTPINCOMINGMESSAGE",
+  "HTTPCLIENTREQUEST",
+  "LOCKS",
+  "JSSTREAM",
+  "JSUDPWRAP",
+  "MESSAGEPORT",
+  "PIPECONNECTWRAP",
+  "PIPESERVERWRAP",
+  "PIPEWRAP",
+  "PROCESSWRAP",
+  "PROMISE",
+  "QUERYWRAP",
+  "QUIC_ENDPOINT",
+  "QUIC_LOGSTREAM",
+  "QUIC_SESSION",
+  "QUIC_STREAM",
+  "QUIC_UDP",
+  "SHUTDOWNWRAP",
+  "SIGNALWRAP",
+  "STATWATCHER",
+  "STREAMPIPE",
+  "TCPCONNECTWRAP",
+  "TCPSERVERWRAP",
+  "TCPWRAP",
+  "TTYWRAP",
+  "UDPSENDWRAP",
+  "UDPWRAP",
+  "SIGINTWATCHDOG",
+  "WORKER",
+  "WORKERCPUPROFILE",
+  "WORKERCPUUSAGE",
+  "WORKERHEAPPROFILE",
+  "WORKERHEAPSNAPSHOT",
+  "WORKERHEAPSTATISTICS",
+  "WRITEWRAP",
+  "ZLIB"
+] as const;
+
+export const EXIT_CODES = {
+  "kNoFailure": 0,
+  "kGenericUserError": 1,
+  "kInternalJSParseError": 3,
+  "kInternalJSEvaluationFailure": 4,
+  "kV8FatalError": 5,
+  "kInvalidFatalExceptionMonkeyPatching": 6,
+  "kExceptionInFatalExceptionHandler": 7,
+  "kInvalidCommandLineArgument": 9,
+  "kBootstrapFailure": 10,
+  "kInvalidCommandLineArgument2": 12,
+  "kUnsettledTopLevelAwait": 13,
+  "kStartupSnapshotFailure": 14,
+  "kAbort": 134
+} as const;
+
+export const ENCODINGS = [
+  "ascii",
+  "utf8",
+  "base64",
+  "utf16le",
+  "latin1",
+  "hex",
+  "buffer",
+  "base64url"
+] as const;
+
+export const PERFORMANCE_MILESTONES = [
+  "TIME_ORIGIN_TIMESTAMP",
+  "TIME_ORIGIN",
+  "ENVIRONMENT",
+  "NODE_START",
+  "V8_START",
+  "LOOP_START",
+  "LOOP_EXIT",
+  "BOOTSTRAP_COMPLETE"
+] as const;
+
+export const PERFORMANCE_ENTRY_TYPES = [
+  "GC",
+  "HTTP",
+  "HTTP2",
+  "NET",
+  "DNS"
+] as const;
 
 /** libuv's error map on Linux: name, code, message. */
 export const UV_ERRORS: readonly (readonly [string, number, string])[] = [
@@ -844,7 +951,7 @@ export const UV_ERRORS: readonly (readonly [string, number, string])[] = [
 
 export type CliOptionType = "boolean" | "integer" | "uinteger" | "string" | "stringList" | "hostPort" | "v8" | "noop";
 export type CliOptionValue = boolean | number | string | readonly string[] | { readonly host: string; readonly port: number } | undefined;
-export type CliOption = { readonly name: string; readonly type: CliOptionType; readonly helpText: string; readonly envVarSettings: number; readonly defaultIsTrue: boolean; readonly value: CliOptionValue };
+export type CliOption = { readonly name: string; readonly type: CliOptionType; readonly helpText: string; readonly envVarSettings: number; readonly defaultIsTrue: boolean; readonly value?: CliOptionValue };
 
 /** Every option Node's parser defines, with its default for this build (no OpenSSL, inspector, SQLite, ICU). */
 export const CLI_OPTIONS: readonly CliOption[] = [
