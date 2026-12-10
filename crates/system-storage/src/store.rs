@@ -1,6 +1,3 @@
-//! The persistent store: file bytes appended to packs, namespace changes in a checksummed journal,
-//! the index in memory, rebuilt from the newest checkpoint plus the journal after it.
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::codec::{Reader, Writer, crc32c};
@@ -98,13 +95,9 @@ pub struct Stats {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Pack {
-    /// Bytes any record has referenced; nothing past this survives a reopen.
     hwm: u64,
-    /// Where the next append goes.
     end: u64,
-    /// Bytes inodes reference now.
     live: u64,
-    /// Written since the last flush.
     dirty: bool,
 }
 
@@ -130,7 +123,6 @@ struct Snapshot {
     packs: Vec<u32>,
 }
 
-/// Everything a checkpoint holds and replay rebuilds.
 #[derive(Debug, Clone)]
 struct Image {
     tree: Tree<FileData>,
@@ -156,7 +148,6 @@ impl Image {
         self.next_pack = self.next_pack.max(pack + 1);
     }
 
-    /// Applies a record that is not a commit marker; the same code runs live and in replay.
     fn apply(&mut self, record: &Record) -> Result<(), Error> {
         match record {
             Record::Meta(op) => {
@@ -223,7 +214,6 @@ impl Image {
         }
     }
 
-    /// Packs the linked (not merely held) files reference.
     fn referenced_packs(&self) -> Vec<u32> {
         let mut out = BTreeSet::new();
         for inode in self.tree.inodes.values() {
@@ -235,8 +225,6 @@ impl Image {
     }
 }
 
-/// Rewrites a file's extents in pack `from` through compaction's moves, which are sorted by
-/// `old_off` and cover every live byte of `from`.
 fn relocate(data: &mut FileData, from: u32, moves: &[Move]) -> Result<(), Error> {
     if !data.extents.iter().any(|e| e.pack == from) {
         return Ok(());
@@ -573,8 +561,6 @@ fn load_checkpoint<D: Device>(dev: &mut D, generation: u64) -> Result<Image, Err
     decode_checkpoint(&bytes, generation)
 }
 
-/// Replays journal records onto `image` until the end, damage, or `stop`. Returns the offset
-/// after the last record applied and the last commit sequence number seen.
 fn replay(
     image: &mut Image,
     journal: &[u8],
@@ -590,11 +576,7 @@ fn replay(
         match record::parse(journal, at)? {
             Parsed::End => break,
             Parsed::Damaged => {
-                // Commit N+1 is written only after commit N is flushed, so a whole commit record
-                // numbered two past the last one replayed proves the damaged bytes were durable.
-                if stop.is_some()
-                    || record::last_commit_after(journal, at).is_some_and(|s| s > seq + 1)
-                {
+                if stop.is_some() || damage_is_committed(journal, at, seq) {
                     return Err(Error::Corrupt(format!(
                         "journal {generation} record at byte {at} is damaged inside the committed region"
                     )));
@@ -628,6 +610,11 @@ fn replay(
     Ok((at as u64, seq))
 }
 
+fn damage_is_committed(journal: &[u8], at: usize, last_seq: u64) -> bool {
+    let commit_after_next = last_seq + 2;
+    record::last_commit_after(journal, at).is_some_and(|s| s >= commit_after_next)
+}
+
 /// A log-structured store over a [`Device`].
 #[derive(Debug)]
 pub struct Store<D: Device> {
@@ -636,9 +623,7 @@ pub struct Store<D: Device> {
     image: Image,
     generation: u64,
     super_seq: u64,
-    /// Journal bytes written to the device.
     journal_len: u64,
-    /// Framed records not yet written.
     pending: Vec<u8>,
     commit_seq: u64,
     active: u32,
@@ -740,7 +725,6 @@ impl<D: Device> Store<D> {
     }
 
     fn format(mut dev: D, policy: Policy, names: &[String], missing: bool) -> Result<Self, Error> {
-        // Only an interrupted format leaves files without a readable superblock.
         let leftover = names
             .iter()
             .any(|n| n != SUPER && n != &ckpt_name(1) && n != &journal_name(1));
@@ -813,8 +797,6 @@ impl<D: Device> Store<D> {
         }
     }
 
-    /// Removes every file nothing references: packs compaction retired, checkpoints and journals
-    /// of older generations no snapshot needs, and leftovers of interrupted steps.
     fn collect_garbage(&mut self) -> Result<(), Error> {
         let mut keep: BTreeSet<String> = [SUPER.to_owned()].into();
         let generations = std::iter::once(self.generation)
@@ -833,8 +815,6 @@ impl<D: Device> Store<D> {
         Ok(())
     }
 
-    /// Appends file bytes to packs, sealing a full pack and starting the next; returns the
-    /// extents in file order starting at `file_off`.
     fn append(&mut self, file_off: u64, data: &[u8]) -> Result<Vec<Extent>, Error> {
         let mut placed = Vec::new();
         let mut done = 0;
@@ -874,6 +854,16 @@ impl<D: Device> Store<D> {
         Ok(placed)
     }
 
+    fn flush_packs_before_journal(&mut self, dirty: Vec<u32>) -> Result<(), Error> {
+        for id in dirty {
+            self.dev.flush(&pack_name(id))?;
+            let p = self.image.packs.get_mut(&id).expect("listed by the caller");
+            p.dirty = false;
+            p.hwm = p.end;
+        }
+        Ok(())
+    }
+
     fn forget_extents(&mut self, extents: &[Extent]) {
         for e in extents {
             if let Some(p) = self.image.packs.get_mut(&e.pack) {
@@ -890,8 +880,6 @@ impl<D: Device> Store<D> {
         }
     }
 
-    /// Frames the data state of every file written since the last record, as one record so a run
-    /// of writes replays all or nothing.
     fn emit_data(&mut self) {
         if self.dirty_data.is_empty() {
             return;
@@ -1162,7 +1150,6 @@ impl<D: Device> Store<D> {
     }
 }
 
-/// Runs of a file's bytes that extents back, merged where adjacent in the file.
 fn non_holes(data: &FileData) -> Vec<(u64, u64)> {
     let mut out: Vec<(u64, u64)> = Vec::new();
     for e in &data.extents {
@@ -1174,7 +1161,6 @@ fn non_holes(data: &FileData) -> Vec<(u64, u64)> {
     out
 }
 
-/// Reads `buf.len()` bytes of a file at `off` (the caller clips to the size); holes are zeros.
 fn read_extents<D: Device>(
     dev: &mut D,
     data: &FileData,
@@ -1336,13 +1322,7 @@ impl<D: Device> FileStore for Store<D> {
         if self.pending.is_empty() && dirty.is_empty() {
             return Ok(());
         }
-        // Pack bytes become durable before any record that references them is written.
-        for id in dirty {
-            self.dev.flush(&pack_name(id))?;
-            let p = self.image.packs.get_mut(&id).expect("listed above");
-            p.dirty = false;
-            p.hwm = p.end;
-        }
+        self.flush_packs_before_journal(dirty)?;
         let mark = self.pending.len();
         record::frame(
             &Record::Commit {

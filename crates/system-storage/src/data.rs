@@ -1,12 +1,9 @@
-//! A stored file's bytes as a sorted list of pack extents; gaps are holes that read as zeros.
-
 use crate::record::Extent;
 use crate::tree::Content;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct FileData {
     pub(crate) size: u64,
-    /// Sorted by `file_off`, non-overlapping, all below `size`.
     pub(crate) extents: Vec<Extent>,
 }
 
@@ -21,8 +18,6 @@ fn contiguous(a: &Extent, b: &Extent) -> bool {
 }
 
 impl FileData {
-    /// Replaces the file range `placed` covers with `placed`, a contiguous run of new extents in
-    /// file order; returns the extents (or parts) it displaced.
     pub(crate) fn overwrite(&mut self, placed: &[Extent]) -> Vec<Extent> {
         let (Some(first), Some(last)) = (placed.first(), placed.last()) else {
             return Vec::new();
@@ -59,7 +54,6 @@ impl FileData {
             });
         }
         self.extents.splice(i..j, middle);
-        // A sequential write lands right after the file's previous bytes in the same pack.
         let seam = i + left;
         if seam > 0 && contiguous(&self.extents[seam - 1], &self.extents[seam]) {
             self.extents[seam - 1].len += self.extents[seam].len;
@@ -69,7 +63,6 @@ impl FileData {
         dropped
     }
 
-    /// Sets the size, returning the extents (or parts) cut off.
     pub(crate) fn truncate(&mut self, len: u64) -> Vec<Extent> {
         let mut dropped = Vec::new();
         let keep = self.extents.partition_point(|e| e.file_end() <= len);
@@ -90,7 +83,6 @@ impl FileData {
         dropped
     }
 
-    /// The extents overlapping `[off, end)`, clipped to it.
     pub(crate) fn pieces(&self, off: u64, end: u64) -> impl Iterator<Item = Extent> + '_ {
         let i = self.extents.partition_point(|e| e.file_end() <= off);
         self.extents[i..]

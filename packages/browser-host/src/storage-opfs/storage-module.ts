@@ -1,4 +1,3 @@
-/** One instance of `system_storage_wasm.wasm` bound to a `StorageDevice`. */
 import { DEVICE_ERRNO, DeviceError } from "./device.ts";
 import type { StorageDevice } from "./device.ts";
 
@@ -51,7 +50,6 @@ function seconds(): bigint {
   return BigInt(Math.floor(Date.now() / 1000));
 }
 
-/** Calls the device, turning any throw into the negative code the store expects. */
 function guarded<T extends number | bigint>(fail: (code: number) => T, onError: (error: unknown) => void, call: () => T): T {
   try {
     return call();
@@ -89,7 +87,6 @@ function deviceImports(device: StorageDevice, memory: () => WebAssembly.Memory, 
 }
 
 export class StorageStore {
-  /** The last error a device call threw, kept because the store only sees its code. */
   lastDeviceError: unknown;
   private readonly exports: Exports;
 
@@ -120,22 +117,18 @@ export class StorageStore {
     return store;
   }
 
-  /** Bytes of wasm linear memory; it only grows. */
   get memoryBytes(): number {
     return this.exports.memory.buffer.byteLength;
   }
 
-  /** Heap bytes the module has allocated and not freed; the argument buffer keeps its capacity. */
   get heapBytes(): number {
     return this.exports.st_heap_bytes();
   }
 
-  /** Opens or recovers the store; `packCap` 0 keeps the store's default. */
   open(packCap = 0): void {
     this.check(BigInt(this.exports.st_open(BigInt(packCap))), "open");
   }
 
-  /** Drops the open store without committing. */
   close(): void {
     this.exports.st_close();
   }
@@ -167,12 +160,10 @@ export class StorageStore {
     this.check(this.exports.st_checkpoint(), "checkpoint");
   }
 
-  /** Returns the packs retired. */
   compact(): number {
     return Number(this.check(this.exports.st_compact(), "compact"));
   }
 
-  /** Runs the commit policy; returns whether it committed. */
   tick(nowMs: number): boolean {
     return this.check(this.exports.st_tick(BigInt(Math.floor(nowMs))), "tick") === 1n;
   }
@@ -182,7 +173,6 @@ export class StorageStore {
     return JSON.parse(this.text()) as StoreStats;
   }
 
-  /** One line per entry, `kind size crc32c path`, in the store's walk order. */
   manifest(): string {
     this.check(this.exports.st_manifest(), "manifest");
     return this.text();

@@ -1,7 +1,6 @@
 import { CHUNK, DEVICE_ERRNO, DeviceError } from "./device.ts";
 import type { StorageDevice } from "./device.ts";
 
-/** The subset of `FileSystemSyncAccessHandle` the slot device uses. */
 export type SyncHandle = {
   readonly read: (into: Uint8Array, options: { at: number }) => number;
   readonly write: (data: Uint8Array, options: { at: number }) => number;
@@ -11,17 +10,11 @@ export type SyncHandle = {
   readonly close: () => void;
 };
 
-/** A directory whose files open asynchronously into synchronous handles. */
 export type SlotDirectory = {
   readonly list: () => Promise<readonly string[]>;
-  /** Opens a file, creating it empty if missing. */
   readonly open: (file: string) => Promise<SyncHandle>;
 };
 
-/**
- * Slot file layout: a 64-byte header, then the logical file's bytes. A zero-length slot is free.
- * Header: "VKSLOT01", the UTF-8 name's length as one byte, the name, zero padding.
- */
 export const SLOT_HEADER = 64;
 const MAGIC = new TextEncoder().encode("VKSLOT01");
 const MAX_NAME = SLOT_HEADER - MAGIC.length - 1;
@@ -61,11 +54,6 @@ function readAll(handle: SyncHandle, at: number, into: Uint8Array): number {
   return done;
 }
 
-/**
- * A `StorageDevice` over a pool of slot files kept open for the device's life, so creating a
- * logical file is synchronous: it claims a free slot and writes the header, which becomes
- * durable with the file's next flush. Call `refill()` between batches of store calls.
- */
 export class SlotDevice implements StorageDevice {
   private readonly byName = new Map<string, Slot>();
   private readonly free: Slot[] = [];
@@ -105,17 +93,14 @@ export class SlotDevice implements StorageDevice {
     return device;
   }
 
-  /** Free slots on hand; a create fails once this reaches zero. */
   get spare(): number {
     return this.free.length;
   }
 
-  /** Slot files in use and free, for reporting. */
   get slots(): number {
     return this.byName.size + this.free.length;
   }
 
-  /** Opens new empty slot files until at least `SPARE_SLOTS` are free. */
   async refill(): Promise<void> {
     while (this.free.length < SPARE_SLOTS) {
       const file = `slot-${String(this.nextIndex++).padStart(6, "0")}`;

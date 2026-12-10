@@ -5,7 +5,6 @@ use std::fmt::Write as _;
 
 use system_storage::{Device, DeviceError, FileKind, FileStore, Ino, crc32c};
 
-/// A small deterministic generator (SplitMix64).
 #[derive(Debug, Clone)]
 pub struct Rng(u64);
 
@@ -31,7 +30,6 @@ impl Rng {
     }
 }
 
-/// One state-changing device call, as the simulated device recorded it.
 #[derive(Debug, Clone)]
 pub enum DevOp {
     Write {
@@ -62,8 +60,6 @@ impl DevOp {
     }
 }
 
-/// A file as a crash sees it: bytes durable since the last flush, plus writes and truncates
-/// issued after it, any prefix of which may survive.
 #[derive(Debug, Clone, Default)]
 struct SimFile {
     durable: Option<Vec<u8>>,
@@ -89,26 +85,19 @@ fn apply(content: &mut Option<Vec<u8>>, op: &DevOp) {
     }
 }
 
-/// How unflushed bytes fare in a crash.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Survival {
-    /// Every unflushed write and truncate is lost.
     Lose,
-    /// Every unflushed write and truncate survives (the P2 experiment's pack files).
     Keep,
-    /// Per file, a random prefix survives and the next write lands partly, in 8-byte pieces.
     Torn(u64),
-    /// Per file, a random prefix survives and the next write is cut at a random byte.
     Prefix(u64),
 }
 
-/// A device that records every state-changing call and can show itself as a crash would leave it.
 #[derive(Debug, Clone, Default)]
 pub struct SimDevice {
     files: BTreeMap<String, SimFile>,
     pub trace: Vec<DevOp>,
-    /// When set, the call at this trace index fails and so does every later one.
-    pub fail_at: Option<usize>,
+    pub fail_from: Option<usize>,
 }
 
 impl SimDevice {
@@ -116,7 +105,6 @@ impl SimDevice {
         Self::default()
     }
 
-    /// The device holding exactly `files`, all durable.
     pub fn from_files(files: BTreeMap<String, Vec<u8>>) -> Self {
         Self {
             files: files
@@ -132,7 +120,7 @@ impl SimDevice {
                 })
                 .collect(),
             trace: Vec::new(),
-            fail_at: None,
+            fail_from: None,
         }
     }
 
@@ -146,7 +134,7 @@ impl SimDevice {
     }
 
     fn record(&mut self, op: DevOp) -> Result<(), DeviceError> {
-        if self.fail_at.is_some_and(|at| self.trace.len() >= at) {
+        if self.fail_from.is_some_and(|at| self.trace.len() >= at) {
             return Err(DeviceError::new(-5, "simulated crash"));
         }
         self.apply_op(op.clone());
@@ -171,8 +159,6 @@ impl SimDevice {
         }
     }
 
-    /// Replays the first `upto` calls of `trace` onto an empty device, then, if `torn` is set and
-    /// call `upto` is a write, issues it as a pending write too, so a crash may keep part of it.
     pub fn replayed(trace: &[DevOp], upto: usize, base: &SimDevice, torn: bool) -> SimDevice {
         let mut dev = base.clone();
         dev.trace.clear();
@@ -185,7 +171,6 @@ impl SimDevice {
         dev
     }
 
-    /// The durable bytes of every file after a crash, with unflushed changes fared by `survival`.
     pub fn crash(&self, survival: Survival) -> BTreeMap<String, Vec<u8>> {
         let mut out = BTreeMap::new();
         let mut rng = Rng::new(match survival {
@@ -287,8 +272,6 @@ impl Device for SimDevice {
     }
 }
 
-/// Every reachable entry with all attributes, contents by checksum, in path order: two stores
-/// with equal digests hold the same tree.
 pub fn digest<S: FileStore>(store: &mut S) -> String {
     let mut out = String::new();
     let mut stack = vec![(Ino::ROOT, String::from("/"))];
@@ -327,7 +310,6 @@ pub fn digest<S: FileStore>(store: &mut S) -> String {
     out
 }
 
-/// The first differing line of two digests, for failure messages.
 pub fn first_difference(a: &str, b: &str) -> String {
     for (x, y) in a.lines().zip(b.lines()) {
         if x != y {

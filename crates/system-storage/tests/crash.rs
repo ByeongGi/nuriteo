@@ -92,8 +92,6 @@ impl Op {
         }
     }
 
-    /// Whether a successful run of the operation always ends with a commit; compaction commits
-    /// only when it finds a pack to rewrite.
     fn commits(&self) -> bool {
         matches!(
             self,
@@ -102,7 +100,6 @@ impl Op {
     }
 }
 
-/// Applies a filesystem operation to any store.
 fn apply_fs<S: FileStore>(s: &mut S, op: &Op, t: Timespec) -> Result<(), Error> {
     match op {
         Op::Create { parent, name, node } => s.create(*parent, name, node.clone(), t).map(drop),
@@ -120,7 +117,6 @@ fn apply_fs<S: FileStore>(s: &mut S, op: &Op, t: Timespec) -> Result<(), Error> 
     }
 }
 
-/// The model: the in-memory store plus the snapshots the persistent one should hold.
 #[derive(Debug, Clone, Default)]
 struct Model {
     fs: MemStore,
@@ -176,7 +172,6 @@ fn store_state<D: system_storage::Device>(s: &mut Store<D>) -> String {
     format!("{}snapshots {names:?}\n", digest(s))
 }
 
-/// Reachable inodes of the model: directories, regular files, and every (parent, name) entry.
 struct View {
     dirs: Vec<Ino>,
     files: Vec<Ino>,
@@ -336,16 +331,12 @@ fn generate(rng: &mut Rng, model: &Model, held: &[Ino]) -> Op {
     }
 }
 
-/// One recorded run: the device trace, the model after every operation, and the commit marks.
 struct Run {
     trace: Vec<DevOp>,
-    /// `models[k]` is the model after `k` operations.
     models: Vec<Model>,
     states: Vec<String>,
-    /// Trace length when each operation started.
     starts: Vec<usize>,
     kinds: Vec<&'static str>,
-    /// Trace length after a finished commit, and the operations it covers.
     commits: Vec<(usize, usize)>,
 }
 
@@ -395,7 +386,6 @@ fn record(seed: u64, ops: usize) -> Run {
     run
 }
 
-/// What a crash at trace index `at` may recover to: model states `lo..=hi`.
 fn window(run: &Run, at: usize) -> (usize, usize) {
     let lo = run
         .commits
@@ -408,8 +398,6 @@ fn window(run: &Run, at: usize) -> (usize, usize) {
     (lo, hi)
 }
 
-/// Checks a recovered store against the window, its snapshots against what they captured, and
-/// that it keeps working: more operations, a commit, and a reopen match the model.
 fn check_recovered(
     run: &Run,
     seed: u64,

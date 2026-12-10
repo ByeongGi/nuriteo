@@ -1,13 +1,6 @@
-/**
- * The host side of `system-storage`'s `Device` trait: a flat directory of named byte files.
- * Bytes are durable only after `flush(name)`; `write` creates the file and zero-fills gaps;
- * `truncate` creates a missing file; `remove` of a missing file is fine.
- */
 export type StorageDevice = {
   readonly list: () => readonly string[];
-  /** The length, or -1 when the file does not exist. */
   readonly len: (name: string) => number;
-  /** Fills `into` from `off`; returns the count, short only at end of file. */
   readonly read: (name: string, off: number, into: Uint8Array) => number;
   readonly write: (name: string, off: number, data: Uint8Array) => void;
   readonly truncate: (name: string, len: number) => void;
@@ -15,7 +8,6 @@ export type StorageDevice = {
   readonly remove: (name: string) => void;
 };
 
-/** A device failure carrying the negative code the wasm store receives. */
 export class DeviceError extends Error {
   readonly code: number;
 
@@ -28,10 +20,8 @@ export class DeviceError extends Error {
 
 export const DEVICE_ERRNO = Object.freeze({ ENOENT: -2, EIO: -5, ENOSPC: -28 });
 
-/** The most bytes one handle call moves. */
 export const CHUNK = 1 << 20;
 
-/** Every write is durable at once. Files keep spare capacity so appends do not copy. */
 export class MemoryDevice implements StorageDevice {
   private readonly files = new Map<string, { bytes: Uint8Array; len: number }>();
 

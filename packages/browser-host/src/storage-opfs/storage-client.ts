@@ -4,7 +4,6 @@ export const STORAGE_WORKER_URL = new URL("./storage-worker.ts", import.meta.url
 
 export type Timed<T> = { readonly value: T; readonly ms: number };
 
-/** Talks to one `storage-worker.ts`; requests run in the order sent. */
 export class StorageClient {
   readonly worker: Worker;
   private nextId = 1;
@@ -19,7 +18,6 @@ export class StorageClient {
     });
   }
 
-  /** Starts a worker for `project`; a project another worker holds yields `held-elsewhere`. */
   static async open(
     options: Omit<OpenCommand, "kind">,
     worker = new Worker(STORAGE_WORKER_URL, { type: "module" })
@@ -56,7 +54,6 @@ export class StorageClient {
     return (await this.timed(request, transfer)).value;
   }
 
-  /** Closes the store without committing, releases the project, and ends the worker. */
   async close(): Promise<void> {
     await this.call({ op: "close" });
     this.worker.terminate();

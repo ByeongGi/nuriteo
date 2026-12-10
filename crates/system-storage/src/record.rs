@@ -1,14 +1,7 @@
-//! Journal records: the framing, the payload of each kind, and the shared field encodings the
-//! checkpoint image reuses.
-//!
-//! A record is `len: u32 | crc: u32 | kind: u8 | payload`, where `len` counts `kind` and the
-//! payload and `crc` is CRC-32C over `len`, `kind`, and the payload.
-
 use crate::codec::{Reader, Writer, crc32c, crc32c_append};
 use crate::fs::{Error, Ino, NewInode, NodeKind, RenameMode, SetAttr, Timespec};
 use crate::tree::MetaOp;
 
-/// A run of a file's bytes in a pack.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Extent {
     pub(crate) file_off: u64,
@@ -26,7 +19,6 @@ impl Extent {
     }
 }
 
-/// A regular file's whole data state after a run of writes or a truncate.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DataState {
     pub(crate) ino: Ino,
@@ -36,7 +28,6 @@ pub(crate) struct DataState {
     pub(crate) extents: Vec<Extent>,
 }
 
-/// Bytes compaction copied from `old_off` in the retired pack to `new_off` in `pack`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Move {
     pub(crate) old_off: u64,
@@ -45,7 +36,6 @@ pub(crate) struct Move {
     pub(crate) new_off: u64,
 }
 
-/// A journal position: generation and byte offset inside that generation's journal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Pos {
     pub(crate) generation: u64,
@@ -85,11 +75,8 @@ const SNAPSHOT: u8 = 9;
 const DROP_SNAPSHOT: u8 = 10;
 const COMMIT: u8 = 11;
 
-/// Header bytes before a record's kind.
 pub(crate) const HEADER: usize = 8;
-/// The `len` of every commit record.
 const COMMIT_LEN: u32 = 9;
-/// The largest record accepted; bigger lengths are treated as damage.
 const MAX_RECORD: u32 = 256 << 20;
 
 pub(crate) fn put_node(w: &mut Writer, node: &NewInode) {
@@ -145,7 +132,6 @@ pub(crate) fn put_extents(w: &mut Writer, extents: &[Extent]) {
     }
 }
 
-/// Reads an extent list, checking it is sorted, non-overlapping, non-empty, and within `size`.
 pub(crate) fn get_extents(r: &mut Reader<'_>, size: u64) -> Result<Vec<Extent>, Error> {
     let n = r.len()?;
     let mut out: Vec<Extent> = Vec::with_capacity(n);
@@ -398,7 +384,6 @@ fn decode_payload(r: &mut Reader<'_>) -> Result<Record, Error> {
     Ok(record)
 }
 
-/// Appends one framed record.
 pub(crate) fn frame(record: &Record, out: &mut Vec<u8>) {
     let start = out.len();
     let mut w = Writer {
@@ -419,19 +404,13 @@ fn record_crc(len: &[u8], body: &[u8]) -> u32 {
     crc32c_append(crc32c(len), body)
 }
 
-/// What sits at a journal offset.
 #[derive(Debug)]
 pub(crate) enum Parsed {
-    /// A whole, checksummed record and the offset after it.
     Record(Record, usize),
-    /// The end of the journal.
     End,
-    /// Bytes that are not a whole record with a matching checksum.
     Damaged,
 }
 
-/// Reads the record at `at`. A record whose checksum matches but whose payload does not decode is
-/// an error, not damage: a torn write cannot produce it.
 pub(crate) fn parse(buf: &[u8], at: usize) -> Result<Parsed, Error> {
     if at == buf.len() {
         return Ok(Parsed::End);
@@ -455,8 +434,6 @@ pub(crate) fn parse(buf: &[u8], at: usize) -> Result<Parsed, Error> {
     ))
 }
 
-/// Finds the highest commit sequence number among whole commit records at or after `from`,
-/// scanning byte by byte because damage hides where records start.
 pub(crate) fn last_commit_after(buf: &[u8], from: usize) -> Option<u64> {
     let mut best = None;
     let mut at = from;

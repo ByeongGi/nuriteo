@@ -13,10 +13,8 @@ const WASM = new URL("../../../../target/wasm32-unknown-unknown/release/system_s
 if (!fs.existsSync(WASM)) throw new Error(`${WASM.pathname} is missing; run pnpm build:storage-wasm`);
 const wasm = await WebAssembly.compile(fs.readFileSync(WASM));
 
-/** `settle()` runs between batches of store calls, where the worker refills the slot pool. */
 type Opened = { readonly store: StorageStore; readonly settle: () => Promise<void>; readonly close: () => void };
 
-/** A persistent backend: each `open()` mounts the same bytes afresh, as a page reload would. */
 type Backend = { readonly name: string; readonly dir: string; readonly open: (packCap?: number) => Promise<Opened> };
 
 async function mount(device: StorageDevice, release: () => void, packCap = 0, settle = async () => {}): Promise<Opened> {

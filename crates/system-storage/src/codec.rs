@@ -1,5 +1,3 @@
-//! Little-endian encoding and CRC-32C for every on-disk structure.
-
 use crate::fs::{Error, Timespec};
 
 #[allow(clippy::cast_possible_truncation, reason = "i < 256")]
@@ -63,7 +61,6 @@ pub fn crc32c_append(crc: u32, data: &[u8]) -> u32 {
     !crc
 }
 
-/// Appends little-endian fields to a buffer.
 #[derive(Debug, Default)]
 pub(crate) struct Writer {
     pub(crate) buf: Vec<u8>,
@@ -95,7 +92,6 @@ impl Writer {
     }
 }
 
-/// Reads little-endian fields, failing as corruption on a short or malformed input.
 #[derive(Debug)]
 pub(crate) struct Reader<'a> {
     data: &'a [u8],
@@ -153,7 +149,6 @@ impl<'a> Reader<'a> {
         }
         Ok(Timespec { sec, nsec })
     }
-    /// A count, bounded by the bytes left so a corrupt count cannot allocate unboundedly.
     pub(crate) fn len(&mut self) -> Result<usize, Error> {
         let n = usize::try_from(self.u32()?).map_err(|_| self.corrupt("count"))?;
         if n > self.data.len() - self.pos {

@@ -29,8 +29,6 @@ fn dir() -> NewInode {
     }
 }
 
-/// Builds the same small project in any store: nested directories, a symlink, a hard link, an
-/// overwrite, a sparse file, a rename over an existing file, and a removal.
 fn populate<S: FileStore>(s: &mut S) {
     let src = s.create(Ino::ROOT, b"src", dir(), t(1)).unwrap();
     let nm = s.create(Ino::ROOT, b"node_modules", dir(), t(2)).unwrap();
@@ -179,8 +177,6 @@ fn records_after_a_torn_record_never_come_back() {
     dev.files_mut().get_mut("journal-1").unwrap()[at] ^= 1;
     let mut store = reopen(dev).unwrap();
     assert_eq!(store.lookup(Ino::ROOT, b"x"), Err(Error::NotFound));
-    // 38 bytes of attributes plus a 17-byte commit end exactly where the abandoned `y` record
-    // starts, so leftover bytes would line up as whole records.
     let set = system_storage::SetAttr {
         perm: Some(0o700),
         uid: Some(5),
@@ -188,9 +184,11 @@ fn records_after_a_torn_record_never_come_back() {
     };
     store.set_attr(Ino::ROOT, set, t(4)).unwrap();
     store.commit().unwrap();
+    const SET_ATTR_RECORD: u64 = 38;
+    const COMMIT_RECORD: u64 = 17;
     assert_eq!(
         store.stats().journal_bytes,
-        torn_at + 55,
+        torn_at + SET_ATTR_RECORD + COMMIT_RECORD,
         "the new commit ends where `y` began"
     );
     let store = reopen(store.into_device()).unwrap();
@@ -226,7 +224,6 @@ fn pack_bytes_past_the_journal_are_discarded_on_reopen() {
     assert_eq!(store.into_device().files()["pack-1"].len(), before);
 }
 
-/// Rewrites the version field of a header and fixes its checksum, as another build would.
 fn set_version(bytes: &mut [u8], at: usize, crc_over: Option<std::ops::Range<usize>>) {
     bytes[at..at + 4].copy_from_slice(&(FORMAT_VERSION + 1).to_le_bytes());
     if let Some(range) = crc_over {

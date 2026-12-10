@@ -1,6 +1,3 @@
-// Plants one bug at a time in system-storage, runs its tests, and requires each run to fail.
-// Run from the repository root: node crates/system-storage/mutations.ts [cargo test filters]
-// Extra arguments narrow the suite, e.g. `--test crash` shows what the crash tests alone catch.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -8,8 +5,8 @@ import fs from "node:fs";
 type Edit = { readonly file: string; readonly find: string; readonly replace: string };
 type Mutant = { readonly name: string; readonly edits: readonly Edit[] };
 
-const store = "crates/system-storage/src/store.rs";
-const record = "crates/system-storage/src/record.rs";
+const store = `${import.meta.dirname}/src/store.rs`;
+const record = `${import.meta.dirname}/src/record.rs`;
 
 const mutants: readonly Mutant[] = [
   {
@@ -142,7 +139,7 @@ function test(): { readonly ok: boolean; readonly failed: string; readonly why: 
 }
 
 function clean(): boolean {
-  return spawnSync("git", ["diff", "--quiet", "--", "crates/system-storage"]).status === 0;
+  return spawnSync("git", ["diff", "--quiet", "--", import.meta.dirname]).status === 0;
 }
 
 assert(clean(), "crates/system-storage has uncommitted changes; commit them before mutating");

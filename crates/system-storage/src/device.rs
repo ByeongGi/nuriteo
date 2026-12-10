@@ -1,5 +1,3 @@
-//! The block-device-like host interface: a flat directory of named, growable byte files.
-
 use std::collections::BTreeMap;
 
 /// The most bytes one device call moves, so one call never stalls the kernel worker for long.
@@ -106,7 +104,6 @@ impl<D: Device + ?Sized> Device for &mut D {
     }
 }
 
-/// Writes `data` at `off` in calls of at most [`CHUNK`] bytes.
 pub(crate) fn write_all<D: Device + ?Sized>(
     dev: &mut D,
     name: &str,
@@ -120,7 +117,6 @@ pub(crate) fn write_all<D: Device + ?Sized>(
     Ok(())
 }
 
-/// Fills `buf` from `off` in calls of at most [`CHUNK`] bytes; returns the count before end of file.
 pub(crate) fn read_full<D: Device + ?Sized>(
     dev: &mut D,
     name: &str,
@@ -139,7 +135,6 @@ pub(crate) fn read_full<D: Device + ?Sized>(
     Ok(done)
 }
 
-/// Reads a whole file, or `None` if it does not exist.
 pub(crate) fn read_file<D: Device + ?Sized>(
     dev: &mut D,
     name: &str,

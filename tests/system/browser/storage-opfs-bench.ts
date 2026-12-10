@@ -16,7 +16,6 @@ if (!fs.existsSync(wasmPath)) throw new Error(`${wasmPath.pathname} is missing; 
 const treeRoot = process.env.BENCH_TREE;
 if (treeRoot === undefined || !fs.existsSync(treeRoot)) throw new Error("set BENCH_TREE to a node_modules directory to load");
 const runs = Number(process.env.RUNS ?? 5);
-/** Smaller than the store's 64 MiB default so a tree of tens of MB seals packs that compaction can retire. */
 const packCap = Number(process.env.PACK_CAP ?? 8 << 20);
 
 const CRC_TABLE = Array.from({ length: 256 }, (_, n) => {
@@ -52,7 +51,6 @@ const halfTree = packTree(halfFiles);
 const sourceBytes = files.reduce((sum, file) => sum + file.data.length, 0);
 const expected = new Map(entries.map((entry) => [entry.path, entry.kind === "dir" ? "d" : `${entry.kind === "file" ? "f" : "l"} ${entry.data.length} ${crc32c(entry.data)}`]));
 
-/** Returns the paths whose manifest line disagrees with the source tree. */
 function mismatches(manifest: string): string[] {
   const seen = new Map<string, string>();
   for (const line of manifest.split("\n").filter(Boolean)) {

@@ -4,11 +4,9 @@ export type OpenCommand = {
   readonly kind: "open";
   readonly project: string;
   readonly wasm: WebAssembly.Module;
-  /** Bytes per pack; 0 keeps the store's default. */
   readonly packCap?: number;
 };
 
-/** Milliseconds spent in each opening step, measured inside the worker. */
 export type OpenTimings = { readonly lockMs: number; readonly deviceMs: number; readonly instantiateMs: number; readonly storeOpenMs: number };
 
 export type OpenResult =
@@ -18,7 +16,6 @@ export type OpenResult =
 
 export type StorageRequest =
   | { readonly op: "put"; readonly path: string; readonly kind: EntryKind; readonly data?: Uint8Array }
-  /** Puts every entry of a `packTree` buffer; with `tick`, runs the commit policy on the wall clock between files. */
   | { readonly op: "putTree"; readonly tree: ArrayBuffer; readonly tick?: boolean }
   | { readonly op: "get"; readonly path: string }
   | { readonly op: "getMany"; readonly paths: readonly string[] }
@@ -30,9 +27,7 @@ export type StorageRequest =
   | { readonly op: "tick"; readonly nowMs: number }
   | { readonly op: "stats" }
   | { readonly op: "manifest" }
-  /** Drops the store without committing and opens it again over the same device, as a reload would. */
   | { readonly op: "reopen" }
-  /** Drops the store without committing, closes the slot files, and releases the lock. */
   | { readonly op: "close" };
 
 export type StorageOp = StorageRequest["op"];
@@ -56,7 +51,6 @@ export type StorageReplies = {
 
 export type StorageCall = { readonly id: number; readonly request: StorageRequest };
 
-/** `ms` is the time the worker spent on the request, excluding messaging. */
 export type StorageReply =
   | { readonly kind: "reply"; readonly id: number; readonly ok: true; readonly value: StorageReplies[StorageOp]; readonly ms: number }
   | { readonly kind: "reply"; readonly id: number; readonly ok: false; readonly message: string };
@@ -65,7 +59,6 @@ const KINDS: readonly EntryKind[] = ["file", "dir", "symlink"];
 
 export type TreeEntry = { readonly path: string; readonly kind: EntryKind; readonly data: Uint8Array };
 
-/** Packs entries as `kind u8, path length u32, data length u32, path, data`, little endian. */
 export function packTree(entries: readonly TreeEntry[]): Uint8Array<ArrayBuffer> {
   const encoder = new TextEncoder();
   const paths = entries.map((entry) => encoder.encode(entry.path));

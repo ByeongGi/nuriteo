@@ -1,7 +1,3 @@
-/**
- * A dedicated worker that owns one project's store: it holds the project's Web Lock for its
- * life, keeps the slot files open, and serves requests one at a time.
- */
 import { opfsSlotDirectory } from "./opfs-directory.ts";
 import { SPARE_SLOTS, SlotDevice } from "./slot-device.ts";
 import { StorageStore } from "./storage-module.ts";

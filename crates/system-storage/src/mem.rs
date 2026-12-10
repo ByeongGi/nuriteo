@@ -1,6 +1,3 @@
-//! A [`FileStore`] kept only in memory, for `/tmp`, throwaway sessions, and as the model the
-//! crash tests compare the persistent store against.
-
 use crate::fs::{Attr, DirEntry, Error, FileStore, Ino, NewInode, RenameMode, SetAttr, Timespec};
 use crate::tree::{MetaOp, Tree};
 

@@ -1,5 +1,3 @@
-//! The inode-level interface the kernel's filesystem layer calls, free of kernel types.
-
 use crate::device::DeviceError;
 
 /// Identifies an inode. Numbers are never reused within one store.

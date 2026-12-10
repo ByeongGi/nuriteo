@@ -5,7 +5,6 @@ import { DEVICE_ERRNO, DeviceError } from "../../src/storage-opfs/device.ts";
 import type { StorageDevice } from "../../src/storage-opfs/device.ts";
 import type { SlotDirectory, SyncHandle } from "../../src/storage-opfs/slot-device.ts";
 
-/** A device over real files in one directory; `flush` is `fsync`. */
 export class NodeDevice implements StorageDevice {
   private readonly fds = new Map<string, number>();
   private readonly dir: string;
@@ -75,7 +74,6 @@ export class NodeDevice implements StorageDevice {
   }
 }
 
-/** A `SlotDirectory` whose handles mirror `FileSystemSyncAccessHandle` over real files. */
 export function nodeSlotDirectory(dir: string): SlotDirectory {
   fs.mkdirSync(dir, { recursive: true });
   return {

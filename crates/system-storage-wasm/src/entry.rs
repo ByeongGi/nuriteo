@@ -18,13 +18,12 @@ unsafe extern "C" {
     fn remove(name: *const u8, name_len: usize) -> i32;
 }
 
-/// Counts live heap bytes so a measurement can attribute memory to the index.
-struct Counting;
+struct CountingAllocator;
 
 static LIVE: AtomicUsize = AtomicUsize::new(0);
 
 // SAFETY: forwards to the system allocator and only adds bookkeeping.
-unsafe impl GlobalAlloc for Counting {
+unsafe impl GlobalAlloc for CountingAllocator {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         LIVE.fetch_add(layout.size(), Ordering::Relaxed);
         // SAFETY: the caller upholds `GlobalAlloc::alloc`'s contract.
@@ -38,7 +37,7 @@ unsafe impl GlobalAlloc for Counting {
 }
 
 #[global_allocator]
-static ALLOCATOR: Counting = Counting;
+static ALLOCATOR: CountingAllocator = CountingAllocator;
 
 struct HostDevice;
 
@@ -141,7 +140,6 @@ thread_local! {
     static BUFFER: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
 }
 
-/// Negative codes the exports return; errno values where one fits.
 fn code(err: &Error) -> i32 {
     match err {
         Error::NotPermitted => -1,
@@ -166,7 +164,6 @@ fn set_buffer(bytes: &[u8]) {
     });
 }
 
-/// Runs `f` on the open store; on error leaves the message in the buffer and returns its code.
 fn with_store(f: impl FnOnce(&mut Store<HostDevice>, &[u8]) -> Result<i64, Error>) -> i64 {
     let args = BUFFER.with_borrow_mut(std::mem::take);
     let result = STORE.with_borrow_mut(|store| match store.as_mut() {

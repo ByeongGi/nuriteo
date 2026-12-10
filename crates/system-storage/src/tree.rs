@@ -1,13 +1,9 @@
-//! The namespace: inodes, directories, link counts, and the one reducer every namespace change
-//! goes through, live and during replay.
-
 use std::collections::BTreeMap;
 
 use crate::fs::{
     Attr, DirEntry, Error, FileKind, Ino, NewInode, NodeKind, RenameMode, SetAttr, Timespec,
 };
 
-/// What a regular file's bytes are, as one store keeps them.
 pub(crate) trait Content: Default {
     fn size(&self) -> u64;
 }
@@ -48,7 +44,6 @@ pub(crate) enum Body<C> {
 pub(crate) struct Inode<C> {
     pub(crate) meta: Meta,
     pub(crate) body: Body<C>,
-    /// Kernel holders; never stored, so every inode is unheld after a reopen.
     pub(crate) refs: u32,
 }
 
@@ -100,7 +95,6 @@ impl<C: Content> Inode<C> {
     }
 }
 
-/// A namespace change: the unit the journal records and replay re-applies.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum MetaOp {
     Create {
@@ -154,7 +148,6 @@ fn check_name(name: &[u8]) -> Result<(), Error> {
     Ok(())
 }
 
-/// Every inode of one store, keyed by number.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Tree<C> {
     pub(crate) inodes: BTreeMap<Ino, Inode<C>>,
@@ -162,7 +155,6 @@ pub(crate) struct Tree<C> {
 }
 
 impl<C: Content> Tree<C> {
-    /// A tree holding only the root directory, owned by root with mode `0755`.
     pub(crate) fn new() -> Self {
         let mut inodes = BTreeMap::new();
         inodes.insert(
@@ -206,7 +198,6 @@ impl<C: Content> Tree<C> {
         }
     }
 
-    /// A file's content for a data change, with `mtime` and `ctime` set to `now`.
     pub(crate) fn file_mut(&mut self, ino: Ino, now: Timespec) -> Result<&mut C, Error> {
         let inode = self.get_mut(ino)?;
         match &mut inode.body {
@@ -266,7 +257,6 @@ impl<C: Content> Tree<C> {
         Ok(())
     }
 
-    /// Drops a holder, returning the inode if that freed it.
     pub(crate) fn release(&mut self, ino: Ino) -> Result<Option<Inode<C>>, Error> {
         let inode = self.get_mut(ino)?;
         inode.refs = inode.refs.checked_sub(1).ok_or(Error::Invalid)?;
@@ -281,7 +271,6 @@ impl<C: Content> Tree<C> {
         self.inodes.remove(&ino)
     }
 
-    /// Whether `ino` is `ancestor` or lies below it.
     fn is_within(&self, mut ino: Ino, ancestor: Ino) -> Result<bool, Error> {
         loop {
             if ino == ancestor {
@@ -310,8 +299,6 @@ impl<C: Content> Tree<C> {
         meta.ctime = now;
     }
 
-    /// Validates and applies one namespace change, returning every inode it freed. On error the
-    /// tree is unchanged.
     pub(crate) fn apply(&mut self, op: &MetaOp) -> Result<Vec<Inode<C>>, Error> {
         match op {
             MetaOp::Create {
@@ -440,7 +427,6 @@ impl<C: Content> Tree<C> {
         Ok(())
     }
 
-    /// Checks that `name` in `parent` may be removed as a directory or as a non-directory.
     fn check_remove(&self, parent: Ino, name: &[u8], dir: bool) -> Result<Ino, Error> {
         check_name(name)?;
         let ino = self.lookup(parent, name)?;
@@ -467,7 +453,6 @@ impl<C: Content> Tree<C> {
             .collect())
     }
 
-    /// Removes a checked entry and its link; returns the inode if that freed it.
     fn drop_entry(
         &mut self,
         parent: Ino,
@@ -569,7 +554,6 @@ impl<C: Content> Tree<C> {
         }
     }
 
-    /// Moves a directory's `..` from `from` to `to`, adjusting both link counts.
     fn reparent(&mut self, ino: Ino, from: Ino, to: Ino) {
         if from == to {
             return;
@@ -582,8 +566,6 @@ impl<C: Content> Tree<C> {
         self.inodes.get_mut(&to).expect("checked").meta.nlink += 1;
     }
 
-    /// Checks the invariants replay and checkpoints rely on: entries name live inodes, link
-    /// counts match entries, directories point back at their parents, every inode is reachable.
     pub(crate) fn check(&self) -> Result<(), String> {
         let root = self.get(Ino::ROOT).map_err(|_| "missing root".to_owned())?;
         if !matches!(root.body, Body::Dir(_)) {
