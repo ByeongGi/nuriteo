@@ -50,6 +50,8 @@ export type RuntimeHooks = {
   readonly builtinNamespace: (name: string, names: readonly string[]) => unknown[];
   readonly requireJson: (path: Filename) => unknown;
   readonly instantiateWasm: (url: string, imports: WebAssembly.Imports) => Promise<WebAssembly.WebAssemblyInstantiatedSource>;
+  /** Counts a load the served code started itself (a prelink's imports) as pending until it settles. */
+  readonly loading: <T>(pending: Promise<T>) => Promise<T>;
 };
 
 export type RuntimeOptions = {
@@ -181,7 +183,8 @@ export class EsmRuntime implements EsmLoader {
         return [builtin, ...propertyValues(builtin, names)];
       },
       requireJson: (path: string) => this.#commonJs.requireFile(path),
-      instantiateWasm: (url: string, imports: WebAssembly.Imports) => WebAssembly.instantiateStreaming(hostFetch(new HostUrl(url, this.#origin)), imports)
+      instantiateWasm: (url: string, imports: WebAssembly.Imports) => WebAssembly.instantiateStreaming(hostFetch(new HostUrl(url, this.#origin)), imports),
+      loading: (pending) => this.#onLoad(pending)
     };
   }
 

@@ -57,10 +57,12 @@ export function wasmFacade(rawUrl: string, imports: readonly { readonly module: 
 
 /**
  * Imports each listed module before the module that imports this one runs. A failure is
- * ignored: Node would only meet it if and when the `require` that names the module runs.
+ * ignored: Node would only meet it if and when the `require` that names the module runs. The
+ * imports count as pending loads: the importer's linked marker runs before they finish, and
+ * without them the process would find its loop empty and its entry unsettled.
  */
 export function prelinkModule(urls: readonly string[]): string {
-  return `await Promise.allSettled(${JSON.stringify(urls)}.map((u)=>import(u)));\n`;
+  return `await __vk_rt.loading(Promise.allSettled(${JSON.stringify(urls)}.map((u)=>import(u))));\n`;
 }
 
 /**
