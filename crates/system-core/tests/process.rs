@@ -441,3 +441,54 @@ fn kill_minus_one_signals_everyone_but_init_and_the_caller() {
     let (pid, status) = rig.wait4(shell, -1, 0);
     assert_eq!((pid, status), (rig.pid(first), 15));
 }
+
+#[test]
+fn only_a_background_reader_of_the_terminal_gets_sigttin() {
+    use system_core::abi::{ioctl, open};
+    let mut rig = Rig::new();
+    let shell = rig.shell;
+    assert!(rig.raw(shell, nr::SETSID, &[]) > 0);
+    let master = call(
+        &mut rig.kernel,
+        shell,
+        &common::openat("/dev/ptmx", open::O_RDWR | open::O_NOCTTY, 0),
+    )
+    .0;
+    let mut unlock = FrameBuilder::new(nr::IOCTL, 1);
+    unlock
+        .arg(0, master)
+        .arg(1, i64::from(ioctl::TIOCSPTLCK))
+        .input(2, &0_i32.to_le_bytes());
+    assert_eq!(call(&mut rig.kernel, shell, &unlock).0, 0);
+    let slave = call(
+        &mut rig.kernel,
+        shell,
+        &common::openat("/dev/pts/0", open::O_RDWR | open::O_NONBLOCK, 0),
+    )
+    .0;
+    let read = |fd: i64| {
+        let mut frame = FrameBuilder::new(nr::READ, 1);
+        frame.arg(0, fd).output(1, 8).arg(2, 8);
+        frame.build()
+    };
+    let foreground = rig.kernel.submit(shell, Slot::Sync, read(slave));
+    assert!(
+        matches!(&foreground, SysOutcome::Done(reply) if reply.ret == errno(Errno::EAGAIN)),
+        "{foreground:?}"
+    );
+    let child = rig.child(shell);
+    assert_eq!(rig.raw(child, nr::SETPGID, &[0, 0]), 0);
+    let tty = call(
+        &mut rig.kernel,
+        child,
+        &common::openat("/dev/tty", open::O_RDWR, 0),
+    )
+    .0;
+    let background = rig.kernel.submit(child, Slot::Sync, read(tty));
+    assert!(matches!(background, SysOutcome::Blocked), "{background:?}");
+    let options = wait::WUNTRACED | wait::WNOHANG;
+    assert_eq!(
+        rig.wait4(shell, rig.pid(child), options),
+        (rig.pid(child), 0x157f)
+    );
+}
