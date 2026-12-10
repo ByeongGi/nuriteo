@@ -40,6 +40,27 @@ jobs:
       - run: pnpm test:service-backend
       - run: pnpm test:harness
 
+  kernel-wasm:
+    name: Kernel wasm end to end
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.97.1
+          targets: wasm32-unknown-unknown
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.15.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.17.0
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build:kernel-wasm
+      - run: pnpm test:kernel-host
+
   rust:
     name: Rust
     runs-on: ubuntu-latest

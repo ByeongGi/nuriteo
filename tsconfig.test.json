@@ -4,6 +4,7 @@
     "erasableSyntaxOnly": true
   },
   "include": [
-    "packages/protocol/test/**/*.ts"
+    "packages/protocol/test/**/*.ts",
+    "packages/browser-host/test/kernel/**/*.ts"
   ]
 }

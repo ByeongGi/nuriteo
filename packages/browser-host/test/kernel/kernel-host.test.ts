@@ -1,0 +1,205 @@
+import assert from "node:assert/strict";
+
+import { AsyncClient, attachChannel, ERRNO, KernelDiedError, ParkClient, SyscallError } from "../../../protocol/src/kernel-channel/index.ts";
+import { SYSCALL_FLAGS } from "../../../protocol/src/syscall-abi.ts";
+import { asyncSys, parkSys } from "../../../protocol/src/sys/index.ts";
+import { bootKernel, Guest, message, shutdown, sleep, withTimeout } from "./harness.ts";
+import type { Message } from "./harness.ts";
+
+const { open: O, at: AT, dirent: DT } = SYSCALL_FLAGS;
+const S_IFMT = 0o170_000;
+const MiB = 1 << 20;
+const STRESS = process.env["KERNEL_HOST_STRESS"] === "1";
+let checks = 0;
+
+function check(label: string): void {
+  checks += 1;
+  console.log(`  ok ${label}`);
+}
+
+function field(record: Message, key: string): Message {
+  return message(record[key]);
+}
+
+{
+  const kernel = await bootKernel();
+  const guest = new Guest("files", await kernel.client.spawn(), { root: "/workspace/files" });
+  const result = await guest.result();
+  const errnos = field(result, "errnos");
+  assert.equal(result["text"], "hello kernel", "write then read back");
+  assert.equal(result["pread"], "kernel", "pread64 at an offset");
+  assert.equal(result["size"], 12);
+  assert.equal(Number(result["mode"]) & S_IFMT, 0o100_000, "regular file");
+  assert.deepEqual(result["names"], [`..:${DT.DT_DIR}`, `.:${DT.DT_DIR}`, `a.txt:${DT.DT_REG}`], "getdents64 lists the directory");
+  assert.equal(result["readlink"], "b.txt");
+  assert.equal(result["followedSize"], 12, "stat follows the symlink to the renamed file");
+  assert.equal(Number(result["lstatMode"]) & S_IFMT, 0o120_000, "AT_SYMLINK_NOFOLLOW sees the link");
+  assert.equal(result["readfileText"], "hello kernel", "nuriteo_readfile through a symlink");
+  assert.equal(result["readfileSize"], 12);
+  assert.deepEqual(
+    errnos,
+    {
+      renamedAway: ERRNO.ENOENT,
+      missing: ERRNO.ENOENT,
+      exclusive: ERRNO.EEXIST,
+      mkdirExisting: ERRNO.EEXIST,
+      unlinkDir: ERRNO.EISDIR,
+      rmdirNonEmpty: ERRNO.ENOTEMPTY,
+      notDirectory: ERRNO.ENOTDIR,
+      closedFd: ERRNO.EBADF,
+      symlinkLoop: ERRNO.ELOOP
+    },
+    "errors carry Linux errno"
+  );
+  check("one worker: mkdir, write, read, getdents64, rename, stat, symlinks, nuriteo_readfile, errno cases");
+
+  const main = asyncSys(new AsyncClient(attachChannel((await kernel.client.spawn()).endpoint)));
+  const fd = await main.openat(AT.AT_FDCWD, "/workspace/shared.txt", O.O_CREAT | O.O_WRONLY, 0o644);
+  await main.write(fd, new TextEncoder().encode("from the main thread"));
+  await main.close(fd);
+  const reader = new Guest("readText", await kernel.client.spawn(), { path: "/workspace/shared.txt" });
+  assert.equal((await reader.result())["text"], "from the main thread", "worker reads what the main thread wrote");
+  const writer = new Guest("writeText", await kernel.client.spawn(), { path: "/workspace/shared.txt", text: "from a worker" });
+  await writer.result();
+  const back = await main.nuriteo_readfile(AT.AT_FDCWD, "/workspace/shared.txt", 0, 1024);
+  assert.equal(new TextDecoder().decode(back.buf), "from a worker", "main thread reads what a worker wrote");
+  await assert.rejects(main.openat(AT.AT_FDCWD, "/workspace/none", O.O_RDONLY, 0), (error) => error instanceof SyscallError && error.errno === ERRNO.ENOENT);
+  check("main-thread async client and a worker see the same file");
+  await Promise.all([guest, reader, writer].map((done) => done.terminate()));
+  await shutdown(kernel);
+}
+
+{
+  const kernel = await bootKernel();
+  const readerChannel = await kernel.client.spawn();
+  const reader = new Guest("pipeRead", readerChannel, { chunk: 64 * 1024 });
+  const pipe = await reader.next("pipe");
+  await sleep(100);
+  assert.equal(reader.inbox.failure, undefined);
+  const writer = new Guest("pipeWrite", await kernel.client.thread(readerChannel.task), { fd: pipe["writeEnd"], size: MiB, seed: 7 });
+  const [read, wrote] = await Promise.all([reader.result(), writer.result()]);
+  assert.equal(wrote["written"], MiB, "a 1 MiB write through a 64 KiB pipe returns the full count");
+  assert.equal(read["total"], MiB, "reader drained every byte, then saw EOF when the writer closed");
+  assert.equal(read["checksum"], wrote["checksum"], "bytes arrived intact and in order");
+  assert.ok(Number(read["firstAt"]) >= Number(wrote["startedAt"]), "reader stayed blocked in read until the writer wrote");
+  check("two workers on a pipe: blocking read, EOF on close, 1 MiB write through a 64 KiB pipe");
+
+  const parkedReaderChannel = await kernel.client.spawn();
+  const parkedReader = new Guest("pipeRead", parkedReaderChannel, { chunk: 128 * 1024 });
+  const parkedPipe = await parkedReader.next("pipe");
+  await sleep(100);
+  const overfill = 64 * 1024 + 1_277;
+  const filler = new Guest("pipeWrite", await kernel.client.thread(parkedReaderChannel.task), { fd: parkedPipe["writeEnd"], size: overfill, seed: 9 });
+  const [drained, filled] = await Promise.all([parkedReader.result(), filler.result()]);
+  assert.equal(filled["written"], overfill, "a write that parks and finishes within its own submit still gets its reply");
+  assert.equal(drained["total"], overfill);
+  check("a write that fills the pipe, wakes a parked reader, and finishes before its submit returns");
+  await Promise.all([parkedReader, filler].map((done) => done.terminate()));
+
+  const epollChannel = await kernel.client.spawn();
+  const parked = new Guest("epollPark", epollChannel, { syncCalls: 500 });
+  const ready = await parked.next("ready");
+  const synced = await parked.next("synced");
+  assert.equal(synced["parkedThroughout"], true, "epoll_pwait stayed parked while the same task made 1,000 sync calls");
+  assert.equal(synced["pid"], epollChannel.task);
+  const poker = new Guest("eventfdWrite", await kernel.client.thread(epollChannel.task), { fd: ready["efd"] });
+  assert.equal((await poker.result())["written"], 8);
+  assert.deepEqual((await parked.result())["events"], [{ events: SYSCALL_FLAGS.epoll.EPOLLIN, data: "42" }], "eventfd write from another worker woke the parked epoll_pwait");
+  check("epoll_pwait parked on the park slot during sync calls; woken by an eventfd write from another worker");
+
+  const timed = new Guest("timeouts", await kernel.client.spawn(), { sleepMs: 50, epollMs: 30 });
+  const timing = await timed.result();
+  assert.ok(Number(timing["nanosleepMs"]) >= 50 && Number(timing["nanosleepMs"]) < 250, `nanosleep(50 ms) took ${Number(timing["nanosleepMs"]).toFixed(1)} ms`);
+  assert.ok(Number(timing["epollMs"]) >= 30 && Number(timing["epollMs"]) < 230, `epoll_pwait(30 ms) took ${Number(timing["epollMs"]).toFixed(1)} ms`);
+  assert.equal(timing["epollCount"], 0);
+  check(`timeouts from real wake_at timers: nanosleep 50 ms took ${Number(timing["nanosleepMs"]).toFixed(1)} ms, epoll_pwait 30 ms took ${Number(timing["epollMs"]).toFixed(1)} ms`);
+  await Promise.all([reader, writer, parked, poker, timed].map((done) => done.terminate()));
+  await shutdown(kernel);
+}
+
+{
+  const kernel = await bootKernel();
+  const owner = await kernel.client.spawn();
+  const main = asyncSys(new AsyncClient(attachChannel(owner.endpoint)));
+  const [readEnd, writeEnd] = await main.pipe2(0);
+  const victimChannel = await kernel.client.thread(owner.task);
+  const victim = new Guest("blockedRead", victimChannel, { fd: readEnd });
+  await victim.next("blocking");
+  await sleep(50);
+  await victim.terminate();
+  assert.equal(await kernel.client.release(victimChannel.task), true, "kernel host closed the dead client's channel");
+  assert.equal(await kernel.client.release(victimChannel.task), false, "release is idempotent");
+  assert.equal(await main.write(writeEnd, new Uint8Array([1, 2, 3])), 3);
+  const queued = new DataView((await main.ioctl(readEnd, "FIONREAD")).buffer).getInt32(0, true);
+  assert.equal(queued, 3, "the cancelled read consumed nothing");
+  const alive = await main.openat(AT.AT_FDCWD, "/workspace/alive.txt", O.O_CREAT | O.O_WRONLY, 0o644);
+  await main.write(alive, new TextEncoder().encode("still here"));
+  await main.close(alive);
+  const survivor = new Guest("readText", await kernel.client.spawn(), { path: "/workspace/alive.txt" });
+  assert.equal((await survivor.result())["text"], "still here", "other clients keep working");
+  await survivor.terminate();
+  check("client killed mid-read: its slots are cancelled and other clients continue");
+  await shutdown(kernel);
+}
+
+{
+  const kernel = await bootKernel();
+  const waiters = await Promise.all([0, 1, 2].map(async () => new Guest("parkForever", await kernel.client.spawn())));
+  await Promise.all(waiters.map((waiter) => waiter.next("blocking")));
+  const mainChannel = attachChannel((await kernel.client.spawn()).endpoint);
+  const main = asyncSys(new AsyncClient(mainChannel));
+  const [readEnd] = await main.pipe2(0);
+  const mainEpoll = await main.epoll_create1(0);
+  const mainRead = main.read(readEnd, 1).then(() => "resolved", (error: unknown) => (error instanceof KernelDiedError ? error.name : String(error)));
+  const mainPark = parkSys(new ParkClient(mainChannel)).epoll_pwait(mainEpoll, 1, -1, null).then(() => "resolved", (error: unknown) => (error instanceof Error ? error.name : String(error)));
+  await sleep(50);
+  const started = performance.now();
+  kernel.client.injectPanic();
+  const panic = await withTimeout(kernel.client.died, 5_000, "kernel death report");
+  const results = await Promise.all(waiters.map((waiter) => waiter.result()));
+  const deathMs = performance.now() - started;
+  assert.match(panic, /kernel_inject_panic called/, "the panic message reaches the parent");
+  for (const result of results) {
+    assert.equal(result["sync"], "KernelDiedError", "blocked sync read fails");
+    assert.equal(result["park"], "KernelDiedError", "parked epoll_pwait fails");
+    assert.equal(result["after"], ERRNO.EIO, "later calls fail with EIO");
+  }
+  assert.equal(await mainRead, "KernelDiedError", "main thread's blocked read fails");
+  assert.equal(await mainPark, "KernelDiedError", "main thread's parked epoll_pwait fails");
+  check(`kernel panic: 8 waiters failed with KernelDiedError within ${deathMs.toFixed(1)} ms`);
+  await Promise.all(waiters.map((waiter) => waiter.terminate()));
+  await kernel.worker.terminate();
+}
+
+{
+  const kernel = await bootKernel();
+  const pairs = 4;
+  const streamBytes = STRESS ? 64 * MiB : 4 * MiB;
+  const started = performance.now();
+  const results = await Promise.all(
+    Array.from({ length: pairs }, async (_pair, index) => {
+      const writerChannel = await kernel.client.spawn();
+      const writer = new Guest("stress", writerChannel, { index: index * 2, role: "writer", seed: 100 + index, streamSeed: 900 + index, streamBytes });
+      const pipe = await writer.next("pipe");
+      const reader = new Guest("stress", await kernel.client.thread(writerChannel.task), { index: index * 2 + 1, role: "reader", seed: 200 + index, readEnd: pipe["readEnd"], streamBytes });
+      const done = await Promise.all([writer.result(60_000), reader.result(60_000)]);
+      await Promise.all([writer.terminate(), reader.terminate()]);
+      return done;
+    })
+  );
+  let mismatches = 0;
+  let cycles = 0;
+  for (const [wrote, read] of results) {
+    if (wrote["streamChecksum"] !== read["streamChecksum"] || wrote["streamBytes"] !== streamBytes || read["streamBytes"] !== streamBytes) mismatches += 1;
+    mismatches += Number(wrote["fileMismatches"]) + Number(read["fileMismatches"]);
+    cycles += Number(wrote["fileCycles"]) + Number(read["fileCycles"]);
+  }
+  assert.equal(mismatches, 0, "every pipe stream and file round trip matched its checksum");
+  assert.ok(cycles > 0);
+  const stats = await kernel.client.stats();
+  check(`stress: 8 workers, ${pairs} pipes x ${streamBytes / MiB} MiB, ${cycles} file round trips, 0 mismatches, ${stats.calls} calls in ${(performance.now() - started).toFixed(0)} ms`);
+  assert.deepEqual([...(await kernel.client.enosysCounts())], [], "no test call reached an unimplemented syscall");
+  await shutdown(kernel);
+}
+
+console.log(`kernel-host end-to-end test ok (${checks} scenarios)`);
