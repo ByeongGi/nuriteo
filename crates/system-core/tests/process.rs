@@ -337,3 +337,25 @@ fn sigtimedwait_wakes_when_a_blocked_signal_arrives() {
     assert_eq!(replies.len(), 1, "the wait returned");
     assert_eq!(replies[0].ret, i64::from(signal::SIGUSR2));
 }
+
+#[test]
+fn sa_resethand_resets_only_the_handler() {
+    let mut rig = Rig::new();
+    let flags = u64::from(signal::SA_SIGINFO) | u64::from(signal::SA_RESETHAND.cast_unsigned());
+    common::catch(&mut rig.kernel, rig.shell, signal::SIGUSR1, flags);
+    let pid = rig.pid(rig.shell);
+    assert_eq!(
+        rig.raw(rig.shell, nr::KILL, &[pid, i64::from(signal::SIGUSR1)]),
+        0
+    );
+    assert_eq!(rig.take(rig.shell).0, i64::from(signal::SIGUSR1));
+    let mut frame = FrameBuilder::new(nr::RT_SIGACTION, 1);
+    frame
+        .arg(0, i64::from(signal::SIGUSR1))
+        .output(2, system_core::abi::Sigaction::SIZE)
+        .arg(3, 8);
+    let (ret, out) = call(&mut rig.kernel, rig.shell, &frame);
+    assert_eq!(ret, 0);
+    let old = system_core::abi::Sigaction::decode(&out);
+    assert_eq!((old.sa_handler, old.sa_flags), (0, flags));
+}

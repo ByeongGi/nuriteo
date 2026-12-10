@@ -261,7 +261,11 @@ impl Sys<'_> {
         let process = self.tasks.get_mut(pid)?;
         let action = process.actions.get(signal);
         if action.resets() {
-            process.actions.set(signal, Action::DEFAULT);
+            let reset = Action {
+                handler: Handler::Default,
+                ..action
+            };
+            process.actions.set(signal, reset);
         }
         let entry = self.tasks.task_mut(task)?;
         let restore = entry.saved_mask.take().unwrap_or(entry.mask);
