@@ -82,6 +82,10 @@ export class Parser {
     return this.#peek().kind === "eof";
   }
 
+  expansionText(): Word {
+    return this.#word("heredoc");
+  }
+
   /** Every command in the source: for `$(...)`, backquotes and `eval`-like whole-source parses. */
   parseAll(): List {
     const items: ListItem[] = [];
@@ -1063,6 +1067,11 @@ function isDeclaration(word: Word | undefined): boolean {
 function withRedirect(command: Command, redirect: Redirect): Command {
   if (command.kind === "function") return command;
   return { ...command, redirects: [...command.redirects, redirect] } as Command;
+}
+
+/** `text` with its parameter, command and arithmetic expansions parsed, as a prompt or here-document body. */
+export function expansionWord(text: string, bash: boolean): Word {
+  return new Parser(text, { bash, aliases: new Map() }).expansionText();
 }
 
 /** Parses all of `source`; throws `ShellSyntaxError`. */

@@ -6,6 +6,7 @@ import { parkSys, syncSys } from "../../protocol/src/sys/index.ts";
 import type { AsyncSys, Sys } from "../../protocol/src/sys/index.ts";
 import type { Launch } from "../../browser-host/src/kernel/process-host.ts";
 import type { ProcessImage } from "../../browser-host/src/kernel/process-image.ts";
+import { SH_PATH } from "./exec.ts";
 import { Signals } from "./signals.ts";
 
 /**
@@ -201,17 +202,20 @@ export async function runProcess(
   // Node lets a worker whose only work is a pending Atomics.waitAsync exit; this keeps it alive.
   setInterval(() => undefined, KEEP_ALIVE_MS);
   void process.watchSignals((error) => process.fail(error));
-  const program = programs.get(launch.image.path);
+  // An executable with no `#!` and no registered program is a shell script, as execvp's ENOEXEC fallback runs it.
+  const shell = launch.image.kind === "script" && !programs.has(launch.image.path) ? programs.get(SH_PATH) : undefined;
+  const program = shell ?? programs.get(launch.image.path);
   if (program === undefined) {
     process.report(`${launch.image.path}: no such program`);
     return process.exit(NOT_FOUND);
   }
+  const argv = shell === undefined ? launch.image.argv : ["sh", launch.image.path, ...launch.image.argv.slice(1)];
   const context: ProgramContext = {
     sys: process.sys,
     park: process.park,
-    argv: launch.image.argv,
+    argv,
     env: environment(launch.image.envp),
-    image: launch.image,
+    image: { ...launch.image, argv },
     shared: launch.shared,
     signals: process.signals,
     exit: (code) => process.exit(code),

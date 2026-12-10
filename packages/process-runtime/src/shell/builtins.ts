@@ -6,7 +6,7 @@ import { SyscallError } from "../../../protocol/src/kernel-channel/index.ts";
 import { ERRNO, SYSCALL_FLAGS } from "../../../protocol/src/syscall-abi.ts";
 import { waitStatus } from "../../../protocol/src/sys/index.ts";
 import { evaluateArith, ArithError } from "./arith.ts";
-import { BreakSignal, ContinueSignal, ExitSignal, OPTION_LETTERS, OPTION_NAMES, ReturnSignal, ShellFatal, errnoText, isName } from "./shell.ts";
+import { BreakSignal, ContinueSignal, ExitSignal, Interrupt, OPTION_LETTERS, OPTION_NAMES, ReturnSignal, ShellFatal, errnoText, isName } from "./shell.ts";
 import type { Builtin, BuiltinTable, OptionName, Shell } from "./shell.ts";
 import { signalName, signalNames, signalNumber } from "./signals.ts";
 
@@ -587,6 +587,7 @@ function readLine(shell: Shell, raw: boolean): { line: string; eof: boolean } {
       chunk = shell.sys.read(0, seekable ? 4096 : 1);
     } catch (error) {
       if (error instanceof SyscallError && error.errno === ERRNO.EINTR) {
+        if (shell.interrupted) throw new Interrupt();
         if (shell.hasPendingTraps) return { line: "", eof: true };
         continue;
       }

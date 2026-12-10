@@ -847,7 +847,7 @@ export class Shell implements ExpandHost {
         argv,
         envp,
         sigdefault: options.sigdefault ?? this.childDefaults(),
-        ...(options.pgroup === undefined ? {} : { pgroup: options.pgroup })
+        ...(options.pgroup === undefined ? (this.jobs === undefined ? {} : { pgroup: 0 }) : { pgroup: options.pgroup })
       });
     } catch (error) {
       if (!(error instanceof SyscallError)) throw error;
