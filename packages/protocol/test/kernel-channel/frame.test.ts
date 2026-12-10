@@ -1,136 +1,91 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 
 import { ERRNO, FrameError } from "../../src/kernel-channel/errors.ts";
-import { decodeRequest, encodeRequest, FRAME, input, output } from "../../src/kernel-channel/frame.ts";
-import type { FrameRequest } from "../../src/kernel-channel/frame.ts";
+import { decodeRequest, encodeRequest, FRAME, inout, input, iovecIn, iovecOut, output } from "../../src/kernel-channel/frame.ts";
+import type { FrameArg, FrameRequest } from "../../src/kernel-channel/frame.ts";
 
-function hex(fields: readonly string[]): Uint8Array {
-  const digits = fields.join("").replaceAll(" ", "");
-  return Uint8Array.from(digits.match(/../g) ?? [], (pair) => Number.parseInt(pair, 16));
+function hex(digits: string): Uint8Array {
+  const compact = digits.replaceAll(" ", "");
+  if (!/^(?:[0-9a-f]{2})*$/.test(compact)) throw new Error(`bad hex ${digits}`);
+  return Uint8Array.from(compact.match(/../g) ?? [], (pair) => Number.parseInt(pair, 16));
 }
 
-const HEADER_PREFIX = "43434f4e 0200 0000";
-const ZERO_I64 = "0000000000000000";
+function i64(text: string): number | bigint {
+  const value = BigInt(text);
+  return Number.isSafeInteger(Number(value)) ? Number(value) : value;
+}
 
-/**
- * GOLDEN FRAMES, derived by hand from `FrameBuilder::build` in
- * crates/system-core/src/abi/frame.rs (abi 2), not from the TS encoder. The integration step
- * must feed each `bytes` to the Rust `decode_request` and each `rust` builder chain to
- * `FrameBuilder::build` and compare.
- */
-const GOLDEN: readonly { readonly name: string; readonly rust: string; readonly request: FrameRequest; readonly bytes: Uint8Array }[] = [
-  {
-    name: "read: one output",
-    rust: "FrameBuilder::new(63, 7).arg(0, 3).output(1, 16).arg(2, 16).build()",
-    request: { nr: 63, tid: 7, args: [3, output(16), 16] },
-    bytes: hex([
-      HEADER_PREFIX,
-      "3f000000",
-      "07000000",
-      "0300000000000000",
-      "5000000000000000",
-      "1000000000000000",
-      ZERO_I64,
-      ZERO_I64,
-      ZERO_I64,
-      ZERO_I64,
-      "00000000",
-      "10000000",
-      "00".repeat(16)
-    ])
-  },
-  {
-    name: "openat: negative dirfd and a NUL-terminated path",
-    rust: "FrameBuilder::new(56, 1).arg(0, -100).input(1, b\"/a\\0\").arg(2, 0).arg(3, 0).build()",
-    request: { nr: 56, tid: 1, args: [-100, input(new Uint8Array([0x2f, 0x61, 0x00])), 0, 0] },
-    bytes: hex([
-      HEADER_PREFIX,
-      "38000000",
-      "01000000",
-      "9cffffffffffffff",
-      "5000000000000000",
-      ZERO_I64,
-      ZERO_I64,
-      ZERO_I64,
-      ZERO_I64,
-      ZERO_I64,
-      "03000000",
-      "00000000",
-      "2f6100"
-    ])
-  },
-  {
-    name: "two outputs, each with its own offset",
-    rust: "FrameBuilder::new(260, 9).arg(0, -1).output(1, 4).arg(2, 0).output(3, 8).build()",
-    request: { nr: 260, tid: 9, args: [-1, output(4), 0, output(8)] },
-    bytes: hex([
-      HEADER_PREFIX,
-      "04010000",
-      "09000000",
-      "ffffffffffffffff",
-      "5000000000000000",
-      ZERO_I64,
-      "5400000000000000",
-      ZERO_I64,
-      ZERO_I64,
-      ZERO_I64,
-      "00000000",
-      "0c000000",
-      "00".repeat(12)
-    ])
-  },
-  {
-    name: "prlimit64: input then output, outputs start after the inputs",
-    rust: "FrameBuilder::new(261, 2).arg(0, 0).arg(1, 7).input(2, &[1, 2, ..., 16]).output(3, 16).build()",
-    request: {
-      nr: 261,
-      tid: 2,
-      args: [0, 7, input(Uint8Array.from({ length: 16 }, (_value, index) => index + 1)), output(16)]
-    },
-    bytes: hex([
-      HEADER_PREFIX,
-      "05010000",
-      "02000000",
-      ZERO_I64,
-      "0700000000000000",
-      "5000000000000000",
-      "6000000000000000",
-      ZERO_I64,
-      ZERO_I64,
-      ZERO_I64,
-      "10000000",
-      "10000000",
-      "0102030405060708090a0b0c0d0e0f10",
-      "00".repeat(16)
-    ])
-  },
-  {
-    name: "prlimit64 with NULL new_limit and a 64-bit argument",
-    rust: "FrameBuilder::new(261, 2).arg(0, 0).arg(1, 7).arg(2, 0).output(3, 16).arg(4, i64::MIN).build()",
-    request: { nr: 261, tid: 2, args: [0, 7, 0, output(16), -(2n ** 63n)] },
-    bytes: hex([
-      HEADER_PREFIX,
-      "05010000",
-      "02000000",
-      ZERO_I64,
-      "0700000000000000",
-      ZERO_I64,
-      "5000000000000000",
-      "0000000000000080",
-      ZERO_I64,
-      ZERO_I64,
-      "00000000",
-      "10000000",
-      "00".repeat(16)
-    ])
+function buffers(text: string): Uint8Array[] {
+  return text.split(",").map((part) => (part === "-" ? new Uint8Array() : hex(part)));
+}
+
+function regionArg(kind: string, value: string): FrameArg {
+  switch (kind) {
+    case "arg":
+      return i64(value);
+    case "in":
+      return input(hex(value));
+    case "out":
+      return output(Number(value));
+    case "inout":
+      return inout(hex(value));
+    case "iovin":
+      return iovecIn(buffers(value));
+    case "iovout":
+      return iovecOut(value.split(",").map(Number));
+    default:
+      throw new Error(`unknown golden op ${kind}`);
   }
-];
+}
+
+function parseOps(ops: string): FrameRequest {
+  let nr: number | undefined;
+  let tid: number | undefined;
+  const args: FrameArg[] = [];
+  for (const op of ops.split(/\s+/)) {
+    const match = /^([a-z]+?)(\d*)=(.+)$/.exec(op);
+    if (match === null) throw new Error(`bad golden op ${op}`);
+    const [, kind = "", index = "", value = ""] = match;
+    if (kind === "nr") nr = Number(value);
+    else if (kind === "tid") tid = Number(value);
+    else {
+      const at = Number(index);
+      if (index === "" || at < args.length) throw new Error(`golden op ${op} is out of argument order`);
+      while (args.length < at) args.push(0);
+      args.push(regionArg(kind, value));
+    }
+  }
+  if (nr === undefined || tid === undefined) throw new Error(`golden ops ${ops} need nr and tid`);
+  return { nr, tid, args };
+}
+
+type Golden = { readonly name: string; readonly request: FrameRequest; readonly bytes: Uint8Array };
+
+/** Shared with crates/kernel-wasm/tests/golden_frames.rs, which checks the same records against `FrameBuilder`. */
+const GOLDEN: readonly Golden[] = readFileSync(new URL("./golden-frames.txt", import.meta.url), "utf8")
+  .split("\n")
+  .map((line) => line.trim())
+  .filter((line) => line !== "" && !line.startsWith("#"))
+  .map((line) => {
+    const [name, ops, bytes, ...rest] = line.split("|").map((field) => field.trim());
+    if (name === undefined || ops === undefined || bytes === undefined || rest.length > 0) {
+      throw new Error(`bad golden record ${line}`);
+    }
+    return { name, request: parseOps(ops), bytes: hex(bytes) };
+  });
 
 for (const golden of GOLDEN) {
   assert.deepEqual(encodeRequest(golden.request), golden.bytes, `encode matches the Rust builder: ${golden.name}`);
 }
 
-const prlimit = decodeRequest(GOLDEN[3]?.bytes ?? new Uint8Array());
+function golden(prefix: string): Uint8Array {
+  const found = GOLDEN.find((record) => record.name.startsWith(prefix));
+  if (found === undefined) throw new Error(`no golden record ${prefix}`);
+  return found.bytes;
+}
+
+const prlimit = decodeRequest(golden("prlimit64: input then output"));
 assert.equal(prlimit.nr, 261);
 assert.equal(prlimit.tid, 2);
 assert.deepEqual(prlimit.args, [0n, 7n, 80n, 96n, 0n, 0n]);
