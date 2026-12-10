@@ -1,12 +1,13 @@
 import type { Program } from "../runner.ts";
 import { FILES_UTILITIES } from "./files.ts";
+import { SEARCH_UTILITIES } from "./search.ts";
 import { SYSTEM_UTILITIES } from "./system.ts";
 import { TEXT_UTILITIES } from "./text.ts";
 
 /** A utility's module, loaded on first use so a worker pays only for the programs it runs. */
 export type UtilityTable = Readonly<Record<string, () => Promise<Program>>>;
 
-export const UTILITIES: UtilityTable = { ...FILES_UTILITIES, ...TEXT_UTILITIES, ...SYSTEM_UTILITIES };
+export const UTILITIES: UtilityTable = { ...FILES_UTILITIES, ...SEARCH_UTILITIES, ...TEXT_UTILITIES, ...SYSTEM_UTILITIES };
 
 /** Where each utility is installed: both directories, as a merged-/usr Debian resolves either. */
 export const UTILITY_DIRS = ["/usr/bin", "/bin"] as const;
