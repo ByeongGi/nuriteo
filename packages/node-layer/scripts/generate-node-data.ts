@@ -1,0 +1,424 @@
+// Generates src/generated/node-data.ts from the kernel syscall table and Node's own source.
+// Usage: node packages/node-layer/scripts/generate-node-data.ts [--check]
+import fs from "node:fs";
+import path from "node:path";
+
+import { DLOPEN, ERRNO_ALIASES, MODE_BITS, SIGNALS } from "./linux-supplement.ts";
+
+const packageRoot = path.resolve(import.meta.dirname, "..");
+const nodeRoot = path.join(packageRoot, "third_party/node");
+const tablePath = path.resolve(packageRoot, "../protocol/syscalls.json");
+const outPath = path.join(packageRoot, "src/generated/node-data.ts");
+
+/** The build this layer presents itself as: no OpenSSL, inspector, SQLite, or ICU; POSIX. */
+const BUILD_MACROS: ReadonlyMap<string, number> = new Map([
+  ["HAVE_OPENSSL", 0],
+  ["HAVE_INSPECTOR", 0],
+  ["HAVE_SQLITE", 0],
+  ["NODE_HAVE_I18N_SUPPORT", 0],
+  ["HAVE_AMARO", 0],
+  ["NODE_USE_V8_PLATFORM", 1],
+  ["__POSIX__", 1],
+  ["_WIN32", 0],
+  ["_MSC_VER", 0],
+  ["__linux__", 1],
+  ["DEBUG", 0],
+  ["NODE_REPORT", 1],
+  ["OPENSSL_NO_ENGINE", 1],
+  ["NODE_OPENSSL_HAS_QUIC", 0],
+  ["V8_ENABLE_SANDBOX", 0],
+  ["NODE_WANT_INTERNALS", 1]
+]);
+
+const read = (rel: string): string => fs.readFileSync(path.join(nodeRoot, rel), "utf8");
+
+/** C source without comments; string literals are kept whole. */
+const stripComments = (source: string): string =>
+  source.replace(/("(?:[^"\\\n]|\\.)*")|\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, (_match, literal: string | undefined) => literal ?? "");
+
+type Table = { readonly errno: Record<string, number>; readonly flags: Record<string, Record<string, number>> };
+
+function isTable(value: unknown): value is Table {
+  return typeof value === "object" && value !== null && "errno" in value && "flags" in value;
+}
+
+function loadTable(): Map<string, number> {
+  const parsed: unknown = JSON.parse(fs.readFileSync(tablePath, "utf8"));
+  if (!isTable(parsed)) throw new Error(`${tablePath} has no errno and flags groups`);
+  const values = new Map<string, number>(Object.entries(parsed.errno));
+  for (const group of Object.values(parsed.flags)) {
+    for (const [name, value] of Object.entries(group)) {
+      const seen = values.get(name);
+      if (seen !== undefined && seen !== value) throw new Error(`table defines ${name} twice: ${seen} and ${value}`);
+      values.set(name, value);
+    }
+  }
+  return values;
+}
+
+const table = loadTable();
+
+function supplement(): Map<string, number> {
+  const values = new Map<string, number>();
+  const add = (name: string, value: number): void => {
+    if (table.has(name)) throw new Error(`${name} is in syscalls.json now; delete it from linux-supplement.ts`);
+    values.set(name, value);
+  };
+  for (const [name, value] of Object.entries({ ...SIGNALS, ...MODE_BITS, ...DLOPEN })) add(name, value);
+  for (const [alias, target] of Object.entries(ERRNO_ALIASES)) {
+    const value = table.get(target);
+    if (value === undefined) throw new Error(`${alias} aliases ${target}, which syscalls.json lacks`);
+    add(alias, value);
+  }
+  return values;
+}
+
+const linux = new Map([...table, ...supplement()]);
+
+/** `#define NAME value` and enum members from a C header, as far as they are plain numbers. */
+function cDefines(source: string): Map<string, number> {
+  const values = new Map<string, number>();
+  for (const match of source.matchAll(/^\s*#\s*define\s+(\w+)\s+\(?\s*(-?(?:0x[0-9a-fA-F]+|\d+)|'.')\s*\)?\s*(?:\/\*.*)?$/gm)) {
+    const [, name, raw] = match;
+    if (name === undefined || raw === undefined) continue;
+    values.set(name, raw.startsWith("'") ? raw.charCodeAt(1) : Number(raw));
+  }
+  for (const body of source.matchAll(/enum\s*\w*\s*\{([^}]*)\}/g)) {
+    let next = 0;
+    for (const member of (body[1] ?? "").replace(/\/\*[\s\S]*?\*\//g, "").split(",")) {
+      const m = /^\s*(\w+)\s*(?:=\s*(-?(?:0x[0-9a-fA-F]+|\d+)))?\s*$/.exec(member);
+      if (m === null || m[1] === undefined) continue;
+      next = m[2] === undefined ? next : Number(m[2]);
+      if (!values.has(m[1])) values.set(m[1], next);
+      next += 1;
+    }
+  }
+  return values;
+}
+
+/** The lines of `source` that survive its `#if` blocks under BUILD_MACROS and `isDefined`. */
+function preprocess(source: string, isDefined: (name: string) => boolean): string[] {
+  // As the C preprocessor does: `defined(X)` is 0 or 1, and any other unknown identifier is 0.
+  const macroDefined = (name: string): boolean => (BUILD_MACROS.has(name) ? BUILD_MACROS.get(name) !== 0 : isDefined(name));
+  const evaluate = (condition: string): boolean => {
+    const expr = condition
+      .replace(/\/\/.*$|\/\*.*?\*\//g, "")
+      .replace(/defined\s*\(?\s*(\w+)\s*\)?/g, (_m, name: string) => (macroDefined(name) ? "1" : "0"))
+      .replace(/\b[A-Za-z_]\w*\b/g, (name) => String(BUILD_MACROS.get(name) ?? 0))
+      .replace(/(\d+)L\b/g, "$1");
+    if (!/^[\d\s()!&|<>=+\-*xa-fA-F]*$/.test(expr)) throw new Error(`cannot evaluate #if ${condition}`);
+    return Boolean(Function(`return (${expr});`)());
+  };
+  const kept: string[] = [];
+  const stack: { active: boolean; taken: boolean }[] = [];
+  const active = (): boolean => stack.every((frame) => frame.active);
+  for (const line of source.split("\n")) {
+    const directive = /^\s*#\s*(ifdef|ifndef|if|elif|else|endif)\b\s*(.*)$/.exec(line);
+    if (directive === null) {
+      if (active()) kept.push(line);
+      continue;
+    }
+    const [, kind, rest = ""] = directive;
+    const top = stack.at(-1);
+    switch (kind) {
+      case "ifdef":
+      case "ifndef":
+      case "if": {
+        const outer = active();
+        const name = rest.trim().split(/\s/)[0] ?? "";
+        const value = !outer
+          ? false
+          : kind === "if"
+            ? evaluate(rest)
+            : (BUILD_MACROS.has(name) ? BUILD_MACROS.get(name) !== 0 : isDefined(name)) === (kind === "ifdef");
+        stack.push({ active: value, taken: value });
+        break;
+      }
+      case "elif":
+        if (top === undefined) throw new Error("#elif without #if");
+        top.active = !top.taken && stack.slice(0, -1).every((frame) => frame.active) && evaluate(rest);
+        top.taken ||= top.active;
+        break;
+      case "else":
+        if (top === undefined) throw new Error("#else without #if");
+        top.active = !top.taken && stack.slice(0, -1).every((frame) => frame.active);
+        top.taken = true;
+        break;
+      case "endif":
+        stack.pop();
+        break;
+    }
+    if (active() && kind !== undefined && /^\s*#\s*define/.test(line)) kept.push(line);
+  }
+  return kept;
+}
+
+// ---- constants binding
+
+const uvHeaders = cDefines(read("deps/uv/include/uv.h") + read("deps/uv/include/uv/unix.h"));
+const nodeHeaders = cDefines(read("src/node_constants.h") + read("src/tracing/trace_event_common.h"));
+
+function constantValue(name: string, local: ReadonlyMap<string, string>): number | undefined {
+  const alias = local.get(name);
+  if (alias !== undefined) return constantValue(alias, local);
+  return linux.get(name) ?? uvHeaders.get(name) ?? nodeHeaders.get(name);
+}
+
+function constantsBinding(): Record<string, Record<string, number>> {
+  const source = read("src/node_constants.cc");
+  const groups: Record<string, Record<string, number>> = {};
+  const unknown: string[] = [];
+  for (const fn of source.matchAll(/^void (Define\w+Constants)\(Local<Object> target\) \{\n([\s\S]*?)^\}/gm)) {
+    const [, name, body = ""] = fn;
+    if (name === undefined) continue;
+    const local = new Map<string, string>();
+    const lines = preprocess(body, (macro) => local.has(macro) || constantValue(macro, local) !== undefined);
+    const group: Record<string, number> = {};
+    for (const line of lines) {
+      const define = /^\s*#\s*define\s+(\w+)\s+(\w+)\s*$/.exec(line);
+      if (define?.[1] !== undefined && define[2] !== undefined) local.set(define[1], define[2]);
+      const constant = /NODE_DEFINE_CONSTANT\(target,\s*(\w+)\)/.exec(line);
+      if (constant?.[1] === undefined) continue;
+      const value = constantValue(constant[1], local);
+      if (value === undefined) unknown.push(`${name}.${constant[1]}`);
+      else group[constant[1]] = value;
+    }
+    groups[name] = group;
+  }
+  if (unknown.length > 0) throw new Error(`no Linux value for ${unknown.join(", ")}`);
+  const pick = (name: string): Record<string, number> => groups[name] ?? {};
+  return {
+    "os.dlopen": pick("DefineDLOpenConstants"),
+    "os.errno": { ...pick("DefineErrnoConstants"), ...pick("DefineWindowsErrorConstants") },
+    "os.signals": pick("DefineSignalConstants"),
+    "os.priority": pick("DefinePriorityConstants"),
+    os: { UV_UDP_REUSEADDR: constantValue("UV_UDP_REUSEADDR", new Map()) ?? 0 },
+    fs: pick("DefineFsConstants"),
+    crypto: pick("DefineCryptoConstants"),
+    trace: pick("DefineTraceConstants"),
+    internal: pick("DefineInternalConstants")
+  };
+}
+
+// ---- uv error map
+
+function uvErrors(): [string, number, string][] {
+  const errnoHeader = read("deps/uv/include/uv/errno.h");
+  const fallbacks = cDefines(errnoHeader);
+  const entries: [string, number, string][] = [];
+  for (const match of read("deps/uv/include/uv.h").matchAll(/XX\((\w+),\s*"([^"]*)"\)/g)) {
+    const [, name, message] = match;
+    if (name === undefined || message === undefined) continue;
+    const systemBacked = new RegExp(`#if defined\\(${name}\\) && !defined\\(_WIN32\\)`).test(errnoHeader);
+    const value = systemBacked && linux.has(name) ? -(linux.get(name) ?? 0) : fallbacks.get(`UV__${name}`);
+    if (value === undefined) throw new Error(`no value for UV_${name}`);
+    entries.push([name, value, message]);
+  }
+  return entries;
+}
+
+// ---- symbols
+
+function symbolList(macro: string): [string, string][] {
+  const source = read("src/env_properties.h");
+  const start = source.indexOf(`#define ${macro}(V)`);
+  const body = source.slice(start, source.indexOf("\n\n", start));
+  return [...body.matchAll(/V\((\w+),\s*"([^"]+)"\)/g)].map((m) => [m[1] ?? "", m[2] ?? ""]);
+}
+
+// ---- CLI options
+
+type OptionType = "boolean" | "integer" | "uinteger" | "string" | "stringList" | "hostPort" | "v8" | "noop";
+type OptionValue = boolean | number | string | readonly string[] | { readonly host: string; readonly port: number } | undefined;
+type OptionInfo = { readonly name: string; readonly type: OptionType; readonly helpText: string; readonly envVarSettings: number; readonly defaultIsTrue: boolean; readonly value: OptionValue };
+
+function cppString(expr: string): string {
+  return [...expr.matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((m) => JSON.parse(`"${m[1] ?? ""}"`) as string).join("");
+}
+
+function splitArgs(text: string): string[] {
+  const args: string[] = [];
+  let depth = 0;
+  let quoted = false;
+  let current = "";
+  for (let i = 0; i < text.length; i += 1) {
+    const c = text[i] ?? "";
+    if (quoted) {
+      current += c;
+      if (c === "\\") current += text[++i] ?? "";
+      else if (c === '"') quoted = false;
+      continue;
+    }
+    if (c === '"') quoted = true;
+    if (c === "(" || c === "{" || c === "<") depth += 1;
+    if (c === ")" || c === "}" || c === ">") depth -= 1;
+    if (c === "," && depth === 0) {
+      args.push(current.trim());
+      current = "";
+    } else current += c;
+  }
+  if (current.trim() !== "") args.push(current.trim());
+  return args;
+}
+
+/** Each `class X : public Options` member: its C++ type and initializer. */
+function optionMembers(): Map<string, { type: string; init: string | undefined; statics: Map<string, string> }> {
+  const header = preprocess(stripComments(read("src/node_options.h")), () => false).join("\n");
+  const members = new Map<string, { type: string; init: string | undefined; statics: Map<string, string> }>();
+  for (const cls of header.matchAll(/^class (\w+) : public Options \{([\s\S]*?)^\};/gm)) {
+    const [, className, body = ""] = cls;
+    const statics = new Map<string, string>();
+    for (const s of body.matchAll(/static const \w+ (\w+) = ([^;]+);/g)) statics.set(s[1] ?? "", s[2] ?? "");
+    for (const m of body.matchAll(/^\s+(bool|std::string|std::vector<std::string>|int64_t|uint64_t|HostPort)\s+(\w+)\s*(?:=\s*([^;]+)|(\{[^;]*\}))?;/gm)) {
+      members.set(`${className}::${m[2] ?? ""}`, { type: m[1] ?? "", init: m[3] ?? m[4], statics });
+    }
+  }
+  return members;
+}
+
+function evalNumber(expr: string, statics: ReadonlyMap<string, string>): number {
+  const resolved = expr.replace(/\b[A-Za-z_]\w*\b/g, (id) => {
+    const value = statics.get(id) ?? BUILD_MACROS.get(id)?.toString();
+    if (value === undefined) throw new Error(`unknown identifier ${id} in ${expr}`);
+    return `(${value})`;
+  });
+  if (!/^[\d\s+\-*()]+$/.test(resolved)) throw new Error(`not a numeric expression: ${expr}`);
+  return Function(`return ${resolved}`)() as number;
+}
+
+function defaultValue(type: string, init: string | undefined, statics: ReadonlyMap<string, string>, defaultIsTrue: boolean): OptionValue {
+  switch (type) {
+    case "bool":
+      if (defaultIsTrue) return true;
+      if (init === undefined) return false;
+      if (init === "true" || init === "false") return init === "true";
+      return evalNumber(init, statics) !== 0;
+    case "std::string":
+      return init === undefined ? "" : cppString(init);
+    case "std::vector<std::string>":
+      return init === undefined ? [] : [...init.matchAll(/"([^"]*)"/g)].map((m) => m[1] ?? "");
+    case "int64_t":
+    case "uint64_t":
+      return init === undefined ? 0 : evalNumber(init, statics);
+    case "HostPort": {
+      const [host = "", port = "0"] = splitArgs((init ?? "{}").slice(1, -1));
+      return { host: cppString(host), port: evalNumber(port.replace("kDefaultInspectorPort", "9229"), statics) };
+    }
+    default:
+      throw new Error(`unhandled option type ${type}`);
+  }
+}
+
+const TYPE_OF: Record<string, OptionType> = {
+  bool: "boolean",
+  "std::string": "string",
+  "std::vector<std::string>": "stringList",
+  int64_t: "integer",
+  uint64_t: "uinteger",
+  HostPort: "hostPort"
+};
+
+const ENV_SETTINGS: Record<string, number> = { kAllowedInEnvvar: 0, kDisallowedInEnvvar: 1 };
+
+function cliOptions(): { options: OptionInfo[]; aliases: [string, string[]][] } {
+  const members = optionMembers();
+  const source = preprocess(stripComments(read("src/node_options.cc")), () => false).join("\n");
+  const options = new Map<string, OptionInfo>();
+  const aliases: [string, string[]][] = [];
+  for (const call of source.matchAll(/\b(AddOption|AddAlias)\(((?:[^;])*?)\);/g)) {
+    const args = splitArgs(call[2] ?? "");
+    if (call[1] === "AddAlias") {
+      const [from = "", to = ""] = args;
+      aliases.push([cppString(from), to.startsWith("{") ? splitArgs(to.slice(1, -1)).map(cppString) : [cppString(to)]]);
+      continue;
+    }
+    const [nameExpr = "", helpExpr = "", field = "", env = "kDisallowedInEnvvar", defaultArg] = args;
+    const name = cppString(nameExpr);
+    const envVarSettings = ENV_SETTINGS[env];
+    if (envVarSettings === undefined) throw new Error(`${name}: unknown env setting ${env}`);
+    const defaultIsTrue = defaultArg === "true";
+    const base = { name, helpText: cppString(helpExpr), envVarSettings, defaultIsTrue };
+    if (field.startsWith("V8Option") || field.startsWith("NoOp")) {
+      options.set(name, { ...base, type: field.startsWith("V8Option") ? "v8" : "noop", value: undefined });
+      continue;
+    }
+    const member = /&(\w+::\w+)/.exec(field)?.[1];
+    const decl = member === undefined ? undefined : members.get(member);
+    if (decl === undefined) throw new Error(`${name}: no member for ${field}`);
+    const type = TYPE_OF[decl.type];
+    if (type === undefined) throw new Error(`${name}: unknown type ${decl.type}`);
+    options.set(name, { ...base, type, value: defaultValue(decl.type, decl.init, decl.statics, defaultIsTrue) });
+  }
+  return { options: [...options.values()].sort((a, b) => (a.name < b.name ? -1 : 1)), aliases };
+}
+
+// ---- versions
+
+function versions(): Record<string, string> {
+  const node = cDefines(read("src/node_version.h"));
+  const uv = cDefines(read("deps/uv/include/uv/version.h"));
+  const v8 = cDefines(read("deps/v8/include/v8-version.h"));
+  const acorn: unknown = JSON.parse(read("deps/acorn/acorn/package.json"));
+  const acornVersion = typeof acorn === "object" && acorn !== null && "version" in acorn ? String(acorn.version) : "";
+  return {
+    node: `${node.get("NODE_MAJOR_VERSION")}.${node.get("NODE_MINOR_VERSION")}.${node.get("NODE_PATCH_VERSION")}`,
+    acorn: acornVersion,
+    uv: `${uv.get("UV_VERSION_MAJOR")}.${uv.get("UV_VERSION_MINOR")}.${uv.get("UV_VERSION_PATCH")}`,
+    v8: `${v8.get("V8_MAJOR_VERSION")}.${v8.get("V8_MINOR_VERSION")}.${v8.get("V8_BUILD_NUMBER")}.${v8.get("V8_PATCH_LEVEL")}`,
+    modules: String(node.get("NODE_MODULE_VERSION"))
+  };
+}
+
+// ---- output
+
+function render(): string {
+  const constants = constantsBinding();
+  const { options, aliases } = cliOptions();
+  const json = (value: unknown): string => JSON.stringify(value, null, 2);
+  return [
+    "// Generated by packages/node-layer/scripts/generate-node-data.ts from packages/protocol/syscalls.json,",
+    "// scripts/linux-supplement.ts, and third_party/node. Do not edit by hand.",
+    "",
+    `export const NODE_VERSIONS = ${json(versions())} as const;`,
+    "",
+    `export const PRIVATE_SYMBOLS = ${json(symbolList("PER_ISOLATE_PRIVATE_SYMBOL_PROPERTIES"))} as const;`,
+    "",
+    `export const PER_ISOLATE_SYMBOLS = ${json(symbolList("PER_ISOLATE_SYMBOL_PROPERTIES"))} as const;`,
+    "",
+    `export const OS_CONSTANTS = ${json(constants["os"])} as const;`,
+    `export const ERRNO_CONSTANTS: Readonly<Record<string, number>> = ${json(constants["os.errno"])};`,
+    `export const SIGNAL_CONSTANTS: Readonly<Record<string, number>> = ${json(constants["os.signals"])};`,
+    `export const PRIORITY_CONSTANTS: Readonly<Record<string, number>> = ${json(constants["os.priority"])};`,
+    `export const DLOPEN_CONSTANTS: Readonly<Record<string, number>> = ${json(constants["os.dlopen"])};`,
+    `export const FS_CONSTANTS: Readonly<Record<string, number>> = ${json(constants["fs"])};`,
+    `export const CRYPTO_CONSTANTS: Readonly<Record<string, number>> = ${json(constants["crypto"])};`,
+    `export const TRACE_CONSTANTS: Readonly<Record<string, number>> = ${json(constants["trace"])};`,
+    `export const INTERNAL_CONSTANTS: Readonly<Record<string, number>> = ${json(constants["internal"])};`,
+    "",
+    "/** libuv's error map on Linux: name, code, message. */",
+    `export const UV_ERRORS: readonly (readonly [string, number, string])[] = ${json(uvErrors())};`,
+    "",
+    "export type CliOptionType = \"boolean\" | \"integer\" | \"uinteger\" | \"string\" | \"stringList\" | \"hostPort\" | \"v8\" | \"noop\";",
+    "export type CliOptionValue = boolean | number | string | readonly string[] | { readonly host: string; readonly port: number } | undefined;",
+    "export type CliOption = { readonly name: string; readonly type: CliOptionType; readonly helpText: string; readonly envVarSettings: number; readonly defaultIsTrue: boolean; readonly value: CliOptionValue };",
+    "",
+    "/** Every option Node's parser defines, with its default for this build (no OpenSSL, inspector, SQLite, ICU). */",
+    `export const CLI_OPTIONS: readonly CliOption[] = ${json(options)};`,
+    "",
+    `export const CLI_ALIASES: readonly (readonly [string, readonly string[]])[] = ${json(aliases)};`,
+    ""
+  ].join("\n");
+}
+
+const output = render();
+if (process.argv.includes("--check")) {
+  if (!fs.existsSync(outPath) || fs.readFileSync(outPath, "utf8") !== output) {
+    console.error(`${path.relative(process.cwd(), outPath)} is stale; run node packages/node-layer/scripts/generate-node-data.ts`);
+    process.exit(1);
+  }
+  console.log("node-data.ts is up to date");
+} else {
+  fs.mkdirSync(path.dirname(outPath), { recursive: true });
+  fs.writeFileSync(outPath, output);
+  console.log(`wrote ${path.relative(process.cwd(), outPath)}`);
+}
