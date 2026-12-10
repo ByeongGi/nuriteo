@@ -1,7 +1,11 @@
 //! What one process does to others: signal delivery, stops, exits, and reaping.
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use crate::abi::{Siginfo, signal as sig};
-use crate::file;
+use crate::file::pty::Pty;
+use crate::file::{self, OpenFile};
 use crate::host::Host;
 use crate::vfs::Vfs;
 use crate::wait::{WaitKey, WaitQueues};
@@ -315,19 +319,80 @@ impl Sys<'_> {
         self.waits.fire(WaitKey::ChildOf(parent));
     }
 
+    /// Drops one reference to an open file; closing the last master of a pty hangs it up.
+    pub(crate) fn release(&mut self, file: Rc<OpenFile>) {
+        let mut woken = Vec::new();
+        let hung_up = file::release(file, self.vfs, &mut woken);
+        for key in woken {
+            self.waits.fire(key);
+        }
+        if let Some(pty) = hung_up {
+            self.hangup(&pty);
+        }
+    }
+
+    /// Linux `tty_vhangup` of a slave whose master closed: the session loses its terminal and
+    /// its leader gets `SIGHUP` and `SIGCONT`.
+    fn hangup(&mut self, pty: &Rc<RefCell<Pty>>) {
+        let Some(sid) = pty.borrow().session else {
+            return;
+        };
+        self.forget_tty(pty, sid);
+        if self.tasks.live(sid).is_some_and(|leader| leader.sid == sid) {
+            for signal in [Signal::HUP, Signal::CONT] {
+                let sent = info(signal, sig::SI_KERNEL.cast_signed(), 0, 0);
+                self.send(Target::Process(sid), signal, sent);
+            }
+        }
+    }
+
+    /// Linux `disassociate_ctty` for a session leader: the foreground group gets `SIGHUP`, and
+    /// `SIGCONT` too unless the leader is exiting; the session loses its terminal.
+    pub(crate) fn disassociate(&mut self, leader: Pid, exiting: bool) {
+        let Some(pty) = self
+            .tasks
+            .get(leader)
+            .and_then(|process| process.ctty.clone())
+        else {
+            return;
+        };
+        let pgrp = pty.borrow().pgrp;
+        if let Some(pgrp) = pgrp {
+            self.send_group(pgrp, Signal::HUP);
+            if !exiting {
+                self.send_group(pgrp, Signal::CONT);
+            }
+        }
+        self.forget_tty(&pty, leader);
+    }
+
+    /// Clears `pty` as the terminal of session `sid` and of every process in it.
+    fn forget_tty(&mut self, pty: &Rc<RefCell<Pty>>, sid: Pid) {
+        let mut inner = pty.borrow_mut();
+        inner.session = None;
+        inner.pgrp = None;
+        drop(inner);
+        for process in self.tasks.processes_mut() {
+            if process.sid == sid
+                && process
+                    .ctty
+                    .as_ref()
+                    .is_some_and(|ctty| Rc::ptr_eq(ctty, pty))
+            {
+                process.ctty = None;
+            }
+        }
+    }
+
     /// Ends one task; the process exits with `code` when it was the last.
     pub(crate) fn exit_task(&mut self, task: TaskId, code: u8) {
         let Some(pid) = self.tasks.pid_of(task) else {
             return;
         };
-        let mut woken = Vec::new();
         for parked in self.waits.cancel_task(task) {
             for (_, pinned) in parked.state.pins {
-                file::release(pinned, self.vfs, &mut woken);
+                self.release(pinned);
             }
-        }
-        for key in woken {
-            self.waits.fire(key);
         }
         if self.tasks.remove_task(task) {
             self.exit(pid, ExitStatus::Exited(code));
@@ -354,22 +419,26 @@ impl Sys<'_> {
         process.report = None;
         process.shared = super::signal::Pending::default();
         let cwd = process.cwd;
-        let mut woken = Vec::new();
         for task in tasks {
             for parked in self.waits.cancel_task(task) {
                 for (_, pinned) in parked.state.pins {
-                    file::release(pinned, self.vfs, &mut woken);
+                    self.release(pinned);
                 }
             }
             self.tasks.remove_task(task);
         }
         for (_, entry) in fds.into_entries() {
-            file::release(entry.file, self.vfs, &mut woken);
+            self.release(entry.file);
         }
         self.vfs.release(cwd);
-        for key in woken {
-            self.waits.fire(key);
+        if self
+            .tasks
+            .get(pid)
+            .is_some_and(|process| process.sid == pid)
+        {
+            self.disassociate(pid, true);
         }
+        self.tasks.get_mut(pid).expect("zombies stay").ctty = None;
         if started == Started::Yes {
             self.host.stop_process(pid);
         }

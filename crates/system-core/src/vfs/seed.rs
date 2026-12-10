@@ -41,6 +41,9 @@ const SEED: &[Seed] = &[
     Seed::Device("/dev/full", 1, 7),
     Seed::Device("/dev/random", 1, 8),
     Seed::Device("/dev/urandom", 1, 9),
+    Seed::Device("/dev/tty", 5, 0),
+    Seed::Device("/dev/ptmx", 5, 2),
+    Seed::Dir("/dev/pts", 0o755, Cred::ROOT),
     Seed::Symlink("/dev/fd", "/proc/self/fd"),
     Seed::Symlink("/dev/stdin", "/proc/self/fd/0"),
     Seed::Symlink("/dev/stdout", "/proc/self/fd/1"),
@@ -92,7 +95,7 @@ pub(super) fn populate(vfs: &mut Vfs, now: Timespec) {
 }
 
 /// The stored directory holding the last component of an absolute seed path, crossing mounts.
-fn parent(vfs: &Vfs, path: &str) -> (InodeId, Vec<u8>) {
+pub(super) fn parent(vfs: &Vfs, path: &str) -> (InodeId, Vec<u8>) {
     let mut parts: Vec<&str> = path.split('/').filter(|part| !part.is_empty()).collect();
     let name = parts.pop().expect("seed paths name an entry");
     let mut dir = vfs.root();

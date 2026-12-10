@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use crate::abi::{Errno, Fd, Request, Syscall, decode_request, set_frame_ret, signal};
-use crate::file::{self, FdTable, OpenFile};
+use crate::file::{FdTable, OpenFile};
 use crate::host::{Host, HostEvent};
 use crate::syscall::{self, Stop};
 use crate::task::control::{Started, Sys};
@@ -268,12 +268,8 @@ impl Kernel {
 
     /// Drops the file references a finished or cancelled call held.
     fn release_pins(&mut self, pins: Vec<(Fd, Rc<OpenFile>)>) {
-        let mut woken = Vec::new();
         for (_, pinned) in pins {
-            file::release(pinned, &mut self.vfs, &mut woken);
-        }
-        for key in woken {
-            self.waits.fire(key);
+            self.sys().release(pinned);
         }
     }
 

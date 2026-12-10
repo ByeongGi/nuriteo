@@ -1870,6 +1870,38 @@ pub mod ioctl {
     pub const FIOASYNC: u32 = 21586;
     /// `FIOQSIZE`.
     pub const FIOQSIZE: u32 = 21600;
+    /// `TCSETS`.
+    pub const TCSETS: u32 = 21506;
+    /// `TCSETSW`.
+    pub const TCSETSW: u32 = 21507;
+    /// `TCSETSF`.
+    pub const TCSETSF: u32 = 21508;
+    /// `TCSBRK`.
+    pub const TCSBRK: u32 = 21513;
+    /// `TCXONC`.
+    pub const TCXONC: u32 = 21514;
+    /// `TCFLSH`.
+    pub const TCFLSH: u32 = 21515;
+    /// `TIOCSCTTY`.
+    pub const TIOCSCTTY: u32 = 21518;
+    /// `TIOCGPGRP`.
+    pub const TIOCGPGRP: u32 = 21519;
+    /// `TIOCSPGRP`.
+    pub const TIOCSPGRP: u32 = 21520;
+    /// `TIOCOUTQ`.
+    pub const TIOCOUTQ: u32 = 21521;
+    /// `TIOCSWINSZ`.
+    pub const TIOCSWINSZ: u32 = 21524;
+    /// `TIOCNOTTY`.
+    pub const TIOCNOTTY: u32 = 21538;
+    /// `TIOCGSID`.
+    pub const TIOCGSID: u32 = 21545;
+    /// `TIOCGPTN`.
+    pub const TIOCGPTN: u32 = 2147767344;
+    /// `TIOCSPTLCK`.
+    pub const TIOCSPTLCK: u32 = 1074025521;
+    /// `TIOCGPTPEER`.
+    pub const TIOCGPTPEER: u32 = 21569;
 }
 
 /// `magic` constants.
@@ -2150,6 +2182,130 @@ pub mod spawn {
     pub const SPAWN_CHDIR: u32 = 4;
     /// `SPAWN_FCHDIR`.
     pub const SPAWN_FCHDIR: u32 = 5;
+}
+
+/// `termios` constants.
+pub mod termios {
+    /// `IGNBRK`.
+    pub const IGNBRK: u32 = 1;
+    /// `BRKINT`.
+    pub const BRKINT: u32 = 2;
+    /// `IGNPAR`.
+    pub const IGNPAR: u32 = 4;
+    /// `PARMRK`.
+    pub const PARMRK: u32 = 8;
+    /// `INPCK`.
+    pub const INPCK: u32 = 16;
+    /// `ISTRIP`.
+    pub const ISTRIP: u32 = 32;
+    /// `INLCR`.
+    pub const INLCR: u32 = 64;
+    /// `IGNCR`.
+    pub const IGNCR: u32 = 128;
+    /// `ICRNL`.
+    pub const ICRNL: u32 = 256;
+    /// `IUCLC`.
+    pub const IUCLC: u32 = 512;
+    /// `IXON`.
+    pub const IXON: u32 = 1024;
+    /// `IXANY`.
+    pub const IXANY: u32 = 2048;
+    /// `IXOFF`.
+    pub const IXOFF: u32 = 4096;
+    /// `IMAXBEL`.
+    pub const IMAXBEL: u32 = 8192;
+    /// `IUTF8`.
+    pub const IUTF8: u32 = 16384;
+    /// `OPOST`.
+    pub const OPOST: u32 = 1;
+    /// `OLCUC`.
+    pub const OLCUC: u32 = 2;
+    /// `ONLCR`.
+    pub const ONLCR: u32 = 4;
+    /// `OCRNL`.
+    pub const OCRNL: u32 = 8;
+    /// `ONOCR`.
+    pub const ONOCR: u32 = 16;
+    /// `ONLRET`.
+    pub const ONLRET: u32 = 32;
+    /// `B38400`.
+    pub const B38400: u32 = 15;
+    /// `CS8`.
+    pub const CS8: u32 = 48;
+    /// `CREAD`.
+    pub const CREAD: u32 = 128;
+    /// `HUPCL`.
+    pub const HUPCL: u32 = 1024;
+    /// `CLOCAL`.
+    pub const CLOCAL: u32 = 2048;
+    /// `ISIG`.
+    pub const ISIG: u32 = 1;
+    /// `ICANON`.
+    pub const ICANON: u32 = 2;
+    /// `ECHO`.
+    pub const ECHO: u32 = 8;
+    /// `ECHOE`.
+    pub const ECHOE: u32 = 16;
+    /// `ECHOK`.
+    pub const ECHOK: u32 = 32;
+    /// `ECHONL`.
+    pub const ECHONL: u32 = 64;
+    /// `NOFLSH`.
+    pub const NOFLSH: u32 = 128;
+    /// `TOSTOP`.
+    pub const TOSTOP: u32 = 256;
+    /// `ECHOCTL`.
+    pub const ECHOCTL: u32 = 512;
+    /// `ECHOPRT`.
+    pub const ECHOPRT: u32 = 1024;
+    /// `ECHOKE`.
+    pub const ECHOKE: u32 = 2048;
+    /// `FLUSHO`.
+    pub const FLUSHO: u32 = 4096;
+    /// `PENDIN`.
+    pub const PENDIN: u32 = 16384;
+    /// `IEXTEN`.
+    pub const IEXTEN: u32 = 32768;
+    /// `VINTR`.
+    pub const VINTR: u32 = 0;
+    /// `VQUIT`.
+    pub const VQUIT: u32 = 1;
+    /// `VERASE`.
+    pub const VERASE: u32 = 2;
+    /// `VKILL`.
+    pub const VKILL: u32 = 3;
+    /// `VEOF`.
+    pub const VEOF: u32 = 4;
+    /// `VTIME`.
+    pub const VTIME: u32 = 5;
+    /// `VMIN`.
+    pub const VMIN: u32 = 6;
+    /// `VSWTC`.
+    pub const VSWTC: u32 = 7;
+    /// `VSTART`.
+    pub const VSTART: u32 = 8;
+    /// `VSTOP`.
+    pub const VSTOP: u32 = 9;
+    /// `VSUSP`.
+    pub const VSUSP: u32 = 10;
+    /// `VEOL`.
+    pub const VEOL: u32 = 11;
+    /// `VREPRINT`.
+    pub const VREPRINT: u32 = 12;
+    /// `VDISCARD`.
+    pub const VDISCARD: u32 = 13;
+    /// `VWERASE`.
+    pub const VWERASE: u32 = 14;
+    /// `VLNEXT`.
+    pub const VLNEXT: u32 = 15;
+    /// `VEOL2`.
+    pub const VEOL2: u32 = 16;
+    /// `TCIFLUSH`.
+    pub const TCIFLUSH: u32 = 0;
+    /// `TCOFLUSH`.
+    pub const TCOFLUSH: u32 = 1;
+    /// `TCIOFLUSH`.
+    pub const TCIOFLUSH: u32 = 2;
 }
 
 /// aarch64 Linux `stat` with padding omitted.
@@ -3522,6 +3678,126 @@ impl NuriteoSpawnAction {
     }
 }
 
+/// aarch64 Linux `termios` with padding omitted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct Termios {
+    /// `c_iflag` field.
+    pub c_iflag: u32,
+    /// `c_oflag` field.
+    pub c_oflag: u32,
+    /// `c_cflag` field.
+    pub c_cflag: u32,
+    /// `c_lflag` field.
+    pub c_lflag: u32,
+    /// `c_line` field.
+    pub c_line: u8,
+    /// `c_cc` field.
+    pub c_cc: [u8; 19],
+}
+
+impl Termios {
+    /// Byte size of the encoded struct.
+    pub const SIZE: usize = 36;
+    /// Byte offset of `c_iflag`.
+    pub const OFFSET_C_IFLAG: usize = 0;
+    /// Byte offset of `c_oflag`.
+    pub const OFFSET_C_OFLAG: usize = 4;
+    /// Byte offset of `c_cflag`.
+    pub const OFFSET_C_CFLAG: usize = 8;
+    /// Byte offset of `c_lflag`.
+    pub const OFFSET_C_LFLAG: usize = 12;
+    /// Byte offset of `c_line`.
+    pub const OFFSET_C_LINE: usize = 16;
+    /// Byte offset of `c_cc`.
+    pub const OFFSET_C_CC: usize = 17;
+
+    /// Writes the struct into the first `SIZE` bytes of `out`, zeroing padding.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `out` is shorter than `SIZE`.
+    pub fn encode(&self, out: &mut [u8]) {
+        out[..Self::SIZE].fill(0);
+        out[0..4].copy_from_slice(&self.c_iflag.to_le_bytes());
+        out[4..8].copy_from_slice(&self.c_oflag.to_le_bytes());
+        out[8..12].copy_from_slice(&self.c_cflag.to_le_bytes());
+        out[12..16].copy_from_slice(&self.c_lflag.to_le_bytes());
+        out[16..17].copy_from_slice(&self.c_line.to_le_bytes());
+        out[17..36].copy_from_slice(&self.c_cc);
+    }
+
+    /// Reads the struct from the first `SIZE` bytes of `bytes`.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `bytes` is shorter than `SIZE`.
+    #[must_use]
+    pub fn decode(bytes: &[u8]) -> Self {
+        Self {
+            c_iflag: u32::from_le_bytes(field(bytes, 0)),
+            c_oflag: u32::from_le_bytes(field(bytes, 4)),
+            c_cflag: u32::from_le_bytes(field(bytes, 8)),
+            c_lflag: u32::from_le_bytes(field(bytes, 12)),
+            c_line: u8::from_le_bytes(field(bytes, 16)),
+            c_cc: field(bytes, 17),
+        }
+    }
+}
+
+/// aarch64 Linux `winsize` with padding omitted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct Winsize {
+    /// `ws_row` field.
+    pub ws_row: u16,
+    /// `ws_col` field.
+    pub ws_col: u16,
+    /// `ws_xpixel` field.
+    pub ws_xpixel: u16,
+    /// `ws_ypixel` field.
+    pub ws_ypixel: u16,
+}
+
+impl Winsize {
+    /// Byte size of the encoded struct.
+    pub const SIZE: usize = 8;
+    /// Byte offset of `ws_row`.
+    pub const OFFSET_WS_ROW: usize = 0;
+    /// Byte offset of `ws_col`.
+    pub const OFFSET_WS_COL: usize = 2;
+    /// Byte offset of `ws_xpixel`.
+    pub const OFFSET_WS_XPIXEL: usize = 4;
+    /// Byte offset of `ws_ypixel`.
+    pub const OFFSET_WS_YPIXEL: usize = 6;
+
+    /// Writes the struct into the first `SIZE` bytes of `out`, zeroing padding.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `out` is shorter than `SIZE`.
+    pub fn encode(&self, out: &mut [u8]) {
+        out[..Self::SIZE].fill(0);
+        out[0..2].copy_from_slice(&self.ws_row.to_le_bytes());
+        out[2..4].copy_from_slice(&self.ws_col.to_le_bytes());
+        out[4..6].copy_from_slice(&self.ws_xpixel.to_le_bytes());
+        out[6..8].copy_from_slice(&self.ws_ypixel.to_le_bytes());
+    }
+
+    /// Reads the struct from the first `SIZE` bytes of `bytes`.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `bytes` is shorter than `SIZE`.
+    #[must_use]
+    pub fn decode(bytes: &[u8]) -> Self {
+        Self {
+            ws_row: u16::from_le_bytes(field(bytes, 0)),
+            ws_col: u16::from_le_bytes(field(bytes, 2)),
+            ws_xpixel: u16::from_le_bytes(field(bytes, 4)),
+            ws_ypixel: u16::from_le_bytes(field(bytes, 6)),
+        }
+    }
+}
+
 fn field<const N: usize>(bytes: &[u8], offset: usize) -> [u8; N] {
     let mut out = [0; N];
     out.copy_from_slice(&bytes[offset..offset + N]);
@@ -4359,6 +4635,42 @@ pub enum IoctlRequest<'f> {
     Fionread(&'f mut [u8]),
     /// `FIOQSIZE` with its output bytes.
     Fioqsize(&'f mut [u8]),
+    /// `TCGETS` with its output bytes.
+    Tcgets(&'f mut [u8]),
+    /// `TCSETS` with its input bytes.
+    Tcsets(&'f [u8]),
+    /// `TCSETSW` with its input bytes.
+    Tcsetsw(&'f [u8]),
+    /// `TCSETSF` with its input bytes.
+    Tcsetsf(&'f [u8]),
+    /// `TIOCGWINSZ` with its output bytes.
+    Tiocgwinsz(&'f mut [u8]),
+    /// `TIOCSWINSZ` with its input bytes.
+    Tiocswinsz(&'f [u8]),
+    /// `TIOCGPGRP` with its output bytes.
+    Tiocgpgrp(&'f mut [u8]),
+    /// `TIOCSPGRP` with its input bytes.
+    Tiocspgrp(&'f [u8]),
+    /// `TIOCGSID` with its output bytes.
+    Tiocgsid(&'f mut [u8]),
+    /// `TIOCGPTN` with its output bytes.
+    Tiocgptn(&'f mut [u8]),
+    /// `TIOCSPTLCK` with its input bytes.
+    Tiocsptlck(&'f [u8]),
+    /// `TIOCOUTQ` with its output bytes.
+    Tiocoutq(&'f mut [u8]),
+    /// `TIOCSCTTY` with its argument passed by value.
+    Tiocsctty(i64),
+    /// `TIOCNOTTY`; the argument is unused.
+    Tiocnotty,
+    /// `TIOCGPTPEER` with its argument passed by value.
+    Tiocgptpeer(i64),
+    /// `TCFLSH` with its argument passed by value.
+    Tcflsh(i64),
+    /// `TCSBRK` with its argument passed by value.
+    Tcsbrk(i64),
+    /// `TCXONC` with its argument passed by value.
+    Tcxonc(i64),
     /// A request the decoder does not know, with its raw argument.
     Other {
         /// Request number.
@@ -4703,6 +5015,24 @@ pub(super) fn decode_args<'f>(
                 ioctl::FIOASYNC => IoctlRequest::Fioasync(r.input(a[2], 4)?),
                 ioctl::FIONREAD => IoctlRequest::Fionread(r.output(a[2], 4)?),
                 ioctl::FIOQSIZE => IoctlRequest::Fioqsize(r.output(a[2], 8)?),
+                ioctl::TCGETS => IoctlRequest::Tcgets(r.output(a[2], Termios::SIZE as u64)?),
+                ioctl::TCSETS => IoctlRequest::Tcsets(r.input(a[2], Termios::SIZE as u64)?),
+                ioctl::TCSETSW => IoctlRequest::Tcsetsw(r.input(a[2], Termios::SIZE as u64)?),
+                ioctl::TCSETSF => IoctlRequest::Tcsetsf(r.input(a[2], Termios::SIZE as u64)?),
+                ioctl::TIOCGWINSZ => IoctlRequest::Tiocgwinsz(r.output(a[2], Winsize::SIZE as u64)?),
+                ioctl::TIOCSWINSZ => IoctlRequest::Tiocswinsz(r.input(a[2], Winsize::SIZE as u64)?),
+                ioctl::TIOCGPGRP => IoctlRequest::Tiocgpgrp(r.output(a[2], 4)?),
+                ioctl::TIOCSPGRP => IoctlRequest::Tiocspgrp(r.input(a[2], 4)?),
+                ioctl::TIOCGSID => IoctlRequest::Tiocgsid(r.output(a[2], 4)?),
+                ioctl::TIOCGPTN => IoctlRequest::Tiocgptn(r.output(a[2], 4)?),
+                ioctl::TIOCSPTLCK => IoctlRequest::Tiocsptlck(r.input(a[2], 4)?),
+                ioctl::TIOCOUTQ => IoctlRequest::Tiocoutq(r.output(a[2], 4)?),
+                ioctl::TIOCSCTTY => IoctlRequest::Tiocsctty(a[2]),
+                ioctl::TIOCNOTTY => IoctlRequest::Tiocnotty,
+                ioctl::TIOCGPTPEER => IoctlRequest::Tiocgptpeer(a[2]),
+                ioctl::TCFLSH => IoctlRequest::Tcflsh(a[2]),
+                ioctl::TCSBRK => IoctlRequest::Tcsbrk(a[2]),
+                ioctl::TCXONC => IoctlRequest::Tcxonc(a[2]),
                 request => IoctlRequest::Other { request, arg: a[2] },
             },
         }),

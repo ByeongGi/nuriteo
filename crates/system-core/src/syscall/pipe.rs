@@ -47,6 +47,13 @@ impl Cx<'_> {
             FileKind::PipeRead(pipe) => pipe,
             FileKind::EventFd(_) if bufs.is_empty() => return Ok(self.readv(fd, bufs, None)?),
             FileKind::EventFd(eventfd) => return self.eventfd_read(fd, &file, eventfd, bufs),
+            FileKind::PtyMaster(..) | FileKind::PtySlave(..) if bufs.is_empty() => return Ok(0),
+            FileKind::PtyMaster(..) | FileKind::PtySlave(..) => {
+                if !file.access().readable() {
+                    return Err(Errno::EBADF.into());
+                }
+                return self.tty_read(fd, &file, bufs);
+            }
             _ => return Ok(self.readv(fd, bufs, None)?),
         };
         let want: usize = bufs.iter().map(|buf| buf.len()).sum();
@@ -88,6 +95,15 @@ impl Cx<'_> {
         let pipe = match &file.kind {
             FileKind::PipeWrite(pipe) => pipe,
             FileKind::EventFd(eventfd) => return self.eventfd_write(fd, &file, eventfd, bufs),
+            FileKind::PtyMaster(..) | FileKind::PtySlave(..) => {
+                if !file.access().writable() {
+                    return Err(Errno::EBADF.into());
+                }
+                if bufs.iter().all(|buf| buf.is_empty()) {
+                    return Ok(0);
+                }
+                return self.tty_write(fd, &file, bufs);
+            }
             _ => return Ok(self.writev(fd, bufs, None)?),
         };
         let data = bufs.concat();

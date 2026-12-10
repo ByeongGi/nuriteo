@@ -148,6 +148,8 @@ pub(crate) struct CallState {
     pub(crate) parked: bool,
     /// The call replaced the signal mask until it returns, as `ppoll` with a mask does.
     pub(crate) temp_mask: bool,
+    /// Input bytes a waiting terminal read last saw, to restart its `VTIME` timer on new input.
+    pub(crate) seen: usize,
 }
 
 impl CallState {
@@ -159,6 +161,7 @@ impl CallState {
             interrupted: false,
             parked: false,
             temp_mask: false,
+            seen: 0,
         }
     }
 }

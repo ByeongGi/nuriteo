@@ -3,10 +3,13 @@
 pub(crate) mod control;
 pub(crate) mod signal;
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 use crate::abi::{Mode, RLIM_INFINITY, Rlimit, StackT, Timespec, rlimit, signal as sig};
 use crate::file::FdTable;
+use crate::file::pty::Pty;
 use crate::vfs::Vnode;
 use signal::{Actions, Pending, SigSet, Signal};
 
@@ -238,6 +241,8 @@ pub(crate) struct Process {
     pub(crate) actions: Actions,
     /// Signals sent to the process as a whole.
     pub(crate) shared: Pending,
+    /// The controlling terminal, shared by the session.
+    pub(crate) ctty: Option<Rc<RefCell<Pty>>>,
 }
 
 impl Process {
@@ -325,6 +330,7 @@ impl Tasks {
                 report: None,
                 actions: Actions::default(),
                 shared: Pending::default(),
+                ctty: None,
             },
         );
         tasks
@@ -364,6 +370,7 @@ impl Tasks {
             report: None,
             actions: child.actions,
             shared: Pending::default(),
+            ctty: from.ctty.clone(),
         };
         self.processes.insert(pid, process);
         self.tasks.insert(TaskId(pid.0), Task::new(pid, child.mask));
@@ -430,6 +437,10 @@ impl Tasks {
 
     pub(crate) fn processes(&self) -> impl Iterator<Item = &Process> {
         self.processes.values()
+    }
+
+    pub(crate) fn processes_mut(&mut self) -> impl Iterator<Item = &mut Process> {
+        self.processes.values_mut()
     }
 
     /// Pids of the live processes in process group `pgid`, ascending.

@@ -371,6 +371,7 @@ impl Cx<'_> {
         let process = self.proc_mut();
         process.sid = pid;
         process.pgid = pid;
+        process.ctty = None;
         Ok(i64::from(pid.as_u32()))
     }
 }

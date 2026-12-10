@@ -13,6 +13,8 @@ pub(crate) struct Signal(u32);
 
 impl Signal {
     pub(crate) const HUP: Self = Self(sig::SIGHUP);
+    pub(crate) const INT: Self = Self(sig::SIGINT);
+    pub(crate) const QUIT: Self = Self(sig::SIGQUIT);
     pub(crate) const KILL: Self = Self(sig::SIGKILL);
     pub(crate) const PIPE: Self = Self(sig::SIGPIPE);
     pub(crate) const CHLD: Self = Self(sig::SIGCHLD);
@@ -21,6 +23,7 @@ impl Signal {
     pub(crate) const TSTP: Self = Self(sig::SIGTSTP);
     pub(crate) const TTIN: Self = Self(sig::SIGTTIN);
     pub(crate) const TTOU: Self = Self(sig::SIGTTOU);
+    pub(crate) const WINCH: Self = Self(sig::SIGWINCH);
 
     /// The signal numbered `raw`, or `None` outside 1 to 64.
     pub(crate) fn new(raw: i32) -> Option<Self> {

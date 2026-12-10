@@ -11,13 +11,14 @@ mod spawn;
 mod stat;
 mod system;
 mod time;
+mod tty;
 
 use std::cell::Cell;
 use std::rc::Rc;
 
 use crate::abi::nr;
 use crate::abi::{Cloexec, DirFd, Errno, Fd, OpenFlags, Syscall, Timespec, open};
-use crate::file::{self, FdEntry, FileKind, OpenFile};
+use crate::file::{FdEntry, FileKind, OpenFile};
 use crate::host::Host;
 use crate::kernel::Kernel;
 use crate::task::control::Sys;
@@ -100,6 +101,7 @@ pub(crate) fn dispatch(
         Syscall::Ppoll(a) => cx.ppoll(a.fds, a.nfds, a.tmo_p),
         Syscall::Nanosleep(a) => cx.nanosleep(a.req, a.rem),
         Syscall::ClockNanosleep(a) => cx.clock_nanosleep(a.clockid, a.flags, a.req, a.rem),
+        Syscall::Ioctl(a) => cx.ioctl_blocking(a.fd, a.request),
         Syscall::Wait4(a) => cx.wait4(a.pid, a.wstatus, a.options, a.rusage),
         Syscall::Waitid(a) => cx.waitid(a.idtype, a.id, a.infop, a.options, a.rusage),
         Syscall::RtSigsuspend(a) => cx.sigsuspend(a.mask, a.sigsetsize),
@@ -121,7 +123,6 @@ impl Cx<'_> {
             Syscall::Pwrite64(a) => cx.writev(a.fd, &[a.buf], Some(a.offset)),
             Syscall::Pwritev(a) => cx.writev(a.fd, &a.iov, Some(a.offset)),
             Syscall::Lseek(a) => cx.lseek(a.fd, a.offset, a.whence),
-            Syscall::Ioctl(a) => cx.ioctl(a.fd, a.request),
             Syscall::Fsync(a) => cx.fsync(a.fd),
             Syscall::Fdatasync(a) => cx.fsync(a.fd),
             Syscall::Fstat(a) => cx.fstat(a.fd, a.statbuf),
@@ -190,7 +191,8 @@ impl Cx<'_> {
             Syscall::NuriteoSigtake(a) => cx.sigtake(a.info),
             Syscall::NuriteoSpawn(a) => cx.spawn(a),
             Syscall::Unimplemented(_) => Err(Errno::ENOSYS),
-            Syscall::Wait4(_)
+            Syscall::Ioctl(_)
+            | Syscall::Wait4(_)
             | Syscall::Waitid(_)
             | Syscall::RtSigsuspend(_)
             | Syscall::RtSigtimedwait(_)
@@ -403,7 +405,7 @@ impl Cx<'_> {
 
     /// Drops one descriptor's share of an open file, closing the file on the last share.
     fn release(&mut self, entry: FdEntry) {
-        file::release(entry.file, self.vfs, self.woken);
+        self.sys().release(entry.file);
     }
 
     fn set_cwd(&mut self, dir: Vnode) {
