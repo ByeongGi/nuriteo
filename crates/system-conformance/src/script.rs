@@ -384,6 +384,8 @@ pub enum Detail {
     Success,
     /// The return value and `inotify_event` records, with move cookies renumbered.
     Inotify,
+    /// The text of a `/proc` file, as [`crate::proc_shape::render`] reduces it.
+    Proc(crate::proc_shape::ProcFile),
 }
 
 impl Normalizer {
@@ -412,6 +414,15 @@ impl Normalizer {
         times: true,
         detail: Detail::Success,
     };
+
+    /// Compares the text read from `file` by what Linux and the kernel must agree on.
+    #[must_use]
+    pub const fn proc(file: crate::proc_shape::ProcFile) -> Self {
+        Self {
+            times: true,
+            detail: Detail::Proc(file),
+        }
+    }
 }
 
 /// What a step's result must satisfy.

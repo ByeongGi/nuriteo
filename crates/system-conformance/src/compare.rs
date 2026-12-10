@@ -133,6 +133,7 @@ fn render_returned(step: &Step, outcome: &Outcome, run: &Run, normalizer: Normal
         Detail::Return => return format!("ret {}", outcome.ret),
         Detail::Success => return "ok".to_string(),
         Detail::Inotify => return render_inotify(&outcome.out[..len]),
+        Detail::Proc(file) => return crate::proc_shape::render(file, &outcome.out[..len], run),
     }
     let out = &outcome.out;
     match step.call.nr {

@@ -7,6 +7,7 @@ mod io;
 mod metadata;
 mod notify;
 mod process;
+mod procfs;
 mod pty;
 mod readiness;
 mod signals;
@@ -55,6 +56,8 @@ const SCRIPTS: &[(&str, Builder)] = &[
     ("o_tmpfile", special::o_tmpfile),
     ("dev_files", special::dev_files),
     ("proc_links", special::proc_links),
+    ("proc_self_stat_status", procfs::proc_self_stat_status),
+    ("proc_system_files", procfs::proc_system_files),
     ("mount_boundaries", special::mount_boundaries),
     ("statx_variants", metadata::statx_variants),
     ("symlink_blocks", metadata::symlink_blocks),
