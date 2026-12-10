@@ -1,0 +1,59 @@
+{
+ "reference": "coreutils 9.1-1, dash 0.5.12-2, diffutils 1:3.8-4, findutils 4.9.0-4, grep 3.8-5, sed 4.9-1+deb12u1",
+ "cases": {
+  "default": {
+   "hash": "975cd7bf851b3761",
+   "stdout": "Linux\n",
+   "stderr": "",
+   "status": 0
+  },
+  "kernel-name": {
+   "hash": "99bee015a6358a58",
+   "stdout": "Linux\nLinux\n",
+   "stderr": "",
+   "status": 0
+  },
+  "nodename": {
+   "hash": "dc065fd8d99dabbe",
+   "stdout": "nuriteo\nnuriteo\n",
+   "stderr": "",
+   "status": 0
+  },
+  "os": {
+   "hash": "c9620b7ff74f93e2",
+   "stdout": "GNU/Linux\nGNU/Linux\n",
+   "stderr": "",
+   "status": 0
+  },
+  "canonical-order": {
+   "hash": "b4fdf50d289d70ad",
+   "stdout": "Linux nuriteo GNU/Linux\n",
+   "stderr": "",
+   "status": 0
+  },
+  "cluster": {
+   "hash": "3a918b8d0fb2471c",
+   "stdout": "Linux nuriteo GNU/Linux\n",
+   "stderr": "",
+   "status": 0
+  },
+  "processor-platform": {
+   "hash": "d006934a4a7ad67b",
+   "stdout": "unknown unknown\nunknown unknown\n",
+   "stderr": "",
+   "status": 0
+  },
+  "extra-operand": {
+   "hash": "9b643a78accb3170",
+   "stdout": "1\n",
+   "stderr": "uname: extra operand 'foo'\nTry 'uname --help' for more information.\n",
+   "status": 0
+  },
+  "bad-option": {
+   "hash": "426f05700a2f92af",
+   "stdout": "1\n",
+   "stderr": "uname: invalid option -- 'z'\nTry 'uname --help' for more information.\n",
+   "status": 0
+  }
+ }
+}

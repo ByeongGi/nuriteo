@@ -1,0 +1,17 @@
+{
+ "reference": "coreutils 9.1-1, dash 0.5.12-2, diffutils 1:3.8-4, findutils 4.9.0-4, grep 3.8-5, sed 4.9-1+deb12u1",
+ "cases": {
+  "extra-operand": {
+   "hash": "10d01041aeee0866",
+   "stdout": "1\n",
+   "stderr": "whoami: extra operand 'extra'\nTry 'whoami --help' for more information.\n",
+   "status": 0
+  },
+  "bad-option": {
+   "hash": "488f1a73bbeb0be1",
+   "stdout": "1\n",
+   "stderr": "whoami: invalid option -- 'x'\nTry 'whoami --help' for more information.\n",
+   "status": 0
+  }
+ }
+}
