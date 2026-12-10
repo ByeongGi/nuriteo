@@ -1,5 +1,5 @@
 import type { Decode } from "../kernel-channel/client-slot.ts";
-import { KernelDiedError, SyscallError } from "../kernel-channel/errors.ts";
+import { ChannelClosedError, KernelDiedError, SyscallError } from "../kernel-channel/errors.ts";
 import { FRAME } from "../kernel-channel/frame.ts";
 import type { FrameArg } from "../kernel-channel/frame.ts";
 import type { Channel, Slot } from "../kernel-channel/layout.ts";
@@ -61,7 +61,7 @@ function nextArgs(spec: CallSpec, args: readonly unknown[], sent: Piece, ret: nu
 }
 
 function partial(error: unknown, total: number): number {
-  if (error instanceof SyscallError && !(error instanceof KernelDiedError)) return total;
+  if (error instanceof SyscallError && !(error instanceof KernelDiedError) && !(error instanceof ChannelClosedError)) return total;
   throw error;
 }
 

@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 
-import { SyscallError } from "../../protocol/src/kernel-channel/index.ts";
+import { ChannelClosedError, KernelDiedError, SyscallError } from "../../protocol/src/kernel-channel/index.ts";
 import { SYSCALL_FLAGS } from "../../protocol/src/syscall-abi.ts";
 import { Winsize } from "../../protocol/src/sys/index.ts";
 import type { AsyncSys, SpawnAction } from "../../protocol/src/sys/index.ts";
 import { BIN, BROKEN_WORKER, bootMachine, drain, hostProcess, Lines, procPids, shellFds, shutdown, sleep, spawn, wait } from "./harness.ts";
 
 const { at: AT, open: O, signal: SIG, wait: W } = SYSCALL_FLAGS;
-const ERRNO = { ENOENT: 2, EINTR: 4, ENOEXEC: 8, EACCES: 13, EINVAL: 22 } as const;
+const ERRNO = { ENOENT: 2, ESRCH: 3, EINTR: 4, ENOEXEC: 8, EACCES: 13, EINVAL: 22 } as const;
 const encoder = new TextEncoder();
 
 let checks = 0;
@@ -304,6 +304,20 @@ function onTerminal(slave: string): SpawnAction[] {
   await shell.close(master);
   assert.deepEqual(await wait(machine, pid), { kind: "signaled", signal: SIG.SIGHUP, core: false });
   check("closing the master hangs up the session leader with SIGHUP");
+}
+
+{
+  const victim = await hostProcess(machine.client);
+  const [readEnd] = await victim.sys.pipe2(O.O_CLOEXEC);
+  const blocked = victim.sys.read(readEnd, 1);
+  await sleeping(victim.pid);
+  await shell.kill(victim.pid, SIG.SIGKILL);
+  const closed = (error: unknown): boolean => error instanceof ChannelClosedError && !(error instanceof KernelDiedError) && error.errno === ERRNO.ESRCH;
+  await assert.rejects(blocked, closed, "the blocked call of a killed process fails with ChannelClosedError");
+  await assert.rejects(victim.sys.getpid(), closed, "and so does every later call");
+  await assert.rejects(victim.reader.getpid(), closed, "on every channel of the process");
+  assert.equal(await shell.getpid(), machine.shellPid, "the kernel lives on");
+  check("a main-thread client whose process was killed sees ChannelClosedError, not kernel death");
 }
 
 console.log(`process end-to-end test ok (${checks} scenarios), /proc: ${(await procPids(machine)).join(" ")}`);

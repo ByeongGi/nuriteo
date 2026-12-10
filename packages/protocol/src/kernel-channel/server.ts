@@ -8,6 +8,7 @@ import {
   DEFAULT_PENDING_BITS,
   DOORBELL_WORD,
   isTaskId,
+  CHANNEL_FATAL,
   markChannelDead,
   pendingWords,
   SLOT_STATE
@@ -135,12 +136,12 @@ export class KernelServer<HostEvent> {
     }
   }
 
-  /** Drops a channel in any state and wakes whatever still waits on it with `EIO`. Idempotent. */
+  /** Drops a channel in any state and wakes whatever still waits on it with `ChannelClosedError`. Idempotent. */
   closeChannel(task: TaskId): boolean {
     const entry = this.#byTask.get(task);
     if (entry === undefined) return false;
     this.#remove(entry);
-    markChannelDead(entry.channel);
+    markChannelDead(entry.channel, CHANNEL_FATAL.closed);
     return true;
   }
 

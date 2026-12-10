@@ -34,6 +34,17 @@ export class KernelDiedError extends SyscallError {
   }
 }
 
+/**
+ * The kernel closed this channel: its task's process exited or was killed, or the host released
+ * the client. The kernel lives on; only this task is gone.
+ */
+export class ChannelClosedError extends SyscallError {
+  constructor(nr: number) {
+    super(nr, ERRNO.ESRCH, `the kernel closed this channel during syscall ${nr}: its task is gone`);
+    this.name = "ChannelClosedError";
+  }
+}
+
 export class FrameError extends Error {
   readonly errno: number;
 

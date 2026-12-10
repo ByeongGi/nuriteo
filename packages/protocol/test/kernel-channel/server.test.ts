@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   AsyncClient,
   attachChannel,
+  ChannelClosedError,
   ERRNO,
   FRAME,
   FRAME_FIELD,
@@ -123,7 +124,12 @@ function pending(promise: Promise<unknown>, ms = 20): Promise<boolean> {
   assert.equal(server.closeChannel(doomed.task), true);
   assert.equal(server.closeChannel(doomed.task), false, "close is idempotent");
   assert.equal(server.complete(doomed.task, "sync", 0), false, "completing a removed channel is a no-op");
-  await rejectsWith(doomedRead, isDead, "close wakes the waiter with EIO");
+  await rejectsWith(
+    doomedRead,
+    (error) => error instanceof ChannelClosedError && !(error instanceof KernelDiedError) && error.errno === ERRNO.ESRCH,
+    "close wakes the waiter with ChannelClosedError, not kernel death"
+  );
+  await rejectsWith(doomed.client.call(NR.read, [0, output(4), 4]), (error) => error instanceof ChannelClosedError, "and every later call fails the same way");
 
   const exiting = client();
   const before = server.channelCount;

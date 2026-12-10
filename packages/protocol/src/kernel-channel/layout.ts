@@ -23,6 +23,15 @@ const CONTROL_WORDS = 16;
 const CONTROL_BYTES = CONTROL_WORDS * Int32Array.BYTES_PER_ELEMENT;
 const FRAME_ALIGN = 8;
 
+/** Why a channel's `fatal` word is set: the kernel died, or the kernel closed this one channel. */
+export const CHANNEL_FATAL = Object.freeze({
+  none: 0,
+  kernelDied: 1,
+  closed: 2
+});
+
+export type ChannelFatal = (typeof CHANNEL_FATAL)["kernelDied" | "closed"];
+
 /** `dead` is set by kernel death so that a waiter asleep on the state word always wakes. */
 export const SLOT_STATE = Object.freeze({
   idle: 0,
@@ -181,11 +190,11 @@ export function announceRequest(channel: Channel): void {
 }
 
 /**
- * Marks a channel dead from any thread: sets `fatal` and moves both slots to `dead` so that
- * every waiter, blocking or async, wakes and every later publish fails.
+ * Marks a channel dead from any thread: sets `fatal` to the reason and moves both slots to `dead`
+ * so that every waiter, blocking or async, wakes and every later publish fails.
  */
-export function markChannelDead(channel: Channel): void {
-  Atomics.store(channel.words, CHANNEL_WORD.fatal, 1);
+export function markChannelDead(channel: Channel, reason: ChannelFatal = CHANNEL_FATAL.kernelDied): void {
+  Atomics.store(channel.words, CHANNEL_WORD.fatal, reason);
   for (const name of SLOT_NAMES) {
     const index = channel.slots[name].stateIndex;
     Atomics.store(channel.words, index, SLOT_STATE.dead);
