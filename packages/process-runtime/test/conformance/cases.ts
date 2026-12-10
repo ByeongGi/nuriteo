@@ -31,8 +31,10 @@ export type Expected = {
 
 export type ExpectedFile = { readonly reference: string; readonly cases: Readonly<Record<string, Expected>> };
 
-const CASES_DIR = new URL("./cases/", import.meta.url);
-export const EXPECTED_DIR = new URL("./expected/", import.meta.url);
+/** CONFORMANCE_DIR points both at another directory with `cases/` and `expected/`, for corpora kept out of the repository. */
+const ROOT = process.env["CONFORMANCE_DIR"] === undefined ? new URL("./", import.meta.url) : new URL(`file://${process.env["CONFORMANCE_DIR"].replace(/\/?$/, "/")}`);
+const CASES_DIR = new URL("./cases/", ROOT);
+export const EXPECTED_DIR = new URL("./expected/", ROOT);
 
 export function caseHash(entry: Case): string {
   return createHash("sha256").update(`${entry.shell ?? ""}${entry.script}\0${entry.stdin ?? ""}`).digest("hex").slice(0, 16);
