@@ -1,0 +1,12 @@
+{
+  "name": "@nuriteo/module-loader",
+  "version": "0.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./contract": "./src/runtime/contract.ts",
+    "./service-worker": "./src/service-worker/endpoint.ts"
+  }
+}

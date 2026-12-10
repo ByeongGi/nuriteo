@@ -271,6 +271,8 @@ importers:
         specifier: workspace:*
         version: link:../protocol
 
+  packages/module-loader: {}
+
   packages/node-runtime:
     dependencies:
       '@nuriteo/protocol':
