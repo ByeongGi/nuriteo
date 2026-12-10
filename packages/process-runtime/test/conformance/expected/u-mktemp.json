@@ -1,0 +1,149 @@
+{
+ "reference": "coreutils 9.1-1, dash 0.5.12-2, diffutils 1:3.8-4, findutils 4.9.0-4, grep 3.8-5, sed 4.9-1+deb12u1",
+ "cases": {
+  "file-in-dir": {
+   "hash": "6738348c3345ea37",
+   "stdout": "25\n60\n",
+   "stderr": "",
+   "status": 0
+  },
+  "template": {
+   "hash": "f2c58ed0aeb6759d",
+   "stdout": "11\n60\n",
+   "stderr": "",
+   "status": 0
+  },
+  "template-dir-option": {
+   "hash": "b4c80fba8b012b77",
+   "stdout": "17\n60\n",
+   "stderr": "",
+   "status": 0
+  },
+  "dir": {
+   "hash": "88a6d58126dee882",
+   "stdout": "25 1\n60 3\n",
+   "stderr": "",
+   "status": 0
+  },
+  "tmpdir-env": {
+   "hash": "aaa59ef3279351b8",
+   "stdout": "25\n60\n",
+   "stderr": "",
+   "status": 0
+  },
+  "tmpdir-option": {
+   "hash": "0534d2d3f52c5162",
+   "stdout": "20\n60\n",
+   "stderr": "",
+   "status": 0
+  },
+  "dry-run": {
+   "hash": "29bad9e782fbcab6",
+   "stdout": "25\n40\n",
+   "stderr": "",
+   "status": 0
+  },
+  "suffix": {
+   "hash": "5355c08a5a84c340",
+   "stdout": "20\n60\n",
+   "stderr": "",
+   "status": 0
+  },
+  "suffix-in-template": {
+   "hash": "bf227aa566ecd53f",
+   "stdout": "status 0\n19\n60\n",
+   "stderr": "",
+   "status": 0
+  },
+  "too-few-x": {
+   "hash": "56e1086c0209512b",
+   "stdout": "status 1\n",
+   "stderr": "mktemp: too few X's in template 'abXX'\n",
+   "status": 0
+  },
+  "slash-in-template-with-p": {
+   "hash": "837688eb9d2a0564",
+   "stdout": "status 1\n",
+   "stderr": "mktemp: failed to create file via template 'dir/a/bXXXXXX': No such file or directory\n",
+   "status": 0
+  },
+  "missing-dir": {
+   "hash": "7ca199fe1f40df6c",
+   "stdout": "status 1\n",
+   "stderr": "mktemp: failed to create file via template 'nope/tmp.XXXXXXXXXX': No such file or directory\n",
+   "status": 0
+  },
+  "readonly-dir": {
+   "hash": "982d76846f5227ee",
+   "stdout": "status 1\n",
+   "stderr": "mktemp: failed to create file via template 'ro/tmp.XXXXXXXXXX': Permission denied\n",
+   "status": 0
+  },
+  "too-many-templates": {
+   "hash": "94c5744d18fb6eee",
+   "stdout": "status 1\n",
+   "stderr": "mktemp: too many templates\nTry 'mktemp --help' for more information.\n",
+   "status": 0
+  },
+  "x-in-middle": {
+   "hash": "2b2717cfe0f0f1f3",
+   "stdout": "status 0\n16\n60\n",
+   "stderr": "",
+   "status": 0
+  },
+  "suffix-with-x-end": {
+   "hash": "3474a57e85a95e9d",
+   "stdout": "status 0\n16\n60\n",
+   "stderr": "",
+   "status": 0
+  },
+  "suffix-without-trailing-x": {
+   "hash": "53e8c07656a1cfc1",
+   "stdout": "status 1\n",
+   "stderr": "mktemp: with --suffix, template 'aXXXb' must end in X\n",
+   "status": 0
+  },
+  "absolute-with-tmpdir": {
+   "hash": "89a4ef37a0c79ea8",
+   "stdout": "status 1\n",
+   "stderr": "mktemp: invalid template, '/tmp/aXXX'; with --tmpdir, it may not be absolute\n",
+   "status": 0
+  },
+  "t-with-slash": {
+   "hash": "94dd590c947558bc",
+   "stdout": "status 1\n",
+   "stderr": "mktemp: invalid template, 'a/bXXX', contains directory separator\n",
+   "status": 0
+  },
+  "dir-in-readonly": {
+   "hash": "23598a9f42e48002",
+   "stdout": "status 1\n",
+   "stderr": "mktemp: failed to create directory via template 'ro/tmp.XXXXXXXXXX': Permission denied\n",
+   "status": 0
+  },
+  "dry-run-missing-dir": {
+   "hash": "7501aa64d47596cc",
+   "stdout": "status 0\n20\n",
+   "stderr": "",
+   "status": 0
+  },
+  "template-relative-cwd": {
+   "hash": "dadb45979d52a865",
+   "stdout": "11\n60\n",
+   "stderr": "",
+   "status": 0
+  },
+  "quiet-failure": {
+   "hash": "b457ec9b399291f9",
+   "stdout": "status 1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "bad-option": {
+   "hash": "7a5e4b3358697bbe",
+   "stdout": "status 1\n",
+   "stderr": "mktemp: invalid option -- 'z'\nTry 'mktemp --help' for more information.\n",
+   "status": 0
+  }
+ }
+}

@@ -1,0 +1,101 @@
+{
+ "reference": "coreutils 9.1-1, dash 0.5.12-2, diffutils 1:3.8-4, findutils 4.9.0-4, grep 3.8-5, sed 4.9-1+deb12u1",
+ "cases": {
+  "symlink": {
+   "hash": "21cfcbe9546fca77",
+   "stdout": "a.txt\ndir\nnowhere\n",
+   "stderr": "",
+   "status": 0
+  },
+  "not-symlink": {
+   "hash": "1cdf0320d3873c8e",
+   "stdout": "status 1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "missing": {
+   "hash": "2f0563e6deab73a0",
+   "stdout": "status 1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "verbose-not-symlink": {
+   "hash": "30bec05ae05ef129",
+   "stdout": "status 1\n",
+   "stderr": "readlink: a.txt: Invalid argument\n",
+   "status": 0
+  },
+  "no-newline": {
+   "hash": "ba793deab3323769",
+   "stdout": "a.txtstatus 0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "no-newline-many": {
+   "hash": "45baa047d09318c1",
+   "stdout": "a.txt\ndir\nstatus 0\n",
+   "stderr": "readlink: ignoring --no-newline with multiple arguments\n",
+   "status": 0
+  },
+  "canonicalize": {
+   "hash": "cda62c70a098d34a",
+   "stdout": "/tmp/t/u-readlink.canonicalize/a.txt\n/tmp/t/u-readlink.canonicalize/dir/sub\n/tmp/t/u-readlink.canonicalize/nowhere\n/tmp/t/u-readlink.canonicalize/a.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "canonicalize-missing-parent": {
+   "hash": "a946790d86ab3baf",
+   "stdout": "status 1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "canonicalize-existing": {
+   "hash": "30cf3b947601da71",
+   "stdout": "/tmp/t/u-readlink.canonicalize-existing/a.txt\nstatus 1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "canonicalize-missing": {
+   "hash": "39d32ef04a34f173",
+   "stdout": "/tmp/t/u-readlink.canonicalize-missing/nope/y\n/tmp/t/u-readlink.canonicalize-missing/nowhere/z\n",
+   "stderr": "",
+   "status": 0
+  },
+  "canonicalize-relative-dot": {
+   "hash": "6a4db5da10158955",
+   "stdout": "/tmp/t/u-readlink.canonicalize-relative-dot/dir/sub\n",
+   "stderr": "",
+   "status": 0
+  },
+  "chain": {
+   "hash": "bda353e60b8c9eb9",
+   "stdout": "link\n/tmp/t/u-readlink.chain/a.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "loop": {
+   "hash": "5ac6a91527a2c357",
+   "stdout": "status 1\n/tmp/t/u-readlink.loop/l1/x\nstatus 0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "no-operand": {
+   "hash": "bb1242a71de11c5e",
+   "stdout": "status 1\n",
+   "stderr": "readlink: missing operand\nTry 'readlink --help' for more information.\n",
+   "status": 0
+  },
+  "zero": {
+   "hash": "5190ad19d9f86ec9",
+   "stdout": "a.txt\u0000",
+   "stderr": "",
+   "status": 1
+  },
+  "bad-option": {
+   "hash": "33a07d5f1c44bef7",
+   "stdout": "status 1\n",
+   "stderr": "readlink: invalid option -- 'y'\nTry 'readlink --help' for more information.\n",
+   "status": 0
+  }
+ }
+}

@@ -1,0 +1,149 @@
+{
+ "reference": "coreutils 9.1-1, dash 0.5.12-2, diffutils 1:3.8-4, findutils 4.9.0-4, grep 3.8-5, sed 4.9-1+deb12u1",
+ "cases": {
+  "one": {
+   "hash": "ee3b904962e6a584",
+   "stdout": "directory 755\n",
+   "stderr": "",
+   "status": 0
+  },
+  "many": {
+   "hash": "b85db4e0a7624651",
+   "stdout": "x\ny\nz w\n",
+   "stderr": "",
+   "status": 0
+  },
+  "exists": {
+   "hash": "89dbe6187c58c7eb",
+   "stdout": "status 1\n",
+   "stderr": "mkdir: cannot create directory 'dir': File exists\n",
+   "status": 0
+  },
+  "exists-file": {
+   "hash": "16d65c58c2089fe4",
+   "stdout": "status 1\n",
+   "stderr": "mkdir: cannot create directory 'a.txt': File exists\n",
+   "status": 0
+  },
+  "missing-parent": {
+   "hash": "776e70d20548e1b7",
+   "stdout": "status 1\n",
+   "stderr": "mkdir: cannot create directory 'nope/x': No such file or directory\n",
+   "status": 0
+  },
+  "parents": {
+   "hash": "7772b21841fbcd35",
+   "stdout": "a:\nb\n\na/b:\nc\n\na/b/c:\n755\n755\n755\n",
+   "stderr": "",
+   "status": 0
+  },
+  "parents-existing": {
+   "hash": "ff317767dfbf1222",
+   "stdout": "status 0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "parents-trailing-slash": {
+   "hash": "3eb9184cb1643495",
+   "stdout": "x:\ny\n\nx/y:\n",
+   "stderr": "",
+   "status": 0
+  },
+  "parents-through-file": {
+   "hash": "b9a06247d3ae12a7",
+   "stdout": "status 1\n",
+   "stderr": "mkdir: cannot create directory 'a.txt': Not a directory\n",
+   "status": 0
+  },
+  "parents-through-symlink": {
+   "hash": "e443078fc4d006f4",
+   "stdout": "empty\nnew\nsub\nx.js\ny.json\n",
+   "stderr": "",
+   "status": 0
+  },
+  "parents-dot-dot": {
+   "hash": "5cd45afbe5f7e39f",
+   "stdout": "x:\n\ny:\nz\n\ny/z:\n",
+   "stderr": "",
+   "status": 0
+  },
+  "mode-octal": {
+   "hash": "e35460b8f5d3c88a",
+   "stdout": "700\n",
+   "stderr": "",
+   "status": 0
+  },
+  "mode-symbolic": {
+   "hash": "006a0f3237fa1ec2",
+   "stdout": "750\n",
+   "stderr": "",
+   "status": 0
+  },
+  "mode-relative": {
+   "hash": "f9d79a9f81c3332e",
+   "stdout": "777\n",
+   "stderr": "",
+   "status": 0
+  },
+  "mode-minus": {
+   "hash": "47b51630ff9046dd",
+   "stdout": "722\n",
+   "stderr": "",
+   "status": 0
+  },
+  "mode-sticky": {
+   "hash": "eaeb816a0d298cbe",
+   "stdout": "1777\n",
+   "stderr": "",
+   "status": 0
+  },
+  "mode-parents": {
+   "hash": "dce8e76ce00806d6",
+   "stdout": "755 a\n700 a/b\n",
+   "stderr": "",
+   "status": 0
+  },
+  "mode-invalid": {
+   "hash": "539357faca7d6b06",
+   "stdout": "status 1\n",
+   "stderr": "mkdir: invalid mode '999'\n",
+   "status": 0
+  },
+  "verbose": {
+   "hash": "ae66368236ec463b",
+   "stdout": "mkdir: created directory 'x'\nmkdir: created directory 'y'\n",
+   "stderr": "",
+   "status": 0
+  },
+  "verbose-parents": {
+   "hash": "49d337b31624818d",
+   "stdout": "mkdir: created directory 'a'\nmkdir: created directory 'a/b'\nmkdir: created directory 'a/b/c'\nmkdir: created directory 'dir/sub/d'\n",
+   "stderr": "",
+   "status": 0
+  },
+  "readonly-parent": {
+   "hash": "2c0d9a9ffe689205",
+   "stdout": "status 1\n",
+   "stderr": "mkdir: cannot create directory 'ro/x': Permission denied\n",
+   "status": 0
+  },
+  "no-operand": {
+   "hash": "eff329c22389569e",
+   "stdout": "status 1\n",
+   "stderr": "mkdir: missing operand\nTry 'mkdir --help' for more information.\n",
+   "status": 0
+  },
+  "dangling-symlink": {
+   "hash": "4d61c02617f8da11",
+   "stdout": "status 1\n",
+   "stderr": "mkdir: cannot create directory 'broken': File exists\n",
+   "status": 0
+  },
+  "bad-option": {
+   "hash": "f4335bf0ec4be6cf",
+   "stdout": "status 1\n",
+   "stderr": "mkdir: invalid option -- 'z'\nTry 'mkdir --help' for more information.\n",
+   "status": 0
+  }
+ }
+}
