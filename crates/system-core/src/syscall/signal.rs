@@ -253,21 +253,33 @@ impl Cx<'_> {
         Err(Stop::Block(vec![WaitKey::Signal(self.task)]))
     }
 
+    /// `sigaltstack`: the stack is stored as given; the reported flags are `SS_DISABLE` for
+    /// an empty stack and the stored `SS_AUTODISARM`, as Linux `do_sigaltstack` reports them.
     pub(super) fn sigaltstack(&mut self, ss: Option<StackT>, old: Option<&mut [u8]>) -> SysResult {
         if let Some(out) = old {
-            self.me().altstack.encode(out);
+            let current = self.me().altstack;
+            let mode = if current.ss_size == 0 {
+                sig::SS_DISABLE.cast_signed()
+            } else {
+                0
+            };
+            StackT {
+                ss_flags: mode | (current.ss_flags & SS_AUTODISARM),
+                ..current
+            }
+            .encode(out);
         }
         let Some(ss) = ss else {
             return Ok(0);
         };
         let mode = ss.ss_flags & !SS_AUTODISARM;
         let disable = sig::SS_DISABLE.cast_signed();
-        if mode != 0 && mode != disable {
+        if mode != 0 && mode != disable && mode != sig::SS_ONSTACK.cast_signed() {
             return Err(Errno::EINVAL);
         }
         self.me_mut().altstack = if mode == disable {
             StackT {
-                ss_flags: disable,
+                ss_flags: ss.ss_flags,
                 ..StackT::default()
             }
         } else if ss.ss_size < u64::from(sig::MINSIGSTKSZ) {

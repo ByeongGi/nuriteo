@@ -359,3 +359,32 @@ fn sa_resethand_resets_only_the_handler() {
     let old = system_core::abi::Sigaction::decode(&out);
     assert_eq!((old.sa_handler, old.sa_flags), (0, flags));
 }
+
+#[test]
+fn sigaltstack_accepts_ss_onstack_and_reports_the_mode_from_the_size() {
+    use system_core::abi::StackT;
+    let mut rig = Rig::new();
+    let set = |rig: &mut Rig, flags: u32, size: u64| {
+        let mut bytes = vec![0; StackT::SIZE];
+        StackT {
+            ss_sp: 0x10_0000,
+            ss_flags: flags.cast_signed(),
+            ss_size: size,
+        }
+        .encode(&mut bytes);
+        let mut frame = FrameBuilder::new(nr::SIGALTSTACK, 1);
+        frame.input(0, &bytes).output(1, StackT::SIZE);
+        let (ret, out) = call(&mut rig.kernel, rig.shell, &frame);
+        (ret, StackT::decode(&out))
+    };
+    let (ret, _) = set(&mut rig, signal::SS_ONSTACK, 0x10000);
+    assert_eq!(ret, 0);
+    let (ret, old) = set(&mut rig, signal::SS_DISABLE, 0);
+    assert_eq!(ret, 0);
+    assert_eq!(
+        (old.ss_sp, old.ss_flags, old.ss_size),
+        (0x10_0000, 0, 0x10000)
+    );
+    let (_, old) = set(&mut rig, 5, 0x10000);
+    assert_eq!(old.ss_flags, signal::SS_DISABLE.cast_signed());
+}
