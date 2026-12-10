@@ -26,6 +26,11 @@ const tLib = now();
 let tBoot = 0;
 let handle: RunNodeHandle | undefined;
 
+function nativeModule(value: unknown): WebAssembly.Module {
+  if (!(value instanceof WebAssembly.Module)) throw new Error("workerData.native is not a WebAssembly.Module");
+  return value;
+}
+
 const toPlain = (map: ReadonlyMap<string, ReadonlySet<string>>): Record<string, string[]> =>
   Object.fromEntries([...map].map(([name, members]) => [name, [...members].sort()]));
 
@@ -47,6 +52,7 @@ handle = runNode({
   cwd: String(data["cwd"]),
   channel: endpoint(data["endpoint"]),
   lib: sources,
+  native: nativeModule(data["native"]),
   host,
   probe,
   stdio: [stdio[0], stdio[1], stdio[2]],

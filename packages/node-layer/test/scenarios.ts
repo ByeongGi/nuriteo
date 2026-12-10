@@ -1,5 +1,6 @@
 // Programs run both on the node layer and on host Node; each prints what it observed so the two
 // outputs can be compared byte for byte. `divergence` names an accepted, documented difference.
+import { NATIVE_SCENARIOS } from "./native-scenarios.ts";
 
 export type Scenario = {
   readonly name: string;
@@ -462,5 +463,6 @@ console.log(require('os').constants.errno.EAGAIN, require('fs').constants.O_CREA
     compare: "stdout",
     divergence: "fs.watch needs inotify in the kernel; it fails with ENOSYS",
     files: { "main.js": "try { require('fs').watch(__filename); } catch (e) { console.log(e.code, e.syscall); }" }
-  }
+  },
+  ...NATIVE_SCENARIOS
 ];

@@ -4,6 +4,7 @@
 export const NODE_VERSIONS = {
   "node": "24.17.0",
   "acorn": "8.16.0",
+  "openssl": "3.5.7",
   "uv": "1.52.1",
   "v8": "13.6.233.17",
   "modules": "137"

@@ -65,7 +65,8 @@ function provenance(files: readonly string[], tarballSha: string): string {
     "",
     "Licenses: Node.js is MIT (`LICENSE`, which also carries the notices of the bundled dependencies).",
     "Each vendored dependency keeps its own license file beside it: acorn and acorn-walk (MIT), minimatch (BlueOak-1.0.0),",
-    "libuv headers (MIT), V8 version header (BSD-3-Clause), zlib header (zlib), brotli headers (MIT), zstd headers (BSD-3-Clause).",
+    "libuv headers (MIT), V8 version header (BSD-3-Clause), zlib header (zlib), brotli headers (MIT), zstd headers (BSD-3-Clause),",
+    "OpenSSL version file (Apache-2.0).",
     ""
   ].join("\n");
 }
