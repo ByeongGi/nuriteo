@@ -57,8 +57,14 @@ function rewriteBrowserImports(source: string): string {
   return output;
 }
 
+/** Transpiled modules by path, kept while the file's mtime holds: pooled process workers load the same modules at once. */
+const transpiled = new Map<string, { readonly mtimeMs: number; readonly output: string }>();
+
 function toBrowserJavaScript(source: Buffer, filename: string): Buffer | string {
   if (path.extname(filename) !== ".ts") return source;
+  const { mtimeMs } = fs.statSync(filename);
+  const cached = transpiled.get(filename);
+  if (cached !== undefined && cached.mtimeMs === mtimeMs) return cached.output;
   const output = ts.transpileModule(source.toString("utf8"), {
     compilerOptions: {
       module: ts.ModuleKind.ESNext,
@@ -67,7 +73,9 @@ function toBrowserJavaScript(source: Buffer, filename: string): Buffer | string 
     },
     fileName: filename
   }).outputText;
-  return rewriteBrowserImports(output);
+  const rewritten = rewriteBrowserImports(output);
+  transpiled.set(filename, { mtimeMs, output: rewritten });
+  return rewritten;
 }
 
 function resolveFile(pathname: string): string {
