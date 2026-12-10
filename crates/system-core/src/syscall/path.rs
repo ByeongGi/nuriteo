@@ -4,7 +4,8 @@ use super::{Cx, Require, SysResult, count, follow_unless, nonempty, readfile_fla
 use crate::abi::{
     Access, AccessMode, AtFlags, Cloexec, DirFd, Errno, FchmodatArgs, FchownatArgs, LinkatArgs,
     MkdiratArgs, Mode, NuriteoReadfileArgs, OpenFlags, OpenatArgs, ReadlinkatArgs, RenameFlags,
-    Renameat2Args, SymlinkatArgs, Timespec, UnlinkatArgs, UtimensatArgs, Whiteout, at, open, utime,
+    Renameat2Args, SymlinkatArgs, Timespec, UnlinkatArgs, UtimensatArgs, Whiteout, at, inotify,
+    open, utime,
 };
 use crate::file::{Device, FileKind};
 use crate::vfs::{
@@ -110,6 +111,7 @@ impl Cx<'_> {
             | FileType::Regular
             | FileType::CharDev
             | FileType::Fifo
+            | FileType::Socket
             | FileType::Anon => {}
         }
         let cred = self.cred();
@@ -119,20 +121,10 @@ impl Cx<'_> {
         if flags.has(open::O_NOATIME) && attr.uid != cred.uid {
             return Err(Errno::EPERM);
         }
+        let truncate = flags.has(open::O_TRUNC) && !created && attr.kind == FileType::Regular;
         let kind = match (attr.kind, node) {
             (FileType::Directory, _) => FileKind::Directory(node),
-            (FileType::Regular, Vnode::Inode(id)) => {
-                if flags.has(open::O_TRUNC) && !created {
-                    let now = self.now();
-                    let inode = self.vfs.inode_mut(id);
-                    if let Node::File(data) = &mut inode.node {
-                        data.clear();
-                    }
-                    inode.mtime = now;
-                    inode.ctime = now;
-                }
-                FileKind::Regular(id)
-            }
+            (FileType::Regular, Vnode::Inode(id)) => FileKind::Regular(id),
             (FileType::Regular, Vnode::Proc(proc)) => {
                 let info = self.system_info();
                 FileKind::Proc(proc, self.walker().proc_content(proc, &info).into())
@@ -155,14 +147,23 @@ impl Cx<'_> {
                     Access::ReadWrite | Access::None => return Err(Errno::ENXIO),
                 }
             }
-            (FileType::Anon, _) => return Err(Errno::ENXIO),
+            (FileType::Anon | FileType::Socket, _) => return Err(Errno::ENXIO),
             (FileType::CharDev, Vnode::Proc(_))
             | (FileType::Regular | FileType::CharDev, Vnode::Anon(_))
             | (FileType::Symlink | FileType::Fifo, _) => {
                 unreachable!("/proc has no devices; symlinks and anon nodes returned above")
             }
         };
-        self.install(kind, kept, cloexec)
+        let fd = self.install(kind, kept, cloexec)?;
+        self.vfs.notify_path(node, inotify::IN_OPEN);
+        if let (true, Vnode::Inode(id)) = (truncate, node) {
+            let now = self.now();
+            if let Node::File(data) = &mut self.vfs.inode_mut(id).node {
+                data.clear();
+            }
+            self.vfs.modified(id, now);
+        }
+        Ok(fd)
     }
 
     /// `nuriteo_readfile`: `openat(O_RDONLY | O_CLOEXEC)`, `fstat`, `read` until end of file or
@@ -525,14 +526,21 @@ impl Cx<'_> {
                 tv_nsec: utime::UTIME_NOW,
             }; 2],
         );
+        let (atime, mtime) = (pick(atime, now), pick(mtime, now));
         let inode = self.vfs.inode_mut(id);
-        if let Some(atime) = pick(atime, now) {
+        if let Some(atime) = atime {
             inode.atime = atime;
         }
-        if let Some(mtime) = pick(mtime, now) {
+        if let Some(mtime) = mtime {
             inode.mtime = mtime;
         }
         inode.ctime = now;
+        let mask = match (atime.is_some(), mtime.is_some()) {
+            (true, true) => inotify::IN_ATTRIB,
+            (true, false) => inotify::IN_ACCESS,
+            (false, _) => inotify::IN_MODIFY,
+        };
+        self.vfs.notify_path(node, mask);
         Ok(0)
     }
 

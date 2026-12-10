@@ -2,7 +2,7 @@
 
 use super::{Cx, SysResult, count};
 use crate::abi::{
-    Cloexec, CloseRangeFlags, Errno, FcntlCmd, Fd, LinuxDirent64, Mode, OpenFlags, fcntl,
+    Cloexec, CloseRangeFlags, Errno, FcntlCmd, Fd, LinuxDirent64, Mode, OpenFlags, fcntl, inotify,
 };
 use crate::file::{FdEntry, FileKind};
 use crate::vfs::{MAY_EXEC, Node};
@@ -74,6 +74,7 @@ impl Cx<'_> {
         if written == 0 && position < entries.len() {
             return Err(Errno::EINVAL);
         }
+        self.vfs.notify_path(dir, inotify::IN_ACCESS);
         file.offset.set(position as u64);
         Ok(count(written))
     }
@@ -93,8 +94,7 @@ impl Cx<'_> {
             unreachable!("regular open files point at files")
         };
         data.resize(length, 0);
-        inode.mtime = now;
-        inode.ctime = now;
+        self.vfs.modified(id, now);
         Ok(0)
     }
 

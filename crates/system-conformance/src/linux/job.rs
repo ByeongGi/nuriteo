@@ -17,6 +17,10 @@ pub(super) enum Value {
     IovIn(Vec<Vec<u8>>),
     IovOut(Vec<usize>),
     Action(Action),
+    /// A `msghdr` for `sendmsg`: name, iovec buffers, and control bytes.
+    MsgIn(Option<Vec<u8>>, Vec<Vec<u8>>, Vec<u8>),
+    /// A `msghdr` for `recvmsg`: name, iovec, and control buffer lengths.
+    MsgOut(usize, Vec<usize>, usize),
 }
 
 /// One resolved `posix_spawn` file action.
@@ -95,6 +99,60 @@ fn call(nr: u32, args: &[Value]) -> (i64, Vec<u8>) {
                 let first = outputs.len();
                 outputs.extend(lens.iter().map(|len| vec![0; *len]));
                 iovec_array(outputs[first..].iter().map(|out| (address(out), out.len())))
+            }
+            Value::MsgIn(name, chunks, control) => {
+                let first = inputs.len();
+                inputs.extend(chunks.iter().cloned());
+                let iov = iovec_array(
+                    inputs[first..]
+                        .iter()
+                        .map(|chunk| (address(chunk), chunk.len())),
+                );
+                inputs.push(iov);
+                let iov_at = address(inputs.last().expect("just pushed"));
+                let name_at = name.as_ref().map(|name| {
+                    inputs.push(name.clone());
+                    address(inputs.last().expect("just pushed"))
+                });
+                let control_at = (!control.is_empty()).then(|| {
+                    inputs.push(control.clone());
+                    address(inputs.last().expect("just pushed"))
+                });
+                msghdr(
+                    name_at.unwrap_or(0),
+                    name.as_ref().map_or(0, Vec::len),
+                    iov_at,
+                    chunks.len(),
+                    control_at.unwrap_or(0),
+                    control.len(),
+                )
+            }
+            Value::MsgOut(name, lens, control) => {
+                let header = outputs.len();
+                outputs.push(vec![0; 56]);
+                let name_at = (*name > 0).then(|| {
+                    outputs.push(vec![0; *name]);
+                    address(outputs.last().expect("just pushed"))
+                });
+                let first = outputs.len();
+                outputs.extend(lens.iter().map(|len| vec![0; *len]));
+                let iov = iovec_array(outputs[first..].iter().map(|out| (address(out), out.len())));
+                inputs.push(iov);
+                let iov_at = address(inputs.last().expect("just pushed"));
+                let control_at = (*control > 0).then(|| {
+                    outputs.push(vec![0; *control]);
+                    address(outputs.last().expect("just pushed"))
+                });
+                outputs[header] = msghdr(
+                    name_at.unwrap_or(0),
+                    *name,
+                    iov_at,
+                    lens.len(),
+                    control_at.unwrap_or(0),
+                    *control,
+                );
+                regs[index] = address(&outputs[header]);
+                continue;
             }
         };
         inputs.push(owned);
@@ -283,6 +341,29 @@ fn take_recorded() -> Vec<(i32, i32)> {
 /// The user-space address of a buffer, as a register value.
 fn address(buffer: &[u8]) -> i64 {
     i64::try_from(buffer.as_ptr().addr()).expect("user addresses fit in i64")
+}
+
+/// Encodes a `struct msghdr`.
+fn msghdr(
+    name: i64,
+    namelen: usize,
+    iov: i64,
+    iovlen: usize,
+    control: i64,
+    controllen: usize,
+) -> Vec<u8> {
+    let mut bytes = vec![0; system_core::abi::Msghdr::SIZE];
+    system_core::abi::Msghdr {
+        msg_name: name,
+        msg_namelen: u32::try_from(namelen).expect("names are small"),
+        msg_iov: iov,
+        msg_iovlen: iovlen as u64,
+        msg_control: control,
+        msg_controllen: controllen as u64,
+        msg_flags: 0,
+    }
+    .encode(&mut bytes);
+    bytes
 }
 
 /// Encodes `struct iovec` entries for `(address, length)` pairs.
@@ -475,6 +556,27 @@ pub(super) mod wire {
                 w.u64(action.flags);
                 w.u64(action.mask);
             }
+            Value::MsgIn(name, chunks, control) => {
+                w.u64(8);
+                w.option(name.as_ref().map(|_| 1));
+                if let Some(name) = name {
+                    w.bytes(name);
+                }
+                w.len(chunks.len());
+                for chunk in chunks {
+                    w.bytes(chunk);
+                }
+                w.bytes(control);
+            }
+            Value::MsgOut(name, lens, control) => {
+                w.u64(9);
+                w.len(*name);
+                w.len(lens.len());
+                for len in lens {
+                    w.len(*len);
+                }
+                w.len(*control);
+            }
         }
     }
 
@@ -539,6 +641,18 @@ pub(super) mod wire {
             6 => {
                 let count = r.len();
                 Value::IovOut((0..count).map(|_| r.len()).collect())
+            }
+            8 => {
+                let name = r.option().map(|_| r.bytes());
+                let count = r.len();
+                let chunks = (0..count).map(|_| r.bytes()).collect();
+                Value::MsgIn(name, chunks, r.bytes())
+            }
+            9 => {
+                let name = r.len();
+                let count = r.len();
+                let lens = (0..count).map(|_| r.len()).collect();
+                Value::MsgOut(name, lens, r.len())
             }
             _ => {
                 let handler = match r.u64() {

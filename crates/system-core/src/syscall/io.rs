@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use super::{CallResult, Cx, SysResult, count};
-use crate::abi::{Cloexec, Errno, Fd, IoctlRequest, OpenFlags, Whence, open};
+use crate::abi::{Cloexec, Errno, Fd, IoctlRequest, OpenFlags, Whence, inotify, open};
 use crate::file::{Device, FileKind, OpenFile};
 use crate::vfs::{Backing, FileType, Fs, Node, Vnode};
 
@@ -48,6 +48,9 @@ impl Cx<'_> {
         if offset.is_none() && advances(&file) {
             file.offset.set(start + total as u64);
         }
+        if total > 0 {
+            self.vfs.notify_path(file.kind.vnode(), inotify::IN_ACCESS);
+        }
         Ok(count(total))
     }
 
@@ -55,7 +58,7 @@ impl Cx<'_> {
         let data: &[u8] = match &file.kind {
             FileKind::Regular(id) => match &self.vfs.inode(*id).node {
                 Node::File(data) => data,
-                Node::Dir(_) | Node::Symlink(_) | Node::CharDev(_) => {
+                Node::Dir(_) | Node::Symlink(_) | Node::CharDev(_) | Node::Socket => {
                     unreachable!("regular open files point at files")
                 }
             },
@@ -73,8 +76,12 @@ impl Cx<'_> {
             FileKind::Path(_) => return Err(Errno::EBADF),
             FileKind::Epoll(_) => return Err(Errno::EINVAL),
             FileKind::PtyMaster(..) | FileKind::PtySlave(..) => return Err(Errno::EAGAIN),
-            FileKind::PipeRead(_) | FileKind::PipeWrite(_) | FileKind::EventFd(_) => {
-                unreachable!("pipes and eventfds read through read_blocking")
+            FileKind::PipeRead(_)
+            | FileKind::PipeWrite(_)
+            | FileKind::EventFd(_)
+            | FileKind::Inotify(_)
+            | FileKind::Socket(_) => {
+                unreachable!("pipes, eventfds, inotify, and sockets read through read_blocking")
             }
         };
         let start = usize::try_from(offset)
@@ -121,6 +128,9 @@ impl Cx<'_> {
         if offset.is_none() && advances(&file) {
             file.offset.set(position);
         }
+        if total > 0 {
+            self.vfs.notify_path(file.kind.vnode(), inotify::IN_MODIFY);
+        }
         Ok(count(total))
     }
 
@@ -139,6 +149,8 @@ impl Cx<'_> {
             | FileKind::PipeRead(_)
             | FileKind::PipeWrite(_)
             | FileKind::EventFd(_)
+            | FileKind::Inotify(_)
+            | FileKind::Socket(_)
             | FileKind::PtyMaster(..)
             | FileKind::PtySlave(..) => {
                 unreachable!("only regular files, devices, and epoll reach write_at")
@@ -170,7 +182,10 @@ impl Cx<'_> {
     pub(super) fn lseek(&mut self, fd: Fd, offset: i64, whence: Whence) -> SysResult {
         let file = self.file(fd)?;
         let current = i64::try_from(file.offset.get()).expect("offsets fit in i64");
-        if matches!(file.kind, FileKind::Epoll(_) | FileKind::EventFd(_)) {
+        if matches!(
+            file.kind,
+            FileKind::Epoll(_) | FileKind::EventFd(_) | FileKind::Inotify(_)
+        ) {
             return Ok(current);
         }
         if !file.kind.seekable() {
@@ -198,6 +213,8 @@ impl Cx<'_> {
                 | FileKind::PipeWrite(_)
                 | FileKind::Epoll(_)
                 | FileKind::EventFd(_)
+                | FileKind::Inotify(_)
+                | FileKind::Socket(_)
                 | FileKind::PtyMaster(..)
                 | FileKind::PtySlave(..),
                 _,
@@ -233,6 +250,22 @@ impl Cx<'_> {
                 let unread = Self::pipe_unread(&file).expect("checked by the guard");
                 let unread = i32::try_from(unread).expect("pipes hold at most 1 MiB");
                 out.copy_from_slice(&unread.to_le_bytes());
+            }
+            IoctlRequest::Fionread(out) if let FileKind::Socket(sock) = &file.kind => {
+                let s = sock.borrow();
+                if s.tcp() && s.listening() {
+                    return Err(Errno::EINVAL);
+                }
+                let unread = if s.kind == crate::socket::Kind::Dgram {
+                    s.rx.next_len()
+                } else {
+                    s.rx.bytes()
+                };
+                out.copy_from_slice(&i32::try_from(unread).unwrap_or(i32::MAX).to_le_bytes());
+            }
+            IoctlRequest::Fionread(out) if let FileKind::Inotify(inotify) = &file.kind => {
+                let pending = i32::try_from(inotify.borrow().pending()).unwrap_or(i32::MAX);
+                out.copy_from_slice(&pending.to_le_bytes());
             }
             IoctlRequest::Fionread(out) if attr.kind == FileType::Regular => {
                 let pending = attr.size.cast_signed() - file.offset.get().cast_signed();
@@ -311,6 +344,8 @@ impl Cx<'_> {
             | FileKind::PipeWrite(_)
             | FileKind::Epoll(_)
             | FileKind::EventFd(_)
+            | FileKind::Inotify(_)
+            | FileKind::Socket(_)
             | FileKind::PtyMaster(..)
             | FileKind::PtySlave(..) => return Err(Errno::EINVAL),
         };

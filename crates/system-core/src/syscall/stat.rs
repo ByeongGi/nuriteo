@@ -2,8 +2,8 @@
 
 use super::{Cx, Require, SysResult, follow_unless};
 use crate::abi::{
-    DirFd, Errno, Mode, NewfstatatArgs, Stat, Statfs, Statx, StatxArgs, Timespec, at, magic, mode,
-    statfs, statx,
+    DirFd, Errno, Mode, NewfstatatArgs, Stat, Statfs, Statx, StatxArgs, Timespec, at, inotify,
+    magic, mode, statfs, statx,
 };
 use crate::vfs::{AnonNode, Backing, Follow, Fs, Vnode};
 
@@ -140,9 +140,10 @@ impl Cx<'_> {
             ),
             Fs::Pipefs => (magic::PIPEFS_MAGIC, 0),
             Fs::AnonInodefs => (magic::ANON_INODE_FS_MAGIC, 0),
+            Fs::Sockfs => (magic::SOCKFS_MAGIC, 0),
         };
         let (blocks, used_blocks, files, used_files) = match mount.fs {
-            Fs::Proc | Fs::Pipefs | Fs::AnonInodefs => (0, 0, 0, 0),
+            Fs::Proc | Fs::Pipefs | Fs::AnonInodefs | Fs::Sockfs => (0, 0, 0, 0),
             Fs::Memfs(_) | Fs::Devtmpfs => {
                 let blocks = self.host.memory_bytes() / 2 / PAGE;
                 let used = self.vfs.used_bytes(id).div_ceil(PAGE);
@@ -173,6 +174,7 @@ impl Cx<'_> {
         }
         *meta.perm = mode.bits();
         *meta.ctime = now;
+        self.vfs.notify_path(node, inotify::IN_ATTRIB);
         Ok(0)
     }
 
@@ -208,6 +210,9 @@ impl Cx<'_> {
             *meta.gid = gid;
         }
         *meta.ctime = now;
+        if owner.is_some() || group.is_some() {
+            self.vfs.notify_path(node, inotify::IN_ATTRIB);
+        }
         Ok(0)
     }
 
@@ -228,6 +233,16 @@ impl Cx<'_> {
             }
             Vnode::Anon(AnonNode::Pipe(ino)) => {
                 let inode = self.vfs.pipe_inode_mut(ino);
+                Ok(Meta {
+                    uid: &mut inode.uid,
+                    gid: &mut inode.gid,
+                    perm: &mut inode.perm,
+                    ctime: &mut inode.ctime,
+                    dir: false,
+                })
+            }
+            Vnode::Anon(AnonNode::Socket(ino)) => {
+                let inode = self.vfs.socket_inode_mut(ino);
                 Ok(Meta {
                     uid: &mut inode.uid,
                     gid: &mut inode.gid,

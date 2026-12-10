@@ -421,6 +421,7 @@ impl Session {
     /// Lets time pass until step `index` returns, or gives up when no deadline is pending.
     fn finish(&mut self, index: usize, now: usize) {
         let mut jumps = 0;
+        self.settle(now);
         while self.outcomes[index].is_none() {
             jumps += 1;
             match self.clock.wake_request() {
@@ -628,6 +629,11 @@ fn build(task: TaskId, call: &Call, resolver: &Resolver<'_>) -> Vec<u8> {
             Arg::Template { inout: true, .. } => builder.inout(index, &arg.fill(resolver)),
             Arg::Template { inout: false, .. } => builder.input(index, &arg.fill(resolver)),
             Arg::Action(action) => builder.input(index, &action.encode(HANDLER_TOKEN)),
+            Arg::MsgIn { name, iov, control } => {
+                let iov: Vec<&[u8]> = iov.iter().map(Vec::as_slice).collect();
+                builder.msghdr_in(index, name.as_deref(), &iov, &control.bytes(resolver))
+            }
+            Arg::MsgOut { name, iov, control } => builder.msghdr_out(index, *name, iov, *control),
             Arg::Spawn(_) => panic!("a spawn block is the only argument of a spawn step"),
             Arg::Null => builder.arg(index, 0),
         };

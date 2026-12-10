@@ -1,12 +1,17 @@
 //! Syscall handlers, grouped by what they operate on.
 
 mod fd;
+pub(crate) mod futex;
+mod inotify;
 mod io;
 mod path;
 mod pipe;
 mod poll;
 mod process;
 mod signal;
+mod socket;
+mod sockio;
+mod sockopt;
 mod spawn;
 mod stat;
 mod system;
@@ -21,6 +26,7 @@ use crate::abi::{Cloexec, DirFd, Errno, Fd, OpenFlags, Syscall, Timespec, open};
 use crate::file::{FdEntry, FileKind, OpenFile};
 use crate::host::Host;
 use crate::kernel::Kernel;
+use crate::socket::net::Net;
 use crate::task::control::Sys;
 use crate::task::{Cred, Pid, Process, Task, TaskId, Tasks};
 use crate::vfs::{Backing, Follow, Fs, Parent, SystemInfo, Vfs, Vnode, Walker};
@@ -62,6 +68,8 @@ pub(crate) fn dispatch(
         host,
         next_id,
         waits,
+        futexes,
+        net,
         ..
     } = kernel;
     let pid = tasks.pid_of(task).ok_or(Errno::ESRCH)?;
@@ -72,6 +80,8 @@ pub(crate) fn dispatch(
         vfs,
         host: host.as_mut(),
         waits,
+        futexes,
+        net,
         next_id,
         state,
         woken,
@@ -110,6 +120,14 @@ pub(crate) fn dispatch(
         Syscall::Waitid(a) => cx.waitid(a.idtype, a.id, a.infop, a.options, a.rusage),
         Syscall::RtSigsuspend(a) => cx.sigsuspend(a.mask, a.sigsetsize),
         Syscall::RtSigtimedwait(a) => cx.sigtimedwait(a.set, a.info, a.timeout, a.sigsetsize),
+        Syscall::Futex(a) => cx.futex(a),
+        Syscall::Connect(a) => cx.connect(a.fd, a.addr),
+        Syscall::Accept(a) => cx.accept4(a.fd, a.addr, 0),
+        Syscall::Accept4(a) => cx.accept4(a.fd, a.addr, a.flags),
+        Syscall::Sendto(a) => cx.sock_send(a.fd, &[a.buf], a.flags, a.dest_addr, &[]),
+        Syscall::Sendmsg(a) => cx.sendmsg(a.fd, &a.msg, a.flags),
+        Syscall::Recvfrom(a) => cx.recvfrom(a.fd, a.buf, a.flags, a.src_addr),
+        Syscall::Recvmsg(a) => cx.recvmsg(a.fd, a.msg, a.flags),
         call => cx.immediate(call).map_err(Stop::Fail),
     }
 }
@@ -178,6 +196,18 @@ impl Cx<'_> {
             Syscall::Eventfd2(a) => cx.eventfd2(a.initval, a.flags),
             Syscall::EpollCreate1(a) => cx.epoll_create1(a.flags),
             Syscall::EpollCtl(a) => cx.epoll_ctl(a.epfd, a.op, a.fd, a.event),
+            Syscall::InotifyInit1(a) => cx.inotify_init1(a.flags),
+            Syscall::Socket(a) => cx.socket(a.domain, a.r#type, a.protocol),
+            Syscall::Socketpair(a) => cx.socketpair(a.domain, a.r#type, a.protocol, a.sv),
+            Syscall::Bind(a) => cx.bind(a.fd, a.addr),
+            Syscall::Listen(a) => cx.listen(a.fd, a.backlog),
+            Syscall::Getsockname(a) => cx.getsockname(a.fd, a.addr),
+            Syscall::Getpeername(a) => cx.getpeername(a.fd, a.addr),
+            Syscall::Setsockopt(a) => cx.setsockopt(a.fd, a.level, a.optname, a.optval),
+            Syscall::Getsockopt(a) => cx.getsockopt(a.fd, a.level, a.optname, a.optval),
+            Syscall::Shutdown(a) => cx.shutdown(a.fd, a.how),
+            Syscall::InotifyAddWatch(a) => cx.inotify_add_watch(a.fd, a.path.as_bytes(), a.mask),
+            Syscall::InotifyRmWatch(a) => cx.inotify_rm_watch(a.fd, a.wd),
             Syscall::Exit(a) => cx.exit_thread(a.status),
             Syscall::ExitGroup(a) => cx.exit_group(a.status),
             Syscall::SetTidAddress => Ok(i64::from(cx.task.as_u32())),
@@ -200,6 +230,14 @@ impl Cx<'_> {
             | Syscall::Waitid(_)
             | Syscall::RtSigsuspend(_)
             | Syscall::RtSigtimedwait(_)
+            | Syscall::Futex(_)
+            | Syscall::Connect(_)
+            | Syscall::Accept(_)
+            | Syscall::Accept4(_)
+            | Syscall::Sendto(_)
+            | Syscall::Sendmsg(_)
+            | Syscall::Recvfrom(_)
+            | Syscall::Recvmsg(_)
             | Syscall::Read(_)
             | Syscall::Readv(_)
             | Syscall::Write(_)
@@ -223,6 +261,8 @@ struct Cx<'k> {
     vfs: &'k mut Vfs,
     host: &'k mut dyn Host,
     waits: &'k mut WaitQueues,
+    futexes: &'k mut futex::Futexes,
+    net: &'k mut Net,
     next_id: &'k mut u64,
     state: &'k mut CallState,
     woken: &'k mut Vec<WaitKey>,
@@ -239,6 +279,7 @@ impl Cx<'_> {
             vfs: self.vfs,
             host: self.host,
             waits: self.waits,
+            net: self.net,
         }
     }
 
@@ -439,7 +480,14 @@ fn nonempty(path: &[u8]) -> Result<&[u8], Errno> {
 pub(crate) fn restartable(number: u32) -> bool {
     matches!(
         number,
-        nr::READ | nr::READV | nr::WRITE | nr::WRITEV | nr::WAIT4 | nr::WAITID | nr::IOCTL
+        nr::READ
+            | nr::READV
+            | nr::WRITE
+            | nr::WRITEV
+            | nr::WAIT4
+            | nr::WAITID
+            | nr::IOCTL
+            | nr::FUTEX
     )
 }
 

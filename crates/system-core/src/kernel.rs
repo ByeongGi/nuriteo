@@ -4,14 +4,19 @@ use std::collections::BTreeMap;
 
 use std::rc::Rc;
 
-use crate::abi::{Errno, Fd, Request, Syscall, decode_request, set_frame_ret, signal};
+use crate::abi::{Errno, Fd, Request, Syscall, decode_request, inotify, set_frame_ret, signal};
 use crate::file::{FdTable, OpenFile};
-use crate::host::{Host, HostEvent};
+use crate::host::{ConnId, Host, HostEvent, Outbound, PortEvent};
+use crate::socket::net::Net;
+use crate::socket::queue::Record;
+use crate::socket::{Link, Pending, SHUTDOWN_MASK, Socket, conn};
 use crate::syscall::{self, Stop};
 use crate::task::control::{Started, Sys};
 use crate::task::signal::{Actions, SigSet, Signal};
 use crate::task::{Child, ExitStatus, Life, Pid, ProcessImage, TaskId, Tasks};
-use crate::vfs::Vfs;
+use crate::vfs::watch::{Owner, WatchEvent, WatchId};
+use crate::vfs::{Follow, Update, Vfs, Walker};
+use crate::wait::WaitKey;
 use crate::wait::{CallState, Reply, Resume, Slot, SysOutcome, WaitQueues};
 
 /// A virtual Linux kernel driven by request frames, one call at a time.
@@ -24,7 +29,11 @@ pub struct Kernel {
     pub(crate) host: Box<dyn Host>,
     pub(crate) next_id: u64,
     pub(crate) waits: WaitQueues,
+    pub(crate) futexes: syscall::futex::Futexes,
+    pub(crate) net: Net,
     enosys: BTreeMap<u32, u64>,
+    /// The last host watch id handed out.
+    last_watch: u32,
 }
 
 impl std::fmt::Debug for Kernel {
@@ -51,7 +60,10 @@ impl Kernel {
             host: Box::new(host),
             next_id: 1,
             waits: WaitQueues::default(),
+            futexes: syscall::futex::Futexes::default(),
+            net: Net::default(),
             enosys: BTreeMap::new(),
+            last_watch: 0,
         }
     }
 
@@ -114,8 +126,123 @@ impl Kernel {
                     self.sys().exit(pid, ExitStatus::Signaled(Signal::KILL));
                 }
             }
+            HostEvent::NetConnected(conn) => self.relay_event(conn, |sock, _| {
+                if matches!(sock.link, Link::Pending(Pending::Relay(id)) if id == conn) {
+                    sock.link = Link::Remote(conn);
+                }
+            }),
+            HostEvent::NetFailed(conn, errno) => {
+                self.relay_event(conn, |sock, _| {
+                    if matches!(sock.link, Link::Pending(Pending::Relay(id)) if id == conn) {
+                        sock.link = Link::Closed;
+                        sock.error = Some(errno);
+                        sock.shutdown = SHUTDOWN_MASK;
+                    }
+                });
+                self.net.relays.remove(&conn);
+            }
+            HostEvent::NetClosed(conn) => {
+                self.relay_event(conn, conn::end_of_file);
+            }
+            HostEvent::NetReset(conn) => {
+                self.relay_event(conn, |sock, woken| {
+                    if matches!(sock.link, Link::Remote(id) if id == conn) {
+                        conn::reset(sock, woken);
+                    }
+                });
+                self.net.relays.remove(&conn);
+            }
         }
         self.settle();
+    }
+
+    /// Applies a host answer to the socket of a relayed connection and wakes its waiters.
+    fn relay_event(&mut self, conn: ConnId, apply: impl FnOnce(&mut Socket, &mut Vec<WaitKey>)) {
+        let Some(sock) = self
+            .net
+            .relays
+            .get(&conn)
+            .and_then(|relay| relay.sock.upgrade())
+        else {
+            return;
+        };
+        let mut woken = Vec::new();
+        let mut s = sock.borrow_mut();
+        apply(&mut s, &mut woken);
+        s.queues.wake_all(&mut woken);
+        drop(s);
+        for key in woken {
+            self.waits.fire(key);
+        }
+    }
+
+    /// Takes up to `max` bytes the guest sent on a relayed connection; `fin` is set once the
+    /// guest shut down writing and every byte before it was taken. `None` for an unknown
+    /// connection.
+    pub fn net_take(&mut self, conn: ConnId, max: usize) -> Option<Outbound> {
+        let relay = self.net.relays.get_mut(&conn)?;
+        let n = max.min(relay.out.len());
+        let data: Vec<u8> = relay.out.drain(..n).collect();
+        let fin = relay.fin && relay.out.is_empty();
+        let sock = relay.sock.upgrade();
+        if fin && sock.is_none() {
+            self.net.relays.remove(&conn);
+        }
+        if n > 0
+            && let Some(sock) = sock
+        {
+            let mut woken = Vec::new();
+            sock.borrow_mut().queues.wake_writers(&mut woken);
+            for key in woken {
+                self.waits.fire(key);
+            }
+            self.settle();
+        }
+        Some(Outbound { data, fin })
+    }
+
+    /// Offers bytes the remote end sent on a relayed connection; returns how many the guest's
+    /// receive buffer took. Fewer than offered means the host waits for
+    /// [`Host::net_recv_ready`] before offering the rest.
+    pub fn net_give(&mut self, conn: ConnId, data: &[u8]) -> usize {
+        let Some(sock) = self
+            .net
+            .relays
+            .get(&conn)
+            .and_then(|relay| relay.sock.upgrade())
+        else {
+            return data.len();
+        };
+        let mut s = sock.borrow_mut();
+        let room = (s.opts.rcvbuf as usize).saturating_sub(s.rx.bytes());
+        let n = room.min(data.len());
+        if n < data.len() {
+            s.relay_blocked = true;
+        }
+        let mut woken = Vec::new();
+        if n > 0 {
+            s.rx.push(Record::new(data[..n].to_vec(), None, Vec::new()));
+            s.queues.wake_readers(&mut woken);
+        }
+        drop(s);
+        for key in woken {
+            self.waits.fire(key);
+        }
+        self.settle();
+        n
+    }
+
+    /// Every TCP socket listening now, as the port events reported them.
+    pub fn listeners(&self) -> Vec<PortEvent> {
+        self.net
+            .listeners()
+            .into_iter()
+            .map(|(addr, sock)| PortEvent {
+                addr,
+                pid: Pid::from_raw(sock.borrow().cred.pid),
+                listening: true,
+            })
+            .collect()
     }
 
     /// Creates a child of `parent` running `image`, with the parent's cwd, umask, user,
@@ -153,6 +280,53 @@ impl Kernel {
         self.tasks.pid_of(task)
     }
 
+    /// Subscribes the host to inotify events on the node at the absolute `path`, resolved as
+    /// init with its final symlink followed. Adding a watch on a node the host already watches
+    /// replaces its mask and returns the same id.
+    ///
+    /// Events wait in [`Kernel::watch_events`]; [`Host::watch_ready`] says when some arrived.
+    ///
+    /// # Errors
+    ///
+    /// The errno path resolution fails with, or `EINVAL` for a mask without event bits.
+    pub fn watch(&mut self, path: &[u8], mask: u32) -> Result<WatchId, Errno> {
+        let mask = mask & (inotify::IN_ALL_EVENTS | inotify::IN_EXCL_UNLINK);
+        if mask == 0 {
+            return Err(Errno::EINVAL);
+        }
+        let walker = Walker {
+            vfs: &self.vfs,
+            tasks: &self.tasks,
+            pid: Pid::INIT,
+            cred: self.tasks.get(Pid::INIT).expect("init lives").cred,
+        };
+        let mut hops = 0;
+        let parent = walker.walk(self.vfs.root(), path, &mut hops)?;
+        let node = walker.lookup(&parent, Follow::Yes, &mut hops)?;
+        let last = &mut self.last_watch;
+        let wd = self
+            .vfs
+            .add_mark(node, Owner::Host, mask, Update::Replace, || {
+                *last += 1;
+                last.cast_signed()
+            })
+            .expect("replacing never refuses");
+        Ok(WatchId(wd.cast_unsigned()))
+    }
+
+    /// Ends a host subscription; its last event is `IN_IGNORED`. Returns whether it existed.
+    pub fn unwatch(&mut self, watch: WatchId) -> bool {
+        let removed = self.vfs.remove_mark(&Owner::Host, watch.0.cast_signed());
+        self.settle();
+        removed
+    }
+
+    /// Events for host subscriptions, oldest first; identical consecutive events are merged and
+    /// a full queue reports one overflow, as an inotify instance does.
+    pub fn watch_events(&mut self) -> impl Iterator<Item = WatchEvent> + '_ {
+        self.vfs.watches.drain_host()
+    }
+
     /// Counts of `ENOSYS` calls by syscall number, in ascending number order.
     pub fn enosys_counts(&self) -> impl Iterator<Item = (u32, u64)> + '_ {
         self.enosys.iter().map(|(number, count)| (*number, *count))
@@ -164,6 +338,7 @@ impl Kernel {
             vfs: &mut self.vfs,
             host: self.host.as_mut(),
             waits: &mut self.waits,
+            net: &mut self.net,
         }
     }
 
@@ -280,7 +455,13 @@ impl Kernel {
 
     /// Reruns woken calls until none is runnable, then asks the host for the next deadline.
     fn settle(&mut self) {
-        while let Some((task, slot)) = self.waits.next_runnable() {
+        loop {
+            for key in std::mem::take(&mut self.vfs.watches.wakes) {
+                self.waits.fire(key);
+            }
+            let Some((task, slot)) = self.waits.next_runnable() else {
+                break;
+            };
             let parked = self
                 .waits
                 .take(task, slot)
@@ -288,6 +469,9 @@ impl Kernel {
             if let Ran::Reply(reply) = self.run(task, slot, parked.frame, parked.state) {
                 self.waits.completions.push_back(reply);
             }
+        }
+        if std::mem::take(&mut self.vfs.watches.host_ready) {
+            self.host.watch_ready();
         }
         let next = self.waits.earliest_deadline();
         if let Some(at) = next

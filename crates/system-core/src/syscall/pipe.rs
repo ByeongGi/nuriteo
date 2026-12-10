@@ -47,6 +47,14 @@ impl Cx<'_> {
             FileKind::PipeRead(pipe) => pipe,
             FileKind::EventFd(_) if bufs.is_empty() => return Ok(self.readv(fd, bufs, None)?),
             FileKind::EventFd(eventfd) => return self.eventfd_read(fd, &file, eventfd, bufs),
+            FileKind::Inotify(inotify) => return self.inotify_read(fd, &file, inotify, bufs),
+            FileKind::Socket(_) => {
+                let received = self.sock_recv(fd, bufs, 0)?;
+                for file in received.fds {
+                    self.sys().release(file);
+                }
+                return Ok(received.ret);
+            }
             FileKind::PtyMaster(..) | FileKind::PtySlave(..) if bufs.is_empty() => return Ok(0),
             FileKind::PtyMaster(..) | FileKind::PtySlave(..) => {
                 if !file.access().readable() {
@@ -95,6 +103,7 @@ impl Cx<'_> {
         let pipe = match &file.kind {
             FileKind::PipeWrite(pipe) => pipe,
             FileKind::EventFd(eventfd) => return self.eventfd_write(fd, &file, eventfd, bufs),
+            FileKind::Socket(_) => return self.sock_send(fd, bufs, 0, None, &[]),
             FileKind::PtyMaster(..) | FileKind::PtySlave(..) => {
                 if !file.access().writable() {
                     return Err(Errno::EBADF.into());
