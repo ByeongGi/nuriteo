@@ -42,7 +42,7 @@ export function libLoader(url: URL): () => Promise<BuiltinSources> {
 /** Compiles node-native.wasm from `url`; for a host that sends no compiled module in its shared data. */
 export function nativeLoader(url: URL): () => Promise<WebAssembly.Module> {
   return async () =>
-    url.protocol === "file:" ? WebAssembly.compile((await import("node:fs")).readFileSync(url)) : WebAssembly.compileStreaming(fetch(url));
+    WebAssembly.compile(url.protocol === "file:" ? (await import("node:fs")).readFileSync(url) : await (await fetch(url)).arrayBuffer());
 }
 
 /** The compiled node-native.wasm a host shares with every runner as `{ native }`, if it does. */

@@ -14,6 +14,7 @@ import type { BatchResult } from "../../../packages/node-layer/test/spawn-bench.
 const chromePath = process.env.CHROME_PATH || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 if (!fs.existsSync(chromePath)) throw new Error(`Chrome not found at ${chromePath}`);
 const wasmPath = new URL("../../../target/wasm32-unknown-unknown/release/kernel_wasm.wasm", import.meta.url);
+const nativePath = new URL("../../../packages/node-layer/native/node-native.wasm", import.meta.url);
 if (!fs.existsSync(wasmPath)) throw new Error(`${wasmPath.pathname} is missing; run pnpm build:kernel-wasm`);
 execFileSync(process.execPath, [new URL("../../../packages/node-layer/scripts/build-lib.ts", import.meta.url).pathname], { stdio: "inherit" });
 const runs = Number(process.argv[2] ?? "5");
@@ -47,6 +48,9 @@ try {
   await page.route("**/kernel_wasm.wasm", (route) =>
     route.fulfill({ body: fs.readFileSync(wasmPath), headers: { "Content-Type": "application/wasm", "Cross-Origin-Resource-Policy": "same-origin" } })
   );
+  await page.route("**/node-native.wasm", (route) =>
+    route.fulfill({ body: fs.readFileSync(nativePath), headers: { "Content-Type": "application/wasm", "Cross-Origin-Resource-Policy": "same-origin" } })
+  );
   await page.goto(baseUrl, { waitUntil: "load" });
   await page.evaluate(
     async ({ entry, driver }) => {
@@ -63,7 +67,10 @@ try {
         postMessage: (command) => kernelWorker.postMessage(command),
         onMessage: (listener) => kernelWorker.addEventListener("message", (event) => listener(event.data))
       });
-      await kernel.boot(await WebAssembly.compileStreaming(fetch("/kernel_wasm.wasm")), { runner: { entry: new URL(entry, location.href).href, programs: [...PROGRAM_PATHS] } });
+      const native = await WebAssembly.compileStreaming(fetch("/packages/node-layer/native/node-native.wasm"));
+      await kernel.boot(await WebAssembly.compileStreaming(fetch("/kernel_wasm.wasm")), {
+        runner: { entry: new URL(entry, location.href).href, programs: [...PROGRAM_PATHS], shared: { native } }
+      });
       const opened = await kernel.spawn();
       const main = asyncSys(new AsyncClient(attachChannel(opened.endpoint)));
       const reader = asyncSys(new AsyncClient(attachChannel((await kernel.thread(opened.task)).endpoint)));
