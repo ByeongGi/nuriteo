@@ -1,0 +1,282 @@
+//! Pipes through the driver API: blocking, partial progress, end-of-file, and closing rules.
+
+#![cfg(feature = "kernel")]
+
+mod common;
+
+use common::{cstr, errno};
+use system_core::abi::{Errno, FrameBuilder, Stat, at, fcntl, ioctl, mode, nr, open};
+use system_core::host::TestHost;
+use system_core::wait::{Reply, Slot, SysOutcome};
+use system_core::{Kernel, TaskId};
+
+const CAPACITY: usize = 65_536;
+
+struct Pipes {
+    kernel: Kernel,
+}
+
+impl Pipes {
+    fn new() -> Self {
+        Self {
+            kernel: Kernel::new(TestHost::default()),
+        }
+    }
+
+    fn thread(&mut self) -> TaskId {
+        self.kernel
+            .create_thread(TaskId::INIT)
+            .expect("init exists")
+    }
+
+    fn submit(&mut self, task: TaskId, frame: &FrameBuilder) -> SysOutcome {
+        self.kernel.submit(task, Slot::Sync, frame.build())
+    }
+
+    fn done(&mut self, task: TaskId, frame: &FrameBuilder) -> Reply {
+        match self.submit(task, frame) {
+            SysOutcome::Done(reply) => reply,
+            other => panic!("expected a finished call, got {other:?}"),
+        }
+    }
+
+    fn ret(&mut self, frame: &FrameBuilder) -> i64 {
+        self.done(TaskId::INIT, frame).ret
+    }
+
+    fn pipe(&mut self, flags: u32) -> (i64, i64) {
+        let mut frame = FrameBuilder::new(nr::PIPE2, 1);
+        frame.output(0, 8).arg(1, i64::from(flags));
+        let reply = self.done(TaskId::INIT, &frame);
+        assert_eq!(reply.ret, 0, "pipe2");
+        let fds = reply.output();
+        let fd = |at: usize| i64::from(i32::from_le_bytes(fds[at..at + 4].try_into().expect("4")));
+        (fd(0), fd(4))
+    }
+
+    fn completions(&mut self) -> Vec<(TaskId, i64)> {
+        self.kernel
+            .completions()
+            .map(|reply| (reply.task, reply.ret))
+            .collect()
+    }
+}
+
+fn read(fd: i64, len: usize) -> FrameBuilder {
+    let mut frame = FrameBuilder::new(nr::READ, 1);
+    frame.arg(0, fd).output(1, len).arg(2, count(len));
+    frame
+}
+
+fn write(fd: i64, data: &[u8]) -> FrameBuilder {
+    let mut frame = FrameBuilder::new(nr::WRITE, 1);
+    frame.arg(0, fd).input(1, data).arg(2, count(data.len()));
+    frame
+}
+
+fn close(fd: i64) -> FrameBuilder {
+    let mut frame = FrameBuilder::new(nr::CLOSE, 1);
+    frame.arg(0, fd);
+    frame
+}
+
+fn count(n: usize) -> i64 {
+    i64::try_from(n).expect("small")
+}
+
+#[test]
+fn bytes_written_come_out_in_order_and_the_pipe_reports_itself() {
+    let mut k = Pipes::new();
+    let (r, w) = k.pipe(0);
+    assert_eq!((r, w), (0, 1));
+    assert_eq!(k.ret(&write(w, b"hello ")), 6);
+    assert_eq!(k.ret(&write(w, b"world")), 5);
+    let mut fionread = FrameBuilder::new(nr::IOCTL, 1);
+    fionread
+        .arg(0, r)
+        .arg(1, i64::from(ioctl::FIONREAD))
+        .output(2, 4);
+    assert_eq!(
+        k.done(TaskId::INIT, &fionread).output(),
+        11_i32.to_le_bytes()
+    );
+    let reply = k.done(TaskId::INIT, &read(r, 64));
+    assert_eq!(&reply.output()[..11], b"hello world");
+
+    let mut fstat = FrameBuilder::new(nr::FSTAT, 1);
+    fstat.arg(0, r).output(1, Stat::SIZE);
+    let stat = Stat::decode(k.done(TaskId::INIT, &fstat).output());
+    assert_eq!(stat.st_mode, mode::S_IFIFO | 0o600);
+    assert_eq!((stat.st_uid, stat.st_nlink, stat.st_size), (1000, 1, 0));
+
+    let mut lseek = FrameBuilder::new(nr::LSEEK, 1);
+    lseek.arg(0, r);
+    assert_eq!(k.ret(&lseek), errno(Errno::ESPIPE));
+    let mut getsz = FrameBuilder::new(nr::FCNTL, 1);
+    getsz.arg(0, w).arg(1, i64::from(fcntl::F_GETPIPE_SZ));
+    assert_eq!(k.ret(&getsz), count(CAPACITY));
+    assert_eq!(k.ret(&read(w, 1)), errno(Errno::EBADF));
+    assert_eq!(k.ret(&write(r, b"x")), errno(Errno::EBADF));
+
+    let mut readlink = FrameBuilder::new(nr::READLINKAT, 1);
+    readlink
+        .arg(0, i64::from(at::AT_FDCWD))
+        .input(1, &cstr("/proc/self/fd/0"))
+        .output(2, 64)
+        .arg(3, 64);
+    let reply = k.done(TaskId::INIT, &readlink);
+    let link = &reply.output()[..usize::try_from(reply.ret).expect("readlink succeeds")];
+    let expected = format!("pipe:[{}]", stat.st_ino);
+    assert_eq!(link, expected.as_bytes());
+}
+
+#[test]
+fn a_read_of_an_empty_pipe_waits_for_a_writer() {
+    let mut k = Pipes::new();
+    let (r, w) = k.pipe(0);
+    let reader = k.thread();
+    assert_eq!(k.submit(reader, &read(r, 16)), SysOutcome::Blocked);
+    assert!(k.completions().is_empty());
+    assert_eq!(k.ret(&write(w, b"ping")), 4);
+    let replies: Vec<Reply> = k.kernel.completions().collect();
+    assert_eq!(replies.len(), 1);
+    assert_eq!((replies[0].task, replies[0].ret), (reader, 4));
+    assert_eq!(&replies[0].output()[..4], b"ping");
+}
+
+#[test]
+fn nonblocking_ends_fail_with_eagain_instead_of_waiting() {
+    let mut k = Pipes::new();
+    let (r, w) = k.pipe(open::O_NONBLOCK);
+    assert_eq!(k.ret(&read(r, 1)), errno(Errno::EAGAIN));
+    assert_eq!(k.ret(&write(w, &vec![1; CAPACITY + 10])), count(CAPACITY));
+    assert_eq!(k.ret(&write(w, b"x")), errno(Errno::EAGAIN));
+}
+
+#[test]
+fn a_large_write_commits_what_fits_and_finishes_with_the_full_count() {
+    let mut k = Pipes::new();
+    let (r, w) = k.pipe(0);
+    let writer = k.thread();
+    let data: Vec<u8> = (0..3 * CAPACITY)
+        .map(|i| u8::try_from(i % 251).expect("below 251"))
+        .collect();
+    assert_eq!(k.submit(writer, &write(w, &data)), SysOutcome::Blocked);
+    let mut received = Vec::new();
+    while received.len() < data.len() {
+        let reply = k.done(TaskId::INIT, &read(r, 10_000));
+        let n = usize::try_from(reply.ret).expect("reads succeed");
+        assert!(n > 0, "the writer keeps the pipe fed");
+        received.extend_from_slice(&reply.output()[..n]);
+    }
+    assert_eq!(received, data);
+    assert_eq!(k.completions(), [(writer, count(data.len()))]);
+}
+
+#[test]
+fn an_interrupted_write_returns_the_bytes_it_moved() {
+    let mut k = Pipes::new();
+    let (_, w) = k.pipe(0);
+    let writer = k.thread();
+    assert_eq!(
+        k.submit(writer, &write(w, &vec![0; CAPACITY + 100])),
+        SysOutcome::Blocked
+    );
+    k.kernel.interrupt(writer);
+    assert_eq!(k.completions(), [(writer, count(CAPACITY))]);
+    let other = k.thread();
+    assert_eq!(k.submit(other, &write(w, b"x")), SysOutcome::Blocked);
+    k.kernel.interrupt(other);
+    assert_eq!(k.completions(), [(other, errno(Errno::EINTR))]);
+}
+
+#[test]
+fn closing_the_writer_ends_a_waiting_read_with_eof() {
+    let mut k = Pipes::new();
+    let (r, w) = k.pipe(0);
+    let reader = k.thread();
+    assert_eq!(k.submit(reader, &read(r, 8)), SysOutcome::Blocked);
+    assert_eq!(k.ret(&close(w)), 0);
+    assert_eq!(k.completions(), [(reader, 0)]);
+    assert_eq!(k.ret(&read(r, 8)), 0);
+}
+
+#[test]
+fn closing_the_reader_fails_writers_with_epipe_or_their_partial_count() {
+    let mut k = Pipes::new();
+    let (r, w) = k.pipe(0);
+    let writer = k.thread();
+    assert_eq!(
+        k.submit(writer, &write(w, &vec![0; CAPACITY + 1])),
+        SysOutcome::Blocked
+    );
+    assert_eq!(k.ret(&close(r)), 0);
+    assert_eq!(k.completions(), [(writer, count(CAPACITY))]);
+    assert_eq!(k.ret(&write(w, b"x")), errno(Errno::EPIPE));
+}
+
+#[test]
+fn a_waiting_read_keeps_its_file_after_another_thread_closes_the_descriptor() {
+    let mut k = Pipes::new();
+    let (r, w) = k.pipe(0);
+    let reader = k.thread();
+    assert_eq!(k.submit(reader, &read(r, 8)), SysOutcome::Blocked);
+    assert_eq!(k.ret(&close(r)), 0);
+    assert!(k.completions().is_empty(), "close does not wake the reader");
+    assert_eq!(
+        k.ret(&write(w, b"late")),
+        4,
+        "the waiting read still counts as a reader"
+    );
+    assert_eq!(k.completions(), [(reader, 4)]);
+    assert_eq!(
+        k.ret(&write(w, b"x")),
+        errno(Errno::EPIPE),
+        "now the read end is gone"
+    );
+}
+
+#[test]
+fn cancelling_a_waiting_read_drops_its_hold_on_the_pipe() {
+    let mut k = Pipes::new();
+    let (r, w) = k.pipe(0);
+    let reader = k.thread();
+    assert_eq!(k.submit(reader, &read(r, 8)), SysOutcome::Blocked);
+    assert_eq!(k.ret(&close(r)), 0);
+    assert!(k.kernel.cancel(reader, Slot::Sync));
+    assert_eq!(k.ret(&write(w, b"x")), errno(Errno::EPIPE));
+}
+
+#[test]
+fn readers_wake_in_the_order_they_waited() {
+    let mut k = Pipes::new();
+    let (r, w) = k.pipe(0);
+    let first = k.thread();
+    let second = k.thread();
+    assert_eq!(k.submit(first, &read(r, 2)), SysOutcome::Blocked);
+    assert_eq!(k.submit(second, &read(r, 2)), SysOutcome::Blocked);
+    assert_eq!(k.ret(&write(w, b"abc")), 3);
+    assert_eq!(k.completions(), [(first, 2), (second, 1)]);
+}
+
+#[test]
+fn small_writes_stay_whole_when_the_pipe_is_nearly_full() {
+    let mut k = Pipes::new();
+    let (r, w) = k.pipe(open::O_NONBLOCK);
+    assert_eq!(
+        k.ret(&write(w, &vec![0; CAPACITY - 100])),
+        count(CAPACITY - 100)
+    );
+    assert_eq!(
+        k.ret(&write(w, &[1; 100])),
+        100,
+        "the tail of the last page takes 100 bytes"
+    );
+    assert_eq!(
+        k.ret(&write(w, &[2; 4000])),
+        errno(Errno::EAGAIN),
+        "PIPE_BUF writes never split"
+    );
+    assert_eq!(k.ret(&read(r, 4096)), 4096);
+    assert_eq!(k.ret(&write(w, &[2; 4000])), 4000);
+}

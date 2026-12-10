@@ -58,7 +58,7 @@ impl Reply {
 pub enum Resume {
     /// Nothing happened yet.
     Fresh,
-    /// `write` or `writev` already moved `done` bytes and has passed its first attempt.
+    /// `write` or `writev` already moved `done` bytes.
     Written {
         /// Bytes already transferred.
         done: usize,
@@ -99,14 +99,12 @@ pub enum WaitKey {
 ///
 /// Edge-triggered epoll compares the counts with the ones it saw at its last report.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[expect(dead_code, reason = "pipes use it in the next commit")]
 pub(crate) struct Queues {
     pub(crate) id: FileId,
     pub(crate) readable: u64,
     pub(crate) writable: u64,
 }
 
-#[expect(dead_code, reason = "pipes use it in the next commit")]
 impl Queues {
     pub(crate) fn new(id: FileId) -> Self {
         Self {
@@ -131,6 +129,7 @@ impl Queues {
         self.wake_writers(woken);
     }
 
+    #[expect(dead_code, reason = "poll and epoll use it in a later commit")]
     pub(crate) fn keys(&self) -> [WaitKey; 2] {
         [WaitKey::Readable(self.id), WaitKey::Writable(self.id)]
     }
@@ -146,6 +145,8 @@ pub(crate) struct CallState {
     pub(crate) pins: Vec<(Fd, Rc<OpenFile>)>,
     /// The call is rerun because a signal interrupted its wait.
     pub(crate) interrupted: bool,
+    /// The call parked at least once.
+    pub(crate) parked: bool,
 }
 
 impl CallState {
@@ -155,6 +156,7 @@ impl CallState {
             deadline: None,
             pins: Vec::new(),
             interrupted: false,
+            parked: false,
         }
     }
 }
@@ -194,9 +196,10 @@ impl WaitQueues {
         task: TaskId,
         slot: Slot,
         frame: Vec<u8>,
-        state: CallState,
+        mut state: CallState,
         keys: Vec<WaitKey>,
     ) {
+        state.parked = true;
         let seq = self.next_seq;
         self.next_seq += 1;
         let ticket = (seq, task, slot);

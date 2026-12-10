@@ -1,12 +1,14 @@
 //! The namespace: a mount table over stored filesystems and `/proc`, path resolution with Linux
 //! semantics, and the mutations stored filesystems support.
 
+mod anon;
 mod memfs;
 mod procfs;
 mod seed;
 
 use std::collections::BTreeMap;
 
+pub(crate) use anon::AnonNode;
 pub(crate) use memfs::{DevNumber, Dir, Inode, InodeId, Inodes, Node};
 pub(crate) use procfs::{ProcNode, SystemInfo};
 
@@ -43,6 +45,10 @@ pub(crate) enum Fs {
     Devtmpfs,
     /// `/proc`: synthesized from kernel state on every lookup.
     Proc,
+    /// pipefs: the inodes of pipes; never mounted on a path.
+    Pipefs,
+    /// anon_inodefs: the inode epoll and eventfd files share; never mounted on a path.
+    AnonInodefs,
 }
 
 /// One mounted filesystem; every filesystem is mounted exactly once.
@@ -60,13 +66,14 @@ pub(crate) struct Mount {
 pub(crate) enum Vnode {
     Inode(InodeId),
     Proc(ProcNode),
+    Anon(AnonNode),
 }
 
 impl Vnode {
     pub(crate) fn inode(self) -> Option<InodeId> {
         match self {
             Self::Inode(id) => Some(id),
-            Self::Proc(_) => None,
+            Self::Proc(_) | Self::Anon(_) => None,
         }
     }
 
@@ -75,7 +82,7 @@ impl Vnode {
     pub(crate) fn require_stored_dir(self) -> Result<(), Errno> {
         match self {
             Self::Inode(_) => Ok(()),
-            Self::Proc(_) => Err(Errno::EPERM),
+            Self::Proc(_) | Self::Anon(_) => Err(Errno::EPERM),
         }
     }
 
@@ -84,7 +91,7 @@ impl Vnode {
     pub(crate) fn require_creatable(self) -> Result<(), Errno> {
         match self {
             Self::Inode(_) => Ok(()),
-            Self::Proc(_) => Err(Errno::ENOENT),
+            Self::Proc(_) | Self::Anon(_) => Err(Errno::ENOENT),
         }
     }
 }
@@ -96,6 +103,9 @@ pub(crate) enum FileType {
     Directory,
     Symlink,
     CharDev,
+    Fifo,
+    /// The anon inode, whose mode has no file type bits.
+    Anon,
 }
 
 impl FileType {
@@ -105,6 +115,8 @@ impl FileType {
             Self::Directory => mode::S_IFDIR,
             Self::Symlink => mode::S_IFLNK,
             Self::CharDev => mode::S_IFCHR,
+            Self::Fifo => mode::S_IFIFO,
+            Self::Anon => 0,
         }
     }
 
@@ -114,6 +126,8 @@ impl FileType {
             Self::Directory => dirent::DT_DIR,
             Self::Symlink => dirent::DT_LNK,
             Self::CharDev => dirent::DT_CHR,
+            Self::Fifo => dirent::DT_FIFO,
+            Self::Anon => dirent::DT_UNKNOWN,
         }
     }
 }
@@ -244,6 +258,9 @@ pub(crate) struct Vfs {
     covered: BTreeMap<InodeId, MountId>,
     /// Wall-clock time the kernel booted.
     pub(crate) boot: Timespec,
+    anon: anon::AnonInodes,
+    pipefs: MountId,
+    anonfs: MountId,
 }
 
 impl Vfs {
@@ -257,10 +274,15 @@ impl Vfs {
             mounts: Vec::new(),
             covered: BTreeMap::new(),
             boot: now,
+            anon: anon::AnonInodes::default(),
+            pipefs: Self::ROOT_MOUNT,
+            anonfs: Self::ROOT_MOUNT,
         };
         let root = vfs.new_root(Fs::Memfs(Backing::Storage), 0o755, now);
         vfs.inodes.acquire(root);
         seed::populate(&mut vfs, now);
+        vfs.pipefs = vfs.push_mount(Fs::Pipefs, Vnode::Anon(AnonNode::Root));
+        vfs.anonfs = vfs.push_mount(Fs::AnonInodefs, Vnode::Anon(AnonNode::Root));
         vfs
     }
 
@@ -302,6 +324,7 @@ impl Vfs {
                 self.inodes.get(root).mount
             }
             Fs::Proc => self.push_mount(fs, Vnode::Proc(ProcNode::Root)),
+            Fs::Pipefs | Fs::AnonInodefs => unreachable!("pseudo filesystems have no mountpoint"),
         };
         self.inodes.acquire(at);
         self.mounts[index(root)].mountpoint = Some(at);
@@ -337,6 +360,8 @@ impl Vfs {
         match node {
             Vnode::Inode(id) => self.inode(id).mount,
             Vnode::Proc(_) => self.proc_mount(),
+            Vnode::Anon(AnonNode::Pipe(_)) => self.pipefs,
+            Vnode::Anon(AnonNode::Inode(_) | AnonNode::Root) => self.anonfs,
         }
     }
 
@@ -351,7 +376,7 @@ impl Vfs {
                 .covered
                 .get(&id)
                 .map_or(node, |mount| self.mounts[index(*mount)].root),
-            Vnode::Proc(_) => node,
+            Vnode::Proc(_) | Vnode::Anon(_) => node,
         }
     }
 
@@ -384,7 +409,7 @@ impl Vfs {
         };
         let blocks = match kind {
             FileType::Regular | FileType::Symlink => size.div_ceil(4096) * 8,
-            FileType::Directory | FileType::CharDev => 0,
+            FileType::Directory | FileType::CharDev | FileType::Fifo | FileType::Anon => 0,
         };
         Attr {
             kind,
@@ -407,15 +432,19 @@ impl Vfs {
 
     /// Keeps a node alive for an open file or a working directory.
     pub(crate) fn acquire(&mut self, node: Vnode) {
-        if let Vnode::Inode(id) = node {
-            self.inodes.acquire(id);
+        match node {
+            Vnode::Inode(id) => self.inodes.acquire(id),
+            Vnode::Anon(anon) => self.acquire_anon(anon),
+            Vnode::Proc(_) => {}
         }
     }
 
     /// Drops a reference taken with [`Vfs::acquire`].
     pub(crate) fn release(&mut self, node: Vnode) {
-        if let Vnode::Inode(id) = node {
-            self.inodes.release(id);
+        match node {
+            Vnode::Inode(id) => self.inodes.release(id),
+            Vnode::Anon(anon) => self.release_anon(anon),
+            Vnode::Proc(_) => {}
         }
     }
 
@@ -678,6 +707,7 @@ impl Walker<'_> {
         match node {
             Vnode::Inode(id) => self.vfs.inode_attr(id),
             Vnode::Proc(node) => self.proc_attr(node),
+            Vnode::Anon(node) => self.vfs.anon_attr(node),
         }
     }
 
@@ -719,6 +749,7 @@ impl Walker<'_> {
         match dir {
             Vnode::Inode(id) => self.vfs.entry(id, name).map(Vnode::Inode),
             Vnode::Proc(node) => self.proc_entry(node, name).map(Vnode::Proc),
+            Vnode::Anon(_) => None,
         }
     }
 
@@ -730,6 +761,7 @@ impl Walker<'_> {
         match dir {
             Vnode::Inode(id) => Vnode::Inode(self.vfs.mem_parent(id)),
             Vnode::Proc(node) => Vnode::Proc(node.parent()),
+            Vnode::Anon(_) => dir,
         }
     }
 
@@ -740,6 +772,7 @@ impl Walker<'_> {
                 Node::File(_) | Node::Dir(_) | Node::CharDev(_) => None,
             },
             Vnode::Proc(node) => self.proc_link(node),
+            Vnode::Anon(_) => None,
         }
     }
 
@@ -861,7 +894,7 @@ impl Walker<'_> {
             Vnode::Inode(id) if self.vfs.covers(dir).is_none() => {
                 Vnode::Inode(self.vfs.mem_parent(id))
             }
-            Vnode::Inode(_) => dir,
+            Vnode::Inode(_) | Vnode::Anon(_) => dir,
             Vnode::Proc(node) => self.parent_of(Vnode::Proc(node)),
         };
         let mut entries = vec![dot(b".", dir), dot(b"..", parent)];
@@ -878,12 +911,16 @@ impl Walker<'_> {
                 }));
             }
             Vnode::Proc(node) => entries.extend(self.proc_list(node)),
+            Vnode::Anon(_) => {}
         }
         entries
     }
 
     /// The absolute path of a node, crossing mounts upwards.
     pub(crate) fn path_of(&self, node: Vnode) -> Result<Vec<u8>, Errno> {
+        if let Vnode::Anon(anon) = node {
+            return Ok(anon.name());
+        }
         let mut parts: Vec<Vec<u8>> = Vec::new();
         let mut current = node;
         while current != self.vfs.root() {
@@ -909,6 +946,7 @@ impl Walker<'_> {
                     parts.push(proc.name());
                     current = self.parent_of(current);
                 }
+                Vnode::Anon(_) => unreachable!("anon nodes return early"),
             }
         }
         if parts.is_empty() {

@@ -105,6 +105,7 @@ impl Cx<'_> {
         match attr.kind {
             FileType::Symlink => return Err(Errno::ELOOP),
             FileType::Directory if want & MAY_WRITE != 0 => return Err(Errno::EISDIR),
+            FileType::Fifo | FileType::Anon => return Err(Errno::ENXIO),
             FileType::Directory | FileType::Regular | FileType::CharDev => {}
         }
         let cred = self.cred();
@@ -135,8 +136,10 @@ impl Cx<'_> {
             (FileType::CharDev, Vnode::Inode(id)) => {
                 FileKind::Device(id, Device::for_number(attr.rdev)?)
             }
-            (FileType::CharDev, Vnode::Proc(_)) | (FileType::Symlink, _) => {
-                unreachable!("/proc has no devices and symlinks returned above")
+            (FileType::CharDev, Vnode::Proc(_))
+            | (FileType::Regular | FileType::CharDev, Vnode::Anon(_))
+            | (FileType::Symlink | FileType::Fifo | FileType::Anon, _) => {
+                unreachable!("/proc has no devices; symlinks and anon nodes returned above")
             }
         };
         self.install(kind, kept, cloexec)

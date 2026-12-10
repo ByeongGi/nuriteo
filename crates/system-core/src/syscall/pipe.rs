@@ -1,0 +1,193 @@
+//! `pipe2` and the blocking read and write paths every file kind goes through.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use super::{CallResult, Cx, Stop, SysResult, count};
+use crate::abi::{Errno, Fd, OpenFlags, PipeFlags, open};
+use crate::file::pipe::Pipe;
+use crate::file::{FileKind, OpenFile};
+use crate::wait::{Resume, WaitKey};
+
+impl Cx<'_> {
+    pub(super) fn pipe2(&mut self, out: &mut [u8], flags: PipeFlags) -> SysResult {
+        let id = self.new_file_id();
+        let now = self.now();
+        let ino = self.vfs.new_pipe_inode(self.cred(), now);
+        let pipe = Rc::new(RefCell::new(Pipe::new(id, ino)));
+        let status = flags.bits() & (open::O_NONBLOCK | open::O_DIRECT);
+        let read = self.install(
+            FileKind::PipeRead(Rc::clone(&pipe)),
+            OpenFlags::from_bits(open::O_RDONLY | status),
+            flags.cloexec(),
+        )?;
+        let write = match self.install(
+            FileKind::PipeWrite(pipe),
+            OpenFlags::from_bits(open::O_WRONLY | status),
+            flags.cloexec(),
+        ) {
+            Ok(fd) => fd,
+            Err(errno) => {
+                self.close(fd_of(read))?;
+                return Err(errno);
+            }
+        };
+        for (slot, fd) in out.chunks_exact_mut(4).zip([read, write]) {
+            let fd = i32::try_from(fd).expect("descriptors fit in i32");
+            slot.copy_from_slice(&fd.to_le_bytes());
+        }
+        Ok(0)
+    }
+
+    /// `read` and `readv`: pipes may block; every other kind finishes at once.
+    pub(super) fn read_blocking(&mut self, fd: Fd, bufs: &mut [&mut [u8]]) -> CallResult {
+        let file = self.file(fd)?;
+        let FileKind::PipeRead(pipe) = &file.kind else {
+            return Ok(self.readv(fd, bufs, None)?);
+        };
+        let want: usize = bufs.iter().map(|buf| buf.len()).sum();
+        if want == 0 {
+            return Ok(0);
+        }
+        let mut pipe = pipe.borrow_mut();
+        let was_full = pipe.is_full();
+        let data = pipe.read(want);
+        if !data.is_empty() {
+            scatter(&data, bufs);
+            if was_full {
+                pipe.queues.wake_writers(self.woken);
+            }
+            if self.state.parked && !pipe.is_empty() {
+                pipe.queues.wake_readers(self.woken);
+            }
+            let now = self.now();
+            self.vfs.pipe_inode_mut(pipe.ino).atime = now;
+            return Ok(count(data.len()));
+        }
+        if pipe.writers == 0 {
+            return Ok(0);
+        }
+        if file.flags.get().has(open::O_NONBLOCK) {
+            return Err(Errno::EAGAIN.into());
+        }
+        let key = WaitKey::Readable(pipe.queues.id);
+        drop(pipe);
+        self.pin(fd, &file);
+        Err(Stop::Block(vec![key]))
+    }
+
+    /// `write` and `writev`: a blocking write to a pipe commits what fits, parks, and finishes
+    /// with the full count once everything is written.
+    pub(super) fn write_blocking(&mut self, fd: Fd, bufs: &[&[u8]]) -> CallResult {
+        let file = self.file(fd)?;
+        let FileKind::PipeWrite(pipe) = &file.kind else {
+            return Ok(self.writev(fd, bufs, None)?);
+        };
+        let data = bufs.concat();
+        if data.is_empty() {
+            return Ok(0);
+        }
+        let mut pipe = pipe.borrow_mut();
+        let mut done = match self.state.resume {
+            Resume::Fresh => 0,
+            Resume::Written { done } => done,
+            Resume::Connecting => unreachable!("pipes never connect"),
+        };
+        let start = done;
+        let fresh = !self.state.parked;
+        if fresh {
+            if pipe.readers == 0 {
+                self.raise_sigpipe();
+                return Err(Errno::EPIPE.into());
+            }
+            done += pipe.merge(&data, data.len());
+        }
+        let packet = file.flags.get().has(open::O_DIRECT);
+        if pipe.readers == 0 {
+            self.raise_sigpipe();
+        } else {
+            done += pipe.fill(&data[done..], packet);
+            if done < data.len() && !file.flags.get().has(open::O_NONBLOCK) {
+                if done > start {
+                    pipe.queues.wake_readers(self.woken);
+                }
+                let key = WaitKey::Writable(pipe.queues.id);
+                drop(pipe);
+                self.state.resume = Resume::Written { done };
+                self.pin(fd, &file);
+                return Err(Stop::Block(vec![key]));
+            }
+        }
+        if done == 0 {
+            return Err(if pipe.readers == 0 {
+                Errno::EPIPE
+            } else {
+                Errno::EAGAIN
+            }
+            .into());
+        }
+        pipe.queues.wake_readers(self.woken);
+        if !fresh && !pipe.is_full() {
+            pipe.queues.wake_writers(self.woken);
+        }
+        let now = self.now();
+        let inode = self.vfs.pipe_inode_mut(pipe.ino);
+        inode.mtime = now;
+        inode.ctime = now;
+        Ok(count(done))
+    }
+
+    /// Where `SIGPIPE` reaches the writer once signals exist (phase 2b); a write to a pipe
+    /// without readers already fails with `EPIPE`.
+    fn raise_sigpipe(&mut self) {}
+
+    /// `FIONREAD` on a pipe: unread bytes.
+    pub(super) fn pipe_unread(file: &OpenFile) -> Option<usize> {
+        match &file.kind {
+            FileKind::PipeRead(pipe) | FileKind::PipeWrite(pipe) => Some(pipe.borrow().len()),
+            _ => None,
+        }
+    }
+
+    /// `F_GETPIPE_SZ` and `F_SETPIPE_SZ`.
+    pub(super) fn pipe_size(&mut self, file: &OpenFile, size: Option<u32>) -> SysResult {
+        let (FileKind::PipeRead(pipe) | FileKind::PipeWrite(pipe)) = &file.kind else {
+            return Err(Errno::EBADF);
+        };
+        let mut pipe = pipe.borrow_mut();
+        let bytes = match size {
+            None => pipe.capacity(),
+            Some(size) => {
+                let bytes = pipe.resize(size)?;
+                pipe.queues.wake_writers(self.woken);
+                bytes
+            }
+        };
+        Ok(count(bytes))
+    }
+}
+
+/// Copies `data` across `bufs` in order.
+fn scatter(mut data: &[u8], bufs: &mut [&mut [u8]]) {
+    for buf in bufs {
+        let n = buf.len().min(data.len());
+        buf[..n].copy_from_slice(&data[..n]);
+        data = &data[n..];
+    }
+}
+
+fn fd_of(raw: i64) -> Fd {
+    Fd::new(u32::try_from(raw).expect("installed descriptors are small"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::scatter;
+
+    #[test]
+    fn scatter_fills_buffers_in_order() {
+        let (mut a, mut b) = ([0; 2], [0; 3]);
+        scatter(b"abcd", &mut [&mut a, &mut b]);
+        assert_eq!((&a, &b), (b"ab", &[b'c', b'd', 0]));
+    }
+}

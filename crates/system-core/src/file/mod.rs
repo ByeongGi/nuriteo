@@ -1,11 +1,14 @@
 //! Per-process descriptor tables and shared open file descriptions.
 
-use std::cell::Cell;
+pub(crate) mod pipe;
+
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use crate::abi::{Access, Cloexec, Errno, Fd, OpenFlags, open};
-use crate::vfs::{DevNumber, InodeId, ProcNode, Vfs, Vnode};
+use crate::vfs::{AnonNode, DevNumber, InodeId, ProcNode, Vfs, Vnode};
 use crate::wait::WaitKey;
+use pipe::Pipe;
 
 /// A character device the kernel drives, by its Linux device number.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,7 +35,7 @@ impl Device {
 }
 
 /// What an open file description refers to.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub(crate) enum FileKind {
     Regular(InodeId),
     Directory(Vnode),
@@ -41,6 +44,8 @@ pub(crate) enum FileKind {
     Proc(ProcNode, Rc<[u8]>),
     /// An `O_PATH` descriptor: usable as a `dirfd` and for metadata, not for I/O.
     Path(Vnode),
+    PipeRead(Rc<RefCell<Pipe>>),
+    PipeWrite(Rc<RefCell<Pipe>>),
 }
 
 impl FileKind {
@@ -49,7 +54,16 @@ impl FileKind {
             Self::Regular(id) | Self::Device(id, _) => Vnode::Inode(*id),
             Self::Directory(node) | Self::Path(node) => *node,
             Self::Proc(node, _) => Vnode::Proc(*node),
+            Self::PipeRead(pipe) | Self::PipeWrite(pipe) => {
+                Vnode::Anon(AnonNode::Pipe(pipe.borrow().ino))
+            }
         }
+    }
+
+    /// Whether the file has a position; `lseek`, `pread`, and `pwrite` fail with `ESPIPE`
+    /// on the rest.
+    pub(crate) fn seekable(&self) -> bool {
+        !matches!(self, Self::PipeRead(_) | Self::PipeWrite(_))
     }
 }
 
@@ -77,7 +91,23 @@ pub(crate) fn release(file: Rc<OpenFile>, vfs: &mut Vfs, woken: &mut Vec<WaitKey
     let Ok(file) = Rc::try_unwrap(file) else {
         return;
     };
-    let _ = woken;
+    match &file.kind {
+        FileKind::PipeRead(pipe) => {
+            let mut pipe = pipe.borrow_mut();
+            pipe.readers -= 1;
+            pipe.queues.wake_all(woken);
+        }
+        FileKind::PipeWrite(pipe) => {
+            let mut pipe = pipe.borrow_mut();
+            pipe.writers -= 1;
+            pipe.queues.wake_all(woken);
+        }
+        FileKind::Regular(_)
+        | FileKind::Directory(_)
+        | FileKind::Device(..)
+        | FileKind::Proc(..)
+        | FileKind::Path(_) => {}
+    }
     vfs.release(file.kind.vnode());
 }
 

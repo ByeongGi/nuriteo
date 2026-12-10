@@ -23,6 +23,9 @@ impl Cx<'_> {
             .map(|offset| u64::try_from(offset).map_err(|_| Errno::EINVAL))
             .transpose()?;
         let file = self.file(fd)?;
+        if offset.is_some() && !file.kind.seekable() {
+            return Err(Errno::ESPIPE);
+        }
         if !file.access().readable() {
             return Err(Errno::EBADF);
         }
@@ -65,6 +68,9 @@ impl Cx<'_> {
             }
             FileKind::Directory(_) => return Err(Errno::EISDIR),
             FileKind::Path(_) => return Err(Errno::EBADF),
+            FileKind::PipeRead(_) | FileKind::PipeWrite(_) => {
+                unreachable!("pipes read through read_blocking")
+            }
         };
         let start = usize::try_from(offset)
             .unwrap_or(usize::MAX)
@@ -88,6 +94,9 @@ impl Cx<'_> {
             .map(|offset| u64::try_from(offset).map_err(|_| Errno::EINVAL))
             .transpose()?;
         let file = self.file(fd)?;
+        if offset.is_some() && !file.kind.seekable() {
+            return Err(Errno::ESPIPE);
+        }
         if !file.access().writable() {
             return Err(Errno::EBADF);
         }
@@ -115,8 +124,12 @@ impl Cx<'_> {
             FileKind::Device(_, Device::Null | Device::Zero | Device::Random | Device::Urandom) => {
                 return Ok(offset + buf.len() as u64);
             }
-            FileKind::Directory(_) | FileKind::Proc(..) | FileKind::Path(_) => {
-                unreachable!("only regular files and devices open for writing")
+            FileKind::Directory(_)
+            | FileKind::Proc(..)
+            | FileKind::Path(_)
+            | FileKind::PipeRead(_)
+            | FileKind::PipeWrite(_) => {
+                unreachable!("only regular files and devices reach write_at")
             }
         };
         let now = self.now();
@@ -144,6 +157,9 @@ impl Cx<'_> {
 
     pub(super) fn lseek(&mut self, fd: Fd, offset: i64, whence: Whence) -> SysResult {
         let file = self.file(fd)?;
+        if !file.kind.seekable() {
+            return Err(Errno::ESPIPE);
+        }
         let current = i64::try_from(file.offset.get()).expect("offsets fit in i64");
         let target = match (&file.kind, whence) {
             (FileKind::Device(_, Device::Null | Device::Zero | Device::Full), _) => Some(0),
@@ -162,6 +178,9 @@ impl Cx<'_> {
                 }
             }
             (FileKind::Path(_), _) => unreachable!("file() rejects O_PATH"),
+            (FileKind::PipeRead(_) | FileKind::PipeWrite(_), _) => {
+                unreachable!("pipes are not seekable")
+            }
         };
         let target = target.filter(|target| *target >= 0).ok_or(Errno::EINVAL)?;
         file.offset.set(target.cast_unsigned());
@@ -186,6 +205,11 @@ impl Cx<'_> {
                     }
                     set_flag(&file, open::O_ASYNC, on);
                 }
+            }
+            IoctlRequest::Fionread(out) if Self::pipe_unread(&file).is_some() => {
+                let unread = Self::pipe_unread(&file).expect("checked by the guard");
+                let unread = i32::try_from(unread).expect("pipes hold at most 1 MiB");
+                out.copy_from_slice(&unread.to_le_bytes());
             }
             IoctlRequest::Fionread(out) if attr.kind == FileType::Regular => {
                 let pending = attr.size.cast_signed() - file.offset.get().cast_signed();
@@ -220,10 +244,12 @@ impl Cx<'_> {
         let node = match file.kind {
             FileKind::Regular(id) => Vnode::Inode(id),
             FileKind::Directory(node @ Vnode::Inode(_)) => node,
-            FileKind::Directory(Vnode::Proc(_))
+            FileKind::Directory(Vnode::Proc(_) | Vnode::Anon(_))
             | FileKind::Device(..)
             | FileKind::Proc(..)
-            | FileKind::Path(_) => return Err(Errno::EINVAL),
+            | FileKind::Path(_)
+            | FileKind::PipeRead(_)
+            | FileKind::PipeWrite(_) => return Err(Errno::EINVAL),
         };
         let mount = self.vfs.mount_of(node);
         if self.vfs.mount_entry(mount).fs == Fs::Memfs(Backing::Storage) {

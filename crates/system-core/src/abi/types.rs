@@ -1,7 +1,8 @@
 //! Typed syscall arguments, parsed once from raw frame values.
 
 use super::generated::{
-    Errno, Timespec, at, clock, close_range, fcntl, open, random, rename, seek, statx,
+    Errno, Timespec, at, clock, close_range, epoll, eventfd, fcntl, open, random, rename, seek,
+    statx,
 };
 
 fn low_u32(raw: i64) -> u32 {
@@ -435,6 +436,10 @@ pub enum FcntlCmd {
     GetFl,
     /// `F_SETFL` with the raw requested flags.
     SetFl(u32),
+    /// `F_GETPIPE_SZ`.
+    GetPipeSz,
+    /// `F_SETPIPE_SZ` with the requested size in bytes.
+    SetPipeSz(u32),
 }
 
 impl FcntlCmd {
@@ -458,10 +463,61 @@ impl FcntlCmd {
             fcntl::F_SETFD => Self::SetFd(Cloexec::Keep),
             fcntl::F_GETFL => Self::GetFl,
             fcntl::F_SETFL => Self::SetFl(low_u32(arg)),
+            fcntl::F_GETPIPE_SZ => Self::GetPipeSz,
+            fcntl::F_SETPIPE_SZ => Self::SetPipeSz(low_u32(arg)),
             _ => return Err(Errno::EINVAL),
         })
     }
 }
+
+/// Flag bits of a call that rejects every bit outside `KNOWN`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct KnownFlags<const KNOWN: u32>(u32);
+
+impl<const KNOWN: u32> KnownFlags<KNOWN> {
+    /// Parses flags.
+    ///
+    /// # Errors
+    ///
+    /// `EINVAL` when a bit outside `KNOWN` is set.
+    pub fn decode(raw: i64) -> Result<Self, Errno> {
+        let bits = low_u32(raw);
+        if bits & !KNOWN != 0 {
+            return Err(Errno::EINVAL);
+        }
+        Ok(Self(bits))
+    }
+
+    /// Returns the raw bits.
+    #[must_use]
+    pub fn bits(self) -> u32 {
+        self.0
+    }
+
+    /// Returns whether every bit of `flag` is set.
+    #[must_use]
+    pub fn has(self, flag: u32) -> bool {
+        self.0 & flag == flag
+    }
+
+    /// Close-on-exec for the new descriptors; every flag set here uses the `O_CLOEXEC` bit.
+    #[must_use]
+    pub fn cloexec(self) -> Cloexec {
+        if self.has(open::O_CLOEXEC) {
+            Cloexec::Close
+        } else {
+            Cloexec::Keep
+        }
+    }
+}
+
+/// `pipe2` flags.
+pub type PipeFlags = KnownFlags<{ open::O_CLOEXEC | open::O_NONBLOCK | open::O_DIRECT }>;
+/// `eventfd2` flags.
+pub type EventFdFlags =
+    KnownFlags<{ eventfd::EFD_SEMAPHORE | eventfd::EFD_CLOEXEC | eventfd::EFD_NONBLOCK }>;
+/// `epoll_create1` flags.
+pub type EpollCreateFlags = KnownFlags<{ epoll::EPOLL_CLOEXEC }>;
 
 /// Reads two consecutive `timespec` values.
 pub(crate) fn timespec_pair(bytes: &[u8]) -> [Timespec; 2] {

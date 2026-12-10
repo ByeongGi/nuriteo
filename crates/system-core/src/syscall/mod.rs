@@ -3,6 +3,7 @@
 mod fd;
 mod io;
 mod path;
+mod pipe;
 mod process;
 mod stat;
 mod system;
@@ -68,6 +69,10 @@ pub(crate) fn dispatch(
         woken,
     };
     match call {
+        Syscall::Read(a) => cx.read_blocking(a.fd, &mut [a.buf]),
+        Syscall::Readv(a) => cx.read_blocking(a.fd, &mut { a.iov }),
+        Syscall::Write(a) => cx.write_blocking(a.fd, &[a.buf]),
+        Syscall::Writev(a) => cx.write_blocking(a.fd, &a.iov),
         Syscall::Nanosleep(a) => cx.nanosleep(a.req, a.rem),
         Syscall::ClockNanosleep(a) => cx.clock_nanosleep(a.clockid, a.flags, a.req, a.rem),
         call => cx.immediate(call).map_err(Stop::Fail),
@@ -82,12 +87,8 @@ impl Cx<'_> {
             Syscall::Openat(a) => cx.openat(a),
             Syscall::Close(a) => cx.close(a.fd),
             Syscall::CloseRange(a) => cx.close_range(a.first, a.last, a.flags),
-            Syscall::Read(a) => cx.readv(a.fd, &mut [a.buf], None),
-            Syscall::Readv(a) => cx.readv(a.fd, &mut { a.iov }, None),
             Syscall::Pread64(a) => cx.readv(a.fd, &mut [a.buf], Some(a.offset)),
             Syscall::Preadv(a) => cx.readv(a.fd, &mut { a.iov }, Some(a.offset)),
-            Syscall::Write(a) => cx.writev(a.fd, &[a.buf], None),
-            Syscall::Writev(a) => cx.writev(a.fd, &a.iov, None),
             Syscall::Pwrite64(a) => cx.writev(a.fd, &[a.buf], Some(a.offset)),
             Syscall::Pwritev(a) => cx.writev(a.fd, &a.iov, Some(a.offset)),
             Syscall::Lseek(a) => cx.lseek(a.fd, a.offset, a.whence),
@@ -139,8 +140,14 @@ impl Cx<'_> {
             Syscall::ClockGetres(a) => cx.clock_getres(a.clockid, a.res),
             Syscall::Gettimeofday(a) => cx.gettimeofday(a.tv, a.tz),
             Syscall::NuriteoReadfile(a) => cx.readfile(a),
+            Syscall::Pipe2(a) => cx.pipe2(a.pipefd, a.flags),
             Syscall::Unimplemented(_) => Err(Errno::ENOSYS),
-            Syscall::Nanosleep(_) | Syscall::ClockNanosleep(_) => {
+            Syscall::Read(_)
+            | Syscall::Readv(_)
+            | Syscall::Write(_)
+            | Syscall::Writev(_)
+            | Syscall::Nanosleep(_)
+            | Syscall::ClockNanosleep(_) => {
                 unreachable!("dispatch routes blocking calls")
             }
         }
@@ -154,7 +161,6 @@ struct Cx<'k> {
     tasks: &'k mut Tasks,
     vfs: &'k mut Vfs,
     host: &'k mut dyn Host,
-    #[expect(dead_code, reason = "pipes use it in the next commit")]
     next_id: &'k mut u64,
     state: &'k mut CallState,
     woken: &'k mut Vec<WaitKey>,
@@ -226,7 +232,6 @@ impl Cx<'_> {
         Ok(Rc::clone(&self.proc().fds.get(fd)?.file))
     }
 
-    #[expect(dead_code, reason = "pipes use it in the next commit")]
     /// Keeps `file` as what `fd` means to this call if it parks and runs again.
     fn pin(&mut self, fd: Fd, file: &Rc<OpenFile>) {
         if self.state.pins.iter().all(|(pinned, _)| *pinned != fd) {
@@ -253,7 +258,6 @@ impl Cx<'_> {
             .is_some_and(|deadline| self.host.monotonic() >= deadline)
     }
 
-    #[expect(dead_code, reason = "pipes use it in the next commit")]
     /// A new id for a pollable object.
     fn new_file_id(&mut self) -> crate::wait::FileId {
         let id = crate::wait::FileId(*self.next_id);

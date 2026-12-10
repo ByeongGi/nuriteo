@@ -6,8 +6,8 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 
 | Status | Count |
 |---|---|
-| implemented | 62 |
-| enosys | 231 |
+| implemented | 63 |
+| enosys | 230 |
 | not_planned | 15 |
 
 ## Extension calls
@@ -80,7 +80,7 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 56 | `openat` | implemented |
 | 57 | `close` | implemented |
 | 58 | `vhangup` | enosys |
-| 59 | `pipe2` | enosys |
+| 59 | `pipe2` | implemented |
 | 60 | `quotactl` | enosys |
 | 61 | `getdents64` | implemented |
 | 62 | `lseek` | implemented |

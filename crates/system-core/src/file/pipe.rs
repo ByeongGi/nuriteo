@@ -1,0 +1,229 @@
+//! Pipes: a ring of page buffers with Linux's merge, packet, and capacity rules.
+//!
+//! A pipe is full when every slot holds a buffer, however few bytes they hold, and a write
+//! of at most `PIPE_BUF` bytes is never split, as in Linux `pipe_write`.
+
+use std::collections::VecDeque;
+
+use crate::abi::{Errno, epoll};
+use crate::wait::{FileId, Queues};
+
+/// Bytes in one pipe buffer: a page.
+pub(crate) const PAGE: usize = 4096;
+/// Buffers in a new pipe: 64 KiB.
+const DEFAULT_SLOTS: usize = 16;
+/// Linux `fs.pipe-max-size` default: the largest size an unprivileged `F_SETPIPE_SZ` may set.
+const MAX_SIZE: u64 = 1_048_576;
+
+/// One page of pipe data; the unread bytes are `page[start..]`.
+#[derive(Debug)]
+struct Buf {
+    page: Vec<u8>,
+    start: usize,
+    /// Written in packet mode (`O_DIRECT`): never merged, read whole.
+    packet: bool,
+}
+
+/// Which end of a pipe a file is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(dead_code, reason = "poll and epoll use it in a later commit")]
+pub(crate) enum End {
+    Read,
+    Write,
+}
+
+#[derive(Debug)]
+pub(crate) struct Pipe {
+    pub(crate) queues: Queues,
+    pub(crate) ino: u64,
+    bufs: VecDeque<Buf>,
+    slots: usize,
+    pub(crate) readers: u32,
+    pub(crate) writers: u32,
+}
+
+impl Pipe {
+    /// A pipe with one read and one write end open.
+    pub(crate) fn new(id: FileId, ino: u64) -> Self {
+        Self {
+            queues: Queues::new(id),
+            ino,
+            bufs: VecDeque::new(),
+            slots: DEFAULT_SLOTS,
+            readers: 1,
+            writers: 1,
+        }
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.bufs.is_empty()
+    }
+
+    pub(crate) fn is_full(&self) -> bool {
+        self.bufs.len() >= self.slots
+    }
+
+    /// Unread bytes, as `FIONREAD` reports them.
+    pub(crate) fn len(&self) -> usize {
+        self.bufs.iter().map(|buf| buf.page.len() - buf.start).sum()
+    }
+
+    /// Capacity in bytes, as `F_GETPIPE_SZ` reports it.
+    pub(crate) fn capacity(&self) -> usize {
+        self.slots * PAGE
+    }
+
+    #[expect(dead_code, reason = "poll and epoll use it in a later commit")]
+    /// Readiness of one end as epoll bits, as Linux `pipe_poll` reports it.
+    pub(crate) fn poll(&self, end: End) -> u32 {
+        match end {
+            End::Read => {
+                let mut events = 0;
+                if !self.is_empty() {
+                    events |= epoll::EPOLLIN | epoll::EPOLLRDNORM;
+                }
+                if self.writers == 0 {
+                    events |= epoll::EPOLLHUP;
+                }
+                events
+            }
+            End::Write => {
+                let mut events = 0;
+                if !self.is_full() {
+                    events |= epoll::EPOLLOUT | epoll::EPOLLWRNORM;
+                }
+                if self.readers == 0 {
+                    events |= epoll::EPOLLERR;
+                }
+                events
+            }
+        }
+    }
+
+    /// Takes up to `want` bytes from the front; a packet buffer ends the read.
+    pub(crate) fn read(&mut self, want: usize) -> Vec<u8> {
+        let mut out = Vec::new();
+        while out.len() < want {
+            let Some(buf) = self.bufs.front_mut() else {
+                break;
+            };
+            let take = (buf.page.len() - buf.start).min(want - out.len());
+            out.extend_from_slice(&buf.page[buf.start..buf.start + take]);
+            buf.start += take;
+            let packet = buf.packet;
+            if packet || buf.start == buf.page.len() {
+                self.bufs.pop_front();
+            }
+            if packet {
+                break;
+            }
+        }
+        out
+    }
+
+    /// The first step of a fresh write: the part of `total` beyond whole pages goes into the
+    /// last buffer when that buffer takes merges and has room. Returns the bytes taken.
+    pub(crate) fn merge(&mut self, data: &[u8], total: usize) -> usize {
+        let chars = total % PAGE;
+        let Some(last) = self.bufs.back_mut() else {
+            return 0;
+        };
+        if chars == 0 || last.packet || last.page.len() + chars > PAGE {
+            return 0;
+        }
+        last.page.extend_from_slice(&data[..chars]);
+        chars
+    }
+
+    /// Writes whole pages into free slots until `data` is used up or the pipe is full.
+    /// Returns the bytes taken.
+    pub(crate) fn fill(&mut self, data: &[u8], packet: bool) -> usize {
+        let mut taken = 0;
+        while taken < data.len() && !self.is_full() {
+            let page = &data[taken..data.len().min(taken + PAGE)];
+            self.bufs.push_back(Buf {
+                page: page.to_vec(),
+                start: 0,
+                packet,
+            });
+            taken += page.len();
+        }
+        taken
+    }
+
+    /// `F_SETPIPE_SZ`: rounds `size` up to a power-of-two number of pages and returns the new
+    /// capacity in bytes.
+    ///
+    /// # Errors
+    ///
+    /// `EINVAL` above 2 GiB, `EPERM` above `fs.pipe-max-size`, and `EBUSY` when the pipe
+    /// holds more buffers than the new size has slots.
+    pub(crate) fn resize(&mut self, size: u32) -> Result<usize, Errno> {
+        if size > 1 << 31 {
+            return Err(Errno::EINVAL);
+        }
+        let bytes = u64::from(size).max(PAGE as u64).next_power_of_two();
+        if bytes > MAX_SIZE {
+            return Err(Errno::EPERM);
+        }
+        let slots = usize::try_from(bytes).expect("at most 1 MiB") / PAGE;
+        if slots < self.bufs.len() {
+            return Err(Errno::EBUSY);
+        }
+        self.slots = slots;
+        Ok(self.capacity())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pipe() -> Pipe {
+        Pipe::new(FileId(1), 1)
+    }
+
+    #[test]
+    fn small_writes_merge_into_one_page() {
+        let mut pipe = pipe();
+        assert_eq!(pipe.fill(b"abc", false), 3);
+        assert_eq!(pipe.merge(b"de", 2), 2);
+        assert_eq!(pipe.len(), 5);
+        assert_eq!(pipe.bufs.len(), 1);
+        assert_eq!(pipe.read(10), b"abcde");
+        assert!(pipe.is_empty());
+    }
+
+    #[test]
+    fn a_full_ring_refuses_pages_even_with_bytes_read() {
+        let mut pipe = pipe();
+        let data = vec![7; 16 * PAGE];
+        assert_eq!(pipe.fill(&data, false), 16 * PAGE);
+        assert!(pipe.is_full());
+        assert_eq!(pipe.read(1).len(), 1);
+        assert!(pipe.is_full(), "a partly read page still holds its slot");
+        assert_eq!(pipe.fill(b"x", false), 0);
+        assert_eq!(pipe.read(PAGE - 1).len(), PAGE - 1);
+        assert!(!pipe.is_full());
+    }
+
+    #[test]
+    fn packets_are_read_one_at_a_time_and_truncated() {
+        let mut pipe = pipe();
+        pipe.fill(b"first", true);
+        pipe.fill(b"second", true);
+        assert_eq!(pipe.merge(b"zz", 2), 0, "packets never merge");
+        assert_eq!(pipe.read(3), b"fir");
+        assert_eq!(pipe.read(100), b"second");
+    }
+
+    #[test]
+    fn resize_rounds_to_powers_of_two_pages() {
+        let mut pipe = pipe();
+        assert_eq!(pipe.resize(0), Ok(PAGE));
+        assert_eq!(pipe.resize(5 * 4096), Ok(8 * PAGE));
+        assert_eq!(pipe.resize(2 << 20), Err(Errno::EPERM));
+        pipe.fill(&[1; 3 * PAGE], false);
+        assert_eq!(pipe.resize(4096), Err(Errno::EBUSY));
+    }
+}

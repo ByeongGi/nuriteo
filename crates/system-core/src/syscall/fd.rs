@@ -173,6 +173,8 @@ impl Cx<'_> {
                 Ok(0)
             }
             FcntlCmd::GetFl => Ok(i64::from(raw.flags.get().bits())),
+            FcntlCmd::GetPipeSz => self.pipe_size(&raw, None),
+            FcntlCmd::SetPipeSz(size) => self.pipe_size(&raw, Some(size)),
             FcntlCmd::SetFl(requested) => {
                 let current = raw.flags.get().bits();
                 let adding_noatime = requested & !current & crate::abi::open::O_NOATIME != 0;

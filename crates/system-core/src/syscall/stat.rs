@@ -40,7 +40,7 @@ impl Cx<'_> {
         };
         let attr = self.walker().attr(node);
         let mount = self.vfs.mount_entry(attr.mount);
-        let stored = !matches!(mount.fs, Fs::Proc);
+        let stored = matches!(mount.fs, Fs::Memfs(_) | Fs::Devtmpfs);
         let requested = a.mask.bits();
         let mut mask = statx::STATX_BASIC_STATS | statx::STATX_MNT_ID;
         if stored && requested & statx::STATX_BTIME != 0 {
@@ -129,9 +129,11 @@ impl Cx<'_> {
                 magic::TMPFS_MAGIC,
                 statfs::ST_NOSUID | statfs::ST_NODEV | statfs::ST_RELATIME,
             ),
+            Fs::Pipefs => (magic::PIPEFS_MAGIC, 0),
+            Fs::AnonInodefs => (magic::ANON_INODE_FS_MAGIC, 0),
         };
         let (blocks, used_blocks, files, used_files) = match mount.fs {
-            Fs::Proc => (0, 0, 0, 0),
+            Fs::Proc | Fs::Pipefs | Fs::AnonInodefs => (0, 0, 0, 0),
             Fs::Memfs(_) | Fs::Devtmpfs => {
                 let blocks = self.host.memory_bytes() / 2 / PAGE;
                 let used = self.vfs.used_bytes(id).div_ceil(PAGE);

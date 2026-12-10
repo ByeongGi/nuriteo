@@ -1821,7 +1821,7 @@
     {
       "name": "pipe2",
       "nr": 59,
-      "status": "enosys",
+      "status": "implemented",
       "args": [
         {
           "name": "pipefd",
@@ -1837,7 +1837,8 @@
           "type": "pipe_flags",
           "dir": "in"
         }
-      ]
+      ],
+      "ret": "count"
     },
     {
       "name": "quotactl",
