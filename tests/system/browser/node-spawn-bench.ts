@@ -55,11 +55,10 @@ try {
   await page.evaluate(
     async ({ entry, driver }) => {
       const { KernelWorkerClient } = await import("/packages/browser-host/src/kernel/kernel-worker-client.ts");
-      const { installPrograms } = await import("/packages/browser-host/src/kernel/install-programs.ts");
       const { AsyncClient, attachChannel } = await import("/packages/protocol/src/kernel-channel/index.ts");
       const { asyncSys, waitStatus } = await import("/packages/protocol/src/sys/index.ts");
       const { SYSCALL_FLAGS } = await import("/packages/protocol/src/syscall-abi.ts");
-      const { BIN, NODE_PATH } = await import("/packages/process-runtime/src/exec.ts");
+      const { NODE_PATH } = await import("/packages/process-runtime/src/exec.ts");
       const { PROGRAM_PATHS } = await import("/packages/node-layer/test/programs.ts");
       const { open: O, at: AT } = SYSCALL_FLAGS;
       const kernelWorker = new Worker("/packages/browser-host/src/kernel/kernel-worker.ts", { type: "module" });
@@ -75,7 +74,6 @@ try {
       const main = asyncSys(new AsyncClient(attachChannel(opened.endpoint)));
       const reader = asyncSys(new AsyncClient(attachChannel((await kernel.thread(opened.task)).endpoint)));
       for (let fd = 0; fd < 3; fd += 1) await main.openat(AT.AT_FDCWD, "/dev/null", O.O_RDWR, 0);
-      await installPrograms(main, PROGRAM_PATHS);
       await main.mkdirat(AT.AT_FDCWD, "/workspace/bench", 0o755);
       const fd = await main.openat(AT.AT_FDCWD, "/workspace/bench/driver.js", O.O_CREAT | O.O_WRONLY | O.O_TRUNC, 0o644);
       await main.write(fd, new TextEncoder().encode(driver));
@@ -86,7 +84,7 @@ try {
         const [errRead, errWrite] = await main.pipe2(O.O_CLOEXEC);
         const pid = await main.nuriteo_spawn(AT.AT_FDCWD, NODE_PATH, {
           argv: ["node", "driver.js", ...args],
-          envp: ["HOME=/home/user", `PATH=${BIN}:/usr/local/bin:/usr/bin:/bin`],
+          envp: ["HOME=/home/user", "PATH=/usr/local/bin:/usr/bin:/bin"],
           actions: [
             { kind: "dup2", from: outWrite, to: 1 },
             { kind: "dup2", from: errWrite, to: 2 },

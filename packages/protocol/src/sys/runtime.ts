@@ -14,20 +14,51 @@ export type StructCodec<T> = StructDecoder<T> & {
   encode(value: T): Uint8Array;
 };
 
+/**
+ * How a write continues past one frame: `index` is the frame argument carrying the data, and
+ * `rest` gives the arguments for the bytes after the first `n`, or undefined when none are left.
+ */
+export type Split<Args> = {
+  readonly index: number;
+  rest(args: Args, n: number): Args | undefined;
+};
+
 /** One syscall: how to lay out its frame within `room` data bytes and how to read its result. */
 export type CallSpec = {
   readonly nr: number;
   // Method syntax keeps the parameters bivariant, so a spec with typed arguments fits here.
   encode(room: number, args: readonly unknown[]): readonly FrameArg[];
   decode(result: CallResult): unknown;
+  readonly split?: Split<readonly unknown[]>;
 };
 
 export function spec<F extends (...args: never[]) => unknown>(
   nr: number,
   encode: (room: number, args: Parameters<F>) => readonly FrameArg[],
-  decode: (result: CallResult) => ReturnType<F>
+  decode: (result: CallResult) => ReturnType<F>,
+  split?: Split<Parameters<F>>
 ): CallSpec {
-  return { nr, encode, decode };
+  // A Split over the typed parameters is used only with the arguments its own call was given.
+  return { nr, encode, decode, ...(split === undefined ? {} : { split: split as unknown as Split<readonly unknown[]> }) };
+}
+
+/** Data bytes a write's frame argument carries. */
+export function carried(arg: FrameArg | undefined): number {
+  if (typeof arg !== "object") return 0;
+  switch (arg.kind) {
+    case "in":
+      return arg.bytes.byteLength;
+    case "iovecIn":
+    case "msghdrIn":
+      return (arg.kind === "iovecIn" ? arg.buffers : arg.iov).reduce((sum, buffer) => sum + buffer.byteLength, 0);
+    default:
+      return 0;
+  }
+}
+
+/** The bytes after the first `sent`, or undefined when none are left. */
+export function advanceBytes(bytes: Uint8Array, sent: number): Uint8Array | undefined {
+  return sent >= bytes.byteLength ? undefined : bytes.subarray(sent);
 }
 
 const utf8 = new TextEncoder();

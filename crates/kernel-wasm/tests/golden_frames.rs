@@ -34,6 +34,13 @@ fn buffers(text: &str) -> Vec<Vec<u8>> {
         .collect()
 }
 
+fn parts(text: &str) -> [&str; 3] {
+    let parts: Vec<&str> = text.split('/').collect();
+    parts
+        .try_into()
+        .unwrap_or_else(|_| panic!("bad msghdr op {text}"))
+}
+
 fn number<T: std::str::FromStr>(text: &str) -> T {
     text.parse().unwrap_or_else(|_| panic!("bad number {text}"))
 }
@@ -81,6 +88,23 @@ fn parse(line: &str) -> Golden<'_> {
             "iovout" => {
                 let lens: Vec<usize> = value.split(',').map(number).collect();
                 builder.output_iovec(index, &lens)
+            }
+            "msgin" => {
+                let [name, iov, control] = parts(value);
+                let name = (name != "~").then(|| buffers(name).concat());
+                let owned = buffers(iov);
+                let borrowed: Vec<&[u8]> = owned.iter().map(Vec::as_slice).collect();
+                builder.msghdr_in(
+                    index,
+                    name.as_deref(),
+                    &borrowed,
+                    &buffers(control).concat(),
+                )
+            }
+            "msgout" => {
+                let [name, iov, control] = parts(value);
+                let lens: Vec<usize> = iov.split(',').map(number).collect();
+                builder.msghdr_out(index, number(name), &lens, number(control))
             }
             _ => panic!("{name}: unknown op {key}"),
         };

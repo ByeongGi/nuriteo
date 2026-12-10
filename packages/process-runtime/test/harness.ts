@@ -6,7 +6,6 @@ import type { TaskId } from "../../protocol/src/kernel-channel/index.ts";
 import { SYSCALL_FLAGS } from "../../protocol/src/syscall-abi.ts";
 import { asyncSys, waitStatus } from "../../protocol/src/sys/index.ts";
 import type { AsyncSys, SpawnAction, WaitStatus } from "../../protocol/src/sys/index.ts";
-import { installPrograms } from "../../browser-host/src/kernel/install-programs.ts";
 import { KernelWorkerClient } from "../../browser-host/src/kernel/kernel-worker-client.ts";
 import { withTimeout } from "../../protocol/test/kernel-channel/harness.ts";
 import { BIN, PROGRAMS } from "./programs.ts";
@@ -51,7 +50,6 @@ export async function bootMachine(entry: URL = PROCESS_WORKER, programs: readonl
   for (const fd of [0, 1, 2]) {
     if ((await shell.openat(AT.AT_FDCWD, "/dev/null", O.O_RDWR, 0)) !== fd) throw new Error(`the shell's /dev/null landed off fd ${fd}`);
   }
-  await installPrograms(shell, programs);
   return { client, worker, shell, reader, shellPid: pid };
 }
 

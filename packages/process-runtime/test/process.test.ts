@@ -1,20 +1,14 @@
 import assert from "node:assert/strict";
 
-import { SyscallError } from "../../protocol/src/kernel-channel/index.ts";
+import { ChannelClosedError, KernelDiedError, SyscallError } from "../../protocol/src/kernel-channel/index.ts";
 import { SYSCALL_FLAGS } from "../../protocol/src/syscall-abi.ts";
 import { Winsize } from "../../protocol/src/sys/index.ts";
 import type { AsyncSys, SpawnAction } from "../../protocol/src/sys/index.ts";
 import { BIN, BROKEN_WORKER, bootMachine, drain, hostProcess, Lines, procPids, shellFds, shutdown, sleep, spawn, wait } from "./harness.ts";
 
 const { at: AT, open: O, signal: SIG, wait: W } = SYSCALL_FLAGS;
-const ERRNO = { ENOENT: 2, EINTR: 4, ENOEXEC: 8, EACCES: 13, EINVAL: 22 } as const;
+const ERRNO = { ENOENT: 2, ESRCH: 3, EINTR: 4, ENOEXEC: 8, EACCES: 13, EINVAL: 22 } as const;
 const encoder = new TextEncoder();
-/**
- * How long a child that printed "ready" gets to enter its blocking read. The kernel's /proc stat
- * reports R for a blocked task, so a test cannot see the read block; a signal that lands before
- * the read is delivered at that syscall boundary and the read then blocks, as on Linux.
- */
-const BLOCK_SETTLE_MS = 50;
 
 let checks = 0;
 function check(label: string): void {
@@ -24,6 +18,16 @@ function check(label: string): void {
 
 const machine = await bootMachine();
 const { shell } = machine;
+
+/** Resolves once `/proc/<pid>/stat` reports the process sleeping in a syscall, as Linux shows `S`. */
+async function sleeping(pid: number): Promise<void> {
+  for (let waited = 0; ; waited += 1) {
+    const stat = new TextDecoder().decode((await shell.nuriteo_readfile(AT.AT_FDCWD, `/proc/${pid}/stat`, 0, 4096)).buf);
+    if (stat.slice(stat.lastIndexOf(") ") + 2).startsWith("S")) return;
+    assert.ok(waited < 5_000, `pid ${pid} never blocked: ${stat}`);
+    await sleep(1);
+  }
+}
 
 {
   const child = await spawn(machine, ["args", "one", "two words"], { env: ["GREETING=hi", "EXIT_CODE=7"] });
@@ -104,16 +108,12 @@ const { shell } = machine;
 {
   const child = await spawn(machine, ["interrupted"], { stdin: true });
   assert.equal(await child.stdout.next(), "ready");
-  let interrupted = "";
-  for (let attempt = 0; attempt < 20 && interrupted === ""; attempt += 1) {
-    await sleep(BLOCK_SETTLE_MS);
-    await shell.kill(child.pid, SIG.SIGUSR1);
-    assert.equal(await child.stdout.next(), "handler");
-    interrupted = await child.stdout.next(BLOCK_SETTLE_MS * 4).catch(() => "");
-  }
-  assert.equal(interrupted, `first read errno ${ERRNO.EINTR}`, "without SA_RESTART the blocked read fails with EINTR");
+  await sleeping(child.pid);
+  await shell.kill(child.pid, SIG.SIGUSR1);
+  assert.equal(await child.stdout.next(), "handler");
+  assert.equal(await child.stdout.next(), `first read errno ${ERRNO.EINTR}`, "without SA_RESTART the blocked read fails with EINTR");
   assert.equal(await child.stdout.next(), "ready");
-  await sleep(BLOCK_SETTLE_MS);
+  await sleeping(child.pid);
   await shell.kill(child.pid, SIG.SIGUSR1);
   assert.equal(await child.stdout.next(), "handler");
   await shell.write(child.stdin ?? -1, encoder.encode("late\n"));
@@ -304,6 +304,23 @@ function onTerminal(slave: string): SpawnAction[] {
   await shell.close(master);
   assert.deepEqual(await wait(machine, pid), { kind: "signaled", signal: SIG.SIGHUP, core: false });
   check("closing the master hangs up the session leader with SIGHUP");
+}
+
+{
+  const victim = await hostProcess(machine.client);
+  const [readEnd] = await victim.sys.pipe2(O.O_CLOEXEC);
+  const blocked = victim.sys.read(readEnd, 1).then(
+    () => undefined,
+    (error: unknown) => error
+  );
+  await sleeping(victim.pid);
+  await shell.kill(victim.pid, SIG.SIGKILL);
+  const closed = (error: unknown): boolean => error instanceof ChannelClosedError && !(error instanceof KernelDiedError) && error.errno === ERRNO.ESRCH;
+  assert.ok(closed(await blocked), "the blocked call of a killed process fails with ChannelClosedError");
+  await assert.rejects(victim.sys.getpid(), closed, "and so does every later call");
+  await assert.rejects(victim.reader.getpid(), closed, "on every channel of the process");
+  assert.equal(await shell.getpid(), machine.shellPid, "the kernel lives on");
+  check("a main-thread client whose process was killed sees ChannelClosedError, not kernel death");
 }
 
 console.log(`process end-to-end test ok (${checks} scenarios), /proc: ${(await procPids(machine)).join(" ")}`);

@@ -10,7 +10,7 @@ import { asyncSys, waitStatus } from "../../protocol/src/sys/index.ts";
 import type { AsyncSys, WaitStatus } from "../../protocol/src/sys/index.ts";
 import { message } from "../../protocol/test/kernel-channel/harness.ts";
 import type { Message } from "../../protocol/test/kernel-channel/harness.ts";
-import { BIN, NODE_PATH } from "../../process-runtime/src/index.ts";
+import { NODE_PATH } from "../../process-runtime/src/index.ts";
 import { REPORT_ENV } from "../src/program.ts";
 import type { NodeLayerReport } from "../src/program.ts";
 import { PROGRAM_PATHS } from "./programs.ts";
@@ -121,8 +121,7 @@ export type GuestOptions = {
   readonly timeoutMs?: number;
 };
 
-/** The built-ins' directory leads PATH, as /usr/bin would once the kernel seeds it. */
-export const DEFAULT_ENV: Readonly<Record<string, string>> = { HOME: "/home/user", PATH: `${BIN}:/usr/local/bin:/usr/bin:/bin`, USER: "user", TMPDIR: "/tmp" };
+export const DEFAULT_ENV: Readonly<Record<string, string>> = { HOME: "/home/user", PATH: "/usr/local/bin:/usr/bin:/bin", USER: "user", TMPDIR: "/tmp" };
 
 export type Session = {
   readonly kernel: Kernel;
@@ -149,7 +148,6 @@ function parseReport(bytes: Uint8Array | undefined): NodeLayerReport | undefined
 export async function openSession(): Promise<Session> {
   const kernel = await bootKernel({ runner: { entry: RUNNER_ENTRY.href, programs: [...PROGRAM_PATHS], shared: { native: nativeModule } } });
   const { plumber, pid } = await Plumber.start(kernel);
-  await plumber.request({ kind: "install", paths: [...PROGRAM_PATHS] });
   const control = asyncSys(new AsyncClient(attachChannel((await kernel.client.spawn()).endpoint)));
   let runs = 0;
 

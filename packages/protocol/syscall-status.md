@@ -6,8 +6,8 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 
 | Status | Count |
 |---|---|
-| implemented | 89 |
-| enosys | 205 |
+| implemented | 109 |
+| enosys | 185 |
 | not_planned | 15 |
 
 ## Extension calls
@@ -48,9 +48,9 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 23 | `dup` | implemented |
 | 24 | `dup3` | implemented |
 | 25 | `fcntl` | implemented |
-| 26 | `inotify_init1` | enosys |
-| 27 | `inotify_add_watch` | enosys |
-| 28 | `inotify_rm_watch` | enosys |
+| 26 | `inotify_init1` | implemented |
+| 27 | `inotify_add_watch` | implemented |
+| 28 | `inotify_rm_watch` | implemented |
 | 29 | `ioctl` | implemented |
 | 30 | `ioprio_set` | enosys |
 | 31 | `ioprio_get` | enosys |
@@ -120,7 +120,7 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 95 | `waitid` | implemented |
 | 96 | `set_tid_address` | implemented |
 | 97 | `unshare` | not_planned |
-| 98 | `futex` | enosys |
+| 98 | `futex` | implemented |
 | 99 | `set_robust_list` | enosys |
 | 100 | `get_robust_list` | enosys |
 | 101 | `nanosleep` | implemented |
@@ -220,21 +220,21 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 195 | `shmctl` | enosys |
 | 196 | `shmat` | enosys |
 | 197 | `shmdt` | enosys |
-| 198 | `socket` | enosys |
-| 199 | `socketpair` | enosys |
-| 200 | `bind` | enosys |
-| 201 | `listen` | enosys |
-| 202 | `accept` | enosys |
-| 203 | `connect` | enosys |
-| 204 | `getsockname` | enosys |
-| 205 | `getpeername` | enosys |
-| 206 | `sendto` | enosys |
-| 207 | `recvfrom` | enosys |
-| 208 | `setsockopt` | enosys |
-| 209 | `getsockopt` | enosys |
-| 210 | `shutdown` | enosys |
-| 211 | `sendmsg` | enosys |
-| 212 | `recvmsg` | enosys |
+| 198 | `socket` | implemented |
+| 199 | `socketpair` | implemented |
+| 200 | `bind` | implemented |
+| 201 | `listen` | implemented |
+| 202 | `accept` | implemented |
+| 203 | `connect` | implemented |
+| 204 | `getsockname` | implemented |
+| 205 | `getpeername` | implemented |
+| 206 | `sendto` | implemented |
+| 207 | `recvfrom` | implemented |
+| 208 | `setsockopt` | implemented |
+| 209 | `getsockopt` | implemented |
+| 210 | `shutdown` | implemented |
+| 211 | `sendmsg` | implemented |
+| 212 | `recvmsg` | implemented |
 | 213 | `readahead` | enosys |
 | 214 | `brk` | enosys |
 | 215 | `munmap` | enosys |
@@ -264,7 +264,7 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 239 | `move_pages` | enosys |
 | 240 | `rt_tgsigqueueinfo` | enosys |
 | 241 | `perf_event_open` | enosys |
-| 242 | `accept4` | enosys |
+| 242 | `accept4` | implemented |
 | 243 | `recvmmsg` | enosys |
 | 260 | `wait4` | implemented |
 | 261 | `prlimit64` | implemented |

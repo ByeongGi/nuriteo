@@ -7,6 +7,7 @@ import path from "node:path";
 import { SyscallError } from "../../protocol/src/kernel-channel/index.ts";
 import { SYSCALL_FLAGS } from "../../protocol/src/syscall-abi.ts";
 import type { WaitStatus } from "../../protocol/src/sys/index.ts";
+import { ENV_PATH } from "../src/index.ts";
 import { BIN, bootMachine, drain, Lines, procPids, shutdown, sleep, wait } from "./harness.ts";
 
 const { at: AT, open: O, signal: SIG } = SYSCALL_FLAGS;
@@ -33,7 +34,7 @@ await shell.mkdirat(AT.AT_FDCWD, KERNEL_DIR, 0o755);
 async function runKernel(argv: readonly string[], env: Readonly<Record<string, string>> = {}): Promise<Run & { readonly pid: number }> {
   const [outRead, outWrite] = await shell.pipe2(O.O_CLOEXEC);
   const [errRead, errWrite] = await shell.pipe2(O.O_CLOEXEC);
-  const pid = await shell.nuriteo_spawn(AT.AT_FDCWD, `${BIN}/${argv[0] ?? ""}`, {
+  const pid = await shell.nuriteo_spawn(AT.AT_FDCWD, argv[0] === "env" ? ENV_PATH : `${BIN}/${argv[0] ?? ""}`, {
     argv,
     envp: Object.entries({ PATH: BIN, HOME, D: KERNEL_DIR, ...env }).map(([name, value]) => `${name}=${value}`),
     actions: [
@@ -266,7 +267,7 @@ for (const [group, cases] of Object.entries(SAME_AS_HOST)) {
   const run = await kernelSh("$D/direct one && $D/viaenv two");
   assert.equal(run.stderr, "");
   assert.equal(run.stdout, `direct ${KERNEL_DIR}/direct one 1\nviaenv ${KERNEL_DIR}/viaenv two 1\n`);
-  check("a #!BIN/sh script, and a #!/usr/bin/env sh script through the standard-path stand-in");
+  check("a #!/bin/sh script, and a #!/usr/bin/env sh script");
 }
 
 {
@@ -290,7 +291,7 @@ for (const [group, cases] of Object.entries(SAME_AS_HOST)) {
   await writeFile(`${KERNEL_DIR}/blocker`, `#!${BIN}/block\n`, 0o755);
   const [stdinRead, stdinWrite] = await shell.pipe2(O.O_CLOEXEC);
   const [outRead, outWrite] = await shell.pipe2(O.O_CLOEXEC);
-  const pid = await shell.nuriteo_spawn(AT.AT_FDCWD, `${BIN}/env`, {
+  const pid = await shell.nuriteo_spawn(AT.AT_FDCWD, ENV_PATH, {
     argv: ["env", `${KERNEL_DIR}/blocker`],
     envp: [`PATH=${BIN}`],
     actions: [

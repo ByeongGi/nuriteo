@@ -1,9 +1,11 @@
 import { SyscallError } from "../../protocol/src/kernel-channel/index.ts";
-import { ERRNO } from "../../protocol/src/syscall-abi.ts";
+import { ERRNO, SYSCALL_FLAGS } from "../../protocol/src/syscall-abi.ts";
 import type { Sys } from "../../protocol/src/sys/index.ts";
 import { waitStatus } from "../../protocol/src/sys/index.ts";
-import { searchPath, spawnProgram, STANDARD_PATHS } from "./exec.ts";
+import { searchPath } from "./exec.ts";
 import type { Program, ProgramContext, Programs } from "./runner.ts";
+
+const { at: AT } = SYSCALL_FLAGS;
 
 /** coreutils' statuses: 125 for env's own failure, 126 found but not runnable, 127 not found. */
 const FAILED = 125;
@@ -94,8 +96,7 @@ type Target = { readonly kind: "program"; readonly program: Program; readonly pa
 /** Resolves `command[0]` as `execvp` would; throws the lookup's or the spawn's `SyscallError`. */
 function start(sys: Sys, programs: Programs, command: readonly string[], envp: readonly string[], path: string | undefined): Target {
   const found = searchPath(sys, command[0] ?? "", path);
-  const image = STANDARD_PATHS.get(found) ?? found;
-  const program = programs.get(image);
-  if (program !== undefined) return { kind: "program", program, path: image };
-  return { kind: "child", pid: spawnProgram(sys, found, { argv: command, envp }) };
+  const program = programs.get(found);
+  if (program !== undefined) return { kind: "program", program, path: found };
+  return { kind: "child", pid: sys.nuriteo_spawn(AT.AT_FDCWD, found, { argv: command, envp }) };
 }

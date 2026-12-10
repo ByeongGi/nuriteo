@@ -34,11 +34,10 @@ try {
   await page.goto(baseUrl, { waitUntil: "load" });
   const result = await page.evaluate(async (runCount) => {
     const { KernelWorkerClient } = await import("/packages/browser-host/src/kernel/kernel-worker-client.ts");
-    const { installPrograms } = await import("/packages/browser-host/src/kernel/install-programs.ts");
     const { AsyncClient, attachChannel } = await import("/packages/protocol/src/kernel-channel/index.ts");
     const { asyncSys, waitStatus } = await import("/packages/protocol/src/sys/index.ts");
     const { SYSCALL_FLAGS } = await import("/packages/protocol/src/syscall-abi.ts");
-    const { BIN, NODE_PATH } = await import("/packages/process-runtime/src/exec.ts");
+    const { NODE_PATH } = await import("/packages/process-runtime/src/exec.ts");
     const { PROGRAM_PATHS } = await import("/packages/node-layer/test/programs.ts");
     const { open: O, at: AT } = SYSCALL_FLAGS;
     const encoder = new TextEncoder();
@@ -58,7 +57,6 @@ try {
     const main = asyncSys(new AsyncClient(attachChannel(opened.endpoint)));
     const reader = asyncSys(new AsyncClient(attachChannel((await kernel.thread(opened.task)).endpoint)));
     for (let fd = 0; fd < 3; fd += 1) await main.openat(AT.AT_FDCWD, "/dev/null", O.O_RDWR, 0);
-    await installPrograms(main, PROGRAM_PATHS);
 
     const write = async (path, text, mode = 0o644) => {
       const parts = path.split("/").filter(Boolean);
@@ -98,7 +96,7 @@ try {
       const spawned = performance.timeOrigin + performance.now();
       const pid = await main.nuriteo_spawn(AT.AT_FDCWD, NODE_PATH, {
         argv: ["node", ...argv],
-        envp: ["HOME=/home/user", `PATH=${BIN}:/usr/local/bin:/usr/bin:/bin`, `NURITEO_NODE_LAYER_REPORT=${report}`],
+        envp: ["HOME=/home/user", "PATH=/usr/local/bin:/usr/bin:/bin", `NURITEO_NODE_LAYER_REPORT=${report}`],
         actions: [
           { kind: "dup2", from: outWrite, to: 1 },
           { kind: "dup2", from: errWrite, to: 2 },

@@ -5,10 +5,12 @@ use system_core::abi::{Timespec, access, at, fcntl, open, rename, seek, utime};
 mod blocking;
 mod io;
 mod metadata;
+mod notify;
 mod process;
 mod pty;
 mod readiness;
 mod signals;
+mod sockets;
 mod special;
 mod system;
 
@@ -118,6 +120,37 @@ const SCRIPTS: &[(&str, Builder)] = &[
     ("pty_line_discipline", pty::pty_line_discipline),
     ("pty_job_control", pty::pty_job_control),
     ("pty_session_hangup", pty::pty_session_hangup),
+    ("inotify_watches", notify::inotify_watches),
+    ("inotify_file_events", notify::inotify_file_events),
+    (
+        "inotify_moves_and_deletes",
+        notify::inotify_moves_and_deletes,
+    ),
+    ("inotify_watch_flags", notify::inotify_watch_flags),
+    ("inotify_overflow", notify::inotify_overflow),
+    ("inotify_blocking_read", notify::inotify_blocking_read),
+    ("socket_basics", sockets::socket_basics),
+    ("tcp_loopback", sockets::tcp_loopback),
+    ("tcp_errors", sockets::tcp_errors),
+    ("tcp_nonblocking_connect", sockets::tcp_nonblocking_connect),
+    ("tcp_transfer", sockets::tcp_transfer),
+    (
+        "tcp_half_close_and_reset",
+        sockets::tcp_half_close_and_reset,
+    ),
+    ("tcp_listener_queue", sockets::tcp_listener_queue),
+    ("tcp_dual_stack", sockets::tcp_dual_stack),
+    ("tcp_across_processes", sockets::tcp_across_processes),
+    ("udp_exchange", sockets::udp_exchange),
+    ("unix_stream_pairs", sockets::unix_stream_pairs),
+    ("unix_path_sockets", sockets::unix_path_sockets),
+    ("unix_datagrams", sockets::unix_datagrams),
+    ("unix_seqpacket", sockets::unix_seqpacket),
+    ("scm_rights", sockets::scm_rights),
+    ("socketpair_across_spawn", sockets::socketpair_across_spawn),
+    ("socket_options", sockets::socket_options),
+    ("socket_epoll", sockets::socket_epoll),
+    ("socket_sigpipe", sockets::socket_sigpipe),
 ];
 
 /// Names of every hand-written script.
@@ -677,6 +710,13 @@ fn ftruncate(s: &mut Script) {
     s.step(sys::lseek(fd.clone(), 0, seek::SEEK_CUR));
     s.step(sys::ftruncate(fd.clone(), -1));
     s.step(sys::fstat(fd.clone()));
+    s.step(sys::ftruncate(fd.clone(), 1 << 23));
+    s.step(sys::pwrite(fd.clone(), b"z", (1 << 23) + 3));
+    s.step(sys::pread(fd.clone(), 8, (1 << 23) - 2));
+    s.step(sys::pread(fd.clone(), 4, 4));
+    s.step(sys::fstat(fd.clone()));
+    s.step(sys::ftruncate(fd.clone(), 2));
+    s.step(sys::pread(fd.clone(), 32, 0));
     s.step(sys::close(fd));
     let ro = s.step(sys::openat(cwd(), p("f"), RDONLY, 0));
     s.step(sys::ftruncate(ro.clone(), 0));

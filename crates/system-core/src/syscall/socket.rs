@@ -1,0 +1,953 @@
+//! Socket lifecycle: `socket`, `socketpair`, `bind`, `listen`, `connect`, `accept4`, `shutdown`,
+//! `getsockname`, and `getpeername`.
+
+use std::cell::RefCell;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV6};
+use std::rc::Rc;
+
+use super::{CallResult, Cx, Stop, SysResult};
+use crate::abi::{Cloexec, DirFd, Errno, Fd, OpenFlags, SizedOut, open, socket as so};
+use crate::file::{FileKind, OpenFile};
+use crate::host::PortEvent;
+use crate::socket::addr::{
+    SockAddr, UnixAddr, UnixTarget, canonical, family_of, is_loopback, parse_unix, parse_v4,
+    parse_v6,
+};
+use crate::socket::conn::{self, proto, v6};
+use crate::socket::net::{BindRequest, Proto};
+use crate::socket::{
+    Domain, Kind, Link, Listener, Pending, Phase, SEND_SHUTDOWN, SHUTDOWN_MASK, Socket, SocketRef,
+    Ucred,
+};
+use crate::vfs::{FileType, Follow, Kind as NodeKind, MAY_WRITE, Vfs, Vnode};
+use crate::wait::{Resume, WaitKey};
+
+/// Linux `SOCK_TYPE_MASK`.
+const TYPE_MASK: i32 = 0xf;
+/// `net.core.somaxconn`.
+const SOMAXCONN: usize = 4096;
+/// The source address a relayed IPv4 connection reports for itself.
+const RELAY_V4: Ipv4Addr = Ipv4Addr::new(10, 0, 2, 15);
+/// The source address a relayed IPv6 connection reports for itself.
+const RELAY_V6: Ipv6Addr = Ipv6Addr::new(0xfd00, 0, 0, 0, 0, 0, 0, 0x15);
+
+impl Cx<'_> {
+    /// The socket behind `fd`; other files fail with `ENOTSOCK`.
+    pub(super) fn socket_of(&self, fd: Fd) -> Result<(Rc<OpenFile>, SocketRef), Errno> {
+        let file = self.file(fd)?;
+        let FileKind::Socket(sock) = &file.kind else {
+            return Err(Errno::ENOTSOCK);
+        };
+        let sock = Rc::clone(sock);
+        Ok((file, sock))
+    }
+
+    pub(super) fn ucred(&self) -> Ucred {
+        let cred = self.cred();
+        Ucred {
+            pid: self.pid.as_u32(),
+            uid: cred.uid,
+            gid: cred.gid,
+        }
+    }
+
+    fn new_socket(&mut self, domain: Domain, kind: Kind, protocol: u32) -> SocketRef {
+        let id = self.new_file_id();
+        let now = self.now();
+        let ino = self.vfs.new_socket_inode(self.cred(), now);
+        let ucred = self.ucred();
+        Rc::new(RefCell::new(Socket::new(
+            id, ino, domain, kind, protocol, ucred,
+        )))
+    }
+
+    /// A server-side socket for a connection `listener` accepts, with its options.
+    pub(super) fn spawn_child(&mut self, listener: &Socket) -> SocketRef {
+        let child = self.new_socket(listener.domain, listener.kind, listener.protocol);
+        {
+            let mut c = child.borrow_mut();
+            c.opts = listener.opts;
+            c.cred = listener.cred;
+            c.local.clone_from(&listener.local);
+        }
+        child
+    }
+
+    fn install_socket(&mut self, sock: SocketRef, flags: i32) -> SysResult {
+        let nonblock = if flags & so::SOCK_NONBLOCK.cast_signed() != 0 {
+            open::O_NONBLOCK
+        } else {
+            0
+        };
+        let cloexec = if flags & so::SOCK_CLOEXEC.cast_signed() != 0 {
+            Cloexec::Close
+        } else {
+            Cloexec::Keep
+        };
+        self.install(
+            FileKind::Socket(sock),
+            OpenFlags::from_bits(open::O_RDWR | nonblock),
+            cloexec,
+        )
+    }
+
+    /// The domain, kind, protocol, and flags `socket` and `socketpair` take, checked in Linux's
+    /// order.
+    fn socket_args(domain: i32, ty: i32, protocol: i32) -> Result<(Domain, Kind, u32, i32), Errno> {
+        let flags = ty & !TYPE_MASK;
+        if flags & !(so::SOCK_NONBLOCK | so::SOCK_CLOEXEC).cast_signed() != 0 {
+            return Err(Errno::EINVAL);
+        }
+        let base = ty & TYPE_MASK;
+        let domain = match domain.cast_unsigned() {
+            so::AF_UNIX => Domain::Unix,
+            so::AF_INET => Domain::Inet,
+            so::AF_INET6 => Domain::Inet6,
+            _ => return Err(Errno::EAFNOSUPPORT),
+        };
+        if base > 10 {
+            return Err(Errno::EINVAL);
+        }
+        let base = base.cast_unsigned();
+        let protocol = protocol.cast_unsigned();
+        if domain == Domain::Unix {
+            if protocol != 0 && protocol != so::AF_UNIX {
+                return Err(Errno::EPROTONOSUPPORT);
+            }
+            let kind = match base {
+                so::SOCK_STREAM => Kind::Stream,
+                so::SOCK_DGRAM | so::SOCK_RAW => Kind::Dgram,
+                so::SOCK_SEQPACKET => Kind::Seqpacket,
+                _ => return Err(Errno::ESOCKTNOSUPPORT),
+            };
+            return Ok((domain, kind, 0, flags));
+        }
+        let (kind, own) = match base {
+            so::SOCK_STREAM => (Kind::Stream, so::IPPROTO_TCP),
+            so::SOCK_DGRAM => (Kind::Dgram, so::IPPROTO_UDP),
+            so::SOCK_RAW if protocol == 0 => return Err(Errno::EPROTONOSUPPORT),
+            so::SOCK_RAW => return Err(Errno::EPERM),
+            _ => return Err(Errno::ESOCKTNOSUPPORT),
+        };
+        if protocol != 0 && protocol != own {
+            return Err(Errno::EPROTONOSUPPORT);
+        }
+        Ok((domain, kind, own, flags))
+    }
+
+    pub(super) fn socket(&mut self, domain: i32, ty: i32, protocol: i32) -> SysResult {
+        let (domain, kind, protocol, flags) = Self::socket_args(domain, ty, protocol)?;
+        let sock = self.new_socket(domain, kind, protocol);
+        self.install_socket(sock, flags)
+    }
+
+    pub(super) fn socketpair(
+        &mut self,
+        domain: i32,
+        ty: i32,
+        protocol: i32,
+        sv: &mut [u8],
+    ) -> SysResult {
+        let (domain, kind, protocol, flags) = Self::socket_args(domain, ty, protocol)?;
+        if domain != Domain::Unix {
+            return Err(Errno::EOPNOTSUPP);
+        }
+        let a = self.new_socket(domain, kind, protocol);
+        let b = self.new_socket(domain, kind, protocol);
+        conn::join(&a, &b);
+        a.borrow_mut().phase = Phase::Connected;
+        a.borrow_mut().remote = Some(SockAddr::Unix(UnixAddr::Unnamed));
+        b.borrow_mut().remote = Some(SockAddr::Unix(UnixAddr::Unnamed));
+        let first = self.install_socket(a, flags)?;
+        let second = match self.install_socket(b, flags) {
+            Ok(fd) => fd,
+            Err(errno) => {
+                self.close(Fd::new(u32::try_from(first).expect("small descriptors")))?;
+                return Err(errno);
+            }
+        };
+        for (slot, fd) in sv.chunks_exact_mut(4).zip([first, second]) {
+            let fd = i32::try_from(fd).expect("descriptors fit in i32");
+            slot.copy_from_slice(&fd.to_le_bytes());
+        }
+        Ok(0)
+    }
+
+    pub(super) fn bind(&mut self, fd: Fd, addr: &[u8]) -> SysResult {
+        let (_, sock) = self.socket_of(fd)?;
+        let domain = sock.borrow().domain;
+        match domain {
+            Domain::Unix => self.bind_unix(&sock, addr),
+            Domain::Inet | Domain::Inet6 => {
+                let addr = bind_addr(domain, addr, sock.borrow().opts.v6only)?;
+                self.bind_inet(&sock, addr)?;
+                sock.borrow_mut().port_locked = true;
+                Ok(0)
+            }
+        }
+    }
+
+    /// Binds an IP socket; an unbound or listening socket fails with `EINVAL`.
+    fn bind_inet(&mut self, sock: &SocketRef, addr: SocketAddr) -> SysResult {
+        {
+            let s = sock.borrow();
+            if s.bound || !matches!(s.link, Link::Closed) {
+                return Err(Errno::EINVAL);
+            }
+        }
+        let request = self.bind_request(&sock.borrow(), addr);
+        let port = self.net.bind(sock, request)?;
+        let mut s = sock.borrow_mut();
+        s.local = Some(SockAddr::Inet(SocketAddr::new(addr.ip(), port)));
+        s.bound = true;
+        Ok(0)
+    }
+
+    fn bind_request(&self, sock: &Socket, addr: SocketAddr) -> BindRequest {
+        BindRequest {
+            proto: proto(sock),
+            addr,
+            v6only: sock.opts.v6only,
+            reuseaddr: sock.opts.reuseaddr,
+            reuseport: sock.opts.reuseport,
+            uid: sock.cred.uid,
+        }
+    }
+
+    fn bind_unix(&mut self, sock: &SocketRef, addr: &[u8]) -> SysResult {
+        let bound = sock.borrow().local.is_some();
+        match parse_unix(addr)? {
+            UnixTarget::Autobind => {
+                if bound {
+                    return Ok(0);
+                }
+                let name = self.net.autobind(sock);
+                sock.borrow_mut().local = Some(SockAddr::Unix(name));
+            }
+            UnixTarget::Named(UnixAddr::Abstract(name)) => {
+                if bound {
+                    return Err(Errno::EINVAL);
+                }
+                self.net.bind_abstract(name.clone(), sock)?;
+                sock.borrow_mut().local = Some(SockAddr::Unix(UnixAddr::Abstract(name)));
+            }
+            UnixTarget::Named(UnixAddr::Path(path)) => {
+                let mut hops = 0;
+                let parent = self.walk_at(DirFd::Cwd, &path, &mut hops)?;
+                let walker = self.walker();
+                let Some(name) = parent.name() else {
+                    return Err(Errno::EEXIST);
+                };
+                if walker.entry(parent.dir, name).is_some() {
+                    return Err(Errno::EADDRINUSE);
+                }
+                parent.dir.require_creatable()?;
+                walker.require_dir_writable(parent.dir)?;
+                if bound {
+                    return Err(Errno::EINVAL);
+                }
+                let dir = Vfs::stored(parent.dir)?;
+                let perm = 0o777 & !self.proc().umask.bits();
+                let now = self.now();
+                let cred = self.cred();
+                let inode = self
+                    .vfs
+                    .create(dir, name.to_vec(), NodeKind::Socket, perm, cred, now);
+                self.net.bind_unix_path(inode, sock);
+                let mut s = sock.borrow_mut();
+                s.path_inode = Some(inode);
+                s.local = Some(SockAddr::Unix(UnixAddr::Path(path)));
+            }
+            UnixTarget::Named(UnixAddr::Unnamed) => unreachable!("parse_unix names or autobinds"),
+        }
+        Ok(0)
+    }
+
+    pub(super) fn listen(&mut self, fd: Fd, backlog: i32) -> SysResult {
+        let (_, sock) = self.socket_of(fd)?;
+        let backlog = usize::try_from(backlog)
+            .ok()
+            .filter(|backlog| *backlog <= SOMAXCONN)
+            .unwrap_or(SOMAXCONN);
+        let (domain, kind, phase, bound) = {
+            let s = sock.borrow();
+            (
+                s.domain,
+                s.kind,
+                s.phase,
+                s.bound || s.local.is_some() && s.domain == Domain::Unix,
+            )
+        };
+        if kind == Kind::Dgram {
+            return Err(Errno::EOPNOTSUPP);
+        }
+        if domain == Domain::Unix && !bound {
+            return Err(Errno::EINVAL);
+        }
+        if domain != Domain::Unix && (phase != Phase::Unconnected || kind != Kind::Stream) {
+            return Err(Errno::EINVAL);
+        }
+        let mut s = sock.borrow_mut();
+        match &mut s.link {
+            Link::Listen(listener) => {
+                listener.backlog = backlog;
+                return Ok(0);
+            }
+            Link::Closed => {}
+            Link::Pending(_) | Link::Peer(_) | Link::Remote(_) => return Err(Errno::EINVAL),
+        }
+        drop(s);
+        if domain != Domain::Unix {
+            if bound {
+                if self.listen_conflict(&sock) {
+                    return Err(Errno::EADDRINUSE);
+                }
+            } else {
+                let any = match domain {
+                    Domain::Inet6 => IpAddr::V6(Ipv6Addr::UNSPECIFIED),
+                    Domain::Inet | Domain::Unix => IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+                };
+                self.bind_inet(&sock, SocketAddr::new(any, 0))?;
+            }
+        }
+        let mut s = sock.borrow_mut();
+        s.link = Link::Listen(Listener {
+            backlog,
+            ..Listener::default()
+        });
+        if let Some(addr) = s.local.as_ref().and_then(SockAddr::inet) {
+            self.host.port_event(PortEvent {
+                addr,
+                pid: self.pid,
+                listening: true,
+            });
+        }
+        Ok(0)
+    }
+
+    /// Whether another socket already listens on an address `sock` overlaps without both
+    /// sharing it through `SO_REUSEPORT`.
+    fn listen_conflict(&self, sock: &SocketRef) -> bool {
+        let s = sock.borrow();
+        let Some(addr) = s.local.as_ref().and_then(SockAddr::inet) else {
+            return false;
+        };
+        self.net
+            .listeners()
+            .into_iter()
+            .filter(|(_, other)| !Rc::ptr_eq(other, sock))
+            .any(|(bound, other)| {
+                let o = other.borrow();
+                let overlap = bound.port() == addr.port()
+                    && crate::socket::net::overlap(bound, o.opts.v6only, addr, s.opts.v6only);
+                overlap && !(s.opts.reuseport && o.opts.reuseport && s.cred.uid == o.cred.uid)
+            })
+    }
+
+    pub(super) fn connect(&mut self, fd: Fd, addr: &[u8]) -> CallResult {
+        let (file, sock) = self.socket_of(fd)?;
+        let nonblock = file.flags.get().has(open::O_NONBLOCK);
+        let (domain, kind) = {
+            let s = sock.borrow();
+            (s.domain, s.kind)
+        };
+        if family_of(addr) == Some(so::AF_UNSPEC) && domain != Domain::Unix {
+            return Ok(self.disconnect(&sock)?);
+        }
+        let result = match (domain, kind) {
+            (Domain::Unix, Kind::Dgram) => self.connect_unix_dgram(&sock, addr).map_err(Stop::Fail),
+            (Domain::Unix, _) => self.connect_unix_stream(&sock, addr, nonblock),
+            (_, Kind::Dgram) => self.connect_udp(&sock, addr).map_err(Stop::Fail),
+            (_, _) => self.connect_tcp(&sock, addr, nonblock),
+        };
+        if matches!(result, Err(Stop::Block(_))) {
+            self.pin(fd, &file);
+        }
+        result
+    }
+
+    /// `connect` with `AF_UNSPEC`: a datagram socket forgets its peer; a stream socket that is
+    /// not connected succeeds without change.
+    fn disconnect(&mut self, sock: &SocketRef) -> SysResult {
+        let mut s = sock.borrow_mut();
+        if s.kind == Kind::Dgram {
+            s.remote = None;
+            s.link = Link::Closed;
+        }
+        Ok(0)
+    }
+
+    fn connect_tcp(&mut self, sock: &SocketRef, addr: &[u8], nonblock: bool) -> CallResult {
+        if self.state.parked {
+            return self.connect_settled(sock);
+        }
+        let phase = sock.borrow().phase;
+        match phase {
+            Phase::Connected => return Err(Errno::EISCONN.into()),
+            Phase::Connecting => {
+                if !matches!(sock.borrow().link, Link::Pending(_)) {
+                    return self.connect_settled(sock);
+                }
+                if nonblock {
+                    return Err(Errno::EALREADY.into());
+                }
+                return Err(Stop::Block(vec![WaitKey::Writable(
+                    sock.borrow().queues.id,
+                )]));
+            }
+            Phase::Unconnected => {}
+        }
+        if !matches!(sock.borrow().link, Link::Closed) {
+            return Err(Errno::EISCONN.into());
+        }
+        let domain = sock.borrow().domain;
+        let dest = connect_addr(domain, addr, sock.borrow().opts.v6only)?;
+        let dest = loopback_default(dest);
+        if !is_loopback(dest.ip()) {
+            return self.connect_relay(sock, dest, nonblock);
+        }
+        self.source_bind(sock, dest)?;
+        let listener = self.net.find(Proto::Tcp, dest, |other| other.listening());
+        {
+            let mut s = sock.borrow_mut();
+            s.remote = Some(SockAddr::Inet(dest));
+            s.error = None;
+            s.shutdown = 0;
+        }
+        let Some(listener) = listener else {
+            self.release_port(sock);
+            if nonblock {
+                let mut s = sock.borrow_mut();
+                s.phase = Phase::Connecting;
+                s.error = Some(Errno::ECONNREFUSED);
+                s.shutdown = SHUTDOWN_MASK;
+                s.queues.wake_all(self.woken);
+                return Err(Errno::EINPROGRESS.into());
+            }
+            self.reset_source(sock);
+            sock.borrow_mut().remote = None;
+            return Err(Errno::ECONNREFUSED.into());
+        };
+        let full = matches!(&listener.borrow().link, Link::Listen(queue) if queue.full());
+        if full {
+            if let Link::Listen(queue) = &mut listener.borrow_mut().link {
+                queue.waiting.push_back(Rc::downgrade(sock));
+            }
+            let mut s = sock.borrow_mut();
+            s.link = Link::Pending(Pending::Listener(Rc::downgrade(&listener)));
+            s.phase = Phase::Connecting;
+            if nonblock {
+                return Err(Errno::EINPROGRESS.into());
+            }
+            return Err(Stop::Block(vec![WaitKey::Writable(s.queues.id)]));
+        }
+        let server = self.spawn_child(&listener.borrow());
+        server.borrow_mut().local = Some(SockAddr::Inet(dest));
+        conn::establish(sock, &server, &listener, self.woken);
+        if nonblock {
+            sock.borrow_mut().phase = Phase::Connecting;
+            return Err(Errno::EINPROGRESS.into());
+        }
+        sock.borrow_mut().phase = Phase::Connected;
+        Ok(0)
+    }
+
+    /// The end of a connect that already started: established, failed, or still pending.
+    fn connect_settled(&mut self, sock: &SocketRef) -> CallResult {
+        let mut s = sock.borrow_mut();
+        match &s.link {
+            Link::Peer(_) | Link::Remote(_) => {
+                s.phase = Phase::Connected;
+                Ok(0)
+            }
+            Link::Pending(_) => Err(Stop::Block(vec![WaitKey::Writable(s.queues.id)])),
+            Link::Closed | Link::Listen(_) => {
+                s.phase = Phase::Unconnected;
+                let errno = s.take_error().unwrap_or(Errno::ECONNABORTED);
+                drop(s);
+                self.release_port(sock);
+                self.reset_source(sock);
+                let mut s = sock.borrow_mut();
+                s.remote = None;
+                s.shutdown = 0;
+                Err(errno.into())
+            }
+        }
+    }
+
+    /// A connection that ended in `TCP_CLOSE` gives back a port the kernel picked, as Linux
+    /// `inet_put_port` does; the name keeps showing the port.
+    fn release_port(&mut self, sock: &SocketRef) {
+        let release = {
+            let s = sock.borrow();
+            s.bound && !s.port_locked
+        };
+        if release {
+            self.net.unbind(sock);
+            sock.borrow_mut().bound = false;
+        }
+    }
+
+    /// Linux `inet_reset_saddr` after a failed connect: an address `bind` did not choose
+    /// becomes the wildcard again.
+    fn reset_source(&mut self, sock: &SocketRef) {
+        let mut s = sock.borrow_mut();
+        if s.port_locked {
+            return;
+        }
+        let domain = s.domain;
+        if let Some(SockAddr::Inet(local)) = &mut s.local {
+            let SockAddr::Inet(any) = unbound(domain) else {
+                unreachable!("IP sockets have IP names")
+            };
+            local.set_ip(any.ip());
+        }
+    }
+
+    /// Binds the source of a connection to `dest` if the socket has no port yet, and names
+    /// the loopback address it will use.
+    fn source_bind(&mut self, sock: &SocketRef, dest: SocketAddr) -> Result<(), Errno> {
+        let local = sock.borrow().local.as_ref().and_then(SockAddr::inet);
+        let source_ip = match (canonical(dest).ip(), sock.borrow().domain) {
+            (IpAddr::V4(_), Domain::Inet6) => IpAddr::V6(Ipv4Addr::LOCALHOST.to_ipv6_mapped()),
+            (IpAddr::V4(_), _) => IpAddr::V4(Ipv4Addr::LOCALHOST),
+            (IpAddr::V6(_), _) => IpAddr::V6(Ipv6Addr::LOCALHOST),
+        };
+        match local.filter(|_| sock.borrow().bound) {
+            Some(local) => {
+                let ip = if local.ip().is_unspecified() {
+                    source_ip
+                } else {
+                    local.ip()
+                };
+                sock.borrow_mut().local = Some(SockAddr::Inet(SocketAddr::new(ip, local.port())));
+                Ok(())
+            }
+            None => self
+                .bind_inet(sock, SocketAddr::new(source_ip, 0))
+                .map(drop),
+        }
+    }
+
+    /// Asks the host relay for a connection to a non-loopback address.
+    fn connect_relay(&mut self, sock: &SocketRef, dest: SocketAddr, nonblock: bool) -> CallResult {
+        let conn = self.net.new_relay(sock);
+        if let Err(errno) = self.host.net_connect(conn, dest) {
+            self.net.relays.remove(&conn);
+            return Err(errno.into());
+        }
+        let source = match dest {
+            SocketAddr::V4(_) if sock.borrow().domain == Domain::Inet6 => {
+                IpAddr::V6(RELAY_V4.to_ipv6_mapped())
+            }
+            SocketAddr::V4(_) => IpAddr::V4(RELAY_V4),
+            SocketAddr::V6(_) => IpAddr::V6(RELAY_V6),
+        };
+        if !sock.borrow().bound {
+            self.bind_inet(sock, SocketAddr::new(source, 0))?;
+        }
+        let mut s = sock.borrow_mut();
+        s.link = Link::Pending(Pending::Relay(conn));
+        s.remote = Some(SockAddr::Inet(dest));
+        s.phase = Phase::Connecting;
+        if nonblock {
+            return Err(Errno::EINPROGRESS.into());
+        }
+        self.state.resume = Resume::Connecting;
+        Err(Stop::Block(vec![WaitKey::Writable(s.queues.id)]))
+    }
+
+    fn connect_udp(&mut self, sock: &SocketRef, addr: &[u8]) -> SysResult {
+        let domain = sock.borrow().domain;
+        let dest = loopback_default(connect_addr(domain, addr, sock.borrow().opts.v6only)?);
+        if !is_loopback(dest.ip()) {
+            return Err(Errno::ENETUNREACH);
+        }
+        self.source_bind(sock, dest)?;
+        let mut s = sock.borrow_mut();
+        s.remote = Some(SockAddr::Inet(dest));
+        s.error = None;
+        Ok(0)
+    }
+
+    /// Resolves a Unix address to the socket bound there.
+    pub(super) fn unix_target(&self, addr: &[u8]) -> Result<(SocketRef, UnixAddr), Errno> {
+        let UnixTarget::Named(name) = parse_unix(addr)? else {
+            return Err(Errno::EINVAL);
+        };
+        let inode = match &name {
+            UnixAddr::Path(path) => {
+                let node = self.resolve_at(DirFd::Cwd, path, Follow::Yes)?;
+                let walker = self.walker();
+                if !walker.permits(node, MAY_WRITE) {
+                    return Err(Errno::EACCES);
+                }
+                if walker.attr(node).kind != FileType::Socket {
+                    return Err(Errno::ECONNREFUSED);
+                }
+                let Vnode::Inode(id) = node else {
+                    return Err(Errno::ECONNREFUSED);
+                };
+                Some(id)
+            }
+            UnixAddr::Abstract(_) | UnixAddr::Unnamed => None,
+        };
+        let target = self.net.unix(inode, &name).ok_or(Errno::ECONNREFUSED)?;
+        Ok((target, name))
+    }
+
+    fn connect_unix_dgram(&mut self, sock: &SocketRef, addr: &[u8]) -> SysResult {
+        if family_of(addr) == Some(so::AF_UNSPEC) {
+            return self.disconnect(sock);
+        }
+        let (target, name) = self.unix_target(addr)?;
+        if !Rc::ptr_eq(&target, sock) && target.borrow().kind != Kind::Dgram {
+            return Err(Errno::EPROTOTYPE);
+        }
+        let mut s = sock.borrow_mut();
+        s.link = Link::Peer(Rc::downgrade(&target));
+        s.remote = Some(SockAddr::Unix(name));
+        Ok(0)
+    }
+
+    fn connect_unix_stream(&mut self, sock: &SocketRef, addr: &[u8], nonblock: bool) -> CallResult {
+        let (target, name) = self.unix_target(addr)?;
+        let kind = sock.borrow().kind;
+        match &sock.borrow().link {
+            Link::Peer(_) => return Err(Errno::EISCONN.into()),
+            Link::Listen(_) => return Err(Errno::EINVAL.into()),
+            Link::Closed | Link::Pending(_) | Link::Remote(_) => {}
+        }
+        if Rc::ptr_eq(&target, sock) {
+            return Err(Errno::ECONNREFUSED.into());
+        }
+        let t = target.borrow();
+        if t.kind != kind {
+            return Err(Errno::EPROTOTYPE.into());
+        }
+        let Link::Listen(queue) = &t.link else {
+            return Err(Errno::ECONNREFUSED.into());
+        };
+        if t.shutdown & crate::socket::RCV_SHUTDOWN != 0 {
+            return Err(Errno::ECONNREFUSED.into());
+        }
+        if queue.full() {
+            if nonblock {
+                return Err(Errno::EAGAIN.into());
+            }
+            return Err(Stop::Block(vec![WaitKey::Writable(t.queues.id)]));
+        }
+        drop(t);
+        let server = self.spawn_child(&target.borrow());
+        conn::establish(sock, &server, &target, self.woken);
+        let mut s = sock.borrow_mut();
+        s.remote = Some(SockAddr::Unix(name));
+        s.phase = Phase::Connected;
+        Ok(0)
+    }
+
+    pub(super) fn accept4(&mut self, fd: Fd, addr: Option<SizedOut<'_>>, flags: i32) -> CallResult {
+        if flags & !(so::SOCK_NONBLOCK | so::SOCK_CLOEXEC).cast_signed() != 0 {
+            return Err(Errno::EINVAL.into());
+        }
+        let (file, sock) = self.socket_of(fd)?;
+        if sock.borrow().kind == Kind::Dgram {
+            return Err(Errno::EOPNOTSUPP.into());
+        }
+        let child = {
+            let mut s = sock.borrow_mut();
+            let Link::Listen(queue) = &mut s.link else {
+                return Err(Errno::EINVAL.into());
+            };
+            queue.ready.pop_front()
+        };
+        let Some(child) = child else {
+            if file.flags.get().has(open::O_NONBLOCK) {
+                return Err(Errno::EAGAIN.into());
+            }
+            self.pin(fd, &file);
+            return Err(Stop::Block(vec![WaitKey::Readable(
+                sock.borrow().queues.id,
+            )]));
+        };
+        sock.borrow_mut().queues.wake_writers(self.woken);
+        self.admit(&sock);
+        if let Some(mut out) = addr {
+            let c = child.borrow();
+            let v6 = v6(&c);
+            let name = c
+                .remote
+                .clone()
+                .unwrap_or(SockAddr::Unix(UnixAddr::Unnamed));
+            out.put(&name.encode(v6));
+        }
+        Ok(self.install_socket(child, flags)?)
+    }
+
+    /// Completes TCP connections that waited for room in `listener`'s backlog.
+    fn admit(&mut self, listener: &SocketRef) {
+        loop {
+            let next = {
+                let mut l = listener.borrow_mut();
+                let Link::Listen(queue) = &mut l.link else {
+                    return;
+                };
+                if queue.full() {
+                    return;
+                }
+                let Some(waiter) = queue.waiting.pop_front() else {
+                    return;
+                };
+                waiter
+            };
+            if !conn::still_waiting(&next, listener) {
+                continue;
+            }
+            let client = next.upgrade().expect("checked by still_waiting");
+            let server = self.spawn_child(&listener.borrow());
+            let dest = client.borrow().remote.clone();
+            server.borrow_mut().local = dest;
+            conn::establish(&client, &server, listener, self.woken);
+        }
+    }
+
+    pub(super) fn shutdown(&mut self, fd: Fd, how: i32) -> SysResult {
+        let (_, sock) = self.socket_of(fd)?;
+        let how = match how.cast_unsigned() {
+            so::SHUT_RD => crate::socket::RCV_SHUTDOWN,
+            so::SHUT_WR => SEND_SHUTDOWN,
+            so::SHUT_RDWR => SHUTDOWN_MASK,
+            _ => return Err(Errno::EINVAL),
+        };
+        let domain = sock.borrow().domain;
+        if domain == Domain::Unix {
+            return Ok(self.shutdown_unix(&sock, how));
+        }
+        let link = std::mem::replace(&mut sock.borrow_mut().link, Link::Closed);
+        match link {
+            Link::Closed => {
+                let mut s = sock.borrow_mut();
+                s.shutdown |= how;
+                s.queues.wake_all(self.woken);
+                Err(Errno::ENOTCONN)
+            }
+            Link::Listen(listener) => {
+                if how & crate::socket::RCV_SHUTDOWN == 0 {
+                    sock.borrow_mut().link = Link::Listen(listener);
+                    return Ok(0);
+                }
+                sock.borrow_mut().link = Link::Listen(listener);
+                let orphans = self.stop_listener(&sock);
+                for file in orphans {
+                    self.sys().release(file);
+                }
+                Ok(0)
+            }
+            Link::Pending(pending) => {
+                if let Pending::Relay(conn) = pending {
+                    self.net.relays.remove(&conn);
+                    self.host.net_reset(conn);
+                }
+                let mut s = sock.borrow_mut();
+                s.phase = Phase::Unconnected;
+                s.queues.wake_all(self.woken);
+                Ok(0)
+            }
+            Link::Peer(peer) => {
+                let kind = sock.borrow().kind;
+                let mut s = sock.borrow_mut();
+                s.shutdown |= how;
+                s.link = Link::Peer(peer.clone());
+                s.queues.wake_all(self.woken);
+                drop(s);
+                if kind == Kind::Stream
+                    && how & SEND_SHUTDOWN != 0
+                    && let Some(peer) = peer.upgrade()
+                {
+                    conn::end_of_file(&mut peer.borrow_mut(), self.woken);
+                }
+                Ok(0)
+            }
+            Link::Remote(conn) => {
+                let mut s = sock.borrow_mut();
+                s.shutdown |= how;
+                s.link = Link::Remote(conn);
+                s.queues.wake_all(self.woken);
+                if how & SEND_SHUTDOWN != 0
+                    && let Some(relay) = self.net.relays.get_mut(&conn)
+                {
+                    relay.fin = true;
+                    self.host.net_send_ready(conn);
+                }
+                Ok(0)
+            }
+        }
+    }
+
+    /// `shutdown(SHUT_RD)` of a listener: it stops listening and resets what it queued.
+    fn stop_listener(&mut self, sock: &SocketRef) -> Vec<Rc<OpenFile>> {
+        let link = std::mem::replace(&mut sock.borrow_mut().link, Link::Closed);
+        let Link::Listen(listener) = link else {
+            return Vec::new();
+        };
+        conn::stop_listening(sock, self.host);
+        let tcp = sock.borrow().tcp();
+        let mut orphans = Vec::new();
+        for child in listener.ready {
+            let client = child.borrow().peer();
+            if let Some(client) = client {
+                let mut c = client.borrow_mut();
+                if tcp {
+                    conn::reset(&mut c, self.woken);
+                } else {
+                    c.shutdown = SHUTDOWN_MASK;
+                    c.error = Some(Errno::ECONNRESET);
+                    c.queues.wake_all(self.woken);
+                }
+            }
+            child.borrow_mut().link = Link::Closed;
+            orphans.extend(conn::close(&child, self.net, self.host, self.woken));
+        }
+        let mut s = sock.borrow_mut();
+        s.phase = Phase::Unconnected;
+        s.queues.wake_all(self.woken);
+        orphans
+    }
+
+    /// Unix `shutdown`: the peer of a stream or seqpacket socket sees the mirror image.
+    fn shutdown_unix(&mut self, sock: &SocketRef, how: u8) -> i64 {
+        let mut s = sock.borrow_mut();
+        s.shutdown |= how;
+        s.queues.wake_all(self.woken);
+        let connected = s.kind.connected();
+        let peer = s.peer();
+        drop(s);
+        if connected && let Some(peer) = peer.filter(|peer| !Rc::ptr_eq(peer, sock)) {
+            let mut mirror = 0;
+            if how & crate::socket::RCV_SHUTDOWN != 0 {
+                mirror |= SEND_SHUTDOWN;
+            }
+            if how & SEND_SHUTDOWN != 0 {
+                mirror |= crate::socket::RCV_SHUTDOWN;
+            }
+            let mut p = peer.borrow_mut();
+            p.shutdown |= mirror;
+            p.queues.wake_all(self.woken);
+        }
+        0
+    }
+
+    pub(super) fn getsockname(&mut self, fd: Fd, addr: Option<SizedOut<'_>>) -> SysResult {
+        let (_, sock) = self.socket_of(fd)?;
+        let mut out = addr.ok_or(Errno::EFAULT)?;
+        let s = sock.borrow();
+        let name = s.local.clone().unwrap_or_else(|| unbound(s.domain));
+        out.put(&name.encode(v6(&s)));
+        Ok(0)
+    }
+
+    pub(super) fn getpeername(&mut self, fd: Fd, addr: Option<SizedOut<'_>>) -> SysResult {
+        let (_, sock) = self.socket_of(fd)?;
+        let mut out = addr.ok_or(Errno::EFAULT)?;
+        let s = sock.borrow();
+        let connected = match (&s.link, s.kind) {
+            (Link::Peer(_) | Link::Remote(_), _) => true,
+            (Link::Closed, Kind::Dgram) => s.remote.is_some(),
+            (Link::Closed | Link::Listen(_) | Link::Pending(_), _) => false,
+        };
+        let name = s
+            .remote
+            .clone()
+            .filter(|_| connected)
+            .ok_or(Errno::ENOTCONN)?;
+        out.put(&name.encode(v6(&s)));
+        Ok(0)
+    }
+}
+
+/// The name `getsockname` reports before `bind`.
+fn unbound(domain: Domain) -> SockAddr {
+    match domain {
+        Domain::Unix => SockAddr::Unix(UnixAddr::Unnamed),
+        Domain::Inet => SockAddr::Inet(SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0)),
+        Domain::Inet6 => SockAddr::Inet(SocketAddr::V6(SocketAddrV6::new(
+            Ipv6Addr::UNSPECIFIED,
+            0,
+            0,
+            0,
+        ))),
+    }
+}
+
+/// The address `bind` takes, as `inet_bind_sk` and `inet6_bind_sk` check it: only local
+/// addresses, and IPv4-mapped ones only on dual-stack sockets.
+fn bind_addr(domain: Domain, bytes: &[u8], v6only: bool) -> Result<SocketAddr, Errno> {
+    let addr = match domain {
+        Domain::Inet => {
+            let addr = parse_v4(bytes)?;
+            match family_of(bytes) {
+                Some(so::AF_INET) => {}
+                Some(so::AF_UNSPEC) if addr.ip().is_unspecified() => {}
+                _ => return Err(Errno::EAFNOSUPPORT),
+            }
+            SocketAddr::V4(addr)
+        }
+        Domain::Inet6 => {
+            let addr = parse_v6(bytes)?;
+            if family_of(bytes) != Some(so::AF_INET6) {
+                return Err(Errno::EAFNOSUPPORT);
+            }
+            if addr.ip().to_ipv4_mapped().is_some() && v6only {
+                return Err(Errno::EINVAL);
+            }
+            SocketAddr::V6(addr)
+        }
+        Domain::Unix => unreachable!("Unix sockets bind by name"),
+    };
+    if !addr.ip().is_unspecified() && !is_loopback(addr.ip()) && !mapped_any(addr.ip()) {
+        return Err(Errno::EADDRNOTAVAIL);
+    }
+    Ok(addr)
+}
+
+fn mapped_any(ip: IpAddr) -> bool {
+    matches!(ip, IpAddr::V6(v6) if v6.to_ipv4_mapped().is_some_and(|v4| v4.is_unspecified()))
+}
+
+/// The destination `connect` takes; an IPv6 socket reaches IPv4 through mapped addresses
+/// unless it is `IPV6_V6ONLY`.
+fn connect_addr(domain: Domain, bytes: &[u8], v6only: bool) -> Result<SocketAddr, Errno> {
+    match domain {
+        Domain::Inet => {
+            let addr = parse_v4(bytes)?;
+            if family_of(bytes) != Some(so::AF_INET) {
+                return Err(Errno::EAFNOSUPPORT);
+            }
+            Ok(SocketAddr::V4(addr))
+        }
+        Domain::Inet6 => {
+            let addr = parse_v6(bytes)?;
+            if family_of(bytes) != Some(so::AF_INET6) {
+                return Err(Errno::EAFNOSUPPORT);
+            }
+            if addr.ip().to_ipv4_mapped().is_some() && v6only {
+                return Err(Errno::ENETUNREACH);
+            }
+            Ok(SocketAddr::V6(addr))
+        }
+        Domain::Unix => unreachable!("Unix sockets connect by name"),
+    }
+}
+
+/// Linux connects to the unspecified address as to loopback.
+fn loopback_default(dest: SocketAddr) -> SocketAddr {
+    let ip = match canonical(dest).ip() {
+        IpAddr::V4(ip) if ip.is_unspecified() => match dest {
+            SocketAddr::V6(_) => IpAddr::V6(Ipv4Addr::LOCALHOST.to_ipv6_mapped()),
+            SocketAddr::V4(_) => IpAddr::V4(Ipv4Addr::LOCALHOST),
+        },
+        IpAddr::V6(ip) if ip.is_unspecified() => IpAddr::V6(Ipv6Addr::LOCALHOST),
+        _ => dest.ip(),
+    };
+    SocketAddr::new(ip, dest.port())
+}

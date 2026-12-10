@@ -116,6 +116,9 @@ const flagTypes = {
   signal: "u32",
   spawn: "u32",
   termios: "u32",
+  socket: "u32",
+  inotify: "u32",
+  futex: "u32",
 };
 
 function flagType(group, value) {
@@ -242,7 +245,12 @@ const argKinds = {
 };
 
 /** Argument types that only size or accompany another argument and get no field of their own. */
-const fieldless = new Set(["size", "count", "fcntl_arg", "ioctl_arg", "ignored"]);
+const fieldless = new Set(["size", "count", "fcntl_arg", "ioctl_arg", "ignored", "socklen"]);
+
+/** A Rust field name for a table argument; Rust keywords such as `type` become raw identifiers. */
+function fieldName(name) {
+  return ["type", "fn", "match", "ref", "mod"].includes(name) ? `r#${name}` : name;
+}
 
 function argIndex(call, name) {
   const index = call.args.findIndex((other) => other.name === name);
@@ -339,6 +347,30 @@ function argField(call, arg, index) {
   if (arg.type === "sigset") {
     return { type: "Option<u64>", decode: `r.sigset(${raw}, a[${argIndex(call, arg.size.arg)}])?` };
   }
+  if (arg.type === "sockaddr") {
+    const length = `a[${argIndex(call, arg.size.arg)}]`;
+    if (arg.nullable) return { type: "Option<&'f [u8]>", borrows: true, decode: `r.sockaddr_or_null(${raw}, ${length})?` };
+    return { type: "&'f [u8]", borrows: true, decode: `r.sockaddr(${raw}, ${length})?` };
+  }
+  if (arg.type === "sockaddr_out" || arg.type === "sockopt_out") {
+    return { type: "Option<SizedOut<'f>>", borrows: true, decode: `r.sized_out(${raw}, a[${argIndex(call, arg.lenArg)}])?` };
+  }
+  if (arg.type === "sockopt_in") {
+    return { type: "&'f [u8]", borrows: true, decode: `r.option_in(${raw}, a[${argIndex(call, arg.size.arg)}])?` };
+  }
+  if (arg.type === "msghdr_in") {
+    return { type: "MsgIn<'f>", borrows: true, decode: `r.msghdr_in(${raw})?` };
+  }
+  if (arg.type === "msghdr_out") {
+    return { type: "MsgOut<'f>", borrows: true, decode: `r.msghdr_out(${raw})?` };
+  }
+  if (arg.type === "futex_word") {
+    if (arg.nullable) return { type: "Option<NuriteoFutexWord>", decode: `r.futex_word_or_null(${raw})?` };
+    return { type: "NuriteoFutexWord", decode: `r.futex_word(${raw})?` };
+  }
+  if (arg.type === "futex_timeout") {
+    return { type: "FutexTimeout", decode: `r.futex_timeout(a[${argIndex(call, arg.op)}], ${raw})?` };
+  }
   if (arg.type === "spawn_block") {
     return { type: "SpawnRequest<'f>", borrows: true, decode: `r.spawn_block(${raw}, a[${argIndex(call, arg.size.arg)}])?` };
   }
@@ -387,7 +419,7 @@ const argStructs = callTypes
   .filter((entry) => entry.fields.length > 0)
   .map((entry) => {
     const lifetime = entry.borrows ? "<'f>" : "";
-    const fields = entry.fields.map(({ arg, field }) => `    /// \`${arg.name}\` argument.\n    pub ${arg.name}: ${field.type},`).join("\n");
+    const fields = entry.fields.map(({ arg, field }) => `    /// \`${arg.name}\` argument.\n    pub ${fieldName(arg.name)}: ${field.type},`).join("\n");
     return `/// Arguments of \`${entry.call.name}\`.\n#[derive(Debug)]\npub struct ${entry.argsType}${lifetime} {\n${fields}\n}`;
   })
   .join("\n\n");
@@ -412,14 +444,14 @@ const decodeArms = callTypes
   .map((entry) => {
     const constName = `nr::${rustName(entry.call.name)}`;
     if (entry.fields.length === 0) return `        ${constName} => Syscall::${entry.variant},`;
-    const fields = entry.fields.map(({ arg, field }) => `            ${arg.name}: ${field.decode},`).join("\n");
+    const fields = entry.fields.map(({ arg, field }) => `            ${fieldName(arg.name)}: ${field.decode},`).join("\n");
     return `        ${constName} => Syscall::${entry.variant}(${entry.argsType} {\n${fields}\n        }),`;
   })
   .join("\n");
 
 const typeImportNames = [
   "AccessMode", "AtFlags", "ClockId", "CloseRangeFlags", "DirFd", "Dup3Flags", "EpollCreateFlags", "EventFdFlags",
-  "FcntlCmd", "Fd", "GetrandomFlags", "Mode", "OpenFlags", "PathArg", "PipeFlags", "RenameFlags", "SpawnRequest", "StatxMask",
+  "FcntlCmd", "Fd", "FutexTimeout", "GetrandomFlags", "Mode", "MsgIn", "MsgOut", "OpenFlags", "PathArg", "PipeFlags", "RenameFlags", "SizedOut", "SpawnRequest", "StatxMask",
   "Whence", "owner_id", "sint", "uint",
 ];
 const decoderText = callTypes.flatMap((entry) => entry.fields.map(({ field }) => `${field.type} ${field.decode}`)).join("\n");

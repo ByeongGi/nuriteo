@@ -2,7 +2,7 @@
 
 use super::{Cx, SysResult, count};
 use crate::abi::{
-    Cloexec, CloseRangeFlags, Errno, FcntlCmd, Fd, LinuxDirent64, Mode, OpenFlags, fcntl,
+    Cloexec, CloseRangeFlags, Errno, FcntlCmd, Fd, LinuxDirent64, Mode, OpenFlags, fcntl, inotify,
 };
 use crate::file::{FdEntry, FileKind};
 use crate::vfs::{MAY_EXEC, Node};
@@ -74,12 +74,13 @@ impl Cx<'_> {
         if written == 0 && position < entries.len() {
             return Err(Errno::EINVAL);
         }
+        self.vfs.notify_path(dir, inotify::IN_ACCESS);
         file.offset.set(position as u64);
         Ok(count(written))
     }
 
     pub(super) fn ftruncate(&mut self, fd: Fd, length: i64) -> SysResult {
-        let length = usize::try_from(length).map_err(|_| Errno::EINVAL)?;
+        let length = u64::try_from(length).map_err(|_| Errno::EINVAL)?;
         let file = self.file(fd)?;
         let FileKind::Regular(id) = file.kind else {
             return Err(Errno::EINVAL);
@@ -87,14 +88,17 @@ impl Cx<'_> {
         if !file.access().writable() {
             return Err(Errno::EINVAL);
         }
+        if length > super::io::MAX_FILE_BYTES {
+            return Err(Errno::EFBIG);
+        }
+        let length = usize::try_from(length).expect("below MAX_FILE_BYTES");
         let now = self.now();
         let inode = self.vfs.inode_mut(id);
         let Node::File(data) = &mut inode.node else {
             unreachable!("regular open files point at files")
         };
-        data.resize(length, 0);
-        inode.mtime = now;
-        inode.ctime = now;
+        super::io::grow(data, length)?;
+        self.vfs.modified(id, now);
         Ok(0)
     }
 

@@ -361,9 +361,16 @@ pub trait Host {
     fn storage(&mut self) -> &mut dyn Storage;
     fn start_process(&mut self, pid: Pid, image: ProcessImage) -> Result<(), Errno>;
     fn stop_process(&mut self, pid: Pid);
-    fn net_connect(&mut self, sock: SocketId, addr: SockAddr) -> Result<(), Errno>;
+    fn net_connect(&mut self, conn: ConnId, addr: SocketAddr) -> Result<(), Errno>;
+    fn net_send_ready(&mut self, conn: ConnId);
+    fn net_recv_ready(&mut self, conn: ConnId);
+    fn net_reset(&mut self, conn: ConnId);
+    fn port_event(&mut self, event: PortEvent);
+    fn watch_ready(&mut self);
 }
 ```
+
+네트워크와 감시 알림은 기본 구현이 있다. 중계가 없는 호스트의 `net_connect`는 `ENETUNREACH`를 돌려준다. 알림은 커널이 호출을 처리하는 도중에 나오므로 호스트는 그 안에서 커널을 다시 부르지 않는다. 브라우저 호스트는 `net_connect`만 바로 답하고 나머지는 서버 루프에 넘겨 호출이 끝난 뒤 처리한다(확인, `packages/browser-host/src/kernel/kernel-host.ts`).
 
 브라우저에서는 wasm 가져오기 함수로, 네이티브에서는 일반 Rust 구현으로 채운다. 테스트는 가짜 호스트를 넣어 시계와 난수를 고정한다.
 
@@ -377,7 +384,7 @@ pub trait Host {
 
 ```
 Int32[0] signal       전달 대기 중인 시그널이 있으면 0이 아님
-Int32[1] fatal        커널이 죽었으면 0이 아님
+Int32[1] fatal        1이면 커널이 죽음, 2이면 커널이 이 채널만 닫음
 슬롯 sync:  Int32 state (idle, request, response) + 5.3절의 프레임
 슬롯 park:  Int32 state + 프레임
 ```
@@ -565,6 +572,7 @@ wasm 바인딩은 네이티브보다 느리다. 3,014개 모듈 빌드가 호스
 
 - **루프백.** `AF_INET`과 `AF_INET6`의 `127.0.0.1`과 `::1`, 그리고 `AF_UNIX`를 커널 안에서 처리한다. 지금의 `PortTable`을 소켓 객체로 다시 만든다. 지금은 연결이 해제되지 않고 EOF와 빈 버퍼를 구분하지 못한다(확인, `net/port_table.rs:194-207`).
 - **바깥 TCP.** 브라우저는 임의의 TCP 연결을 열 수 없다. `Host::net_connect`가 중계 서버를 통해 연결하고, 중계가 없으면 `ENETUNREACH`를 돌려준다. 중계는 선택 사항이다.
+- **중계는 바이트를 당겨 간다.** 게스트가 보낸 바이트가 빈 중계 버퍼에 들어오면 커널이 `net_send_ready`를 부르고, 호스트가 `Kernel::net_take`로 가져간다. 중계 버퍼가 256 KiB를 넘으면 게스트의 쓰기가 기다린다. 받은 바이트는 `net_give`로 넣는다. 커널은 게스트의 수신 버퍼(`SO_RCVBUF`)에 들어가는 만큼만 받고, 호스트는 나머지를 `net_recv_ready` 뒤에 다시 낸다(확인, `crates/system-core/src/kernel.rs`, 2 MiB 에코에서 짧게 받은 횟수 60, `pnpm test:processes-net`).
 - **바깥 HTTP.** 초안은 "Node의 `https` 클라이언트가 브라우저 `fetch`를 쓴다"고 했는데 성립하지 않는다. npm은 요청마다 `tls.connect`로 실제 TLS 소켓을 연다(P3, npm 11.21.3 소스). 레지스트리는 단순 `GET`에는 응답하지만 사전 요청(`OPTIONS`)에는 404를 돌려주므로 npm 전용 헤더가 붙은 요청은 브라우저에서 실패한다(P3, curl과 Chrome에서 확인).
 - **대응은 TLS 자리의 다리다.** P7 실험이 이 방식을 확인했다. 실제 npm 11이 `vite@8`과 React를 중계 없이 설치했고, 모든 요청을 실제 Chrome 158의 `fetch`가 수행했으며, 결과 `node_modules`와 `package-lock.json`이 일반 설치와 바이트 단위로 같았다(에이전트 실행, 프로젝트 9개 비교에서 차이 0).
   - **넘어가는 것은 바이트 스트림이다.** `tls` 바인딩이 `open {conn, host, port, servername}`, 양방향 `data`, `end`를 호스트로 넘긴다. 열자마자 `secureConnect`를 내고 `authorized`는 참, `alpnProtocol`은 거짓으로 보고한다. DNS와 인증서는 쓰이지 않았다.
@@ -583,6 +591,8 @@ wasm 바인딩은 네이티브보다 느리다. 3,014개 모듈 빌드가 호스
 
 1. 서비스 워커가 `/__preview/*` 요청을 가로채 메인 스레드로 보낸다. 지금과 같다.
 2. 메인 스레드의 SDK가 그 포트의 리스너가 실제로 묶인 주소로 `connect`한다. Vite는 `localhost`에 묶고 Node는 이를 `::1`로 풀 수 있으므로(검토 에이전트의 추론) `127.0.0.1`로 고정하지 않는다. 커널이 리스너의 주소를 알고 있고, `listen` 때 포트 준비 이벤트를 낸다.
+   - 리스너는 와일드카드(`0.0.0.0`, `::`)에도 묶인다. 포트 이벤트는 묶인 주소를 그대로 알린다. `IPV6_V6ONLY` 없는 `::`는 IPv4 목적지도 받는다.
+   - 연결은 게스트의 `connect`가 아니라 `Kernel::net_accept(dest, peer)`다. 커널이 `dest`에 맞는 리스너를 Linux의 바인딩 규칙대로 골라 새 연결을 백로그에 넣는다. 리스너가 없으면 `ECONNREFUSED`, 백로그가 차면 `EAGAIN`이다. 바이트는 바깥 중계와 같은 `net_give`, `net_take`, `NetClosed`로 옮긴다(확인, `crates/system-core/tests/net.rs`).
 3. HTTP 요청 바이트를 소켓에 쓰고, 응답을 다 읽지 않고 `ReadableStream`으로 흘려 `Response`를 만든다.
 
 격리 출처 체계(`r-...-p<port>` 호스트 이름과 서명)는 그대로 쓴다(확인, `apps/web/src/runtime/preview-origin-contract.ts`).
@@ -644,10 +654,10 @@ crates/system-core/src/
   syscall/          처리기. 영역별 파일
   task/             Process, Task, 시그널, wait
   file/             FdTable, OpenFile, FileKind
-  vfs/              경로 해석, 마운트, inode
+  vfs/              경로 해석, 마운트, inode. watch.rs는 inotify 표시와 호스트 구독
   fs/               memfs, packfs, devfs, procfs
-  io/               pipe, pty (지금 것을 유지하고 termios를 Linux 배치로), epoll, eventfd, inotify
-  net/              소켓, 루프백
+  io/               pipe, pty (지금 것을 유지하고 termios를 Linux 배치로), epoll, eventfd
+  socket/           Unix, TCP, UDP 소켓, 주소와 포트 표, 중계 연결
   wait.rs           WaitKey, WaitQueues
   time.rs           타이머
   host.rs           Host, Storage 트레이트

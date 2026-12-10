@@ -150,6 +150,8 @@ pub(crate) struct CallState {
     pub(crate) temp_mask: bool,
     /// Input bytes a waiting terminal read last saw, to restart its `VTIME` timer on new input.
     pub(crate) seen: usize,
+    /// The futex queue entry of a waiting `futex` call.
+    pub(crate) futex: Option<u64>,
 }
 
 impl CallState {
@@ -162,6 +164,7 @@ impl CallState {
             parked: false,
             temp_mask: false,
             seen: 0,
+            futex: None,
         }
     }
 }
@@ -194,6 +197,14 @@ pub(crate) struct WaitQueues {
 impl WaitQueues {
     pub(crate) fn is_parked(&self, task: TaskId, slot: Slot) -> bool {
         self.parked.contains_key(&(task, slot))
+    }
+
+    /// Tasks with a call parked in `slot`.
+    pub(crate) fn parked_in(&self, slot: Slot) -> impl Iterator<Item = TaskId> + '_ {
+        self.parked
+            .keys()
+            .filter(move |(_, parked)| *parked == slot)
+            .map(|(task, _)| *task)
     }
 
     pub(crate) fn park(
@@ -244,6 +255,13 @@ impl WaitQueues {
         }
         self.runnable.remove(&ticket);
         Some(parked)
+    }
+
+    /// Whether a parked call holds the futex queue entry `token`.
+    pub(crate) fn holds_futex(&self, token: u64) -> bool {
+        self.parked
+            .values()
+            .any(|parked| parked.state.futex == Some(token))
     }
 
     /// Removes every call `task` has parked.

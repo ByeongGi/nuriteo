@@ -17,7 +17,8 @@
     "spawn.SPAWN_DUP2": "NURITEO spawn block action kinds; no libc value",
     "spawn.SPAWN_OPEN": "NURITEO spawn block action kinds; no libc value",
     "spawn.SPAWN_CHDIR": "NURITEO spawn block action kinds; no libc value",
-    "spawn.SPAWN_FCHDIR": "NURITEO spawn block action kinds; no libc value"
+    "spawn.SPAWN_FCHDIR": "NURITEO spawn block action kinds; no libc value",
+    "magic.SOCKFS_MAGIC": "libc does not define it; the socket fstatfs differential script checks f_type"
   },
   "frame": {
     "magic": "CCON",
@@ -362,7 +363,8 @@
       "TMPFS_MAGIC": 16914836,
       "PROC_SUPER_MAGIC": 40864,
       "PIPEFS_MAGIC": 1346981957,
-      "ANON_INODE_FS_MAGIC": 151263540
+      "ANON_INODE_FS_MAGIC": 151263540,
+      "SOCKFS_MAGIC": 1397703499
     },
     "statfs": {
       "ST_RDONLY": 1,
@@ -559,6 +561,117 @@
       "TCIFLUSH": 0,
       "TCOFLUSH": 1,
       "TCIOFLUSH": 2
+    },
+    "socket": {
+      "AF_UNSPEC": 0,
+      "AF_UNIX": 1,
+      "AF_INET": 2,
+      "AF_INET6": 10,
+      "AF_NETLINK": 16,
+      "AF_PACKET": 17,
+      "SOCK_STREAM": 1,
+      "SOCK_DGRAM": 2,
+      "SOCK_RAW": 3,
+      "SOCK_RDM": 4,
+      "SOCK_SEQPACKET": 5,
+      "SOCK_NONBLOCK": 2048,
+      "SOCK_CLOEXEC": 524288,
+      "SOL_SOCKET": 1,
+      "IPPROTO_IP": 0,
+      "IPPROTO_TCP": 6,
+      "IPPROTO_UDP": 17,
+      "IPPROTO_IPV6": 41,
+      "SO_DEBUG": 1,
+      "SO_REUSEADDR": 2,
+      "SO_TYPE": 3,
+      "SO_ERROR": 4,
+      "SO_DONTROUTE": 5,
+      "SO_BROADCAST": 6,
+      "SO_SNDBUF": 7,
+      "SO_RCVBUF": 8,
+      "SO_KEEPALIVE": 9,
+      "SO_OOBINLINE": 10,
+      "SO_PRIORITY": 12,
+      "SO_LINGER": 13,
+      "SO_REUSEPORT": 15,
+      "SO_PASSCRED": 16,
+      "SO_PEERCRED": 17,
+      "SO_RCVLOWAT": 18,
+      "SO_SNDLOWAT": 19,
+      "SO_RCVTIMEO": 20,
+      "SO_SNDTIMEO": 21,
+      "SO_ACCEPTCONN": 30,
+      "SO_SNDBUFFORCE": 32,
+      "SO_RCVBUFFORCE": 33,
+      "SO_PROTOCOL": 38,
+      "SO_DOMAIN": 39,
+      "TCP_NODELAY": 1,
+      "TCP_MAXSEG": 2,
+      "TCP_CORK": 3,
+      "TCP_KEEPIDLE": 4,
+      "TCP_KEEPINTVL": 5,
+      "TCP_KEEPCNT": 6,
+      "IP_TOS": 1,
+      "IP_TTL": 2,
+      "IPV6_V6ONLY": 26,
+      "MSG_OOB": 1,
+      "MSG_PEEK": 2,
+      "MSG_DONTROUTE": 4,
+      "MSG_CTRUNC": 8,
+      "MSG_TRUNC": 32,
+      "MSG_DONTWAIT": 64,
+      "MSG_EOR": 128,
+      "MSG_WAITALL": 256,
+      "MSG_NOSIGNAL": 16384,
+      "MSG_MORE": 32768,
+      "MSG_CMSG_CLOEXEC": 1073741824,
+      "SCM_RIGHTS": 1,
+      "SCM_CREDENTIALS": 2,
+      "SHUT_RD": 0,
+      "SHUT_WR": 1,
+      "SHUT_RDWR": 2
+    },
+    "inotify": {
+      "IN_ACCESS": 1,
+      "IN_MODIFY": 2,
+      "IN_ATTRIB": 4,
+      "IN_CLOSE_WRITE": 8,
+      "IN_CLOSE_NOWRITE": 16,
+      "IN_OPEN": 32,
+      "IN_MOVED_FROM": 64,
+      "IN_MOVED_TO": 128,
+      "IN_CREATE": 256,
+      "IN_DELETE": 512,
+      "IN_DELETE_SELF": 1024,
+      "IN_MOVE_SELF": 2048,
+      "IN_UNMOUNT": 8192,
+      "IN_Q_OVERFLOW": 16384,
+      "IN_IGNORED": 32768,
+      "IN_ONLYDIR": 16777216,
+      "IN_DONT_FOLLOW": 33554432,
+      "IN_EXCL_UNLINK": 67108864,
+      "IN_MASK_CREATE": 268435456,
+      "IN_MASK_ADD": 536870912,
+      "IN_ISDIR": 1073741824,
+      "IN_ONESHOT": 2147483648,
+      "IN_ALL_EVENTS": 4095,
+      "IN_CLOEXEC": 524288,
+      "IN_NONBLOCK": 2048
+    },
+    "futex": {
+      "FUTEX_WAIT": 0,
+      "FUTEX_WAKE": 1,
+      "FUTEX_FD": 2,
+      "FUTEX_REQUEUE": 3,
+      "FUTEX_CMP_REQUEUE": 4,
+      "FUTEX_WAKE_OP": 5,
+      "FUTEX_LOCK_PI": 6,
+      "FUTEX_UNLOCK_PI": 7,
+      "FUTEX_TRYLOCK_PI": 8,
+      "FUTEX_WAIT_BITSET": 9,
+      "FUTEX_WAKE_BITSET": 10,
+      "FUTEX_PRIVATE_FLAG": 128,
+      "FUTEX_CLOCK_REALTIME": 256
     }
   },
   "structs": {
@@ -1555,6 +1668,261 @@
           "type": "u16"
         }
       ]
+    },
+    "sockaddr_in": {
+      "size": 16,
+      "align": 4,
+      "fields": [
+        {
+          "name": "sin_family",
+          "offset": 0,
+          "size": 2,
+          "type": "u16"
+        },
+        {
+          "name": "sin_port",
+          "offset": 2,
+          "size": 2,
+          "type": "u8[2]"
+        },
+        {
+          "name": "sin_addr",
+          "offset": 4,
+          "size": 4,
+          "type": "u8[4]"
+        },
+        {
+          "name": "sin_zero",
+          "offset": 8,
+          "size": 8,
+          "type": "u8[8]"
+        }
+      ]
+    },
+    "sockaddr_in6": {
+      "size": 28,
+      "align": 4,
+      "fields": [
+        {
+          "name": "sin6_family",
+          "offset": 0,
+          "size": 2,
+          "type": "u16"
+        },
+        {
+          "name": "sin6_port",
+          "offset": 2,
+          "size": 2,
+          "type": "u8[2]"
+        },
+        {
+          "name": "sin6_flowinfo",
+          "offset": 4,
+          "size": 4,
+          "type": "u8[4]"
+        },
+        {
+          "name": "sin6_addr",
+          "offset": 8,
+          "size": 16,
+          "type": "u8[16]"
+        },
+        {
+          "name": "sin6_scope_id",
+          "offset": 24,
+          "size": 4,
+          "type": "u32"
+        }
+      ]
+    },
+    "sockaddr_un": {
+      "size": 110,
+      "align": 2,
+      "fields": [
+        {
+          "name": "sun_family",
+          "offset": 0,
+          "size": 2,
+          "type": "u16"
+        },
+        {
+          "name": "sun_path",
+          "offset": 2,
+          "size": 108,
+          "type": "bytes"
+        }
+      ]
+    },
+    "msghdr": {
+      "size": 56,
+      "align": 8,
+      "fields": [
+        {
+          "name": "msg_name",
+          "offset": 0,
+          "size": 8,
+          "type": "i64"
+        },
+        {
+          "name": "msg_namelen",
+          "offset": 8,
+          "size": 4,
+          "type": "u32"
+        },
+        {
+          "name": "msg_iov",
+          "offset": 16,
+          "size": 8,
+          "type": "i64"
+        },
+        {
+          "name": "msg_iovlen",
+          "offset": 24,
+          "size": 8,
+          "type": "u64"
+        },
+        {
+          "name": "msg_control",
+          "offset": 32,
+          "size": 8,
+          "type": "i64"
+        },
+        {
+          "name": "msg_controllen",
+          "offset": 40,
+          "size": 8,
+          "type": "u64"
+        },
+        {
+          "name": "msg_flags",
+          "offset": 48,
+          "size": 4,
+          "type": "i32"
+        }
+      ]
+    },
+    "cmsghdr": {
+      "size": 16,
+      "align": 8,
+      "fields": [
+        {
+          "name": "cmsg_len",
+          "offset": 0,
+          "size": 8,
+          "type": "u64"
+        },
+        {
+          "name": "cmsg_level",
+          "offset": 8,
+          "size": 4,
+          "type": "i32"
+        },
+        {
+          "name": "cmsg_type",
+          "offset": 12,
+          "size": 4,
+          "type": "i32"
+        }
+      ]
+    },
+    "linger": {
+      "size": 8,
+      "align": 4,
+      "fields": [
+        {
+          "name": "l_onoff",
+          "offset": 0,
+          "size": 4,
+          "type": "i32"
+        },
+        {
+          "name": "l_linger",
+          "offset": 4,
+          "size": 4,
+          "type": "i32"
+        }
+      ]
+    },
+    "ucred": {
+      "size": 12,
+      "align": 4,
+      "fields": [
+        {
+          "name": "pid",
+          "offset": 0,
+          "size": 4,
+          "type": "i32"
+        },
+        {
+          "name": "uid",
+          "offset": 4,
+          "size": 4,
+          "type": "u32"
+        },
+        {
+          "name": "gid",
+          "offset": 8,
+          "size": 4,
+          "type": "u32"
+        }
+      ]
+    },
+    "inotify_event": {
+      "size": 16,
+      "align": 4,
+      "fields": [
+        {
+          "name": "wd",
+          "offset": 0,
+          "size": 4,
+          "type": "i32"
+        },
+        {
+          "name": "mask",
+          "offset": 4,
+          "size": 4,
+          "type": "u32"
+        },
+        {
+          "name": "cookie",
+          "offset": 8,
+          "size": 4,
+          "type": "u32"
+        },
+        {
+          "name": "len",
+          "offset": 12,
+          "size": 4,
+          "type": "u32"
+        },
+        {
+          "name": "name",
+          "offset": 16,
+          "size": 0,
+          "type": "bytes",
+          "libc": null
+        }
+      ]
+    },
+    "nuriteo_futex_word": {
+      "size": 16,
+      "align": 8,
+      "libc": null,
+      "doc": "a futex address argument: the guest address the key names and the word's value as the runner read it",
+      "fields": [
+        {
+          "name": "addr",
+          "offset": 0,
+          "size": 8,
+          "type": "u64"
+        },
+        {
+          "name": "value",
+          "offset": 8,
+          "size": 4,
+          "type": "u32"
+        }
+      ]
     }
   },
   "syscalls": [
@@ -1846,17 +2214,57 @@
     {
       "name": "inotify_init1",
       "nr": 26,
-      "status": "enosys"
+      "status": "implemented",
+      "args": [
+        {
+          "name": "flags",
+          "type": "int",
+          "dir": "in"
+        }
+      ],
+      "ret": "fd"
     },
     {
       "name": "inotify_add_watch",
       "nr": 27,
-      "status": "enosys"
+      "status": "implemented",
+      "args": [
+        {
+          "name": "fd",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "path",
+          "type": "path",
+          "dir": "in",
+          "size": "nul"
+        },
+        {
+          "name": "mask",
+          "type": "uint",
+          "dir": "in"
+        }
+      ],
+      "ret": "id"
     },
     {
       "name": "inotify_rm_watch",
       "nr": 28,
-      "status": "enosys"
+      "status": "implemented",
+      "args": [
+        {
+          "name": "fd",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "wd",
+          "type": "int",
+          "dir": "in"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "ioctl",
@@ -3158,7 +3566,51 @@
     {
       "name": "futex",
       "nr": 98,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "uaddr and uaddr2 point at nuriteo_futex_word records holding the guest address the key names and the word value the runner read; the kernel compares that value with val (val3 for FUTEX_CMP_REQUEUE) and fails with EAGAIN on a mismatch",
+      "args": [
+        {
+          "name": "uaddr",
+          "type": "futex_word",
+          "dir": "in",
+          "struct": "nuriteo_futex_word",
+          "size": {
+            "struct": "nuriteo_futex_word"
+          }
+        },
+        {
+          "name": "futex_op",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "val",
+          "type": "uint",
+          "dir": "in"
+        },
+        {
+          "name": "timeout",
+          "type": "futex_timeout",
+          "dir": "in",
+          "op": "futex_op"
+        },
+        {
+          "name": "uaddr2",
+          "type": "futex_word",
+          "dir": "in",
+          "struct": "nuriteo_futex_word",
+          "size": {
+            "struct": "nuriteo_futex_word"
+          },
+          "nullable": true
+        },
+        {
+          "name": "val3",
+          "type": "uint",
+          "dir": "in"
+        }
+      ],
+      "ret": "count"
     },
     {
       "name": "set_robust_list",
@@ -4121,77 +4573,445 @@
     {
       "name": "socket",
       "nr": 198,
-      "status": "enosys"
+      "status": "implemented",
+      "args": [
+        {
+          "name": "domain",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "type",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "protocol",
+          "type": "int",
+          "dir": "in"
+        }
+      ],
+      "ret": "fd"
     },
     {
       "name": "socketpair",
       "nr": 199,
-      "status": "enosys"
+      "status": "implemented",
+      "args": [
+        {
+          "name": "domain",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "type",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "protocol",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "sv",
+          "type": "bytes",
+          "dir": "out",
+          "size": {
+            "fixed": 8
+          },
+          "written": "all",
+          "records": "i32"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "bind",
       "nr": 200,
-      "status": "enosys"
+      "status": "implemented",
+      "args": [
+        {
+          "name": "fd",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "addr",
+          "type": "sockaddr",
+          "dir": "in",
+          "size": {
+            "arg": "addrlen"
+          }
+        },
+        {
+          "name": "addrlen",
+          "type": "socklen",
+          "dir": "in",
+          "sizeOf": "addr"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "listen",
       "nr": 201,
-      "status": "enosys"
+      "status": "implemented",
+      "args": [
+        {
+          "name": "fd",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "backlog",
+          "type": "int",
+          "dir": "in"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "accept",
       "nr": 202,
-      "status": "enosys"
+      "status": "implemented",
+      "args": [
+        {
+          "name": "fd",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "addr",
+          "type": "sockaddr_out",
+          "dir": "out",
+          "lenArg": "addrlen",
+          "nullable": true,
+          "written": "min(*addrlen, address length) bytes; *addrlen becomes the address length"
+        },
+        {
+          "name": "addrlen",
+          "type": "socklen",
+          "dir": "inout",
+          "written": "all"
+        }
+      ],
+      "ret": "fd",
+      "retName": "fd"
     },
     {
       "name": "connect",
       "nr": 203,
-      "status": "enosys"
+      "status": "implemented",
+      "args": [
+        {
+          "name": "fd",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "addr",
+          "type": "sockaddr",
+          "dir": "in",
+          "size": {
+            "arg": "addrlen"
+          }
+        },
+        {
+          "name": "addrlen",
+          "type": "socklen",
+          "dir": "in",
+          "sizeOf": "addr"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "getsockname",
       "nr": 204,
-      "status": "enosys"
+      "status": "implemented",
+      "args": [
+        {
+          "name": "fd",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "addr",
+          "type": "sockaddr_out",
+          "dir": "out",
+          "lenArg": "addrlen",
+          "written": "min(*addrlen, address length) bytes; *addrlen becomes the address length"
+        },
+        {
+          "name": "addrlen",
+          "type": "socklen",
+          "dir": "inout",
+          "written": "all"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "getpeername",
       "nr": 205,
-      "status": "enosys"
+      "status": "implemented",
+      "args": [
+        {
+          "name": "fd",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "addr",
+          "type": "sockaddr_out",
+          "dir": "out",
+          "lenArg": "addrlen",
+          "written": "min(*addrlen, address length) bytes; *addrlen becomes the address length"
+        },
+        {
+          "name": "addrlen",
+          "type": "socklen",
+          "dir": "inout",
+          "written": "all"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "sendto",
       "nr": 206,
-      "status": "enosys"
+      "status": "implemented",
+      "args": [
+        {
+          "name": "fd",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "buf",
+          "type": "bytes",
+          "dir": "in",
+          "size": {
+            "arg": "len"
+          }
+        },
+        {
+          "name": "len",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "buf"
+        },
+        {
+          "name": "flags",
+          "type": "uint",
+          "dir": "in"
+        },
+        {
+          "name": "dest_addr",
+          "type": "sockaddr",
+          "dir": "in",
+          "size": {
+            "arg": "addrlen"
+          },
+          "nullable": true
+        },
+        {
+          "name": "addrlen",
+          "type": "socklen",
+          "dir": "in",
+          "sizeOf": "dest_addr"
+        }
+      ],
+      "ret": "count"
     },
     {
       "name": "recvfrom",
       "nr": 207,
-      "status": "enosys"
+      "status": "implemented",
+      "args": [
+        {
+          "name": "fd",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "buf",
+          "type": "bytes",
+          "dir": "out",
+          "size": {
+            "arg": "len"
+          },
+          "written": "ret"
+        },
+        {
+          "name": "len",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "buf"
+        },
+        {
+          "name": "flags",
+          "type": "uint",
+          "dir": "in"
+        },
+        {
+          "name": "src_addr",
+          "type": "sockaddr_out",
+          "dir": "out",
+          "lenArg": "addrlen",
+          "nullable": true,
+          "written": "min(*addrlen, address length) bytes; *addrlen becomes the address length"
+        },
+        {
+          "name": "addrlen",
+          "type": "socklen",
+          "dir": "inout",
+          "written": "all"
+        }
+      ],
+      "ret": "count"
     },
     {
       "name": "setsockopt",
       "nr": 208,
-      "status": "enosys"
+      "status": "implemented",
+      "args": [
+        {
+          "name": "fd",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "level",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "optname",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "optval",
+          "type": "sockopt_in",
+          "dir": "in",
+          "size": {
+            "arg": "optlen"
+          }
+        },
+        {
+          "name": "optlen",
+          "type": "socklen",
+          "dir": "in",
+          "sizeOf": "optval"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "getsockopt",
       "nr": 209,
-      "status": "enosys"
+      "status": "implemented",
+      "args": [
+        {
+          "name": "fd",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "level",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "optname",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "optval",
+          "type": "sockopt_out",
+          "dir": "out",
+          "lenArg": "optlen",
+          "nullable": true,
+          "written": "min(*optlen, option length) bytes; *optlen becomes the bytes written"
+        },
+        {
+          "name": "optlen",
+          "type": "socklen",
+          "dir": "inout",
+          "written": "all"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "shutdown",
       "nr": 210,
-      "status": "enosys"
+      "status": "implemented",
+      "args": [
+        {
+          "name": "fd",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "how",
+          "type": "int",
+          "dir": "in"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "sendmsg",
       "nr": 211,
-      "status": "enosys"
+      "status": "implemented",
+      "args": [
+        {
+          "name": "fd",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "msg",
+          "type": "msghdr_in",
+          "dir": "in",
+          "struct": "msghdr"
+        },
+        {
+          "name": "flags",
+          "type": "uint",
+          "dir": "in"
+        }
+      ],
+      "ret": "count"
     },
     {
       "name": "recvmsg",
       "nr": 212,
-      "status": "enosys"
+      "status": "implemented",
+      "args": [
+        {
+          "name": "fd",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "msg",
+          "type": "msghdr_out",
+          "dir": "inout",
+          "struct": "msghdr",
+          "written": "msg_namelen, msg_controllen, and msg_flags in the header; the name, iovec buffers up to ret, and control buffer it points at"
+        },
+        {
+          "name": "flags",
+          "type": "uint",
+          "dir": "in"
+        }
+      ],
+      "ret": "count"
     },
     {
       "name": "readahead",
@@ -4341,7 +5161,35 @@
     {
       "name": "accept4",
       "nr": 242,
-      "status": "enosys"
+      "status": "implemented",
+      "args": [
+        {
+          "name": "fd",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "addr",
+          "type": "sockaddr_out",
+          "dir": "out",
+          "lenArg": "addrlen",
+          "nullable": true,
+          "written": "min(*addrlen, address length) bytes; *addrlen becomes the address length"
+        },
+        {
+          "name": "addrlen",
+          "type": "socklen",
+          "dir": "inout",
+          "written": "all"
+        },
+        {
+          "name": "flags",
+          "type": "int",
+          "dir": "in"
+        }
+      ],
+      "ret": "fd",
+      "retName": "fd"
     },
     {
       "name": "recvmmsg",

@@ -6,7 +6,6 @@ import { attachChannel, SyncClient, SyscallError } from "../../protocol/src/kern
 import { SYSCALL_FLAGS } from "../../protocol/src/syscall-abi.ts";
 import { syncSys } from "../../protocol/src/sys/index.ts";
 import type { Pollfd, SpawnAction } from "../../protocol/src/sys/index.ts";
-import { PROGRAM_PLACEHOLDER } from "../../browser-host/src/kernel/install-programs.ts";
 import { endpoint, message } from "../../protocol/test/kernel-channel/harness.ts";
 
 const { open: O, at: AT, poll: POLL } = SYSCALL_FLAGS;
@@ -142,10 +141,6 @@ port.on("message", (value: unknown) => {
         } catch (error) {
           if (!(error instanceof SyscallError) || error.errno !== ENOENT) throw error;
         }
-        port.postMessage({ id });
-        break;
-      case "install":
-        for (const path of strings(request["paths"])) writeFile(path, PROGRAM_PLACEHOLDER, 0o755);
         port.postMessage({ id });
         break;
       case "spawn": {

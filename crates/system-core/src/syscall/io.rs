@@ -3,12 +3,27 @@
 use std::rc::Rc;
 
 use super::{CallResult, Cx, SysResult, count};
-use crate::abi::{Cloexec, Errno, Fd, IoctlRequest, OpenFlags, Whence, open};
+use crate::abi::{Cloexec, Errno, Fd, IoctlRequest, OpenFlags, Whence, inotify, open};
 use crate::file::{Device, FileKind, OpenFile};
 use crate::vfs::{Backing, FileType, Fs, Node, Vnode};
 
 /// Largest chunk the host fills per `random` call; browsers cap `getRandomValues` at 64 KiB.
 pub(super) const RANDOM_CHUNK: usize = 65_536;
+
+/// The largest regular file, as the filesystem's `s_maxbytes`: past it `ftruncate` fails and
+/// a write stops with `EFBIG`, as Linux treats a filesystem with a smaller maximum. File bytes
+/// live dense in the kernel's memory, which a 32-bit wasm module caps at 4 GiB in all.
+pub(super) const MAX_FILE_BYTES: u64 = 1 << 30;
+
+/// Grows `data` to `len` zeroed bytes, or fails with `ENOSPC` when the kernel's memory cannot
+/// hold them, as a full tmpfs does; never aborts on a failed allocation.
+pub(super) fn grow(data: &mut Vec<u8>, len: usize) -> Result<(), Errno> {
+    if let Some(more) = len.checked_sub(data.len()).filter(|more| *more > 0) {
+        data.try_reserve_exact(more).map_err(|_| Errno::ENOSPC)?;
+    }
+    data.resize(len, 0);
+    Ok(())
+}
 
 impl Cx<'_> {
     /// `read`, `readv`, `pread64`, and `preadv`: `offset` of `None` uses and advances the file
@@ -48,6 +63,9 @@ impl Cx<'_> {
         if offset.is_none() && advances(&file) {
             file.offset.set(start + total as u64);
         }
+        if total > 0 {
+            self.vfs.notify_path(file.kind.vnode(), inotify::IN_ACCESS);
+        }
         Ok(count(total))
     }
 
@@ -55,7 +73,7 @@ impl Cx<'_> {
         let data: &[u8] = match &file.kind {
             FileKind::Regular(id) => match &self.vfs.inode(*id).node {
                 Node::File(data) => data,
-                Node::Dir(_) | Node::Symlink(_) | Node::CharDev(_) => {
+                Node::Dir(_) | Node::Symlink(_) | Node::CharDev(_) | Node::Socket => {
                     unreachable!("regular open files point at files")
                 }
             },
@@ -73,8 +91,12 @@ impl Cx<'_> {
             FileKind::Path(_) => return Err(Errno::EBADF),
             FileKind::Epoll(_) => return Err(Errno::EINVAL),
             FileKind::PtyMaster(..) | FileKind::PtySlave(..) => return Err(Errno::EAGAIN),
-            FileKind::PipeRead(_) | FileKind::PipeWrite(_) | FileKind::EventFd(_) => {
-                unreachable!("pipes and eventfds read through read_blocking")
+            FileKind::PipeRead(_)
+            | FileKind::PipeWrite(_)
+            | FileKind::EventFd(_)
+            | FileKind::Inotify(_)
+            | FileKind::Socket(_) => {
+                unreachable!("pipes, eventfds, inotify, and sockets read through read_blocking")
             }
         };
         let start = usize::try_from(offset)
@@ -111,26 +133,39 @@ impl Cx<'_> {
         let mut position = offset.unwrap_or_else(|| file.offset.get());
         let mut total = 0;
         for buf in bufs {
-            position = match self.write_at(&file, buf, position) {
-                Ok(end) => end,
+            let written;
+            (position, written) = match self.write_at(&file, buf, position) {
+                Ok(done) => done,
                 Err(errno) if total == 0 => return Err(errno),
                 Err(_) => break,
             };
-            total += buf.len();
+            total += written;
+            if written < buf.len() {
+                break;
+            }
         }
         if offset.is_none() && advances(&file) {
             file.offset.set(position);
         }
+        if total > 0 {
+            self.vfs.notify_path(file.kind.vnode(), inotify::IN_MODIFY);
+        }
         Ok(count(total))
     }
 
-    /// Writes `buf` at `offset`, or at the end with `O_APPEND`, and returns the end offset.
-    fn write_at(&mut self, file: &OpenFile, buf: &[u8], offset: u64) -> Result<u64, Errno> {
+    /// Writes `buf` at `offset`, or at the end with `O_APPEND`, and returns the end offset and
+    /// the bytes written: fewer than `buf` holds when the write reaches [`MAX_FILE_BYTES`].
+    fn write_at(
+        &mut self,
+        file: &OpenFile,
+        buf: &[u8],
+        offset: u64,
+    ) -> Result<(u64, usize), Errno> {
         let id = match file.kind {
             FileKind::Regular(id) => id,
             FileKind::Device(_, Device::Full) => return Err(Errno::ENOSPC),
             FileKind::Device(_, Device::Null | Device::Zero | Device::Random | Device::Urandom) => {
-                return Ok(offset + buf.len() as u64);
+                return Ok((offset + buf.len() as u64, buf.len()));
             }
             FileKind::Epoll(_) => return Err(Errno::EINVAL),
             FileKind::Directory(_)
@@ -139,6 +174,8 @@ impl Cx<'_> {
             | FileKind::PipeRead(_)
             | FileKind::PipeWrite(_)
             | FileKind::EventFd(_)
+            | FileKind::Inotify(_)
+            | FileKind::Socket(_)
             | FileKind::PtyMaster(..)
             | FileKind::PtySlave(..) => {
                 unreachable!("only regular files, devices, and epoll reach write_at")
@@ -150,27 +187,33 @@ impl Cx<'_> {
         let Node::File(data) = &mut inode.node else {
             unreachable!("regular open files point at files")
         };
-        let start = if append {
-            data.len()
-        } else {
-            usize::try_from(offset).map_err(|_| Errno::EFBIG)?
-        };
+        let start = if append { data.len() as u64 } else { offset };
+        if buf.is_empty() {
+            return Ok((start, 0));
+        }
+        if start >= MAX_FILE_BYTES {
+            return Err(Errno::EFBIG);
+        }
+        let start = usize::try_from(start).expect("below MAX_FILE_BYTES");
+        let room = usize::try_from(MAX_FILE_BYTES).expect("fits usize") - start;
+        let buf = &buf[..buf.len().min(room)];
         let end = start + buf.len();
         if data.len() < end {
-            data.resize(end, 0);
+            grow(data, end)?;
         }
         data[start..end].copy_from_slice(buf);
-        if !buf.is_empty() {
-            inode.mtime = now;
-            inode.ctime = now;
-        }
-        Ok(end as u64)
+        inode.mtime = now;
+        inode.ctime = now;
+        Ok((end as u64, buf.len()))
     }
 
     pub(super) fn lseek(&mut self, fd: Fd, offset: i64, whence: Whence) -> SysResult {
         let file = self.file(fd)?;
         let current = i64::try_from(file.offset.get()).expect("offsets fit in i64");
-        if matches!(file.kind, FileKind::Epoll(_) | FileKind::EventFd(_)) {
+        if matches!(
+            file.kind,
+            FileKind::Epoll(_) | FileKind::EventFd(_) | FileKind::Inotify(_)
+        ) {
             return Ok(current);
         }
         if !file.kind.seekable() {
@@ -198,6 +241,8 @@ impl Cx<'_> {
                 | FileKind::PipeWrite(_)
                 | FileKind::Epoll(_)
                 | FileKind::EventFd(_)
+                | FileKind::Inotify(_)
+                | FileKind::Socket(_)
                 | FileKind::PtyMaster(..)
                 | FileKind::PtySlave(..),
                 _,
@@ -233,6 +278,22 @@ impl Cx<'_> {
                 let unread = Self::pipe_unread(&file).expect("checked by the guard");
                 let unread = i32::try_from(unread).expect("pipes hold at most 1 MiB");
                 out.copy_from_slice(&unread.to_le_bytes());
+            }
+            IoctlRequest::Fionread(out) if let FileKind::Socket(sock) = &file.kind => {
+                let s = sock.borrow();
+                if s.tcp() && s.listening() {
+                    return Err(Errno::EINVAL);
+                }
+                let unread = if s.kind == crate::socket::Kind::Dgram {
+                    s.rx.next_len()
+                } else {
+                    s.rx.bytes()
+                };
+                out.copy_from_slice(&i32::try_from(unread).unwrap_or(i32::MAX).to_le_bytes());
+            }
+            IoctlRequest::Fionread(out) if let FileKind::Inotify(inotify) = &file.kind => {
+                let pending = i32::try_from(inotify.borrow().pending()).unwrap_or(i32::MAX);
+                out.copy_from_slice(&pending.to_le_bytes());
             }
             IoctlRequest::Fionread(out) if attr.kind == FileType::Regular => {
                 let pending = attr.size.cast_signed() - file.offset.get().cast_signed();
@@ -311,6 +372,8 @@ impl Cx<'_> {
             | FileKind::PipeWrite(_)
             | FileKind::Epoll(_)
             | FileKind::EventFd(_)
+            | FileKind::Inotify(_)
+            | FileKind::Socket(_)
             | FileKind::PtyMaster(..)
             | FileKind::PtySlave(..) => return Err(Errno::EINVAL),
         };

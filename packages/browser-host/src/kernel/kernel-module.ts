@@ -2,6 +2,8 @@
 
 import { replyOutputLength } from "../../../protocol/src/kernel-channel/index.ts";
 import type { FrameView } from "../../../protocol/src/kernel-channel/frame.ts";
+import { decodeSockaddr, encodeSockaddr, inotifyEvents } from "../../../protocol/src/sys/socket.ts";
+import type { InotifyEvent, SockAddr } from "../../../protocol/src/sys/socket.ts";
 import { decodeProcessImage } from "./process-image.ts";
 import type { ProcessServices } from "./process-image.ts";
 
@@ -11,6 +13,30 @@ export type SlotNumber = (typeof SLOT_NUMBER)[keyof typeof SLOT_NUMBER];
 
 export const SUBMIT_OUTCOME = Object.freeze({ done: 0, blocked: 1, exited: 2 });
 
+/** A TCP listener started or stopped: the address it is bound to and the process that made it. */
+export type PortEvent = { readonly addr: SockAddr; readonly pid: number; readonly listening: boolean };
+
+/** Bytes the guest sent on a relayed connection; `fin` once its stream ended after them. */
+export type Outbound = { readonly data: Uint8Array; readonly fin: boolean };
+
+/**
+ * Network and watch notices from the kernel. Each import runs while the kernel is mid-call, so
+ * none may call back into the module; `netConnect` returns 0 or the errno `connect` fails with.
+ */
+export type NetworkServices = {
+  readonly watchReady: () => void;
+  readonly netConnect: (conn: number, addr: SockAddr) => number;
+  readonly netSendReady: (conn: number) => void;
+  readonly netRecvReady: (conn: number) => void;
+  readonly netReset: (conn: number) => void;
+  readonly portEvent: (event: PortEvent) => void;
+};
+
+/** How a relayed connection went, as `kernel_net_event` numbers it. */
+export const NET_EVENT = Object.freeze({ connected: 0, failed: 1, closed: 2, reset: 3 });
+
+export type NetEventKind = keyof typeof NET_EVENT;
+
 /** Services the kernel asks of the worker that hosts it. */
 export type KernelServices = {
   readonly wakeAt: (deadlineNs: bigint) => void;
@@ -19,6 +45,8 @@ export type KernelServices = {
   readonly memoryBytes: bigint;
   /** Without it the kernel cannot start processes: `nuriteo_spawn` fails with `ENOSYS`. */
   readonly processes?: ProcessServices;
+  /** Without it outbound connects fail with `ENETUNREACH` and notices are dropped. */
+  readonly network?: NetworkServices;
 };
 
 /**
@@ -56,6 +84,16 @@ type Exports = {
   readonly kernel_enosys_counts: () => number;
   readonly kernel_scratch: () => number;
   readonly kernel_inject_panic: () => void;
+  readonly kernel_buffer: (len: number) => number;
+  readonly kernel_net_event: (kind: number, conn: number, errno: number) => number;
+  readonly kernel_net_take: (conn: number, max: number) => number;
+  readonly kernel_net_give: (conn: number, len: number) => number;
+  readonly kernel_net_accept: (destLen: number, peerLen: number) => number;
+  readonly kernel_listeners: () => number;
+  readonly kernel_watch: (len: number, mask: number) => number;
+  readonly kernel_unwatch: (watch: number) => number;
+  readonly kernel_watch_events: () => number;
+  readonly kernel_install_program: (len: number) => number;
 };
 
 const EXPORTED_FUNCTIONS = [
@@ -73,7 +111,17 @@ const EXPORTED_FUNCTIONS = [
   "kernel_runner_lost",
   "kernel_enosys_counts",
   "kernel_scratch",
-  "kernel_inject_panic"
+  "kernel_inject_panic",
+  "kernel_buffer",
+  "kernel_net_event",
+  "kernel_net_take",
+  "kernel_net_give",
+  "kernel_net_accept",
+  "kernel_listeners",
+  "kernel_watch",
+  "kernel_unwatch",
+  "kernel_watch_events",
+  "kernel_install_program"
 ] as const;
 
 /** Byte offsets of `ReplyHeader` in crates/kernel-wasm/src/lib.rs. */
@@ -84,6 +132,10 @@ const WORD_COPY_LIMIT = 384;
 const RANDOM_CHUNK = 65_536;
 const TWO_POW_32 = 2 ** 32;
 const ENOSYS = 38;
+const ENETUNREACH = 101;
+/** A `kernel_listeners` record: pid, address length, and room for a `sockaddr_in6`. */
+const LISTENER_RECORD_BYTES = 36;
+const utf8 = new TextEncoder();
 
 type PanicCell = { message: string | undefined };
 
@@ -144,7 +196,15 @@ export class KernelModule {
         start_process: (pid: number, ptr: number, len: number) =>
           services.processes?.startProcess(pid, decodeProcessImage(bytes(ptr, len))) ?? ENOSYS,
         stop_process: (pid: number) => services.processes?.stopProcess(pid),
-        signal_pending: (task: number, pending: number) => services.processes?.signalPending(task, pending !== 0)
+        signal_pending: (task: number, pending: number) => services.processes?.signalPending(task, pending !== 0),
+        watch_ready: () => services.network?.watchReady(),
+        net_connect: (conn: number, ptr: number, len: number) =>
+          services.network?.netConnect(conn, decodeSockaddr(bytes(ptr, len).slice())) ?? ENETUNREACH,
+        net_send_ready: (conn: number) => services.network?.netSendReady(conn),
+        net_recv_ready: (conn: number) => services.network?.netRecvReady(conn),
+        net_reset: (conn: number) => services.network?.netReset(conn),
+        port_event: (pid: number, listening: number, ptr: number, len: number) =>
+          services.network?.portEvent({ addr: decodeSockaddr(bytes(ptr, len).slice()), pid, listening: listening !== 0 })
       }
     };
     const instance = await WebAssembly.instantiate(module, imports);
@@ -281,6 +341,83 @@ export class KernelModule {
 
   injectPanic(): void {
     this.#exports.kernel_inject_panic();
+  }
+
+  /** Reports how a relayed connection went; `errno` matters only for `failed`. */
+  netEvent(kind: NetEventKind, conn: number, errno = 0): void {
+    this.#exports.kernel_net_event(NET_EVENT[kind], conn, errno);
+  }
+
+  /** Up to `max` bytes the guest sent on `conn`, copied; `undefined` for an unknown connection. */
+  netTake(conn: number, max: number): Outbound | undefined {
+    const ret = this.#exports.kernel_net_take(conn, max);
+    if (ret < 0) return undefined;
+    const length = ret >>> 1;
+    const at = this.#exports.kernel_scratch();
+    this.#refresh();
+    return { data: this.#bytes.slice(at, at + length), fin: (ret & 1) === 1 };
+  }
+
+  /** Offers bytes the remote end sent on `conn`; returns how many the guest's buffer took. */
+  netGive(conn: number, data: Uint8Array): number {
+    this.#write(data);
+    return this.#exports.kernel_net_give(conn, data.byteLength);
+  }
+
+  /** A host connection to the guest listener for `dest`, from `peer`: the connection id, or `-errno`. */
+  netAccept(dest: SockAddr, peer: SockAddr): number {
+    const destBytes = encodeSockaddr(dest);
+    const peerBytes = encodeSockaddr(peer);
+    const joined = new Uint8Array(destBytes.byteLength + peerBytes.byteLength);
+    joined.set(destBytes);
+    joined.set(peerBytes, destBytes.byteLength);
+    this.#write(joined);
+    return this.#exports.kernel_net_accept(destBytes.byteLength, peerBytes.byteLength);
+  }
+
+  /** Every TCP socket listening now. */
+  listeners(): PortEvent[] {
+    const records = this.#exports.kernel_listeners();
+    const at = this.#exports.kernel_scratch();
+    const view = this.#refresh();
+    return Array.from({ length: records }, (_value, index) => {
+      const record = at + index * LISTENER_RECORD_BYTES;
+      const length = view.getUint32(record + 4, true);
+      return { pid: view.getUint32(record, true), addr: decodeSockaddr(this.#bytes.slice(record + 8, record + 8 + length)), listening: true };
+    });
+  }
+
+  /** Subscribes the host to inotify events on the absolute `path`: the subscription id, or `-errno`. */
+  watch(path: string, mask: number): number {
+    const encoded = utf8.encode(path);
+    this.#write(encoded);
+    return this.#exports.kernel_watch(encoded.byteLength, mask);
+  }
+
+  unwatch(watch: number): boolean {
+    return this.#exports.kernel_unwatch(watch) !== 0;
+  }
+
+  /** Events for host subscriptions, oldest first; `wd` is the subscription id, or -1 for an overflow. */
+  watchEvents(): InotifyEvent[] {
+    const length = this.#exports.kernel_watch_events();
+    if (length === 0) return [];
+    const at = this.#exports.kernel_scratch();
+    this.#refresh();
+    return inotifyEvents(this.#bytes.slice(at, at + length));
+  }
+
+  /** Installs a built-in program's placeholder at `path` in `/bin` or `/usr/bin`: 0, or `-errno`. */
+  installProgram(path: string): number {
+    const encoded = utf8.encode(path);
+    this.#write(encoded);
+    return this.#exports.kernel_install_program(encoded.byteLength);
+  }
+
+  #write(data: Uint8Array): void {
+    const at = this.#exports.kernel_buffer(data.byteLength);
+    this.#refresh();
+    this.#bytes.set(data, at);
   }
 
   /** Growing wasm memory detaches the old buffer, so an empty view is the only sign to re-read it. */

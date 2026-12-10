@@ -4,7 +4,7 @@ import { SyscallError } from "../../../protocol/src/kernel-channel/index.ts";
 import { ERRNO, SYSCALL_FLAGS, SYSCALL_NUMBERS } from "../../../protocol/src/syscall-abi.ts";
 import { waitStatus } from "../../../protocol/src/sys/index.ts";
 import type { Pollfd, SpawnAction, SpawnBlock, WaitStatus } from "../../../protocol/src/sys/index.ts";
-import { searchPath, spawnProgram } from "../../../process-runtime/src/exec.ts";
+import { searchPath } from "../../../process-runtime/src/exec.ts";
 
 import { isCallable } from "../builtins.ts";
 import { SIGNAL_CONSTANTS } from "../generated/node-data.ts";
@@ -15,7 +15,7 @@ import { requireBuiltin } from "../runtime.ts";
 import { bytesOf } from "./buffer.ts";
 import { negativeErrno } from "./process.ts";
 
-const { fcntl: F, open: O, poll: POLL, signal: SIG, wait: WAIT } = SYSCALL_FLAGS;
+const { at: AT, fcntl: F, open: O, poll: POLL, signal: SIG, wait: WAIT } = SYSCALL_FLAGS;
 const READ_SIZE = 65536;
 /** Every signal bit: a child starts with default dispositions, as libuv's uv__process_child_init resets them. */
 const ALL_SIGNALS = (1n << 64n) - 1n;
@@ -179,7 +179,7 @@ function prepare(rt: Runtime, options: SpawnOptions): Prepared {
 /** Runs the prepared spawn; on failure closes every descriptor `prepare` made. */
 function launch(rt: Runtime, prepared: Prepared): number {
   try {
-    return spawnProgram(rt.kernel.sys, prepared.path, prepared.block);
+    return rt.kernel.sys.nuriteo_spawn(AT.AT_FDCWD, prepared.path, prepared.block);
   } catch (error) {
     closeAll(rt, [...prepared.transient, ...prepared.parentEnds.map((end) => end.fd)]);
     throw error;

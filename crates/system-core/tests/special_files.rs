@@ -10,7 +10,8 @@ use system_core::abi::{
     Errno, FrameBuilder, Stat, Statfs, Statx, at, dirent, magic, nr, open, rename, statx,
 };
 use system_core::host::TestHost;
-use system_core::{Pid, ProcessImage};
+use system_core::wait::{Slot, SysOutcome};
+use system_core::{Kernel, Pid, ProcessImage, TaskId};
 
 fn stat(session: &mut Session, path: &str, flags: u32) -> Result<Stat, i64> {
     let mut builder = FrameBuilder::new(nr::NEWFSTATAT, 1);
@@ -429,5 +430,68 @@ fn o_tmpfile_is_refused_after_the_directory_checks() {
     assert_eq!(
         session.open("/etc", open::O_TMPFILE | open::O_RDWR),
         errno(Errno::EACCES)
+    );
+}
+
+/// The state field of `/proc/<pid>/stat`, read by `session`.
+fn proc_state(session: &mut Session, pid: u32) -> String {
+    let stat = session
+        .read_file(&format!("/proc/{pid}/stat"))
+        .expect("stat");
+    let text = String::from_utf8(stat).expect("utf8");
+    let after = text.rsplit_once(") ").expect("comm ends").1;
+    after.split(' ').next().expect("state").to_string()
+}
+
+/// A read of an empty pipe of `task`'s own, which blocks.
+fn empty_pipe_read(kernel: &mut Kernel, task: TaskId) -> Vec<u8> {
+    let mut pipe = FrameBuilder::new(nr::PIPE2, 1);
+    pipe.output(0, 8).arg(1, 0);
+    let (ret, fds) = common::call(kernel, task, &pipe);
+    assert_eq!(ret, 0);
+    let read_end = i32::from_le_bytes(fds[..4].try_into().expect("4 bytes"));
+    let mut read = FrameBuilder::new(nr::READ, 1);
+    read.arg(0, i64::from(read_end)).output(1, 8).arg(2, 8);
+    read.build()
+}
+
+#[test]
+fn proc_stat_reports_a_process_blocked_in_a_syscall_as_sleeping() {
+    let mut session = Session::new();
+    let parent = Pid::from_raw(session.task.as_u32());
+    let reader = session
+        .kernel
+        .create_process(parent, ProcessImage::default())
+        .expect("a child");
+    let pid = reader.as_u32();
+    assert_eq!(
+        proc_state(&mut session, pid),
+        "R",
+        "a process between syscalls runs"
+    );
+    let read = empty_pipe_read(&mut session.kernel, reader);
+    assert_eq!(
+        session.kernel.submit(reader, Slot::Sync, read),
+        SysOutcome::Blocked
+    );
+    assert_eq!(
+        proc_state(&mut session, pid),
+        "S",
+        "a read on an empty pipe sleeps"
+    );
+
+    let holder = session
+        .kernel
+        .create_process(parent, ProcessImage::default())
+        .expect("another child");
+    let held = empty_pipe_read(&mut session.kernel, holder);
+    assert_eq!(
+        session.kernel.submit(holder, Slot::Park, held),
+        SysOutcome::Blocked
+    );
+    assert_eq!(
+        proc_state(&mut session, holder.as_u32()),
+        "R",
+        "a call held on the park slot leaves the thread running"
     );
 }

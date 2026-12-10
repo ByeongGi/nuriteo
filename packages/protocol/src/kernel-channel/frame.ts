@@ -5,6 +5,9 @@ export { FRAME, FRAME_FIELD, RET_SIZED_TAIL };
 
 const I64_BYTES = 8;
 const IOVEC_BYTES = 16;
+/** `struct msghdr` and the offsets `msghdrIn` and `msghdrOut` fill, as in the table. */
+const MSGHDR_BYTES = 56;
+const MSGHDR = { name: 0, namelen: 8, iov: 16, iovlen: 24, control: 32, controllen: 40 } as const;
 const TWO_POW_32 = 2 ** 32;
 
 export type FrameInput = { readonly kind: "in"; readonly bytes: Uint8Array };
@@ -12,7 +15,19 @@ export type FrameOutput = { readonly kind: "out"; readonly length: number };
 export type FrameInout = { readonly kind: "inout"; readonly bytes: Uint8Array };
 export type FrameIovecIn = { readonly kind: "iovecIn"; readonly buffers: readonly Uint8Array[] };
 export type FrameIovecOut = { readonly kind: "iovecOut"; readonly lengths: readonly number[] };
-export type FrameRegionArg = FrameInput | FrameOutput | FrameInout | FrameIovecIn | FrameIovecOut;
+export type FrameMsghdrIn = {
+  readonly kind: "msghdrIn";
+  readonly name: Uint8Array | null;
+  readonly iov: readonly Uint8Array[];
+  readonly control: Uint8Array;
+};
+export type FrameMsghdrOut = {
+  readonly kind: "msghdrOut";
+  readonly nameLength: number;
+  readonly iov: readonly number[];
+  readonly controlLength: number;
+};
+export type FrameRegionArg = FrameInput | FrameOutput | FrameInout | FrameIovecIn | FrameIovecOut | FrameMsghdrIn | FrameMsghdrOut;
 export type FrameArg = number | bigint | FrameRegionArg;
 
 export function input(bytes: Uint8Array): FrameInput {
@@ -36,6 +51,25 @@ export function iovecIn(buffers: readonly Uint8Array[]): FrameIovecIn {
 /** Like `FrameBuilder::output_iovec`: an `iovec` array in the input region over output buffers. */
 export function iovecOut(lengths: readonly number[]): FrameIovecOut {
   return { kind: "iovecOut", lengths };
+}
+
+/**
+ * Like `FrameBuilder::msghdr_in`: the name, the control bytes, and the buffers, then their
+ * `iovec` array and the `msghdr` the argument points at, all in the input region. An empty
+ * control is a null pointer.
+ */
+export function msghdrIn(name: Uint8Array | null, iov: readonly Uint8Array[], control: Uint8Array): FrameMsghdrIn {
+  return { kind: "msghdrIn", name, iov, control };
+}
+
+/**
+ * Like `FrameBuilder::msghdr_out`: the `msghdr` in the output region, then a name buffer, one
+ * buffer per `iov` length, and the control buffer, with the `iovec` array in the input region.
+ * A zero name or control length is a null pointer. `outputs` gets the header, the name, each
+ * buffer, and the control, leaving out the null ones.
+ */
+export function msghdrOut(nameLength: number, iov: readonly number[], controlLength: number): FrameMsghdrOut {
+  return { kind: "msghdrOut", nameLength, iov, controlLength };
 }
 
 export type FrameRequest = {
@@ -88,6 +122,21 @@ function regionLengths(arg: FrameRegionArg): { readonly input: number; readonly 
       };
     case "iovecOut":
       return { input: arg.lengths.length * IOVEC_BYTES, output: totalLength(arg.lengths.map(outputLength)) };
+    case "msghdrIn":
+      return {
+        input:
+          (arg.name?.byteLength ?? 0) +
+          arg.control.byteLength +
+          totalLength(arg.iov.map((buffer) => buffer.byteLength)) +
+          arg.iov.length * IOVEC_BYTES +
+          MSGHDR_BYTES,
+        output: 0
+      };
+    case "msghdrOut":
+      return {
+        input: arg.iov.length * IOVEC_BYTES,
+        output: MSGHDR_BYTES + outputLength(arg.nameLength) + totalLength(arg.iov.map(outputLength)) + outputLength(arg.controlLength)
+      };
   }
 }
 
@@ -191,9 +240,51 @@ export function encodeRequestInto(target: FrameView, request: FrameRequest): Enc
         setI64(view, at, inCursor);
         for (const iovLength of arg.lengths) pushIovec(pushOutput(iovLength), iovLength);
         break;
+      case "msghdrIn": {
+        const name = arg.name === null ? 0 : pushInput(arg.name);
+        const control = arg.control.byteLength === 0 ? 0 : pushInput(arg.control);
+        const entries = arg.iov.map((buffer) => ({ base: pushInput(buffer), length: buffer.byteLength }));
+        const iov = inCursor;
+        for (const entry of entries) pushIovec(entry.base, entry.length);
+        const header = inCursor;
+        bytes.fill(0, header, header + MSGHDR_BYTES);
+        writeMsghdr(view, header, name, arg.name?.byteLength ?? 0, iov, arg.iov.length, control, arg.control.byteLength);
+        inCursor += MSGHDR_BYTES;
+        setI64(view, at, header);
+        break;
+      }
+      case "msghdrOut": {
+        const iov = inCursor;
+        const header = pushOutput(MSGHDR_BYTES);
+        const name = arg.nameLength === 0 ? 0 : pushOutput(arg.nameLength);
+        for (const iovLength of arg.iov) pushIovec(pushOutput(iovLength), iovLength);
+        const control = arg.controlLength === 0 ? 0 : pushOutput(arg.controlLength);
+        bytes.fill(0, header, header + MSGHDR_BYTES);
+        writeMsghdr(view, header, name, arg.nameLength, iov, arg.iov.length, control, arg.controlLength);
+        setI64(view, at, header);
+        break;
+      }
     }
   }
   return { length, outputs };
+}
+
+function writeMsghdr(
+  view: DataView,
+  at: number,
+  name: number,
+  namelen: number,
+  iov: number,
+  iovlen: number,
+  control: number,
+  controllen: number
+): void {
+  setI64(view, at + MSGHDR.name, name);
+  view.setUint32(at + MSGHDR.namelen, namelen, true);
+  setI64(view, at + MSGHDR.iov, iov);
+  setI64(view, at + MSGHDR.iovlen, iovlen);
+  setI64(view, at + MSGHDR.control, control);
+  setI64(view, at + MSGHDR.controllen, controllen);
 }
 
 export function encodeRequest(request: FrameRequest): Uint8Array {

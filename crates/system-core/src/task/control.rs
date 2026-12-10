@@ -7,6 +7,7 @@ use crate::abi::{Siginfo, signal as sig};
 use crate::file::pty::Pty;
 use crate::file::{self, OpenFile};
 use crate::host::Host;
+use crate::socket::{self, net::Net};
 use crate::vfs::Vfs;
 use crate::wait::{WaitKey, WaitQueues};
 
@@ -28,6 +29,7 @@ pub(crate) struct Sys<'k> {
     pub(crate) vfs: &'k mut Vfs,
     pub(crate) host: &'k mut dyn Host,
     pub(crate) waits: &'k mut WaitQueues,
+    pub(crate) net: &'k mut Net,
 }
 
 /// A signal the runner must deliver: its `siginfo`, the action it runs under, and the mask to
@@ -332,15 +334,31 @@ impl Sys<'_> {
         self.waits.fire(WaitKey::ChildOf(parent));
     }
 
-    /// Drops one reference to an open file; closing the last master of a pty hangs it up.
+    /// Drops one reference to an open file; closing the last master of a pty hangs it up, and
+    /// closing the last file of a socket ends its connection and releases what its queue held.
     pub(crate) fn release(&mut self, file: Rc<OpenFile>) {
         let mut woken = Vec::new();
-        let hung_up = file::release(file, self.vfs, &mut woken);
+        let closed = file::release(file, self.vfs, &mut woken);
+        let orphans = match closed {
+            file::Closed::Nothing => Vec::new(),
+            file::Closed::Pty(pty) => {
+                self.fire(woken);
+                self.hangup(&pty);
+                return;
+            }
+            file::Closed::Socket(sock) => {
+                socket::conn::close(&sock, self.net, self.host, &mut woken)
+            }
+        };
+        self.fire(woken);
+        for file in orphans {
+            self.release(file);
+        }
+    }
+
+    fn fire(&mut self, woken: Vec<WaitKey>) {
         for key in woken {
             self.waits.fire(key);
-        }
-        if let Some(pty) = hung_up {
-            self.hangup(&pty);
         }
     }
 

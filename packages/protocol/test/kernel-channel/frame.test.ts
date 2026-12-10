@@ -2,7 +2,19 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 import { ERRNO, FrameError } from "../../src/kernel-channel/errors.ts";
-import { decodeRequest, encodeRequest, FRAME, inout, input, iovecIn, iovecOut, output, sliceShared } from "../../src/kernel-channel/frame.ts";
+import {
+  decodeRequest,
+  encodeRequest,
+  FRAME,
+  inout,
+  input,
+  iovecIn,
+  iovecOut,
+  msghdrIn,
+  msghdrOut,
+  output,
+  sliceShared
+} from "../../src/kernel-channel/frame.ts";
 import type { FrameArg, FrameRequest } from "../../src/kernel-channel/frame.ts";
 
 function hex(digits: string): Uint8Array {
@@ -20,6 +32,16 @@ function buffers(text: string): Uint8Array[] {
   return text.split(",").map((part) => (part === "-" ? new Uint8Array() : hex(part)));
 }
 
+function parts(text: string): [string, string, string] {
+  const [name, iov, control, ...rest] = text.split("/");
+  if (name === undefined || iov === undefined || control === undefined || rest.length > 0) throw new Error(`bad msghdr op ${text}`);
+  return [name, iov, control];
+}
+
+function joined(parts: readonly Uint8Array[]): Uint8Array {
+  return Uint8Array.from(parts.flatMap((part) => [...part]));
+}
+
 function regionArg(kind: string, value: string): FrameArg {
   switch (kind) {
     case "arg":
@@ -34,6 +56,14 @@ function regionArg(kind: string, value: string): FrameArg {
       return iovecIn(buffers(value));
     case "iovout":
       return iovecOut(value.split(",").map(Number));
+    case "msgin": {
+      const [name, iov, control] = parts(value);
+      return msghdrIn(name === "~" ? null : joined(buffers(name)), buffers(iov), joined(buffers(control)));
+    }
+    case "msgout": {
+      const [name, iov, control] = parts(value);
+      return msghdrOut(Number(name), iov.split(",").map(Number), Number(control));
+    }
     default:
       throw new Error(`unknown golden op ${kind}`);
   }

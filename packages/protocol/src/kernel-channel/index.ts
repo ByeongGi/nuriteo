@@ -1,6 +1,6 @@
 export { AsyncClient } from "./async-client.ts";
 export type { CallResult, Decode } from "./client-slot.ts";
-export { ERRNO, FrameError, KernelDiedError, SyscallError } from "./errors.ts";
+export { ChannelClosedError, ERRNO, FrameError, KernelDiedError, SyscallError } from "./errors.ts";
 export {
   decodeRequest,
   encodeRequest,
@@ -10,6 +10,8 @@ export {
   input,
   iovecIn,
   iovecOut,
+  msghdrIn,
+  msghdrOut,
   output,
   replyOutputLength,
   retSizedTailStart
@@ -21,6 +23,8 @@ export type {
   FrameInput,
   FrameIovecIn,
   FrameIovecOut,
+  FrameMsghdrIn,
+  FrameMsghdrOut,
   FrameOutput,
   FrameRequest
 } from "./frame.ts";

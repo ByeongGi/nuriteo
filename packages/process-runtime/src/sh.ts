@@ -19,7 +19,7 @@ import { SyscallError } from "../../protocol/src/kernel-channel/index.ts";
 import { ERRNO, SYSCALL_FLAGS } from "../../protocol/src/syscall-abi.ts";
 import type { SpawnAction, Sys } from "../../protocol/src/sys/index.ts";
 import { waitStatus } from "../../protocol/src/sys/index.ts";
-import { searchPath, spawnProgram } from "./exec.ts";
+import { searchPath } from "./exec.ts";
 import type { Program, ProgramContext } from "./runner.ts";
 import { parse, ShellSyntaxError } from "./sh-parse.ts";
 import type { List, Pipeline, Redirect, SimpleCommand, Word } from "./sh-parse.ts";
@@ -411,7 +411,7 @@ class Shell {
     try {
       const path = searchPath(this.sys, program, overrides.get("PATH") ?? this.get("PATH"));
       const actions = plan.moves.map((move): SpawnAction => ({ kind: "dup2", from: move.from, to: move.to }));
-      return { kind: "child", pid: spawnProgram(this.sys, path, { argv, envp: this.environment(overrides), actions, sigdefault: ALL_SIGNALS, sigmask: 0n }) };
+      return { kind: "child", pid: this.sys.nuriteo_spawn(AT.AT_FDCWD, path, { argv, envp: this.environment(overrides), actions, sigdefault: ALL_SIGNALS, sigmask: 0n }) };
     } catch (error) {
       const errno = errnoOf(error);
       if (errno === undefined) throw error;

@@ -1,13 +1,15 @@
 import { isTaskId } from "../../../protocol/src/kernel-channel/index.ts";
 import type { KernelServerStats, OpenedChannel, TaskId } from "../../../protocol/src/kernel-channel/index.ts";
+import type { InotifyEvent, SockAddr } from "../../../protocol/src/sys/socket.ts";
+import type { PortEvent } from "./kernel-module.ts";
 import type { ProcessSnapshot } from "./process-host.ts";
 
 export type KernelWasmSource = WebAssembly.Module | ArrayBuffer | Uint8Array<ArrayBuffer>;
 
-/** The worker module processes run in and the image paths it has programs for. */
 /**
- * The worker module every process runs, the image paths it can run, and `shared`: one structured-
- * cloneable value every runner receives with its launch, such as a WebAssembly.Module compiled once.
+ * The worker module processes run in and the image paths it has programs for; boot installs a
+ * placeholder at each. `shared` is one structured-cloneable value every runner receives with its
+ * launch, such as a WebAssembly.Module compiled once.
  */
 export type RunnerConfig = { readonly entry: string; readonly programs: readonly string[]; readonly shared?: unknown };
 
@@ -21,13 +23,21 @@ export type KernelCommand =
   | { readonly kind: "stats"; readonly id: number }
   | { readonly kind: "processes"; readonly id: number }
   | { readonly kind: "stop"; readonly id: number }
+  | { readonly kind: "watch"; readonly id: number; readonly path: string; readonly mask: number }
+  | { readonly kind: "unwatch"; readonly id: number; readonly watch: number }
   | { readonly kind: "panic" };
 
-/** `died` is unsolicited: the kernel trapped and every channel is now dead. */
+/**
+ * `died` is unsolicited: the kernel trapped and every channel is now dead. `port` reports a TCP
+ * listener starting or stopping, and `watch` an inotify event for the subscription a `watch`
+ * command's reply named.
+ */
 export type KernelEvent =
   | { readonly kind: "reply"; readonly id: number; readonly ok: true; readonly value: unknown }
   | { readonly kind: "reply"; readonly id: number; readonly ok: false; readonly message: string }
-  | { readonly kind: "died"; readonly message: string };
+  | { readonly kind: "died"; readonly message: string }
+  | ({ readonly kind: "port" } & PortEvent)
+  | { readonly kind: "watch"; readonly watch: number; readonly event: InotifyEvent };
 
 type Fields = Readonly<Record<string, unknown>>;
 
@@ -87,6 +97,13 @@ export function parseCommand(value: unknown): KernelCommand {
     case "processes":
     case "stop":
       return { kind, id: integer(record, "id") };
+    case "watch": {
+      const path = record["path"];
+      if (typeof path !== "string") throw new TypeError("watch needs a path");
+      return { kind, id: integer(record, "id"), path, mask: integer(record, "mask") };
+    }
+    case "unwatch":
+      return { kind, id: integer(record, "id"), watch: integer(record, "watch") };
     case "panic":
       return { kind };
     default:
@@ -118,9 +135,26 @@ export function parseSnapshot(value: unknown): ProcessSnapshot {
   };
 }
 
+function sockAddr(value: unknown): SockAddr {
+  const record = fields(value);
+  const { family } = record;
+  if (family === "unix" && typeof record["path"] === "string") return { family, path: record["path"] };
+  if ((family === "inet" || family === "inet6") && typeof record["address"] === "string") {
+    return { family, address: record["address"], port: integer(record, "port") };
+  }
+  throw new TypeError("port event needs a socket address");
+}
+
+function inotifyEvent(value: unknown): InotifyEvent {
+  const record = fields(value);
+  return { wd: integer(record, "wd"), mask: integer(record, "mask"), cookie: integer(record, "cookie"), name: String(record["name"]) };
+}
+
 export function parseEvent(value: unknown): KernelEvent {
   const record = fields(value);
   if (record["kind"] === "died") return { kind: "died", message: String(record["message"]) };
+  if (record["kind"] === "port") return { kind: "port", addr: sockAddr(record["addr"]), pid: integer(record, "pid"), listening: record["listening"] === true };
+  if (record["kind"] === "watch") return { kind: "watch", watch: integer(record, "watch"), event: inotifyEvent(record["event"]) };
   if (record["kind"] !== "reply") throw new TypeError(`unknown kernel event ${String(record["kind"])}`);
   const id = integer(record, "id");
   return record["ok"] === true ? { kind: "reply", id, ok: true, value: record["value"] } : { kind: "reply", id, ok: false, message: String(record["message"]) };

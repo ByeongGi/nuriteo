@@ -15,13 +15,21 @@
 //
 // Lengths: an input buffer's length argument is its byteLength and is not a parameter; an
 // output's length argument is the requested size. Where the table marks a length, the variable
-// region is clamped to the slot room left after the fixed parts, so the call returns a short
-// count instead of failing; anything that still does not fit fails with E2BIG.
+// region is clamped to the slot room left after the fixed parts. A read returns a short count;
+// a write (input data and a count result) goes out in as many frames as it needs, each next
+// frame sent only while the kernel took the whole previous one, and returns the total, so a
+// write larger than a frame is split rather than cut. Anything whose fixed part does not fit
+// fails with E2BIG.
+//
+// Sockets: addresses are SockAddr values (./socket.ts). An address output reserves
+// sockaddr_storage room and decodes the length the kernel stored; a data call (recvfrom) may
+// report none and then yields null. getsockopt takes the option's capacity and returns its bytes.
 
 import type { FrameArg } from "../kernel-channel/frame.ts";
 import { inout, input, iovecIn, iovecOut, output } from "../kernel-channel/frame.ts";
 import type { CallSpec, Path, StructCodec, StructDecoder } from "./runtime.ts";
 import {
+  advanceBytes,
   concat,
   cstr,
   cstring,
@@ -43,6 +51,20 @@ import {
   u64Bytes,
   written
 } from "./runtime.ts";
+import type { ReceivedMessage, ReceiveRequest, SendMessage, SockAddr } from "./socket.ts";
+import {
+  advanceBuffers,
+  advanceMessage,
+  encodeSockaddr,
+  messageIn,
+  messageOut,
+  receivedMessage,
+  SOCKADDR_ROOM,
+  sizedOut,
+  sockaddrOrNull,
+  sockaddrOut,
+  socklen
+} from "./socket.ts";
 
 export type Stat = {
   readonly st_dev: bigint;
@@ -671,6 +693,187 @@ export const Winsize: StructCodec<Winsize> = {
   }
 };
 
+export type SockaddrIn = {
+  readonly sin_family: number;
+  readonly sin_port: string;
+  readonly sin_addr: string;
+  readonly sin_zero: string;
+};
+
+export const SockaddrIn: StructDecoder<SockaddrIn> = {
+  size: 16,
+  decode(bytes) {
+    const view = fields(bytes);
+    return {
+      sin_family: view.getUint16(0, true),
+      sin_port: cstr(bytes.subarray(2, 4)),
+      sin_addr: cstr(bytes.subarray(4, 8)),
+      sin_zero: cstr(bytes.subarray(8, 16))
+    };
+  }
+};
+
+export type SockaddrIn6 = {
+  readonly sin6_family: number;
+  readonly sin6_port: string;
+  readonly sin6_flowinfo: string;
+  readonly sin6_addr: string;
+  readonly sin6_scope_id: number;
+};
+
+export const SockaddrIn6: StructDecoder<SockaddrIn6> = {
+  size: 28,
+  decode(bytes) {
+    const view = fields(bytes);
+    return {
+      sin6_family: view.getUint16(0, true),
+      sin6_port: cstr(bytes.subarray(2, 4)),
+      sin6_flowinfo: cstr(bytes.subarray(4, 8)),
+      sin6_addr: cstr(bytes.subarray(8, 24)),
+      sin6_scope_id: view.getUint32(24, true)
+    };
+  }
+};
+
+export type SockaddrUn = {
+  readonly sun_family: number;
+  readonly sun_path: string;
+};
+
+export const SockaddrUn: StructDecoder<SockaddrUn> = {
+  size: 2,
+  decode(bytes) {
+    const view = fields(bytes);
+    return {
+      sun_family: view.getUint16(0, true),
+      sun_path: cstr(bytes.subarray(2))
+    };
+  }
+};
+
+export type Msghdr = {
+  readonly msg_name: number;
+  readonly msg_namelen: number;
+  readonly msg_iov: number;
+  readonly msg_iovlen: bigint;
+  readonly msg_control: number;
+  readonly msg_controllen: bigint;
+  readonly msg_flags: number;
+};
+
+export const Msghdr: StructDecoder<Msghdr> = {
+  size: 56,
+  decode(bytes) {
+    const view = fields(bytes);
+    return {
+      msg_name: i64(view, 0),
+      msg_namelen: view.getUint32(8, true),
+      msg_iov: i64(view, 16),
+      msg_iovlen: u64(view, 24),
+      msg_control: i64(view, 32),
+      msg_controllen: u64(view, 40),
+      msg_flags: view.getInt32(48, true)
+    };
+  }
+};
+
+export type Cmsghdr = {
+  readonly cmsg_len: bigint;
+  readonly cmsg_level: number;
+  readonly cmsg_type: number;
+};
+
+export const Cmsghdr: StructDecoder<Cmsghdr> = {
+  size: 16,
+  decode(bytes) {
+    const view = fields(bytes);
+    return {
+      cmsg_len: u64(view, 0),
+      cmsg_level: view.getInt32(8, true),
+      cmsg_type: view.getInt32(12, true)
+    };
+  }
+};
+
+export type Linger = {
+  readonly l_onoff: number;
+  readonly l_linger: number;
+};
+
+export const Linger: StructDecoder<Linger> = {
+  size: 8,
+  decode(bytes) {
+    const view = fields(bytes);
+    return {
+      l_onoff: view.getInt32(0, true),
+      l_linger: view.getInt32(4, true)
+    };
+  }
+};
+
+export type Ucred = {
+  readonly pid: number;
+  readonly uid: number;
+  readonly gid: number;
+};
+
+export const Ucred: StructDecoder<Ucred> = {
+  size: 12,
+  decode(bytes) {
+    const view = fields(bytes);
+    return {
+      pid: view.getInt32(0, true),
+      uid: view.getUint32(4, true),
+      gid: view.getUint32(8, true)
+    };
+  }
+};
+
+export type InotifyEvent = {
+  readonly wd: number;
+  readonly mask: number;
+  readonly cookie: number;
+  readonly len: number;
+  readonly name: string;
+};
+
+export const InotifyEvent: StructDecoder<InotifyEvent> = {
+  size: 16,
+  decode(bytes) {
+    const view = fields(bytes);
+    return {
+      wd: view.getInt32(0, true),
+      mask: view.getUint32(4, true),
+      cookie: view.getUint32(8, true),
+      len: view.getUint32(12, true),
+      name: cstr(bytes.subarray(16))
+    };
+  }
+};
+
+export type NuriteoFutexWord = {
+  readonly addr: bigint;
+  readonly value: number;
+};
+
+export const NuriteoFutexWord: StructCodec<NuriteoFutexWord> = {
+  size: 16,
+  decode(bytes) {
+    const view = fields(bytes);
+    return {
+      addr: u64(view, 0),
+      value: view.getUint32(8, true)
+    };
+  },
+  encode(value) {
+    const bytes = new Uint8Array(16);
+    const view = fields(bytes);
+    setU64(view, 0, value.addr);
+    view.setUint32(8, value.value, true);
+    return bytes;
+  }
+};
+
 const LinuxDirent64Offsets = { d_reclen: 16 } as const;
 
 const SIGNAL_INFO_OFFSET = 32;
@@ -779,7 +982,7 @@ function ioctlArg(request: IoctlRequest): FrameArg {
   return shape.dir === "out" ? output(shape.size) : 0;
 }
 
-/** The 89 implemented syscalls, named as in Linux, with typed arguments and results. */
+/** The 109 implemented syscalls, named as in Linux, with typed arguments and results. */
 export type Sys = {
   getcwd(size: number): string;
   eventfd2(initval: number, flags: number): number;
@@ -789,6 +992,9 @@ export type Sys = {
   dup(oldfd: number): number;
   dup3(oldfd: number, newfd: number, flags: number): number;
   fcntl(fd: number, cmd: number, arg: number): number;
+  inotify_init1(flags: number): number;
+  inotify_add_watch(fd: number, path: Path, mask: number): number;
+  inotify_rm_watch(fd: number, wd: number): void;
   ioctl(fd: number, ...request: IoctlRequest): Uint8Array;
   mkdirat(dirfd: number, path: Path, mode: number): void;
   unlinkat(dirfd: number, path: Path, flags: number): void;
@@ -828,6 +1034,7 @@ export type Sys = {
   exit_group(status: number): never;
   waitid(idtype: number, id: number, options: number): { readonly infop: Siginfo; readonly rusage: Rusage };
   set_tid_address(): number;
+  futex(uaddr: NuriteoFutexWord, futex_op: number, val: number, timeout: Timespec | number | null, uaddr2: NuriteoFutexWord | null, val3: number): number;
   nanosleep(req: Timespec): void;
   clock_gettime(clockid: number): Timespec;
   clock_getres(clockid: number): Timespec;
@@ -859,6 +1066,22 @@ export type Sys = {
   getegid(): number;
   gettid(): number;
   sysinfo(): Sysinfo;
+  socket(domain: number, type: number, protocol: number): number;
+  socketpair(domain: number, type: number, protocol: number): [number, number];
+  bind(fd: number, addr: SockAddr): void;
+  listen(fd: number, backlog: number): void;
+  accept(fd: number): { readonly fd: number; readonly addr: SockAddr };
+  connect(fd: number, addr: SockAddr): void;
+  getsockname(fd: number): SockAddr;
+  getpeername(fd: number): SockAddr;
+  sendto(fd: number, buf: Uint8Array, flags: number, dest_addr: SockAddr | null): number;
+  recvfrom(fd: number, len: number, flags: number): { readonly buf: Uint8Array; readonly src_addr: SockAddr | null };
+  setsockopt(fd: number, level: number, optname: number, optval: Uint8Array): void;
+  getsockopt(fd: number, level: number, optname: number, optlen: number): Uint8Array;
+  shutdown(fd: number, how: number): void;
+  sendmsg(fd: number, msg: SendMessage, flags: number): number;
+  recvmsg(fd: number, msg: ReceiveRequest, flags: number): ReceivedMessage;
+  accept4(fd: number, flags: number): { readonly fd: number; readonly addr: SockAddr };
   wait4(pid: number, options: number): { readonly pid: number; readonly wstatus: number | null; readonly rusage: Rusage | null };
   prlimit64(pid: number, resource: number, new_limit: Rlimit | null): Rlimit;
   renameat2(olddirfd: number, oldpath: Path, newdirfd: number, newpath: Path, flags: number): void;
@@ -922,6 +1145,24 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
     25,
     (_room, [fd, cmd, arg]) => [fd, cmd, arg],
     (result) => result.value
+  ),
+  inotify_init1: spec<Sys["inotify_init1"]>(
+    26,
+    (_room, [flags]) => [flags],
+    (result) => result.value
+  ),
+  inotify_add_watch: spec<Sys["inotify_add_watch"]>(
+    27,
+    (_room, [fd, path, mask]) => {
+      const path_ = cstring(path);
+      return [fd, input(path_), mask];
+    },
+    (result) => result.value
+  ),
+  inotify_rm_watch: spec<Sys["inotify_rm_watch"]>(
+    28,
+    (_room, [fd, wd]) => [fd, wd],
+    () => undefined
   ),
   ioctl: spec<Sys["ioctl"]>(
     29,
@@ -1075,7 +1316,14 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
       const buf_ = fitBytes(buf, room);
       return [fd, input(buf_), buf_.byteLength];
     },
-    (result) => result.value
+    (result) => result.value,
+    {
+      index: 1,
+      rest: ([fd, buf], n) => {
+        const left = advanceBytes(buf, n);
+        return left === undefined ? undefined : [fd, left];
+      }
+    }
   ),
   readv: spec<Sys["readv"]>(
     65,
@@ -1091,7 +1339,14 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
       const buffers_ = fitBuffers(buffers, room - buffers.length * Iovec.size);
       return [fd, iovecIn(buffers_), buffers_.length];
     },
-    (result) => result.value
+    (result) => result.value,
+    {
+      index: 1,
+      rest: ([fd, buffers], n) => {
+        const left = advanceBuffers(buffers, n);
+        return left === undefined ? undefined : [fd, left];
+      }
+    }
   ),
   pread64: spec<Sys["pread64"]>(
     67,
@@ -1107,7 +1362,14 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
       const buf_ = fitBytes(buf, room);
       return [fd, input(buf_), buf_.byteLength, offset];
     },
-    (result) => result.value
+    (result) => result.value,
+    {
+      index: 1,
+      rest: ([fd, buf, offset], n) => {
+        const left = advanceBytes(buf, n);
+        return left === undefined ? undefined : [fd, left, offset + n];
+      }
+    }
   ),
   preadv: spec<Sys["preadv"]>(
     69,
@@ -1123,7 +1385,14 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
       const buffers_ = fitBuffers(buffers, room - buffers.length * Iovec.size);
       return [fd, iovecIn(buffers_), buffers_.length, offset, 0];
     },
-    (result) => result.value
+    (result) => result.value,
+    {
+      index: 1,
+      rest: ([fd, buffers, offset], n) => {
+        const left = advanceBuffers(buffers, n);
+        return left === undefined ? undefined : [fd, left, offset + n];
+      }
+    }
   ),
   ppoll: spec<Sys["ppoll"]>(
     73,
@@ -1201,6 +1470,16 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
   set_tid_address: spec<Sys["set_tid_address"]>(
     96,
     (_room) => [0],
+    (result) => result.value
+  ),
+  futex: spec<Sys["futex"]>(
+    98,
+    (_room, [uaddr, futex_op, val, timeout, uaddr2, val3]) => {
+      const uaddr_ = NuriteoFutexWord.encode(uaddr);
+      const timeout_ = timeout === null ? 0 : typeof timeout === "number" ? timeout : Timespec.encode(timeout);
+      const uaddr2_ = uaddr2 === null ? null : NuriteoFutexWord.encode(uaddr2);
+      return [input(uaddr_), futex_op, val, typeof timeout_ === "number" ? timeout_ : input(timeout_), uaddr2_ === null ? 0 : input(uaddr2_), val3];
+    },
     (result) => result.value
   ),
   nanosleep: spec<Sys["nanosleep"]>(
@@ -1385,6 +1664,122 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
     179,
     (_room) => [output(Sysinfo.size)],
     (result) => Sysinfo.decode(outputAt(result, 0))
+  ),
+  socket: spec<Sys["socket"]>(
+    198,
+    (_room, [domain, type, protocol]) => [domain, type, protocol],
+    (result) => result.value
+  ),
+  socketpair: spec<Sys["socketpair"]>(
+    199,
+    (_room, [domain, type, protocol]) => [domain, type, protocol, output(8)],
+    (result) => {
+      const svView = fields(outputAt(result, 0));
+      return [svView.getInt32(0, true), svView.getInt32(4, true)];
+    }
+  ),
+  bind: spec<Sys["bind"]>(
+    200,
+    (_room, [fd, addr]) => {
+      const addr_ = encodeSockaddr(addr);
+      return [fd, input(addr_), addr_.byteLength];
+    },
+    () => undefined
+  ),
+  listen: spec<Sys["listen"]>(
+    201,
+    (_room, [fd, backlog]) => [fd, backlog],
+    () => undefined
+  ),
+  accept: spec<Sys["accept"]>(
+    202,
+    (_room, [fd]) => [fd, output(SOCKADDR_ROOM), inout(socklen(SOCKADDR_ROOM))],
+    (result) => ({ fd: result.value, addr: sockaddrOut(result, 0) })
+  ),
+  connect: spec<Sys["connect"]>(
+    203,
+    (_room, [fd, addr]) => {
+      const addr_ = encodeSockaddr(addr);
+      return [fd, input(addr_), addr_.byteLength];
+    },
+    () => undefined
+  ),
+  getsockname: spec<Sys["getsockname"]>(
+    204,
+    (_room, [fd]) => [fd, output(SOCKADDR_ROOM), inout(socklen(SOCKADDR_ROOM))],
+    (result) => sockaddrOut(result, 0)
+  ),
+  getpeername: spec<Sys["getpeername"]>(
+    205,
+    (_room, [fd]) => [fd, output(SOCKADDR_ROOM), inout(socklen(SOCKADDR_ROOM))],
+    (result) => sockaddrOut(result, 0)
+  ),
+  sendto: spec<Sys["sendto"]>(
+    206,
+    (room, [fd, buf, flags, dest_addr]) => {
+      const dest_addr_ = dest_addr === null ? null : encodeSockaddr(dest_addr);
+      const buf_ = fitBytes(buf, room - (dest_addr_?.byteLength ?? 0));
+      return [fd, input(buf_), buf_.byteLength, flags, dest_addr_ === null ? 0 : input(dest_addr_), (dest_addr_?.byteLength ?? 0)];
+    },
+    (result) => result.value,
+    {
+      index: 1,
+      rest: ([fd, buf, flags, dest_addr], n) => {
+        const left = advanceBytes(buf, n);
+        return left === undefined ? undefined : [fd, left, flags, dest_addr];
+      }
+    }
+  ),
+  recvfrom: spec<Sys["recvfrom"]>(
+    207,
+    (room, [fd, len, flags]) => {
+      const len_ = fit(len, room - (SOCKADDR_ROOM + 4));
+      return [fd, output(len_), len_, flags, output(SOCKADDR_ROOM), inout(socklen(SOCKADDR_ROOM))];
+    },
+    (result) => ({ buf: written(result, 0), src_addr: sockaddrOrNull(result, 1) })
+  ),
+  setsockopt: spec<Sys["setsockopt"]>(
+    208,
+    (_room, [fd, level, optname, optval]) => [fd, level, optname, input(optval), optval.byteLength],
+    () => undefined
+  ),
+  getsockopt: spec<Sys["getsockopt"]>(
+    209,
+    (_room, [fd, level, optname, optlen]) => [fd, level, optname, output(Math.max(optlen, 0)), inout(socklen(optlen))],
+    (result) => sizedOut(result, 0)
+  ),
+  shutdown: spec<Sys["shutdown"]>(
+    210,
+    (_room, [fd, how]) => [fd, how],
+    () => undefined
+  ),
+  sendmsg: spec<Sys["sendmsg"]>(
+    211,
+    (room, [fd, msg, flags]) => {
+      const msg_ = messageIn(msg, room);
+      return [fd, msg_, flags];
+    },
+    (result) => result.value,
+    {
+      index: 1,
+      rest: ([fd, msg, flags], n) => {
+        const left = advanceMessage(msg, n);
+        return left === undefined ? undefined : [fd, left, flags];
+      }
+    }
+  ),
+  recvmsg: spec<Sys["recvmsg"]>(
+    212,
+    (room, [fd, msg, flags]) => {
+      const msg_ = messageOut(msg, room);
+      return [fd, msg_, flags];
+    },
+    (result) => receivedMessage(result, 0)
+  ),
+  accept4: spec<Sys["accept4"]>(
+    242,
+    (_room, [fd, flags]) => [fd, output(SOCKADDR_ROOM), inout(socklen(SOCKADDR_ROOM)), flags],
+    (result) => ({ fd: result.value, addr: sockaddrOut(result, 0) })
   ),
   wait4: spec<Sys["wait4"]>(
     260,
