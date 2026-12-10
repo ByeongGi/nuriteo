@@ -8,6 +8,7 @@ type Arg = {
   readonly dir: "in" | "out" | "inout";
   readonly size?: Size | "nul";
   readonly count?: { readonly arg: string };
+  readonly lenArg?: string;
   readonly struct?: string;
   readonly nullable?: boolean;
   readonly written?: "ret" | "all" | "on EINTR" | "when ret > 0" | "when a child is reported";
@@ -39,6 +40,10 @@ type Plan = {
   readonly pre?: string;
   readonly fixed?: string;
   readonly variable?: (room: string) => string;
+  /** For an input variable region: what is left of the parameter after `n` bytes went, or undefined. */
+  readonly advance?: (n: string) => string;
+  /** The parameter's value for the frame after `n` bytes went, when it moves with the data. */
+  readonly next?: (n: string) => string;
   readonly frame: string;
 };
 
@@ -48,6 +53,8 @@ type Output = {
   readonly decode: (index: number) => { readonly pre?: string; readonly value: string };
   readonly rest?: boolean;
   readonly consumesRet?: boolean;
+  /** Frame outputs this value reads, from its index on; a sized output reads its buffer and its length word. */
+  readonly spans?: number;
 };
 
 const notice =
@@ -70,8 +77,15 @@ const header = `${notice}
 //
 // Lengths: an input buffer's length argument is its byteLength and is not a parameter; an
 // output's length argument is the requested size. Where the table marks a length, the variable
-// region is clamped to the slot room left after the fixed parts, so the call returns a short
-// count instead of failing; anything that still does not fit fails with E2BIG.`;
+// region is clamped to the slot room left after the fixed parts. A read returns a short count;
+// a write (input data and a count result) goes out in as many frames as it needs, each next
+// frame sent only while the kernel took the whole previous one, and returns the total, so a
+// write larger than a frame is split rather than cut. Anything whose fixed part does not fit
+// fails with E2BIG.
+//
+// Sockets: addresses are SockAddr values (./socket.ts). An address output reserves
+// sockaddr_storage room and decodes the length the kernel stored; a data call (recvfrom) may
+// report none and then yields null. getsockopt takes the option's capacity and returns its bytes.`;
 
 const scalarReaders: Readonly<Record<string, { readonly type: string; readonly width: number; readonly read: (at: string) => string; readonly write: (at: string, value: string) => string }>> = {
   u8: { type: "number", width: 1, read: (at) => `view.getUint8(${at})`, write: (at, value) => `view.setUint8(${at}, ${value});` },
@@ -172,7 +186,8 @@ function sentStructs(table: Table): Set<string> {
       if ((arg.type === "struct" && arg.dir === "in") || (arg.type === "struct_array" && arg.dir === "inout")) {
         sent.add(arg.struct ?? "");
       }
-      if (arg.type === "timespec_pair_or_null") sent.add("timespec");
+      if (arg.type === "timespec_pair_or_null" || arg.type === "futex_timeout") sent.add("timespec");
+      if (arg.type === "futex_word") sent.add(arg.struct ?? "");
       if (arg.type === "spawn_block") {
         sent.add("nuriteo_spawn_attr");
         sent.add("nuriteo_spawn_action");
@@ -186,7 +201,7 @@ function sentStructs(table: Table): Set<string> {
 }
 
 function lengthSource(arg: Arg): string | undefined {
-  return (typeof arg.size === "object" ? arg.size.arg : undefined) ?? arg.count?.arg;
+  return (typeof arg.size === "object" ? arg.size.arg : undefined) ?? arg.count?.arg ?? arg.lenArg;
 }
 
 type Planned = { readonly plans: readonly Plan[]; readonly outputs: readonly Output[] };
@@ -208,6 +223,12 @@ function planArgs(call: Call): Planned {
       if (target.type === "sigset") return { frame: "8" };
       if (target.type === "bytes" && target.dir === "in") return { frame: `${target.name}_.byteLength` };
       if (target.type === "spawn_block") return { frame: `${target.name}_.byteLength` };
+      if (target.type === "sockaddr") {
+        return { frame: target.nullable ? `(${target.name}_?.byteLength ?? 0)` : `${target.name}_.byteLength` };
+      }
+      if (target.type === "sockopt_in") return { frame: `${target.name}.byteLength` };
+      if (target.type === "sockaddr_out") return { frame: `inout(socklen(SOCKADDR_ROOM))` };
+      if (target.type === "sockopt_out") return { param: `${name}: number`, frame: `inout(socklen(${name}))` };
       const cap = typeof target.size === "object" ? target.size.max : undefined;
       if (target.type === "bytes" && target.dir === "out" && cap !== undefined) return { frame: `${cap}` };
       if (target.type === "struct_array" && target.dir === "inout") return { frame: `${target.name}.length` };
@@ -257,6 +278,7 @@ function planArgs(call: Call): Planned {
           return {
             param: "buffers: readonly Uint8Array[]",
             variable: (available) => `const buffers_ = fitBuffers(buffers, ${room(available)});`,
+            advance: (n) => `advanceBuffers(buffers, ${n})`,
             frame: "iovecIn(buffers_)"
           };
         }
@@ -316,6 +338,68 @@ function planArgs(call: Call): Planned {
       }
       case "spawn_block":
         return { param: `${name}: SpawnBlock`, pre: `const ${name}_ = spawnBlock(${name});`, fixed: `${name}_.byteLength`, frame: `input(${name}_)` };
+      case "sockaddr":
+        if (arg.nullable) {
+          return {
+            param: `${name}: SockAddr | null`,
+            pre: `const ${name}_ = ${name} === null ? null : encodeSockaddr(${name});`,
+            fixed: `(${name}_?.byteLength ?? 0)`,
+            frame: `${name}_ === null ? 0 : input(${name}_)`
+          };
+        }
+        return { param: `${name}: SockAddr`, pre: `const ${name}_ = encodeSockaddr(${name});`, fixed: `${name}_.byteLength`, frame: `input(${name}_)` };
+      case "sockaddr_out": {
+        const reported = call.ret === "count";
+        outputs.push({
+          name,
+          type: reported ? "SockAddr | null" : "SockAddr",
+          decode: (index) => ({ value: `${reported ? "sockaddrOrNull" : "sockaddrOut"}(result, ${index})` }),
+          spans: 2
+        });
+        return { fixed: "(SOCKADDR_ROOM + 4)", frame: "output(SOCKADDR_ROOM)" };
+      }
+      case "sockopt_in":
+        return { param: `${name}: Uint8Array`, fixed: `${name}.byteLength`, frame: `input(${name})` };
+      case "sockopt_out": {
+        const length = arg.lenArg ?? "";
+        outputs.push({ name, type: "Uint8Array", decode: (index) => ({ value: `sizedOut(result, ${index})` }), spans: 2 });
+        return { frame: `output(Math.max(${length}, 0))` };
+      }
+      case "msghdr_in":
+        return {
+          param: `${name}: SendMessage`,
+          variable: (room) => `const ${name}_ = messageIn(${name}, ${room});`,
+          advance: (n) => `advanceMessage(${name}, ${n})`,
+          frame: `${name}_`
+        };
+      case "msghdr_out":
+        outputs.push({
+          name,
+          type: "ReceivedMessage",
+          decode: (index) => ({ value: `receivedMessage(result, ${index})` }),
+          rest: true,
+          consumesRet: true
+        });
+        return { param: `${name}: ReceiveRequest`, variable: (room) => `const ${name}_ = messageOut(${name}, ${room});`, frame: `${name}_` };
+      case "futex_word": {
+        const type = structOf(call, arg);
+        if (arg.nullable) {
+          return {
+            param: `${name}: ${type} | null`,
+            pre: `const ${name}_ = ${name} === null ? null : ${type}.encode(${name});`,
+            fixed: `(${name}_?.byteLength ?? 0)`,
+            frame: `${name}_ === null ? 0 : input(${name}_)`
+          };
+        }
+        return { param: `${name}: ${type}`, pre: `const ${name}_ = ${type}.encode(${name});`, fixed: `${name}_.byteLength`, frame: `input(${name}_)` };
+      }
+      case "futex_timeout":
+        return {
+          param: `${name}: Timespec | number | null`,
+          pre: `const ${name}_ = ${name} === null ? 0 : typeof ${name} === "number" ? ${name} : Timespec.encode(${name});`,
+          fixed: `(typeof ${name}_ === "number" ? 0 : ${name}_.byteLength)`,
+          frame: `typeof ${name}_ === "number" ? ${name}_ : input(${name}_)`
+        };
       case "bytes":
         return planBytes(call, arg, outputs);
       case "ioctl_request":
@@ -324,6 +408,7 @@ function planArgs(call: Call): Planned {
         outputs.push({ name, type: "Uint8Array", decode: () => ({ value: "result.outputs[0]?.slice() ?? new Uint8Array()" }) });
         return { frame: "ioctlArg(request)" };
       default:
+        if (arg.type === "off") return { param: `${name}: number`, next: (n) => `${name} + ${n}`, frame: name };
         return { param: `${name}: number`, frame: name };
     }
   };
@@ -336,7 +421,12 @@ function planBytes(call: Call, arg: Arg, outputs: Output[]): Plan {
   const size = typeof arg.size === "object" ? arg.size : {};
   if (arg.dir === "in") {
     if (size.arg === undefined) throw new Error(`${call.name}.${name}: input bytes need a length argument`);
-    return { param: `${name}: Uint8Array`, variable: (room) => `const ${name}_ = fitBytes(${name}, ${room});`, frame: `input(${name}_)` };
+    return {
+      param: `${name}: Uint8Array`,
+      variable: (room) => `const ${name}_ = fitBytes(${name}, ${room});`,
+      advance: (n) => `advanceBytes(${name}, ${n})`,
+      frame: `input(${name}_)`
+    };
   }
   if (arg.dir !== "out") throw new Error(`${call.name}.${name}: inout bytes are not supported`);
   const records = arg.records;
@@ -420,7 +510,12 @@ function callTs(call: Call, planned: Planned): { readonly signature: string; rea
   });
 
   const params = plans.flatMap((plan) => (plan.param === undefined ? [] : [plan.param]));
-  const values = outputs.map((output, index) => ({ ...output, index }));
+  let span = 0;
+  const values = outputs.map((output) => {
+    const index = span;
+    span += output.spans ?? 1;
+    return { ...output, index };
+  });
   const retName = call.retName ?? "ret";
   const yieldsRet = call.ret !== "zero" && !outputs.some((output) => output.consumesRet);
   if (yieldsRet && outputs.length > 0 && call.retName === undefined) {
@@ -475,10 +570,25 @@ function callTs(call: Call, planned: Planned): { readonly signature: string; rea
     pre.length === 0
       ? `(${room}${argsPattern}) => ${frame}`
       : `(${room}${argsPattern}) => {\n${pre.map((line) => `    ${line}`).join("\n")}\n    return ${frame};\n  }`;
+  const split = splitTs(call, plans, names);
   return {
     signature: `  ${call.name}(${params.join(", ")}): ${returnType};`,
-    spec: `  ${call.name}: spec<Sys[${JSON.stringify(call.name)}]>(\n    ${call.nr},\n    ${encode.replaceAll("\n", "\n  ")},\n    ${decode.replaceAll("\n", "\n  ")}\n  )`
+    spec: `  ${call.name}: spec<Sys[${JSON.stringify(call.name)}]>(\n    ${call.nr},\n    ${encode.replaceAll("\n", "\n  ")},\n    ${decode.replaceAll("\n", "\n  ")}${split === undefined ? "" : `,\n    ${split}`}\n  )`
   };
+}
+
+/** A write's next frame: the frame argument carrying the data and the arguments after `n` bytes went. */
+function splitTs(call: Call, plans: readonly Plan[], names: readonly string[]): string | undefined {
+  const index = plans.findIndex((plan) => plan.advance !== undefined);
+  const data = plans[index];
+  if (data?.advance === undefined || call.ret !== "count") return undefined;
+  const next = plans.flatMap((plan) => {
+    if (plan.param === undefined) return [];
+    if (plan === data) return ["left"];
+    const [name = ""] = plan.param.split(":");
+    return [plan.next?.("n") ?? name];
+  });
+  return `{\n      index: ${index},\n      rest: ([${names.join(", ")}], n) => {\n        const left = ${data.advance("n")};\n        return left === undefined ? undefined : [${next.join(", ")}];\n      }\n    }`;
 }
 
 function shapeSize(table: Table, size: Size): number {
@@ -621,6 +731,7 @@ import type { FrameArg } from "../kernel-channel/frame.ts";
 import { inout, input, iovecIn, iovecOut, output } from "../kernel-channel/frame.ts";
 import type { CallSpec, Path, StructCodec, StructDecoder } from "./runtime.ts";
 import {
+  advanceBytes,
   concat,
   cstr,
   cstring,
@@ -642,6 +753,20 @@ import {
   u64Bytes,
   written
 } from "./runtime.ts";
+import type { ReceivedMessage, ReceiveRequest, SendMessage, SockAddr } from "./socket.ts";
+import {
+  advanceBuffers,
+  advanceMessage,
+  encodeSockaddr,
+  messageIn,
+  messageOut,
+  receivedMessage,
+  SOCKADDR_ROOM,
+  sizedOut,
+  sockaddrOrNull,
+  sockaddrOut,
+  socklen
+} from "./socket.ts";
 
 ${structs}
 

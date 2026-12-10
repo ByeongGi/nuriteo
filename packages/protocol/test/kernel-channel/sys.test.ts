@@ -3,11 +3,15 @@ import assert from "node:assert/strict";
 import { publish, takeResponse } from "../../src/kernel-channel/client-slot.ts";
 import type { Decode } from "../../src/kernel-channel/client-slot.ts";
 import { ERRNO, SyscallError } from "../../src/kernel-channel/errors.ts";
-import { decodeRequest, FRAME, writeRet } from "../../src/kernel-channel/frame.ts";
+import { decodeRequest, FRAME, FRAME_FIELD, writeRet } from "../../src/kernel-channel/frame.ts";
 import type { DecodedRequest, FrameArg } from "../../src/kernel-channel/frame.ts";
 import { createChannel, createDoorbell, isTaskId, SLOT_STATE } from "../../src/kernel-channel/layout.ts";
 import type { Channel, SlotName } from "../../src/kernel-channel/layout.ts";
+import { readFileSync } from "node:fs";
+
 import { asyncSys, EpollEvent, parkSys, Pollfd, Stat, syncSys } from "../../src/sys/index.ts";
+import { decodeSockaddr, encodeSockaddr, inotifyEvents } from "../../src/sys/socket.ts";
+import type { SockAddr } from "../../src/sys/socket.ts";
 import type { Sys } from "../../src/sys/index.ts";
 
 type Kernel = (request: DecodedRequest) => number;
@@ -229,8 +233,30 @@ const text = new TextDecoder();
   assert.deepEqual([...kept], Array(8).fill(0x61), "bytes a call returned outlive the next call on the slot");
 
   kernel.handler = (request) => Number(arg(request, 2));
-  assert.equal(sys.write(1, new Uint8Array(1000).fill(0x62)), room, "write returns a short count");
-  assert.equal(kernel.last.inLen, room);
+  const before = kernel.frames.length;
+  assert.equal(sys.write(1, new Uint8Array(1000).fill(0x62)), 1000, "a write larger than the slot is split, not cut");
+  assert.equal(kernel.frames.length - before, Math.ceil(1000 / room), "one frame per slot's worth");
+  assert.equal(kernel.last.inLen, 1000 % room);
+
+  let calls = 0;
+  kernel.handler = (request) => (++calls === 2 ? 10 : Number(arg(request, 2)));
+  assert.equal(sys.write(1, new Uint8Array(1000)), room + 10, "a short count ends the split write");
+  assert.equal(calls, 2);
+
+  calls = 0;
+  kernel.handler = (request) => (++calls === 2 ? -ERRNO.EAGAIN : Number(arg(request, 2)));
+  assert.equal(sys.write(1, new Uint8Array(1000)), room, "an error after the first frame returns the bytes written");
+
+  kernel.handler = () => -ERRNO.EPIPE;
+  assert.throws(() => sys.write(1, new Uint8Array(1000)), (error) => error instanceof SyscallError && error.errno === ERRNO.EPIPE);
+
+  const offsets: bigint[] = [];
+  kernel.handler = (request) => {
+    offsets.push(arg(request, 3));
+    return Number(arg(request, 2));
+  };
+  assert.equal(sys.pwrite64(1, new Uint8Array(150), 1000), 150);
+  assert.deepEqual(offsets, [1000n, 1064n, 1128n], "pwrite64 moves its offset with each frame");
 
   kernel.handler = (request) => {
     const count = Number(arg(request, 2));
@@ -258,7 +284,7 @@ const text = new TextDecoder();
       0
     );
   };
-  assert.equal(sys.writev(1, [new Uint8Array(40), new Uint8Array(40)]), room - 32, "writev returns a short count");
+  assert.equal(sys.writev(1, [new Uint8Array(40), new Uint8Array(40)]), 80, "writev is split across frames too");
 
   assert.throws(
     () => sys.fstat(3),
@@ -328,6 +354,136 @@ const text = new TextDecoder();
     return 1;
   };
   assert.deepEqual(await parked.epoll_pwait(3, 1, -1, null), [{ events: 1, data: 0n }], "the park flavor uses the park slot");
+}
+
+function goldenFrame(prefix: string): Uint8Array {
+  const line = readFileSync(new URL("./golden-frames.txt", import.meta.url), "utf8")
+    .split("\n")
+    .find((entry) => entry.startsWith(prefix));
+  const hex = line?.split("|")[2]?.replaceAll(" ", "").trim();
+  if (hex === undefined) throw new Error(`no golden record ${prefix}`);
+  return Uint8Array.from(hex.match(/../g) ?? [], (pair) => Number.parseInt(pair, 16));
+}
+
+/** A frame with its tid and ret zeroed, to compare with a golden record of any task after the reply. */
+function withoutTid(frame: Uint8Array): Uint8Array {
+  const copy = frame.slice();
+  copy.fill(0, FRAME_FIELD.tid, FRAME_FIELD.tid + 4);
+  copy.fill(0, FRAME_FIELD.ret, FRAME_FIELD.ret + 8);
+  return copy;
+}
+
+{
+  const addresses: readonly [SockAddr, number][] = [
+    [{ family: "unix", path: "/tmp/s" }, 9],
+    [{ family: "unix", path: "\0hidden" }, 9],
+    [{ family: "unix", path: "" }, 2],
+    [{ family: "inet", address: "127.0.0.1", port: 8080 }, 16],
+    [{ family: "inet6", address: "::1", port: 443, flowinfo: 0, scopeId: 0 }, 28],
+    [{ family: "inet6", address: "::ffff:127.0.0.1", port: 1, flowinfo: 0, scopeId: 0 }, 28],
+    [{ family: "inet6", address: "fe80::1:0:0:2", port: 2, flowinfo: 7, scopeId: 3 }, 28],
+    [{ family: "inet6", address: "2001:db8::", port: 3, flowinfo: 0, scopeId: 0 }, 28]
+  ];
+  for (const [addr, length] of addresses) {
+    const bytes = encodeSockaddr(addr);
+    assert.equal(bytes.byteLength, length, `${JSON.stringify(addr)} has the length Linux expects`);
+    assert.deepEqual(decodeSockaddr(bytes), addr, `${JSON.stringify(addr)} round-trips`);
+  }
+  assert.deepEqual(
+    decodeSockaddr(encodeSockaddr({ family: "inet6", address: "0:0:0:0:0:0:0:1", port: 0 })),
+    { family: "inet6", address: "::1", port: 0, flowinfo: 0, scopeId: 0 },
+    "IPv6 text comes back in RFC 5952 form"
+  );
+  assert.deepEqual([...encodeSockaddr({ family: "inet", address: "127.0.0.1", port: 8080 }).subarray(0, 8)], [2, 0, 0x1f, 0x90, 127, 0, 0, 1]);
+  for (const bad of [
+    { family: "inet", address: "256.0.0.1", port: 1 },
+    { family: "inet", address: "127.0.0.1", port: 65536 },
+    { family: "inet6", address: "1::2::3", port: 1 },
+    { family: "unix", path: "x".repeat(108) }
+  ] as const) {
+    assert.throws(() => encodeSockaddr(bad), TypeError, `${JSON.stringify(bad)} is refused`);
+  }
+}
+
+{
+  const kernel = new FakeKernel(4096);
+  const sys = kernel.sys();
+  kernel.handler = () => 3;
+  sys.sendmsg(3, { name: { family: "inet", address: "127.0.0.1", port: 8080 }, iov: [utf8.encode("hi"), utf8.encode("\n")], control: [{ type: "rights", fds: [5] }] }, 0);
+  const sent = kernel.channel.slots.sync.frame.bytes.slice(0, FRAME.headerLength + kernel.last.inLen + kernel.last.outLen);
+  assert.deepEqual(withoutTid(sent), withoutTid(goldenFrame("sendmsg: name, control")), "sys.sendmsg lays out the golden sendmsg frame");
+
+  kernel.handler = (request) => {
+    const header = view(request.output(arg(request, 1), 56));
+    const name = request.output(header.getBigInt64(0, true), 128);
+    name.set(encodeSockaddr({ family: "unix", path: "/run/peer" }));
+    header.setUint32(8, 2 + 10, true);
+    const iov = view(request.input(header.getBigInt64(16, true), 32));
+    request.output(iov.getBigInt64(0, true), 4).set(utf8.encode("abcd"));
+    request.output(iov.getBigInt64(16, true), 2).set(utf8.encode("ef"));
+    const control = view(request.output(header.getBigInt64(32, true), 24));
+    control.setBigUint64(0, 20n, true);
+    control.setInt32(8, 1, true);
+    control.setInt32(12, 1, true);
+    control.setInt32(16, 7, true);
+    header.setBigUint64(40, 24n, true);
+    header.setInt32(48, 8, true);
+    return 6;
+  };
+  const message = sys.recvmsg(3, { lengths: [4, 8], control: 24 }, 0);
+  assert.deepEqual(message, {
+    count: 6,
+    name: { family: "unix", path: "/run/peer" },
+    iov: [utf8.encode("abcd"), utf8.encode("ef")],
+    control: [{ type: "rights", fds: [7] }],
+    flags: 8
+  });
+
+  kernel.handler = (request) => {
+    request.output(arg(request, 1), 128).set(encodeSockaddr({ family: "inet6", address: "::1", port: 9 }));
+    view(request.output(arg(request, 2), 4)).setUint32(0, 28, true);
+    return 5;
+  };
+  assert.deepEqual(sys.accept4(3, 0), { fd: 5, addr: { family: "inet6", address: "::1", port: 9, flowinfo: 0, scopeId: 0 } });
+  assert.equal(view(kernel.last.output(arg(kernel.last, 2), 4)).getUint32(0, true), 28);
+
+  kernel.handler = (request) => {
+    request.output(arg(request, 1), 3).set(utf8.encode("xyz"));
+    view(request.output(arg(request, 5), 4)).setUint32(0, 0, true);
+    return 3;
+  };
+  assert.deepEqual(sys.recvfrom(3, 16, 0), { buf: utf8.encode("xyz"), src_addr: null }, "recvfrom reports no address on a connected stream");
+
+  kernel.handler = (request) => {
+    request.output(arg(request, 3), 4).set([1, 0, 0, 0]);
+    view(request.output(arg(request, 4), 4)).setUint32(0, 4, true);
+    return 0;
+  };
+  assert.deepEqual(sys.getsockopt(3, 1, 4, 8), new Uint8Array([1, 0, 0, 0]), "getsockopt returns the bytes the kernel wrote");
+
+  kernel.handler = () => 0;
+  sys.futex({ addr: 0x1000n, value: 7 }, 0, 7, { tv_sec: 1, tv_nsec: 0 }, null, 0);
+  const futex = kernel.channel.slots.sync.frame.bytes.slice(0, FRAME.headerLength + kernel.last.inLen + kernel.last.outLen);
+  assert.deepEqual(withoutTid(futex), withoutTid(goldenFrame("futex:")), "sys.futex lays out the golden futex frame");
+}
+
+{
+  const record = (wd: number, mask: number, cookie: number, name: string, padded: number): Uint8Array => {
+    const bytes = new Uint8Array(16 + padded);
+    const fields = view(bytes);
+    fields.setInt32(0, wd, true);
+    fields.setUint32(4, mask, true);
+    fields.setUint32(8, cookie, true);
+    fields.setUint32(12, padded, true);
+    bytes.set(utf8.encode(name), 16);
+    return bytes;
+  };
+  const events = inotifyEvents(new Uint8Array([...record(1, 0x100, 0, "a.txt", 16), ...record(1, 0x40, 9, "", 0)]));
+  assert.deepEqual(events, [
+    { wd: 1, mask: 0x100, cookie: 0, name: "a.txt" },
+    { wd: 1, mask: 0x40, cookie: 9, name: "" }
+  ]);
+  assert.throws(() => inotifyEvents(record(1, 2, 0, "x", 16).subarray(0, 20)), RangeError);
 }
 
 console.log("kernel-channel sys test ok");

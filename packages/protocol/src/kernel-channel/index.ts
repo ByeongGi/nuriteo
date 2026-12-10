@@ -10,6 +10,8 @@ export {
   input,
   iovecIn,
   iovecOut,
+  msghdrIn,
+  msghdrOut,
   output,
   replyOutputLength,
   retSizedTailStart
@@ -21,6 +23,8 @@ export type {
   FrameInput,
   FrameIovecIn,
   FrameIovecOut,
+  FrameMsghdrIn,
+  FrameMsghdrOut,
   FrameOutput,
   FrameRequest
 } from "./frame.ts";

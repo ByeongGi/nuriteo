@@ -4620,7 +4620,8 @@
           "size": {
             "fixed": 8
           },
-          "written": "all"
+          "written": "all",
+          "records": "i32"
         }
       ],
       "ret": "zero"
@@ -4695,7 +4696,8 @@
           "written": "all"
         }
       ],
-      "ret": "fd"
+      "ret": "fd",
+      "retName": "fd"
     },
     {
       "name": "connect",
@@ -4929,7 +4931,7 @@
         },
         {
           "name": "optval",
-          "type": "sockaddr_out",
+          "type": "sockopt_out",
           "dir": "out",
           "lenArg": "optlen",
           "nullable": true,
@@ -5186,7 +5188,8 @@
           "dir": "in"
         }
       ],
-      "ret": "fd"
+      "ret": "fd",
+      "retName": "fd"
     },
     {
       "name": "recvmmsg",

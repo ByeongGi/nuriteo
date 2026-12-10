@@ -352,7 +352,7 @@ function argField(call, arg, index) {
     if (arg.nullable) return { type: "Option<&'f [u8]>", borrows: true, decode: `r.sockaddr_or_null(${raw}, ${length})?` };
     return { type: "&'f [u8]", borrows: true, decode: `r.sockaddr(${raw}, ${length})?` };
   }
-  if (arg.type === "sockaddr_out") {
+  if (arg.type === "sockaddr_out" || arg.type === "sockopt_out") {
     return { type: "Option<SizedOut<'f>>", borrows: true, decode: `r.sized_out(${raw}, a[${argIndex(call, arg.lenArg)}])?` };
   }
   if (arg.type === "sockopt_in") {
