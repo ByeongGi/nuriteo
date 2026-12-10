@@ -1,33 +1,19 @@
 import { ERRNO, FrameError } from "./errors.ts";
+import { FRAME, FRAME_FIELD } from "./generated.ts";
 
-// Mirrors the "frame" block of packages/protocol/syscalls.json and the field offsets of
-// crates/system-core/src/abi/frame.rs. The integration step generates these from the table.
-export const FRAME = Object.freeze({
-  magic: 0x4e4f4343,
-  abiVersion: 2,
-  headerLength: 80,
-  maxDataLength: 1024 * 1024,
-  argCount: 6
-});
-
-export const FRAME_FIELD = Object.freeze({
-  magic: 0,
-  abi: 4,
-  flags: 6,
-  nr: 8,
-  tid: 12,
-  args: 16,
-  ret: 64,
-  inLen: 72,
-  outLen: 76
-});
+export { FRAME, FRAME_FIELD };
 
 const I64_BYTES = 8;
+const IOVEC_BYTES = 16;
 const TWO_POW_32 = 2 ** 32;
 
 export type FrameInput = { readonly kind: "in"; readonly bytes: Uint8Array };
 export type FrameOutput = { readonly kind: "out"; readonly length: number };
-export type FrameArg = number | bigint | FrameInput | FrameOutput;
+export type FrameInout = { readonly kind: "inout"; readonly bytes: Uint8Array };
+export type FrameIovecIn = { readonly kind: "iovecIn"; readonly buffers: readonly Uint8Array[] };
+export type FrameIovecOut = { readonly kind: "iovecOut"; readonly lengths: readonly number[] };
+export type FrameRegionArg = FrameInput | FrameOutput | FrameInout | FrameIovecIn | FrameIovecOut;
+export type FrameArg = number | bigint | FrameRegionArg;
 
 export function input(bytes: Uint8Array): FrameInput {
   return { kind: "in", bytes };
@@ -35,6 +21,21 @@ export function input(bytes: Uint8Array): FrameInput {
 
 export function output(length: number): FrameOutput {
   return { kind: "out", length };
+}
+
+/** Bytes the kernel reads and then overwrites, placed in the output region like `FrameBuilder::inout`. */
+export function inout(bytes: Uint8Array): FrameInout {
+  return { kind: "inout", bytes };
+}
+
+/** Like `FrameBuilder::input_iovec`: the buffers, then the `iovec` array the argument points at. */
+export function iovecIn(buffers: readonly Uint8Array[]): FrameIovecIn {
+  return { kind: "iovecIn", buffers };
+}
+
+/** Like `FrameBuilder::output_iovec`: an `iovec` array in the input region over output buffers. */
+export function iovecOut(lengths: readonly number[]): FrameIovecOut {
+  return { kind: "iovecOut", lengths };
 }
 
 export type FrameRequest = {
@@ -59,38 +60,65 @@ export function frameView(buffer: ArrayBufferLike, byteOffset: number, byteLengt
   };
 }
 
-export function requestLength(args: readonly FrameArg[]): number {
-  let data = 0;
-  for (const arg of args) {
-    if (typeof arg === "object") data += arg.kind === "in" ? arg.bytes.byteLength : arg.length;
+function outputLength(length: number): number {
+  if (!Number.isSafeInteger(length) || length < 0) {
+    throw new FrameError(ERRNO.EINVAL, `invalid output length ${length}`);
   }
-  return FRAME.headerLength + data;
+  return length;
+}
+
+function totalLength(lengths: readonly number[]): number {
+  return lengths.reduce((sum, length) => sum + length, 0);
+}
+
+function regionLengths(arg: FrameRegionArg): { readonly input: number; readonly output: number } {
+  switch (arg.kind) {
+    case "in":
+      return { input: arg.bytes.byteLength, output: 0 };
+    case "out":
+      return { input: 0, output: outputLength(arg.length) };
+    case "inout":
+      return { input: 0, output: arg.bytes.byteLength };
+    case "iovecIn":
+      return {
+        input: totalLength(arg.buffers.map((buffer) => buffer.byteLength)) + arg.buffers.length * IOVEC_BYTES,
+        output: 0
+      };
+    case "iovecOut":
+      return { input: arg.lengths.length * IOVEC_BYTES, output: totalLength(arg.lengths.map(outputLength)) };
+  }
+}
+
+function dataLengths(args: readonly FrameArg[]): { readonly input: number; readonly output: number } {
+  let input = 0;
+  let output = 0;
+  for (const arg of args) {
+    if (typeof arg !== "object") continue;
+    const lengths = regionLengths(arg);
+    input += lengths.input;
+    output += lengths.output;
+  }
+  return { input, output };
+}
+
+export function requestLength(args: readonly FrameArg[]): number {
+  const { input, output } = dataLengths(args);
+  return FRAME.headerLength + input + output;
 }
 
 /**
  * Encodes like `FrameBuilder::build` when the builder is called in argument order: inputs are
  * laid out in argument order after the header, outputs in argument order after the inputs, and
  * each pointer argument holds its byte offset from the frame start. The output region is not
- * cleared, so its bytes are unspecified until the kernel writes them.
+ * cleared, so bytes the caller did not place there are unspecified until the kernel writes them.
+ * `outputs` lists every output span in argument order, one per buffer of an `iovecOut`.
  */
 export function encodeRequestInto(target: FrameView, request: FrameRequest): EncodedFrame {
   const { args } = request;
   if (args.length > FRAME.argCount) {
     throw new FrameError(ERRNO.EINVAL, `a frame carries at most ${FRAME.argCount} arguments`);
   }
-  let inLen = 0;
-  let outLen = 0;
-  for (const arg of args) {
-    if (typeof arg !== "object") continue;
-    if (arg.kind === "in") {
-      inLen += arg.bytes.byteLength;
-    } else {
-      if (!Number.isSafeInteger(arg.length) || arg.length < 0) {
-        throw new FrameError(ERRNO.EINVAL, `invalid output length ${arg.length}`);
-      }
-      outLen += arg.length;
-    }
-  }
+  const { input: inLen, output: outLen } = dataLengths(args);
   const length = FRAME.headerLength + inLen + outLen;
   if (inLen + outLen > FRAME.maxDataLength || length > target.bytes.byteLength) {
     throw new FrameError(ERRNO.E2BIG, `frame of ${length} bytes exceeds the ${target.bytes.byteLength}-byte slot`);
@@ -110,21 +138,57 @@ export function encodeRequestInto(target: FrameView, request: FrameRequest): Enc
   let inCursor = FRAME.headerLength;
   let outCursor = outStart;
   const outputs: OutputSpan[] = [];
+  const pushInput = (data: Uint8Array): number => {
+    const offset = inCursor;
+    bytes.set(data, offset);
+    inCursor += data.byteLength;
+    return offset;
+  };
+  const pushOutput = (outputLength: number): number => {
+    const offset = outCursor;
+    outputs.push({ offset, length: outputLength });
+    outCursor += outputLength;
+    return offset;
+  };
+  const pushIovec = (base: number, iovLength: number): void => {
+    setI64(view, inCursor, base);
+    setI64(view, inCursor + I64_BYTES, iovLength);
+    inCursor += IOVEC_BYTES;
+  };
   for (let index = 0; index < FRAME.argCount; index += 1) {
     const at = FRAME_FIELD.args + index * I64_BYTES;
     const arg = args[index] ?? 0;
     if (typeof arg === "number") {
       setI64(view, at, arg);
-    } else if (typeof arg === "bigint") {
+      continue;
+    }
+    if (typeof arg === "bigint") {
       view.setBigInt64(at, arg, true);
-    } else if (arg.kind === "in") {
-      setI64(view, at, inCursor);
-      bytes.set(arg.bytes, inCursor);
-      inCursor += arg.bytes.byteLength;
-    } else {
-      setI64(view, at, outCursor);
-      outputs.push({ offset: outCursor, length: arg.length });
-      outCursor += arg.length;
+      continue;
+    }
+    switch (arg.kind) {
+      case "in":
+        setI64(view, at, pushInput(arg.bytes));
+        break;
+      case "out":
+        setI64(view, at, pushOutput(arg.length));
+        break;
+      case "inout": {
+        const offset = pushOutput(arg.bytes.byteLength);
+        bytes.set(arg.bytes, offset);
+        setI64(view, at, offset);
+        break;
+      }
+      case "iovecIn": {
+        const entries = arg.buffers.map((buffer) => ({ base: pushInput(buffer), length: buffer.byteLength }));
+        setI64(view, at, inCursor);
+        for (const entry of entries) pushIovec(entry.base, entry.length);
+        break;
+      }
+      case "iovecOut":
+        setI64(view, at, inCursor);
+        for (const iovLength of arg.lengths) pushIovec(pushOutput(iovLength), iovLength);
+        break;
     }
   }
   return { length, outputs };

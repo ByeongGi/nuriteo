@@ -1,18 +1,25 @@
-export const ERRNO = Object.freeze({
-  EINTR: 4,
-  EIO: 5,
-  E2BIG: 7,
-  EAGAIN: 11,
-  EFAULT: 14,
-  EINVAL: 22,
-  ENOSYS: 38
-});
+import { ERRNO, SYSCALL_NUMBERS } from "../syscall-abi.ts";
+
+export { ERRNO };
+
+const ERRNO_NAMES: ReadonlyMap<number, string> = new Map(Object.entries(ERRNO).map(([name, value]) => [value, name]));
+const SYSCALL_NAMES: ReadonlyMap<number, string> = new Map(
+  Object.entries(SYSCALL_NUMBERS).map(([name, nr]) => [nr, name])
+);
+
+function syscallName(nr: number): string {
+  return SYSCALL_NAMES.get(nr) ?? `syscall ${nr}`;
+}
+
+function errnoName(errno: number): string {
+  return ERRNO_NAMES.get(errno) ?? "errno";
+}
 
 export class SyscallError extends Error {
   readonly errno: number;
   readonly nr: number;
 
-  constructor(nr: number, errno: number, message = `syscall ${nr} failed with errno ${errno}`) {
+  constructor(nr: number, errno: number, message = `${syscallName(nr)} failed: ${errnoName(errno)} (${errno})`) {
     super(message);
     this.name = "SyscallError";
     this.nr = nr;

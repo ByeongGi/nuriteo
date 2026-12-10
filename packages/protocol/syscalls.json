@@ -17,7 +17,18 @@
     "abiVersion": 2,
     "headerLength": 80,
     "maxDataLength": 1048576,
-    "argCount": 6
+    "argCount": 6,
+    "fields": {
+      "magic": 0,
+      "abi": 4,
+      "flags": 6,
+      "nr": 8,
+      "tid": 12,
+      "args": 16,
+      "ret": 64,
+      "inLen": 72,
+      "outLen": 76
+    }
   },
   "errno": {
     "EPERM": 1,
@@ -1156,7 +1167,7 @@
           "dir": "in"
         }
       ],
-      "ret": "count"
+      "ret": "fd"
     },
     {
       "name": "epoll_create1",
@@ -1169,7 +1180,7 @@
           "dir": "in"
         }
       ],
-      "ret": "count"
+      "ret": "fd"
     },
     {
       "name": "epoll_ctl",
@@ -1202,7 +1213,7 @@
           "nullable": true
         }
       ],
-      "ret": "count"
+      "ret": "zero"
     },
     {
       "name": "epoll_pwait",
@@ -1834,7 +1845,8 @@
           "size": {
             "fixed": 8
           },
-          "written": "all"
+          "written": "all",
+          "records": "i32"
         },
         {
           "name": "flags",
@@ -1842,7 +1854,7 @@
           "dir": "in"
         }
       ],
-      "ret": "count"
+      "ret": "zero"
     },
     {
       "name": "quotactl",
@@ -2211,7 +2223,8 @@
           "sizeOf": "sigmask"
         }
       ],
-      "ret": "count"
+      "ret": "count",
+      "retName": "ready"
     },
     {
       "name": "signalfd4",
@@ -2504,7 +2517,7 @@
           "written": "on EINTR"
         }
       ],
-      "ret": "count"
+      "ret": "zero"
     },
     {
       "name": "getitimer",
@@ -2644,7 +2657,7 @@
           "written": "on EINTR"
         }
       ],
-      "ret": "count"
+      "ret": "zero"
     },
     {
       "name": "syslog",

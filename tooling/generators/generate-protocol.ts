@@ -1,6 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { kernelChannelTs } from "./generate-kernel-channel.ts";
+import { sysTs } from "./generate-sys.ts";
+
 const checkOnly = process.argv.includes("--check");
 const schemaPath = path.resolve("packages/protocol/schema.json");
 const schema = JSON.parse(fs.readFileSync(schemaPath, "utf8"));
@@ -669,6 +672,8 @@ const outputs = [
   ["packages/protocol/src/syscall-abi.ts", abiTs],
   ["packages/protocol/syscall-status.md", statusMd],
   ["crates/system-conformance/tests/abi_matches_libc.rs", libcTest],
+  ["packages/protocol/src/kernel-channel/generated.ts", kernelChannelTs(table)],
+  ["packages/protocol/src/sys/generated.ts", sysTs(table)],
 ];
 
 if (checkOnly) {

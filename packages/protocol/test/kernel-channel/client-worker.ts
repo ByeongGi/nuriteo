@@ -136,8 +136,13 @@ const scripts: Readonly<Record<string, (target: Channel) => Message | Promise<Me
 
 const script = scripts[str(data, "script")];
 if (script === undefined) throw new Error(`unknown client script ${str(data, "script")}`);
+// Node does not keep a worker alive for a pending Atomics.waitAsync, so a parked call would
+// otherwise let the worker exit before the kernel answers.
+const keepAlive = setInterval(() => undefined, 60_000);
 try {
   port.postMessage({ kind: "result", ...(await script(channel)) });
 } catch (error) {
   port.postMessage({ kind: "error", ...errorFields(error) });
+} finally {
+  clearInterval(keepAlive);
 }
