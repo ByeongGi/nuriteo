@@ -23,6 +23,8 @@ export type RunNodeOptions = {
   /** The kernel process Node runs as: its argv, environment, descriptors, and signals. */
   readonly process: ProgramContext;
   readonly lib: BuiltinSources;
+  /** native/node-native.wasm, compiled once by the host and shared by its processes. */
+  readonly native: WebAssembly.Module;
   readonly host: Host;
   readonly probe: ResourceProbe;
   /** Called once bootstrap finishes and before user code runs, for boot-time measurements. */
@@ -211,7 +213,8 @@ export function runNode(options: RunNodeOptions): void {
         enhanceStack = { before, after };
       },
       probe: options.probe,
-      startNow
+      startNow,
+      native: options.native
     })
   );
 

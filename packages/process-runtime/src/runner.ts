@@ -26,6 +26,8 @@ export type ProgramContext = {
   readonly argv: readonly string[];
   readonly env: Readonly<Record<string, string>>;
   readonly image: ProcessImage;
+  /** What the host gave every runner, such as a module compiled once; parse it before use. */
+  readonly shared: unknown;
   readonly signals: Signals;
   /** Ends the process with `exit_group(code)`; never returns. */
   readonly exit: (code: number) => never;
@@ -183,6 +185,7 @@ export async function runProcess(
     argv: launch.image.argv,
     env: environment(launch.image.envp),
     image: launch.image,
+    shared: launch.shared,
     signals: process.signals,
     exit: (code) => process.exit(code),
     trapFaults

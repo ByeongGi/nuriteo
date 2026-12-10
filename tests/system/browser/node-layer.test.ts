@@ -9,6 +9,8 @@ import fs from "node:fs";
 const chromePath = process.env.CHROME_PATH || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 if (!fs.existsSync(chromePath)) throw new Error(`Chrome not found at ${chromePath}`);
 const wasmPath = new URL("../../../target/wasm32-unknown-unknown/release/kernel_wasm.wasm", import.meta.url);
+const nativePath = new URL("../../../packages/node-layer/native/node-native.wasm", import.meta.url);
+const nativePath = new URL("../../../packages/node-layer/native/node-native.wasm", import.meta.url);
 if (!fs.existsSync(wasmPath)) throw new Error(`${wasmPath.pathname} is missing; run pnpm build:kernel-wasm`);
 execFileSync(process.execPath, [new URL("../../../packages/node-layer/scripts/build-lib.ts", import.meta.url).pathname], { stdio: "inherit" });
 const runs = Number(process.env["NODE_LAYER_CHROME_RUNS"] ?? 5);
@@ -26,6 +28,9 @@ try {
   const page = await browser.newPage();
   await page.route("**/kernel_wasm.wasm", (route) =>
     route.fulfill({ body: fs.readFileSync(wasmPath), headers: { "Content-Type": "application/wasm", "Cross-Origin-Resource-Policy": "same-origin" } })
+  );
+  await page.route("**/node-native.wasm", (route) =>
+    route.fulfill({ body: fs.readFileSync(nativePath), headers: { "Content-Type": "application/wasm", "Cross-Origin-Resource-Policy": "same-origin" } })
   );
   await page.goto(baseUrl, { waitUntil: "load" });
   const result = await page.evaluate(async (runCount) => {
@@ -45,8 +50,10 @@ try {
       postMessage: (command) => kernelWorker.postMessage(command),
       onMessage: (listener) => kernelWorker.addEventListener("message", (event) => listener(event.data))
     });
+    // Compiled once by the page and shared with every process worker.
+    const native = await WebAssembly.compileStreaming(fetch("/packages/node-layer/native/node-native.wasm"));
     await kernel.boot(await WebAssembly.compileStreaming(fetch("/kernel_wasm.wasm")), {
-      runner: { entry: new URL("/packages/node-layer/test/process-worker.ts", location.href).href, programs: [...PROGRAM_PATHS] }
+      runner: { entry: new URL("/packages/node-layer/test/process-worker.ts", location.href).href, programs: [...PROGRAM_PATHS], shared: { native } }
     });
     const opened = await kernel.spawn();
     const main = asyncSys(new AsyncClient(attachChannel(opened.endpoint)));
@@ -121,6 +128,19 @@ try {
        });
        process.on('exit', (c) => console.log('exit', c));`
     );
+    await write(
+      "/workspace/chrome/zlib.js",
+      `const zlib = require('zlib');
+       const input = Buffer.from('chrome zlib '.repeat(5000));
+       const gz = zlib.gzipSync(input, { level: 9 }); gz[9] = 3;
+       zlib.gunzip(gz, (error, back) => console.log(error, back.equals(input), gz.length, zlib.crc32(gz).toString(16), zlib.brotliCompressSync(input).length, zlib.zstdCompressSync(input).length));`
+    );
+    await write(
+      "/workspace/chrome/hash.js",
+      `const crypto = require('crypto');
+       const input = Buffer.from('chrome hash '.repeat(5000));
+       console.log(crypto.createHash('sha256').update(input).digest('hex'), crypto.createHmac('sha512', 'key').update(input).digest('base64').slice(0, 24), crypto.randomUUID().length, crypto.randomBytes(4).length, typeof globalThis.crypto.getRandomValues);`
+    );
     await write("/workspace/chrome/fail.js", "process.on('exit', (c) => console.log('exit', c)); setTimeout(() => { throw new Error('boom in chrome'); }, 1);");
 
     const hello = [];
@@ -140,6 +160,14 @@ try {
        child.on('close', (code, signal) => console.log(JSON.stringify(out), code, signal, String(execSync('echo via sh | cat && ./tool.js')).trim()));
        child.stdin.end('through a pipe');`
     );
+    await write(
+      "/workspace/chrome/zlib.js",
+      `const zlib = require('zlib');
+       const input = Buffer.from('chrome zlib '.repeat(5000));
+       const gz = zlib.gzipSync(input, { level: 9 }); gz[9] = 3;
+       zlib.gunzip(gz, (error, back) => console.log(error, back.equals(input), gz.length, zlib.crc32(gz).toString(16), zlib.brotliCompressSync(input).length, zlib.zstdCompressSync(input).length));`
+    );
+    const zlibRun = await runGuest(["/workspace/chrome/zlib.js"]);
     await write("/workspace/chrome/tool.js", "#!/usr/bin/env node\nconsole.log('and a #! script');\n", 0o755);
     const parent = await runGuest(["/workspace/chrome/parent.js"]);
     const processes = await kernel.processes();
@@ -150,6 +178,7 @@ try {
       work: { status: work.status, stdout: work.stdout, stderr: work.stderr },
       fail: { status: fail.status, stdout: fail.stdout, stderr: fail.stderr },
       parent: { status: parent.status, stdout: parent.stdout, stderr: parent.stderr },
+      zlib: { status: zlibRun.status, stdout: zlibRun.stdout, stderr: zlibRun.stderr },
       processes
     };
   }, runs);
@@ -165,6 +194,8 @@ try {
   assert.deepEqual(result.fail.status, { kind: "exited", code: 1 }, "uncaught exception exits 1");
   assert.equal(result.fail.stdout, "exit 1\n");
   assert.match(result.fail.stderr, /Error: boom in chrome[\s\S]*Node\.js v24\.17\.0/);
+  assert.deepEqual(result.zlib.status, { kind: "exited", code: 0 }, `zlib exits 0: ${result.zlib.stderr}`);
+  assert.equal(result.zlib.stdout, "null true 167 4033d52d 26 30\n", "gzip, gunzip, brotli, and zstd through node-native.wasm in Chrome");
   assert.deepEqual(result.parent.status, { kind: "exited", code: 0 }, `parent exits 0: ${result.parent.stderr}`);
   assert.equal(result.parent.stdout, '"through a pipe" 0 null via sh\nand a #! script\n', "parent Node spawned child Node through a pipe, then sh | cat and a #!/usr/bin/env node script");
   assert.deepEqual(result.processes.processes.map((process) => process.runner), [false], "only the page's own process is left");

@@ -408,6 +408,12 @@ function release(): { name: string; lts: string | undefined } {
   return { name: "node", lts: isLts ? lts : undefined };
 }
 
+/** The OpenSSL release Node bundles; lib/ gates require('crypto') on process.versions.openssl. */
+function opensslVersion(): string {
+  const fields = new Map([...read("deps/openssl/openssl/VERSION.dat").matchAll(/^(\w+)=(.*)$/gm)].map(([, key = "", value = ""]) => [key, value]));
+  return `${fields.get("MAJOR")}.${fields.get("MINOR")}.${fields.get("PATCH")}${fields.get("PRE_RELEASE_TAG") ?? ""}`;
+}
+
 function versions(): Record<string, string> {
   const node = cDefines(read("src/node_version.h"));
   const uv = cDefines(read("deps/uv/include/uv/version.h"));
@@ -417,6 +423,7 @@ function versions(): Record<string, string> {
   return {
     node: `${node.get("NODE_MAJOR_VERSION")}.${node.get("NODE_MINOR_VERSION")}.${node.get("NODE_PATCH_VERSION")}`,
     acorn: acornVersion,
+    openssl: opensslVersion(),
     uv: `${uv.get("UV_VERSION_MAJOR")}.${uv.get("UV_VERSION_MINOR")}.${uv.get("UV_VERSION_PATCH")}`,
     v8: `${v8.get("V8_MAJOR_VERSION")}.${v8.get("V8_MINOR_VERSION")}.${v8.get("V8_BUILD_NUMBER")}.${v8.get("V8_PATCH_LEVEL")}`,
     modules: String(node.get("NODE_MODULE_VERSION"))

@@ -20,7 +20,7 @@ function imageKind(value: unknown): ImageKind {
 /** Checks the launch a host posted; it crossed a thread boundary as plain data. */
 export function parseLaunch(value: unknown): Launch {
   if (typeof value !== "object" || value === null) throw new TypeError("launch must be an object");
-  const { pid, task, endpoint, image } = value as Record<string, unknown>;
+  const { pid, task, endpoint, image, shared } = value as Record<string, unknown>;
   if (typeof pid !== "number" || typeof task !== "number" || !isTaskId(task)) throw new TypeError("launch needs a pid and a task id");
   if (typeof endpoint !== "object" || endpoint === null || typeof image !== "object" || image === null) throw new TypeError("launch needs an endpoint and an image");
   const { channel, doorbell } = endpoint as Record<string, unknown>;
@@ -31,7 +31,8 @@ export function parseLaunch(value: unknown): Launch {
     pid,
     task,
     endpoint: { channel, doorbell },
-    image: { path: fields["path"], argv: strings(fields["argv"], "argv"), envp: strings(fields["envp"], "envp"), kind: imageKind(fields["kind"]) }
+    image: { path: fields["path"], argv: strings(fields["argv"], "argv"), envp: strings(fields["envp"], "envp"), kind: imageKind(fields["kind"]) },
+    shared
   };
 }
 

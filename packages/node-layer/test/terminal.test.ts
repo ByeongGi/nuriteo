@@ -8,7 +8,7 @@ import { Termios, Winsize } from "../../protocol/src/sys/index.ts";
 import type { AsyncSys, SpawnAction } from "../../protocol/src/sys/index.ts";
 import { NODE_PATH } from "../../process-runtime/src/index.ts";
 import { bootMachine, hostProcess, Lines, procPids, shutdown, wait } from "../../process-runtime/test/harness.ts";
-import { DEFAULT_ENV, RUNNER_ENTRY } from "./harness.ts";
+import { DEFAULT_ENV, nativeModule, RUNNER_ENTRY } from "./harness.ts";
 import { PROGRAM_PATHS } from "./programs.ts";
 
 const { at: AT, open: O, signal: SIG, termios: T } = SYSCALL_FLAGS;
@@ -52,7 +52,7 @@ async function writeFile(sys: AsyncSys, file: string, text: string): Promise<voi
   await sys.close(fd);
 }
 
-const machine = await bootMachine(RUNNER_ENTRY, PROGRAM_PATHS);
+const machine = await bootMachine(RUNNER_ENTRY, PROGRAM_PATHS, { native: nativeModule });
 let checks = 0;
 const check = (name: string): void => {
   checks += 1;

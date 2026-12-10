@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import path from "node:path";
 import { Worker } from "node:worker_threads";
 
@@ -18,6 +19,9 @@ export const LIB_PATH = path.resolve(import.meta.dirname, "../dist/node-lib.json
 /** The process worker module; RUNNER_ENTRY (a file URL) swaps in another, such as a bundle. */
 export const RUNNER_ENTRY = new URL(process.env["RUNNER_ENTRY"] ?? "./process-worker.ts", import.meta.url);
 const { signal: SIG } = SYSCALL_FLAGS;
+export const NATIVE_PATH = path.resolve(import.meta.dirname, "../native/node-native.wasm");
+/** Compiled once per harness and handed to every process worker through the runner's shared data. */
+export const nativeModule = new WebAssembly.Module(fs.readFileSync(NATIVE_PATH));
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
@@ -143,7 +147,7 @@ function parseReport(bytes: Uint8Array | undefined): NodeLayerReport | undefined
 }
 
 export async function openSession(): Promise<Session> {
-  const kernel = await bootKernel({ runner: { entry: RUNNER_ENTRY.href, programs: [...PROGRAM_PATHS] } });
+  const kernel = await bootKernel({ runner: { entry: RUNNER_ENTRY.href, programs: [...PROGRAM_PATHS], shared: { native: nativeModule } } });
   const { plumber, pid } = await Plumber.start(kernel);
   await plumber.request({ kind: "install", paths: [...PROGRAM_PATHS] });
   const control = asyncSys(new AsyncClient(attachChannel((await kernel.client.spawn()).endpoint)));

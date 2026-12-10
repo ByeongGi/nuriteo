@@ -21,18 +21,22 @@ const AREAS = [
   { area: "os", pattern: /^test-os/, cap: 40 },
   { area: "child_process", pattern: /^test-child-process-/, cap: 120 },
   { area: "signals", pattern: /^test-(signal-|process-kill-|process-remove-all-signal|sigint-)/, cap: 20 },
-  { area: "tty", pattern: /^test-(tty|ttywrap)-/, cap: 20 }
+  { area: "tty", pattern: /^test-(tty|ttywrap)-/, cap: 20 },
+  { area: "zlib", pattern: /^test-zlib/, cap: 100 },
+  { area: "crypto", pattern: /^test-crypto-(hash|hmac|oneshot-hash|default-shake|random)/, cap: 40 }
 ] as const;
 type Area = (typeof AREAS)[number]["area"];
 
 const mod = (names: string): RegExp => new RegExp(`require\\(['"](node:)?(${names})['"]\\)`);
 
-/** Source features the layer does not provide yet; a test matching one is skipped before it runs. */
-const PREFILTER: readonly { readonly reason: string; readonly pattern: RegExp }[] = [
+/**
+ * Source features the layer does not provide yet; a test matching one is skipped before it runs.
+ * A rule naming `except` does not apply to tests of those areas, which exercise the part that exists.
+ */
+const PREFILTER: readonly { readonly reason: string; readonly pattern: RegExp; readonly except?: readonly Area[] }[] = [
   { reason: "needs CLI flags or env (// Flags: / // Env: header)", pattern: /^\/\/ (Flags|Env):/m },
   { reason: "needs sockets/net/http/dns", pattern: /require\(['"](node:)?(net|http|https|http2|tls|dgram|dns)['"]\)|common\/(net|dns|udp|http2|tls)/ },
-  { reason: "needs crypto", pattern: /require\(['"](node:)?crypto['"]\)|common\/crypto|\bcrypto\.\w|globalThis\.crypto|webcrypto/ },
-  { reason: "needs zlib", pattern: mod("zlib") },
+  { reason: "needs crypto beyond digests and random", pattern: /require\(['"](node:)?crypto['"]\)|common\/crypto|\bcrypto\.\w|globalThis\.crypto|webcrypto/, except: ["crypto", "zlib"] },
   { reason: "needs worker_threads", pattern: /new Worker\(/ },
   { reason: "needs internals", pattern: /require\(['"]internal\/|internalBinding\(/ },
   { reason: "needs ESM", pattern: /\bimport\(|\.mjs['"`]/ },
@@ -62,8 +66,8 @@ function areaOf(name: string): Area | undefined {
   return AREAS.find((entry) => entry.pattern.test(name))?.area;
 }
 
-function prefilter(source: string): string | undefined {
-  return PREFILTER.find((rule) => rule.pattern.test(source))?.reason;
+function prefilter(source: string, area: Area | undefined): string | undefined {
+  return PREFILTER.find((rule) => !(area !== undefined && rule.except?.includes(area)) && rule.pattern.test(source))?.reason;
 }
 
 function literalFixtures(source: string): string[] {
@@ -84,7 +88,7 @@ function select(parallelDir: string): void {
   const fixtures = new Set<string>();
   for (const name of tests) {
     const source = fs.readFileSync(path.join(parallelDir, name), "utf8");
-    if (prefilter(source) === undefined) literalFixtures(source).forEach((file) => fixtures.add(file));
+    if (prefilter(source, areaOf(name)) === undefined) literalFixtures(source).forEach((file) => fixtures.add(file));
   }
   console.log(JSON.stringify({ tests, fixtures: [...fixtures].sort() }, null, 2));
 }
@@ -139,7 +143,7 @@ async function runAll(options: Options): Promise<TestResult[]> {
     const name = rel.slice("parallel/".length);
     const area = areaOf(name);
     if (area === undefined || (options.only !== undefined && !name.includes(options.only))) continue;
-    const reason = prefilter(fs.readFileSync(path.join(vendoredTest, rel), "utf8"));
+    const reason = prefilter(fs.readFileSync(path.join(vendoredTest, rel), "utf8"), area);
     if (reason !== undefined) results.push({ name, area, outcome: { kind: "skip", by: "prefilter", reason }, ms: 0, missing: {}, stderr: "" });
     else queue.push({ name, area });
   }

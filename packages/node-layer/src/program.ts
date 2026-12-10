@@ -39,6 +39,18 @@ export function libLoader(url: URL): () => Promise<BuiltinSources> {
   };
 }
 
+/** Compiles node-native.wasm from `url`; for a host that sends no compiled module in its shared data. */
+export function nativeLoader(url: URL): () => Promise<WebAssembly.Module> {
+  return async () =>
+    url.protocol === "file:" ? WebAssembly.compile((await import("node:fs")).readFileSync(url)) : WebAssembly.compileStreaming(fetch(url));
+}
+
+/** The compiled node-native.wasm a host shares with every runner as `{ native }`, if it does. */
+function sharedNative(shared: unknown): WebAssembly.Module | undefined {
+  const native: unknown = typeof shared === "object" && shared !== null ? Reflect.get(shared, "native") : undefined;
+  return native instanceof WebAssembly.Module ? native : undefined;
+}
+
 /** The worker's heap numbers: Node's `process.memoryUsage`, or Chrome's non-standard `performance.memory`. */
 function hostProbe(): ResourceProbe {
   if (isNodeWorker) {
@@ -83,15 +95,17 @@ const plain = (map: ReadonlyMap<string, ReadonlySet<string>>): Record<string, st
 
 /**
  * The `node` program: Node's lib/ booted against the kernel process it runs as. Call it when the
- * worker loads, before any guest code: it captures the web APIs Node's bootstrap replaces.
+ * worker loads, before any guest code: it captures the web APIs Node's bootstrap replaces. `native`
+ * runs only when the host's shared data carries no compiled node-native.wasm.
  */
-export function nodeProgram(lib: () => Promise<BuiltinSources>): Program {
+export function nodeProgram(lib: () => Promise<BuiltinSources>, native: () => Promise<WebAssembly.Module>): Program {
   const host = captureHost();
   const probe = hostProbe();
   const now = host.clock.now;
   return async (context) => {
     const started = now();
     const sources = await lib();
+    const module = sharedNative(context.shared) ?? (await native());
     const loaded = now();
     await sealHostLoader();
     const { [REPORT_ENV]: reportPath, ...env } = context.env;
@@ -113,6 +127,7 @@ export function nodeProgram(lib: () => Promise<BuiltinSources>): Program {
     runNode({
       process: { ...context, env },
       lib: sources,
+      native: module,
       host,
       probe,
       onBootstrapped: () => {

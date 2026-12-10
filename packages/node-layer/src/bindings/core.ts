@@ -383,7 +383,7 @@ export function configBinding(): BindingObject {
     hasIntl: false,
     hasSmallICU: false,
     hasInspector: false,
-    hasOpenSSL: false,
+    hasOpenSSL: true,
     openSSLIsBoringSSL: false,
     fipsMode: false,
     hasTracing: false,
