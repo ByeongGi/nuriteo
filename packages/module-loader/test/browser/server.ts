@@ -41,8 +41,31 @@ const ISOLATION = { "Cross-Origin-Opener-Policy": "same-origin", "Cross-Origin-E
 const JS = "text/javascript; charset=utf-8";
 
 const PAGE = `<!doctype html><meta charset="utf-8"><title>module-loader</title><script type="module" src="/packages/module-loader/test/browser/page.ts"></script>`;
-const SERVICE_WORKER = `import { installModuleEndpoint } from "/packages/module-loader/src/service-worker/endpoint.ts";
-const endpoint = installModuleEndpoint(self);
+/**
+ * The test service worker. \`?cache=storage\` is the code-cache experiment: module responses are
+ * kept in CacheStorage and served from there with cacheable headers, as versioned immutable URLs
+ * would allow; nothing invalidates them, so only a test with an unchanging tree may use it.
+ */
+const SERVICE_WORKER = `import { createModuleEndpoint, isModulePath } from "/packages/module-loader/src/service-worker/endpoint.ts";
+const endpoint = createModuleEndpoint(self);
+const cached = new URL(self.location.href).searchParams.get("cache") === "storage";
+self.addEventListener("message", (event) => endpoint.handleMessage(event));
+self.addEventListener("fetch", (event) => {
+  const url = new URL(event.request.url);
+  if (url.origin !== self.location.origin || !isModulePath(url.pathname)) return;
+  if (!cached) return void endpoint.handleFetch(event);
+  event.respondWith((async () => {
+    const cache = await caches.open("vk-modules");
+    const hit = await cache.match(event.request);
+    if (hit !== undefined) return hit;
+    const fresh = await endpoint.respond(url);
+    const headers = new Headers(fresh.headers);
+    headers.set("Cache-Control", "public, max-age=31536000, immutable");
+    const response = new Response(await fresh.arrayBuffer(), { status: fresh.status, headers });
+    if (fresh.status === 200) await cache.put(event.request, response.clone());
+    return response;
+  })());
+});
 self.__vkId = Math.random().toString(36).slice(2, 8);
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));

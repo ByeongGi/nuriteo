@@ -113,6 +113,7 @@
     "test:module-loader-vite": "node packages/module-loader/test/browser/vite.test.ts",
     "test:node-esm-chrome": "node packages/module-loader/test/browser/node-esm.test.ts",
     "bench:module-loader": "node packages/module-loader/test/browser/bench.ts",
+    "bench:node-startup": "node packages/module-loader/test/browser/startup-bench.ts",
     "check:module-loader-builtins": "node packages/module-loader/scripts/generate-builtins.ts --check",
     "bench:kernel-host": "node packages/browser-host/test/kernel/bench.ts",
     "bench:kernel-host-chrome": "node tests/system/browser/kernel-host-bench.ts",

@@ -24,8 +24,15 @@ const { at: AT, open: O } = SYSCALL_FLAGS;
 
 /** Where the module helper runs: its own worker (the product's choice) or this page. */
 export type HelperPlacement = "worker" | "page";
-export type BootOptions = { readonly helper?: HelperPlacement; readonly processWorker?: string };
-export type NodeRun = { readonly status: ReturnType<typeof waitStatus>; readonly stdout: string; readonly stderr: string; readonly ms: number };
+/** `serviceWorker` defaults to "/sw.js"; "/sw.js?cache=storage" is the code-cache experiment (server.ts). */
+export type BootOptions = { readonly helper?: HelperPlacement; readonly processWorker?: string; readonly serviceWorker?: string };
+export type NodeRun = {
+  readonly status: ReturnType<typeof waitStatus>;
+  readonly stdout: string;
+  readonly stderr: string;
+  readonly ms: number;
+  readonly page: { readonly lateMs: number; readonly longestMs: number };
+};
 export type HostStats = HostTimings & { readonly served: Record<string, number>; readonly cacheEntries: number; readonly cacheBytes: number };
 type PackEntry = { readonly p: string; readonly k: "d" | "f" | "l"; readonly n?: number; readonly t?: string };
 
@@ -42,6 +49,32 @@ class RecordingHost extends ModuleHost {
 
 let host: RecordingHost | undefined;
 let service: ModuleService | undefined;
+let serviceWorkerUrl = "/sw.js";
+
+async function startHelperWorker(client: KernelWorkerClient): Promise<ModuleService> {
+  return startModuleService({ endpoint: (await client.spawn()).endpoint, serviceWorkerUrl, helperWorkerUrl: "/packages/module-loader/src/helper/helper-worker.ts" });
+}
+
+/**
+ * How long this page's thread could not run while a process ran: the time each 4 ms tick came
+ * late, counted only past 10 ms of lateness (a dropped frame or worse), and the longest gap.
+ */
+function watchPageThread(): () => { readonly lateMs: number; readonly longestMs: number } {
+  let last = performance.now();
+  let lateMs = 0;
+  let longestMs = 0;
+  const timer = setInterval(() => {
+    const now = performance.now();
+    const gap = now - last;
+    last = now;
+    longestMs = Math.max(longestMs, gap);
+    if (gap > 14) lateMs += gap - 4;
+  }, 4);
+  return () => {
+    clearInterval(timer);
+    return { lateMs, longestMs };
+  };
+}
 let disconnect: (() => void) | undefined;
 /** Two threads of the page's process, so stdout and stderr drain at once without one blocking read queuing behind the other. */
 let readers: readonly [AsyncSys, AsyncSys] | undefined;
@@ -108,18 +141,15 @@ const vk = {
     readers = [await thread(), await thread()];
     for (let fd = 0; fd < 3; fd += 1) await sys.openat(AT.AT_FDCWD, "/dev/null", O.O_RDWR, 0);
     const container = navigator.serviceWorker;
+    serviceWorkerUrl = options.serviceWorker ?? serviceWorkerUrl;
     if ((options.helper ?? "worker") === "worker") {
-      service = await startModuleService({
-        endpoint: (await client.spawn()).endpoint,
-        serviceWorkerUrl: "/sw.js",
-        helperWorkerUrl: "/packages/module-loader/src/helper/helper-worker.ts"
-      });
+      service = await startHelperWorker(client);
     } else {
       const pageSys = asyncSys(new AsyncClient(attachChannel((await client.spawn()).endpoint)));
       const created = new RecordingHost({ files: asyncKernelFs(pageSys), resolver: new Resolver() });
       host = created;
       disconnect = connectServiceWorker((port) => servePort(created, port), container);
-      await container.register("/sw.js", { type: "module", scope: "/" });
+      await container.register(serviceWorkerUrl, { type: "module", scope: "/" });
       await container.ready;
       if (container.controller === null) await new Promise((resolve) => container.addEventListener("controllerchange", resolve, { once: true }));
     }
@@ -132,6 +162,7 @@ const vk = {
     const [outRead, outWrite] = await main.pipe2(O.O_CLOEXEC);
     const [errRead, errWrite] = await main.pipe2(O.O_CLOEXEC);
     const started = performance.now();
+    const watch = watchPageThread();
     const pid = await main.nuriteo_spawn(AT.AT_FDCWD, NODE_PATH, {
       argv: ["node", ...argv],
       envp: ["HOME=/home/user", "PATH=/usr/local/bin:/usr/bin:/bin", ...(options.env ?? [])],
@@ -145,7 +176,8 @@ const vk = {
     await main.close(errWrite);
     const [stdout, stderr] = await Promise.all([drain(outSide, main, outRead), drain(errSide, main, errRead)]);
     const status = waitStatus((await outSide.wait4(pid, 0)).wstatus ?? 0);
-    return { status, stdout, stderr, ms: performance.now() - started };
+    const ms = performance.now() - started;
+    return { status, stdout, stderr, ms, page: watch() };
   },
 
   /** Copies a host directory (served packed by the test server) to `mount` in the kernel. */
@@ -247,8 +279,13 @@ const vk = {
   },
 
   /** A new helper with empty caches, granted to the service worker in place of the old one. */
-  resetHost(): void {
-    const { sys: target } = booted();
+  async resetHost(): Promise<void> {
+    const { sys: target, kernel: client } = booted();
+    if (service !== undefined) {
+      service.stop();
+      service = await startHelperWorker(client);
+      return;
+    }
     pageHost();
     disconnect?.();
     const created = new RecordingHost({ files: asyncKernelFs(target), resolver: new Resolver() });

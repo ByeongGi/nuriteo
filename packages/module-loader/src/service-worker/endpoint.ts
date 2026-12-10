@@ -47,6 +47,8 @@ class NoHelperError extends Error {}
 export type ModuleEndpoint = {
   /** Calls `respondWith` and returns true for a module request; returns false for anything else. */
   handleFetch(event: FetchEventLike): boolean;
+  /** The response for a module URL, for a service worker that answers module requests itself. */
+  respond(url: URL): Promise<Response>;
   /** Accepts a port grant; returns false for messages that are not one. */
   handleMessage(event: MessageEvent): boolean;
   /** `respondMs` sums the time from fetch event to response per request; requests overlap. */
@@ -139,6 +141,7 @@ export function createModuleEndpoint(scope: ServiceWorkerScope, options: Endpoin
 
   return {
     stats,
+    respond,
     handleFetch(event) {
       const url = new URL(event.request.url);
       if (url.origin !== scope.location.origin || !isModulePath(url.pathname)) return false;
