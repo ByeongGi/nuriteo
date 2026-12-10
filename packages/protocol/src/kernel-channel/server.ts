@@ -88,10 +88,12 @@ export class KernelServer<HostEvent> {
     return this.#byTask.size;
   }
 
-  openChannel(capacity: Readonly<Record<SlotName, number>> = DEFAULT_CAPACITY): OpenedChannel {
-    const task = this.#nextTask;
-    if (!isTaskId(task)) throw new RangeError("task ids exhausted");
-    this.#nextTask += 1;
+  /**
+   * Opens a channel for `task`. A kernel that numbers its own tasks passes the id it created;
+   * without one the server numbers channels itself.
+   */
+  openChannel(capacity: Readonly<Record<SlotName, number>> = DEFAULT_CAPACITY, task: TaskId = this.#allocateTask()): OpenedChannel {
+    if (this.#byTask.has(task)) throw new Error(`task ${task} already has an open channel`);
     const channel = createChannel(task, this.doorbell, capacity);
     if (this.#state === "dead") markChannelDead(channel);
     const slot = (name: SlotName): SlotEntry => ({ slot: channel.slots[name], blocked: false });
@@ -99,6 +101,16 @@ export class KernelServer<HostEvent> {
     this.#entries.push(entry);
     this.#byTask.set(task, entry);
     return { task, endpoint: channel.endpoint };
+  }
+
+  #allocateTask(): TaskId {
+    for (let skipped = 0; ; skipped += 1) {
+      const task = this.#nextTask + skipped;
+      if (!isTaskId(task)) throw new RangeError("task ids exhausted");
+      if (this.#byTask.has(task)) continue;
+      this.#nextTask = task + 1;
+      return task;
+    }
   }
 
   /** Drops a channel in any state and wakes whatever still waits on it with `EIO`. Idempotent. */
