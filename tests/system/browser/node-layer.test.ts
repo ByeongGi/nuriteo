@@ -55,6 +55,7 @@ try {
       onMessage: (listener) => kernelWorker.addEventListener("message", (event) => listener(event.data))
     });
     await kernel.boot(await WebAssembly.compileStreaming(fetch("/kernel_wasm.wasm")));
+    const native = await WebAssembly.compileStreaming(fetch("/packages/node-layer/native/node-native.wasm"));
     const main = asyncSys(new AsyncClient(attachChannel((await kernel.spawn()).endpoint)));
     const mainPid = await main.getpid();
 
@@ -99,7 +100,7 @@ try {
         cwd: "/workspace/chrome",
         stdio: [`/proc/${mainPid}/fd/${inRead}`, `/proc/${mainPid}/fd/${outWrite}`, `/proc/${mainPid}/fd/${errWrite}`],
         libUrl: "/packages/node-layer/dist/node-lib.json",
-        nativeUrl: "/packages/node-layer/native/node-native.wasm"
+        native
       });
       await started;
       for (const fd of [inRead, outWrite, errWrite, inWrite]) await main.close(fd);
