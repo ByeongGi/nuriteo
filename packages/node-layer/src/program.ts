@@ -5,6 +5,7 @@ import { EsmNotSupportedError } from "./bindings/modules.ts";
 import type { ResourceProbe } from "./bindings/process.ts";
 import type { BuiltinSources } from "./builtins.ts";
 import { captureHost } from "./host.ts";
+import { libSources } from "./lib-table.ts";
 import { runNode } from "./run-node.ts";
 import type { LayerUsage } from "./run-node.ts";
 
@@ -27,16 +28,10 @@ export type NodeLayerReport = {
 
 const isNodeWorker = typeof process === "object" && typeof process.versions?.node === "string";
 
-/** Fetches (or, in a Node worker, reads) the module-id to source table build-lib.ts writes. */
+/** Fetches (or, in a Node worker, reads) the lib table build-lib.ts writes; sources decode as modules compile. */
 export function libLoader(url: URL): () => Promise<BuiltinSources> {
-  return async () => {
-    const text = url.protocol === "file:" ? (await import("node:fs")).readFileSync(url, "utf8") : await (await fetch(url)).text();
-    const table: unknown = JSON.parse(text);
-    if (typeof table !== "object" || table === null || !Object.values(table).every((source) => typeof source === "string")) {
-      throw new TypeError(`${url.href} is not a module source table`);
-    }
-    return table as BuiltinSources;
-  };
+  return async () =>
+    libSources(url.protocol === "file:" ? (await import("node:fs")).readFileSync(url) : new Uint8Array(await (await fetch(url)).arrayBuffer()));
 }
 
 /** Compiles node-native.wasm from `url`; for a host that sends no compiled module in its shared data. */

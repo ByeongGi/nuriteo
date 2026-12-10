@@ -32,6 +32,6 @@ function marked(program: Program): Program {
   };
 }
 
-const node = nodeProgram(libLoader(new URL("../dist/node-lib.json", import.meta.url)), nativeLoader(new URL("../native/node-native.wasm", import.meta.url)));
+const node = nodeProgram(libLoader(new URL("../dist/node-lib.bin", import.meta.url)), nativeLoader(new URL("../native/node-native.wasm", import.meta.url)));
 const programs = systemPrograms(new Map([[NODE_PATH, node]]));
 await runWorker(new Map([...programs].map(([path, program]) => [path, marked(program)])));
