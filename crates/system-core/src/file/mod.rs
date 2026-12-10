@@ -1,0 +1,186 @@
+//! Per-process descriptor tables and shared open file descriptions.
+
+use std::cell::Cell;
+use std::rc::Rc;
+
+use crate::abi::{Access, Cloexec, Errno, Fd, OpenFlags, open};
+use crate::vfs::{DevNumber, InodeId, ProcNode, Vnode};
+
+/// A character device the kernel drives, by its Linux device number.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Device {
+    Null,
+    Zero,
+    Full,
+    Random,
+    Urandom,
+}
+
+impl Device {
+    /// The driver for a device number; Linux fails `open` with `ENXIO` when none exists.
+    pub(crate) fn for_number(number: DevNumber) -> Result<Self, Errno> {
+        Ok(match (number.major, number.minor) {
+            (1, 3) => Self::Null,
+            (1, 5) => Self::Zero,
+            (1, 7) => Self::Full,
+            (1, 8) => Self::Random,
+            (1, 9) => Self::Urandom,
+            _ => return Err(Errno::ENXIO),
+        })
+    }
+}
+
+/// What an open file description refers to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum FileKind {
+    Regular(InodeId),
+    Directory(Vnode),
+    Device(InodeId, Device),
+    /// A `/proc` file with the bytes it held when opened.
+    Proc(ProcNode, Rc<[u8]>),
+    /// An `O_PATH` descriptor: usable as a `dirfd` and for metadata, not for I/O.
+    Path(Vnode),
+}
+
+impl FileKind {
+    pub(crate) fn vnode(&self) -> Vnode {
+        match self {
+            Self::Regular(id) | Self::Device(id, _) => Vnode::Inode(*id),
+            Self::Directory(node) | Self::Path(node) => *node,
+            Self::Proc(node, _) => Vnode::Proc(*node),
+        }
+    }
+}
+
+/// An open file description; `dup` shares it, so the offset and status flags are shared.
+#[derive(Debug)]
+pub(crate) struct OpenFile {
+    pub(crate) flags: Cell<OpenFlags>,
+    pub(crate) offset: Cell<u64>,
+    pub(crate) kind: FileKind,
+}
+
+impl OpenFile {
+    /// How the description may be accessed; an `O_PATH` descriptor allows neither.
+    pub(crate) fn access(&self) -> Access {
+        if self.flags.get().has(open::O_PATH) {
+            Access::None
+        } else {
+            self.flags.get().access()
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct FdEntry {
+    pub(crate) file: Rc<OpenFile>,
+    pub(crate) cloexec: Cloexec,
+}
+
+/// Descriptor slots; allocation always takes the lowest free number.
+#[derive(Debug, Default)]
+pub(crate) struct FdTable {
+    slots: Vec<Option<FdEntry>>,
+}
+
+impl FdTable {
+    pub(crate) fn get(&self, fd: Fd) -> Result<&FdEntry, Errno> {
+        self.slots
+            .get(index(fd))
+            .and_then(Option::as_ref)
+            .ok_or(Errno::EBADF)
+    }
+
+    pub(crate) fn get_mut(&mut self, fd: Fd) -> Result<&mut FdEntry, Errno> {
+        self.slots
+            .get_mut(index(fd))
+            .and_then(Option::as_mut)
+            .ok_or(Errno::EBADF)
+    }
+
+    /// Open descriptors in ascending order.
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (Fd, &FdEntry)> {
+        self.slots.iter().enumerate().filter_map(|(slot, entry)| {
+            let fd = Fd::new(u32::try_from(slot).expect("slots stay below RLIMIT_NOFILE"));
+            entry.as_ref().map(|entry| (fd, entry))
+        })
+    }
+
+    /// Places `entry` at the lowest free descriptor not below `min` and below `limit`.
+    pub(crate) fn insert_lowest(
+        &mut self,
+        entry: FdEntry,
+        min: u32,
+        limit: u64,
+    ) -> Result<Fd, Errno> {
+        if u64::from(min) >= limit {
+            return Err(Errno::EINVAL);
+        }
+        let start = usize::try_from(min).expect("u32 fits in usize");
+        let free = (start..)
+            .find(|slot| self.slots.get(*slot).is_none_or(Option::is_none))
+            .expect("unbounded range has a free slot");
+        if free as u64 >= limit {
+            return Err(Errno::EMFILE);
+        }
+        let fd = Fd::new(u32::try_from(free).expect("slot below a u32 limit"));
+        self.put(fd, entry);
+        Ok(fd)
+    }
+
+    /// Places `entry` at `fd`, returning the entry it replaced.
+    pub(crate) fn insert_at(
+        &mut self,
+        fd: Fd,
+        entry: FdEntry,
+        limit: u64,
+    ) -> Result<Option<FdEntry>, Errno> {
+        if u64::from(fd.as_u32()) >= limit {
+            return Err(Errno::EBADF);
+        }
+        Ok(self.put(fd, entry))
+    }
+
+    pub(crate) fn remove(&mut self, fd: Fd) -> Result<FdEntry, Errno> {
+        self.slots
+            .get_mut(index(fd))
+            .and_then(Option::take)
+            .ok_or(Errno::EBADF)
+    }
+
+    /// Removes every open descriptor from `first` to `last`, inclusive.
+    pub(crate) fn remove_range(&mut self, first: u32, last: u32) -> Vec<FdEntry> {
+        self.range_mut(first, last)
+            .filter_map(Option::take)
+            .collect()
+    }
+
+    /// Marks every open descriptor from `first` to `last`, inclusive, close-on-exec.
+    pub(crate) fn set_cloexec_range(&mut self, first: u32, last: u32) {
+        for entry in self.range_mut(first, last).flatten() {
+            entry.cloexec = Cloexec::Close;
+        }
+    }
+
+    fn range_mut(&mut self, first: u32, last: u32) -> impl Iterator<Item = &mut Option<FdEntry>> {
+        let first = usize::try_from(first).expect("u32 fits in usize");
+        let last = usize::try_from(last).expect("u32 fits in usize");
+        self.slots
+            .iter_mut()
+            .enumerate()
+            .filter(move |(slot, _)| (first..=last).contains(slot))
+            .map(|(_, entry)| entry)
+    }
+
+    fn put(&mut self, fd: Fd, entry: FdEntry) -> Option<FdEntry> {
+        let slot = index(fd);
+        if self.slots.len() <= slot {
+            self.slots.resize(slot + 1, None);
+        }
+        self.slots[slot].replace(entry)
+    }
+}
+
+fn index(fd: Fd) -> usize {
+    usize::try_from(fd.as_u32()).expect("u32 fits in usize")
+}

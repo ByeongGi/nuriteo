@@ -1,0 +1,17 @@
+//! aarch64 Linux syscall ABI: numbers, errno, flags, struct layouts, and the frame decoder.
+//!
+//! Everything except the frame codec and argument types is generated from
+//! `packages/protocol/syscalls.json`.
+
+mod frame;
+#[rustfmt::skip]
+mod generated;
+mod types;
+
+pub use frame::{FrameBuilder, Request, decode_request, frame_output, frame_ret, set_frame_ret};
+pub use generated::*;
+pub use types::{
+    Access, AccessMode, AtFlags, ClockId, Cloexec, CloseRangeFlags, DirFd, Dup3Flags, FcntlCmd, Fd,
+    GetrandomFlags, Mode, OpenFlags, PathArg, RLIM_INFINITY, RenameFlags, StatxMask, Whence,
+    Whiteout,
+};

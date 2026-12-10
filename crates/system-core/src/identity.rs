@@ -1,0 +1,16 @@
+//! The identity the kernel reports through `uname`, `/proc`, and the seeded `/etc` files.
+
+/// `uname` sysname.
+pub(crate) const SYSNAME: &str = "Linux";
+/// `uname` nodename and the host name in `/etc/hosts`.
+pub(crate) const NODENAME: &str = "nuriteo";
+/// `uname` release: a Linux version new enough that tools take their modern code paths.
+pub(crate) const RELEASE: &str = "6.12.0-nuriteo";
+/// `uname` version.
+pub(crate) const VERSION: &str = "#1 SMP NURITEO";
+/// `uname` machine; Node reports the same value as `process.arch` (design 5.1).
+pub(crate) const MACHINE: &str = "wasm32";
+/// `uname` domainname, as Linux reports an unset NIS domain.
+pub(crate) const DOMAINNAME: &str = "(none)";
+/// `model name` of every CPU in `/proc/cpuinfo`.
+pub(crate) const CPU_MODEL: &str = "NURITEO virtual CPU";

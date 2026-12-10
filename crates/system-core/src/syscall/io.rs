@@ -1,0 +1,253 @@
+//! Data transfer on open files: the read and write families, `lseek`, `ioctl`, and `fsync`.
+
+use std::rc::Rc;
+
+use super::{Cx, SysResult, count};
+use crate::abi::{Cloexec, Errno, Fd, IoctlRequest, OpenFlags, Whence, open};
+use crate::file::{Device, FileKind, OpenFile};
+use crate::vfs::{Backing, FileType, Fs, Node, Vnode};
+
+/// Largest chunk the host fills per `random` call; browsers cap `getRandomValues` at 64 KiB.
+pub(super) const RANDOM_CHUNK: usize = 65_536;
+
+impl Cx<'_> {
+    /// `read`, `readv`, `pread64`, and `preadv`: `offset` of `None` uses and advances the file
+    /// offset.
+    pub(super) fn readv(
+        &mut self,
+        fd: Fd,
+        bufs: &mut [&mut [u8]],
+        offset: Option<i64>,
+    ) -> SysResult {
+        let offset = offset
+            .map(|offset| u64::try_from(offset).map_err(|_| Errno::EINVAL))
+            .transpose()?;
+        let file = self.file(fd)?;
+        if !file.access().readable() {
+            return Err(Errno::EBADF);
+        }
+        let start = offset.unwrap_or_else(|| file.offset.get());
+        let mut total = 0;
+        for buf in bufs.iter_mut() {
+            let n = match self.read_at(&file, buf, start + total as u64) {
+                Ok(n) => n,
+                Err(errno) if total == 0 => return Err(errno),
+                Err(_) => break,
+            };
+            total += n;
+            if n < buf.len() {
+                break;
+            }
+        }
+        if offset.is_none() && advances(&file) {
+            file.offset.set(start + total as u64);
+        }
+        Ok(count(total))
+    }
+
+    fn read_at(&mut self, file: &OpenFile, buf: &mut [u8], offset: u64) -> Result<usize, Errno> {
+        let data: &[u8] = match &file.kind {
+            FileKind::Regular(id) => match &self.vfs.inode(*id).node {
+                Node::File(data) => data,
+                Node::Dir(_) | Node::Symlink(_) | Node::CharDev(_) => {
+                    unreachable!("regular open files point at files")
+                }
+            },
+            FileKind::Proc(_, data) => data,
+            FileKind::Device(_, Device::Null) => return Ok(0),
+            FileKind::Device(_, Device::Zero | Device::Full) => {
+                buf.fill(0);
+                return Ok(buf.len());
+            }
+            FileKind::Device(_, Device::Random | Device::Urandom) => {
+                self.fill_random(buf);
+                return Ok(buf.len());
+            }
+            FileKind::Directory(_) => return Err(Errno::EISDIR),
+            FileKind::Path(_) => return Err(Errno::EBADF),
+        };
+        let start = usize::try_from(offset)
+            .unwrap_or(usize::MAX)
+            .min(data.len());
+        let n = buf.len().min(data.len() - start);
+        buf[..n].copy_from_slice(&data[start..start + n]);
+        Ok(n)
+    }
+
+    /// Fills `buf` from the host in chunks it can serve in one call.
+    pub(super) fn fill_random(&mut self, buf: &mut [u8]) {
+        for chunk in buf.chunks_mut(RANDOM_CHUNK) {
+            self.host.random(chunk);
+        }
+    }
+
+    /// `write`, `writev`, `pwrite64`, and `pwritev`: `offset` of `None` uses and advances the
+    /// file offset; `O_APPEND` always writes at the end.
+    pub(super) fn writev(&mut self, fd: Fd, bufs: &[&[u8]], offset: Option<i64>) -> SysResult {
+        let offset = offset
+            .map(|offset| u64::try_from(offset).map_err(|_| Errno::EINVAL))
+            .transpose()?;
+        let file = self.file(fd)?;
+        if !file.access().writable() {
+            return Err(Errno::EBADF);
+        }
+        let mut position = offset.unwrap_or_else(|| file.offset.get());
+        let mut total = 0;
+        for buf in bufs {
+            position = match self.write_at(&file, buf, position) {
+                Ok(end) => end,
+                Err(errno) if total == 0 => return Err(errno),
+                Err(_) => break,
+            };
+            total += buf.len();
+        }
+        if offset.is_none() && advances(&file) {
+            file.offset.set(position);
+        }
+        Ok(count(total))
+    }
+
+    /// Writes `buf` at `offset`, or at the end with `O_APPEND`, and returns the end offset.
+    fn write_at(&mut self, file: &OpenFile, buf: &[u8], offset: u64) -> Result<u64, Errno> {
+        let id = match file.kind {
+            FileKind::Regular(id) => id,
+            FileKind::Device(_, Device::Full) => return Err(Errno::ENOSPC),
+            FileKind::Device(_, Device::Null | Device::Zero | Device::Random | Device::Urandom) => {
+                return Ok(offset + buf.len() as u64);
+            }
+            FileKind::Directory(_) | FileKind::Proc(..) | FileKind::Path(_) => {
+                unreachable!("only regular files and devices open for writing")
+            }
+        };
+        let now = self.now();
+        let append = file.flags.get().has(open::O_APPEND);
+        let inode = self.vfs.inode_mut(id);
+        let Node::File(data) = &mut inode.node else {
+            unreachable!("regular open files point at files")
+        };
+        let start = if append {
+            data.len()
+        } else {
+            usize::try_from(offset).map_err(|_| Errno::EFBIG)?
+        };
+        let end = start + buf.len();
+        if data.len() < end {
+            data.resize(end, 0);
+        }
+        data[start..end].copy_from_slice(buf);
+        if !buf.is_empty() {
+            inode.mtime = now;
+            inode.ctime = now;
+        }
+        Ok(end as u64)
+    }
+
+    pub(super) fn lseek(&mut self, fd: Fd, offset: i64, whence: Whence) -> SysResult {
+        let file = self.file(fd)?;
+        let current = i64::try_from(file.offset.get()).expect("offsets fit in i64");
+        let target = match (&file.kind, whence) {
+            (FileKind::Device(_, Device::Null | Device::Zero | Device::Full), _) => Some(0),
+            (FileKind::Device(_, Device::Random | Device::Urandom), _) => return Ok(current),
+            (_, Whence::Set) => Some(offset),
+            (_, Whence::Cur) => current.checked_add(offset),
+            (FileKind::Directory(_) | FileKind::Proc(..), _) => return Err(Errno::EINVAL),
+            (FileKind::Regular(id), whence) => {
+                let size = i64::try_from(self.vfs.inode(*id).size()).expect("sizes fit in i64");
+                match whence {
+                    Whence::End => size.checked_add(offset),
+                    Whence::Data if (0..size).contains(&offset) => Some(offset),
+                    Whence::Hole if (0..size).contains(&offset) => Some(size),
+                    Whence::Data | Whence::Hole => return Err(Errno::ENXIO),
+                    Whence::Set | Whence::Cur => unreachable!("handled above"),
+                }
+            }
+            (FileKind::Path(_), _) => unreachable!("file() rejects O_PATH"),
+        };
+        let target = target.filter(|target| *target >= 0).ok_or(Errno::EINVAL)?;
+        file.offset.set(target.cast_unsigned());
+        Ok(target)
+    }
+
+    pub(super) fn ioctl(&mut self, fd: Fd, request: IoctlRequest<'_>) -> SysResult {
+        let file = self.file(fd)?;
+        let attr = self.walker().attr(file.kind.vnode());
+        match request {
+            IoctlRequest::Fioclex => self.proc_mut().fds.get_mut(fd)?.cloexec = Cloexec::Close,
+            IoctlRequest::Fionclex => self.proc_mut().fds.get_mut(fd)?.cloexec = Cloexec::Keep,
+            IoctlRequest::Fionbio(arg) => set_flag(&file, open::O_NONBLOCK, int(arg) != 0),
+            IoctlRequest::Fioasync(arg) => {
+                let on = int(arg) != 0;
+                if on != file.flags.get().has(open::O_ASYNC) {
+                    if !matches!(
+                        file.kind,
+                        FileKind::Device(_, Device::Random | Device::Urandom)
+                    ) {
+                        return Err(Errno::ENOTTY);
+                    }
+                    set_flag(&file, open::O_ASYNC, on);
+                }
+            }
+            IoctlRequest::Fionread(out) if attr.kind == FileType::Regular => {
+                let pending = attr.size.cast_signed() - file.offset.get().cast_signed();
+                out.copy_from_slice(&pending.to_le_bytes()[..4]);
+            }
+            IoctlRequest::Fioqsize(out)
+                if matches!(
+                    attr.kind,
+                    FileType::Regular | FileType::Directory | FileType::Symlink
+                ) =>
+            {
+                out.copy_from_slice(&(attr.blocks * 512).to_le_bytes());
+            }
+            IoctlRequest::Fionread(_) | IoctlRequest::Fioqsize(_) | IoctlRequest::Other { .. } => {
+                return Err(
+                    if matches!(
+                        file.kind,
+                        FileKind::Device(_, Device::Random | Device::Urandom)
+                    ) {
+                        Errno::EINVAL
+                    } else {
+                        Errno::ENOTTY
+                    },
+                );
+            }
+        }
+        Ok(0)
+    }
+
+    pub(super) fn fsync(&mut self, fd: Fd) -> SysResult {
+        let file = self.file(fd)?;
+        let node = match file.kind {
+            FileKind::Regular(id) => Vnode::Inode(id),
+            FileKind::Directory(node @ Vnode::Inode(_)) => node,
+            FileKind::Directory(Vnode::Proc(_))
+            | FileKind::Device(..)
+            | FileKind::Proc(..)
+            | FileKind::Path(_) => return Err(Errno::EINVAL),
+        };
+        let mount = self.vfs.mount_of(node);
+        if self.vfs.mount_entry(mount).fs == Fs::Memfs(Backing::Storage) {
+            self.host.storage().commit(&[]).map_err(|_| Errno::EIO)?;
+        }
+        Ok(0)
+    }
+}
+
+/// Whether transfers move the file offset; Linux memory devices leave it alone.
+fn advances(file: &OpenFile) -> bool {
+    !matches!(file.kind, FileKind::Device(..))
+}
+
+fn int(bytes: &[u8]) -> i32 {
+    i32::from_le_bytes(
+        bytes
+            .try_into()
+            .expect("the table sizes this argument as an int"),
+    )
+}
+
+fn set_flag(file: &Rc<OpenFile>, flag: u32, on: bool) {
+    let bits = file.flags.get().bits();
+    let bits = if on { bits | flag } else { bits & !flag };
+    file.flags.set(OpenFlags::from_bits(bits));
+}

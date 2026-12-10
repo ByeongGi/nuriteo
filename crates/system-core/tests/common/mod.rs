@@ -1,0 +1,219 @@
+//! Helpers shared by the kernel integration tests: frames in, return values and outputs out.
+
+#![allow(dead_code)]
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use system_core::abi::{Errno, FrameBuilder, Timespec, at, decode_request, frame_output, nr, open};
+use system_core::host::{BlobId, Extent, Host, Storage, StorageError, StorageImage, TestHost};
+use system_core::wait::SysOutcome;
+use system_core::{Kernel, TaskId};
+
+/// Decodes and runs one frame; decode failures come back as `-errno` like handler failures.
+pub fn call(kernel: &mut Kernel, task: TaskId, builder: &FrameBuilder) -> (i64, Vec<u8>) {
+    let mut frame = builder.build();
+    let ret = match decode_request(&mut frame) {
+        Ok(request) => match kernel.syscall(task, request.call) {
+            SysOutcome::Done(ret) => ret,
+            other => panic!("unexpected outcome {other:?}"),
+        },
+        Err(errno) => -i64::from(errno.as_raw()),
+    };
+    (ret, frame_output(&frame).to_vec())
+}
+
+pub fn errno(errno: Errno) -> i64 {
+    -i64::from(errno.as_raw())
+}
+
+pub fn cstr(path: &str) -> Vec<u8> {
+    let mut bytes = path.as_bytes().to_vec();
+    bytes.push(0);
+    bytes
+}
+
+pub fn openat(path: &str, flags: u32, mode: i64) -> FrameBuilder {
+    let mut builder = FrameBuilder::new(nr::OPENAT, 1);
+    builder
+        .arg(0, i64::from(at::AT_FDCWD))
+        .input(1, &cstr(path))
+        .arg(2, i64::from(flags))
+        .arg(3, mode);
+    builder
+}
+
+/// What a [`RecordingHost`] saw, shared with the test that owns the kernel.
+#[derive(Debug, Default)]
+pub struct Record {
+    pub random_chunks: Vec<usize>,
+    pub commits: u32,
+    pub fail_commits: bool,
+}
+
+/// A [`TestHost`] that records random requests and storage commits.
+pub struct RecordingHost {
+    inner: TestHost,
+    record: Rc<RefCell<Record>>,
+}
+
+impl RecordingHost {
+    pub fn new(record: Rc<RefCell<Record>>) -> Self {
+        Self {
+            inner: TestHost::default(),
+            record,
+        }
+    }
+}
+
+impl Host for RecordingHost {
+    fn now(&self) -> Timespec {
+        self.inner.now()
+    }
+    fn monotonic(&self) -> Timespec {
+        self.inner.monotonic()
+    }
+    fn random(&mut self, buf: &mut [u8]) {
+        self.record.borrow_mut().random_chunks.push(buf.len());
+        self.inner.random(buf);
+    }
+    fn wake_at(&mut self, deadline: Timespec) {
+        self.inner.wake_at(deadline);
+    }
+    fn storage(&mut self) -> &mut dyn Storage {
+        self
+    }
+    fn cpu_count(&self) -> u32 {
+        self.inner.cpu_count()
+    }
+    fn memory_bytes(&self) -> u64 {
+        self.inner.memory_bytes()
+    }
+}
+
+impl Storage for RecordingHost {
+    fn read(&mut self, blob: BlobId, off: u64, buf: &mut [u8]) -> Result<usize, StorageError> {
+        self.inner.storage().read(blob, off, buf)
+    }
+    fn append(&mut self, bytes: &[u8]) -> Result<Extent, StorageError> {
+        self.inner.storage().append(bytes)
+    }
+    fn commit(&mut self, journal: &[u8]) -> Result<(), StorageError> {
+        let mut record = self.record.borrow_mut();
+        record.commits += 1;
+        if record.fail_commits {
+            return Err(StorageError::Io);
+        }
+        self.inner.storage().commit(journal)
+    }
+    fn load(&mut self) -> Result<StorageImage, StorageError> {
+        self.inner.storage().load()
+    }
+}
+
+/// A kernel on [`TestHost`] driven as one task.
+pub struct Session {
+    pub kernel: Kernel,
+    pub task: TaskId,
+}
+
+impl Session {
+    pub fn new() -> Self {
+        Self::with_host(TestHost::default())
+    }
+
+    pub fn with_host(host: impl Host + 'static) -> Self {
+        Self {
+            kernel: Kernel::new(host),
+            task: TaskId::INIT,
+        }
+    }
+
+    pub fn run(&mut self, builder: &FrameBuilder) -> (i64, Vec<u8>) {
+        call(&mut self.kernel, self.task, builder)
+    }
+
+    pub fn ret(&mut self, builder: &FrameBuilder) -> i64 {
+        self.run(builder).0
+    }
+
+    pub fn open(&mut self, path: &str, flags: u32) -> i64 {
+        self.ret(&openat(path, flags, 0o644))
+    }
+
+    pub fn close(&mut self, fd: i64) {
+        let mut close = FrameBuilder::new(nr::CLOSE, 1);
+        close.arg(0, fd);
+        assert_eq!(self.ret(&close), 0, "close {fd}");
+    }
+
+    pub fn write_file(&mut self, path: &str, data: &[u8]) {
+        let fd = self.open(path, open::O_CREAT | open::O_WRONLY | open::O_TRUNC);
+        assert!(fd >= 0, "create {path}: {fd}");
+        let mut write = FrameBuilder::new(nr::WRITE, 1);
+        write.arg(0, fd).input(1, data).arg(2, len(data.len()));
+        assert_eq!(self.ret(&write), len(data.len()), "write {path}");
+        self.close(fd);
+    }
+
+    /// Reads a whole file with `openat`, `read`, and `close`.
+    pub fn read_file(&mut self, path: &str) -> Result<Vec<u8>, i64> {
+        let fd = self.open(path, open::O_RDONLY);
+        if fd < 0 {
+            return Err(fd);
+        }
+        let mut data = Vec::new();
+        loop {
+            let mut read = FrameBuilder::new(nr::READ, 1);
+            read.arg(0, fd).output(1, 4096).arg(2, 4096);
+            let (n, out) = self.run(&read);
+            if n <= 0 {
+                self.close(fd);
+                return if n == 0 { Ok(data) } else { Err(n) };
+            }
+            data.extend_from_slice(&out[..usize::try_from(n).expect("positive")]);
+        }
+    }
+
+    pub fn readlink(&mut self, path: &str) -> Result<Vec<u8>, i64> {
+        let mut readlink = FrameBuilder::new(nr::READLINKAT, 1);
+        readlink
+            .arg(0, i64::from(at::AT_FDCWD))
+            .input(1, &cstr(path))
+            .output(2, 4096)
+            .arg(3, 4096);
+        let (n, out) = self.run(&readlink);
+        if n < 0 {
+            return Err(n);
+        }
+        Ok(out[..usize::try_from(n).expect("positive")].to_vec())
+    }
+
+    /// Names `getdents64` lists for a directory, in listing order.
+    pub fn list(&mut self, path: &str) -> Vec<(String, u8)> {
+        let fd = self.open(path, open::O_RDONLY | open::O_DIRECTORY);
+        assert!(fd >= 0, "open {path}: {fd}");
+        let mut getdents = FrameBuilder::new(nr::GETDENTS64, 1);
+        getdents.arg(0, fd).output(1, 8192).arg(2, 8192);
+        let (n, out) = self.run(&getdents);
+        assert!(n > 0, "getdents {path}: {n}");
+        self.close(fd);
+        let mut names = Vec::new();
+        let mut rest = &out[..usize::try_from(n).expect("positive")];
+        while !rest.is_empty() {
+            let reclen = usize::from(u16::from_le_bytes([rest[16], rest[17]]));
+            let name = &rest[19..reclen];
+            let end = name
+                .iter()
+                .position(|byte| *byte == 0)
+                .unwrap_or(name.len());
+            names.push((String::from_utf8_lossy(&name[..end]).into_owned(), rest[18]));
+            rest = &rest[reclen..];
+        }
+        names
+    }
+}
+
+pub fn len(n: usize) -> i64 {
+    i64::try_from(n).expect("small")
+}

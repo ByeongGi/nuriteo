@@ -1,0 +1,3669 @@
+{
+  "$comment": "Single source for the virtual kernel syscall ABI. Edit here, then run `pnpm generate:protocol`.",
+  "source": {
+    "crate": "libc 0.2.190",
+    "target": "aarch64-unknown-linux-gnu",
+    "note": "Numbers, errno, flags, and struct layouts were printed by a program compiled against libc on arm64 Linux. O_LARGEFILE comes from libc's aarch64-unknown-linux-musl definition because glibc exposes 0 while the kernel reports the bit through F_GETFL.",
+    "verifiedBy": "crates/system-conformance/tests/abi_matches_libc.rs on aarch64 Linux"
+  },
+  "libcExceptions": {
+    "open.O_LARGEFILE": "glibc defines 0 on 64-bit targets; the kernel bit is checked by the F_GETFL differential scripts",
+    "rlimit.RLIM_NLIMITS": "libc deprecates RLIM_NLIMITS as unstable across OS versions; the kernel value 16 is checked by the getrlimit differential scripts"
+  },
+  "frame": {
+    "magic": "CCON",
+    "abiVersion": 2,
+    "headerLength": 80,
+    "maxDataLength": 1048576,
+    "argCount": 6
+  },
+  "errno": {
+    "EPERM": 1,
+    "ENOENT": 2,
+    "ESRCH": 3,
+    "EINTR": 4,
+    "EIO": 5,
+    "ENXIO": 6,
+    "E2BIG": 7,
+    "ENOEXEC": 8,
+    "EBADF": 9,
+    "ECHILD": 10,
+    "EAGAIN": 11,
+    "ENOMEM": 12,
+    "EACCES": 13,
+    "EFAULT": 14,
+    "ENOTBLK": 15,
+    "EBUSY": 16,
+    "EEXIST": 17,
+    "EXDEV": 18,
+    "ENODEV": 19,
+    "ENOTDIR": 20,
+    "EISDIR": 21,
+    "EINVAL": 22,
+    "ENFILE": 23,
+    "EMFILE": 24,
+    "ENOTTY": 25,
+    "ETXTBSY": 26,
+    "EFBIG": 27,
+    "ENOSPC": 28,
+    "ESPIPE": 29,
+    "EROFS": 30,
+    "EMLINK": 31,
+    "EPIPE": 32,
+    "EDOM": 33,
+    "ERANGE": 34,
+    "EDEADLK": 35,
+    "ENAMETOOLONG": 36,
+    "ENOLCK": 37,
+    "ENOSYS": 38,
+    "ENOTEMPTY": 39,
+    "ELOOP": 40,
+    "ENOMSG": 42,
+    "EIDRM": 43,
+    "ECHRNG": 44,
+    "EL2NSYNC": 45,
+    "EL3HLT": 46,
+    "EL3RST": 47,
+    "ELNRNG": 48,
+    "EUNATCH": 49,
+    "ENOCSI": 50,
+    "EL2HLT": 51,
+    "EBADE": 52,
+    "EBADR": 53,
+    "EXFULL": 54,
+    "ENOANO": 55,
+    "EBADRQC": 56,
+    "EBADSLT": 57,
+    "EBFONT": 59,
+    "ENOSTR": 60,
+    "ENODATA": 61,
+    "ETIME": 62,
+    "ENOSR": 63,
+    "ENONET": 64,
+    "ENOPKG": 65,
+    "EREMOTE": 66,
+    "ENOLINK": 67,
+    "EADV": 68,
+    "ESRMNT": 69,
+    "ECOMM": 70,
+    "EPROTO": 71,
+    "EMULTIHOP": 72,
+    "EDOTDOT": 73,
+    "EBADMSG": 74,
+    "EOVERFLOW": 75,
+    "ENOTUNIQ": 76,
+    "EBADFD": 77,
+    "EREMCHG": 78,
+    "ELIBACC": 79,
+    "ELIBBAD": 80,
+    "ELIBSCN": 81,
+    "ELIBMAX": 82,
+    "ELIBEXEC": 83,
+    "EILSEQ": 84,
+    "ERESTART": 85,
+    "ESTRPIPE": 86,
+    "EUSERS": 87,
+    "ENOTSOCK": 88,
+    "EDESTADDRREQ": 89,
+    "EMSGSIZE": 90,
+    "EPROTOTYPE": 91,
+    "ENOPROTOOPT": 92,
+    "EPROTONOSUPPORT": 93,
+    "ESOCKTNOSUPPORT": 94,
+    "EOPNOTSUPP": 95,
+    "EPFNOSUPPORT": 96,
+    "EAFNOSUPPORT": 97,
+    "EADDRINUSE": 98,
+    "EADDRNOTAVAIL": 99,
+    "ENETDOWN": 100,
+    "ENETUNREACH": 101,
+    "ENETRESET": 102,
+    "ECONNABORTED": 103,
+    "ECONNRESET": 104,
+    "ENOBUFS": 105,
+    "EISCONN": 106,
+    "ENOTCONN": 107,
+    "ESHUTDOWN": 108,
+    "ETOOMANYREFS": 109,
+    "ETIMEDOUT": 110,
+    "ECONNREFUSED": 111,
+    "EHOSTDOWN": 112,
+    "EHOSTUNREACH": 113,
+    "EALREADY": 114,
+    "EINPROGRESS": 115,
+    "ESTALE": 116,
+    "EUCLEAN": 117,
+    "ENOTNAM": 118,
+    "ENAVAIL": 119,
+    "EISNAM": 120,
+    "EREMOTEIO": 121,
+    "EDQUOT": 122,
+    "ENOMEDIUM": 123,
+    "EMEDIUMTYPE": 124,
+    "ECANCELED": 125,
+    "ENOKEY": 126,
+    "EKEYEXPIRED": 127,
+    "EKEYREVOKED": 128,
+    "EKEYREJECTED": 129,
+    "EOWNERDEAD": 130,
+    "ENOTRECOVERABLE": 131,
+    "ERFKILL": 132,
+    "EHWPOISON": 133
+  },
+  "flags": {
+    "open": {
+      "O_RDONLY": 0,
+      "O_WRONLY": 1,
+      "O_RDWR": 2,
+      "O_ACCMODE": 3,
+      "O_CREAT": 64,
+      "O_EXCL": 128,
+      "O_NOCTTY": 256,
+      "O_TRUNC": 512,
+      "O_APPEND": 1024,
+      "O_NONBLOCK": 2048,
+      "O_DSYNC": 4096,
+      "O_SYNC": 1052672,
+      "O_RSYNC": 1052672,
+      "O_DIRECTORY": 16384,
+      "O_NOFOLLOW": 32768,
+      "O_CLOEXEC": 524288,
+      "O_ASYNC": 8192,
+      "O_DIRECT": 65536,
+      "O_LARGEFILE": 131072,
+      "O_NOATIME": 262144,
+      "O_PATH": 2097152,
+      "O_TMPFILE": 4210688
+    },
+    "at": {
+      "AT_FDCWD": -100,
+      "AT_SYMLINK_NOFOLLOW": 256,
+      "AT_REMOVEDIR": 512,
+      "AT_SYMLINK_FOLLOW": 1024,
+      "AT_NO_AUTOMOUNT": 2048,
+      "AT_EMPTY_PATH": 4096,
+      "AT_EACCESS": 512,
+      "AT_STATX_SYNC_AS_STAT": 0,
+      "AT_STATX_FORCE_SYNC": 8192,
+      "AT_STATX_DONT_SYNC": 16384,
+      "AT_STATX_SYNC_TYPE": 24576
+    },
+    "fcntl": {
+      "F_DUPFD": 0,
+      "F_GETFD": 1,
+      "F_SETFD": 2,
+      "F_GETFL": 3,
+      "F_SETFL": 4,
+      "F_DUPFD_CLOEXEC": 1030,
+      "FD_CLOEXEC": 1
+    },
+    "seek": {
+      "SEEK_SET": 0,
+      "SEEK_CUR": 1,
+      "SEEK_END": 2,
+      "SEEK_DATA": 3,
+      "SEEK_HOLE": 4
+    },
+    "access": {
+      "F_OK": 0,
+      "R_OK": 4,
+      "W_OK": 2,
+      "X_OK": 1
+    },
+    "rename": {
+      "RENAME_NOREPLACE": 1,
+      "RENAME_EXCHANGE": 2,
+      "RENAME_WHITEOUT": 4
+    },
+    "utime": {
+      "UTIME_NOW": 1073741823,
+      "UTIME_OMIT": 1073741822
+    },
+    "mode": {
+      "S_IFMT": 61440,
+      "S_IFSOCK": 49152,
+      "S_IFLNK": 40960,
+      "S_IFREG": 32768,
+      "S_IFBLK": 24576,
+      "S_IFDIR": 16384,
+      "S_IFCHR": 8192,
+      "S_IFIFO": 4096,
+      "S_ISUID": 2048,
+      "S_ISGID": 1024,
+      "S_ISVTX": 512
+    },
+    "dirent": {
+      "DT_UNKNOWN": 0,
+      "DT_FIFO": 1,
+      "DT_CHR": 2,
+      "DT_DIR": 4,
+      "DT_BLK": 6,
+      "DT_REG": 8,
+      "DT_LNK": 10,
+      "DT_SOCK": 12
+    },
+    "limits": {
+      "PATH_MAX": 4096,
+      "NAME_MAX": 255,
+      "UIO_MAXIOV": 1024
+    },
+    "statx": {
+      "STATX_TYPE": 1,
+      "STATX_MODE": 2,
+      "STATX_NLINK": 4,
+      "STATX_UID": 8,
+      "STATX_GID": 16,
+      "STATX_ATIME": 32,
+      "STATX_MTIME": 64,
+      "STATX_CTIME": 128,
+      "STATX_INO": 256,
+      "STATX_SIZE": 512,
+      "STATX_BLOCKS": 1024,
+      "STATX_BASIC_STATS": 2047,
+      "STATX_BTIME": 2048,
+      "STATX_MNT_ID": 4096,
+      "STATX__RESERVED": 2147483648,
+      "STATX_ATTR_IMMUTABLE": 16,
+      "STATX_ATTR_APPEND": 32,
+      "STATX_ATTR_NODUMP": 64,
+      "STATX_ATTR_MOUNT_ROOT": 8192
+    },
+    "clock": {
+      "CLOCK_REALTIME": 0,
+      "CLOCK_MONOTONIC": 1,
+      "CLOCK_PROCESS_CPUTIME_ID": 2,
+      "CLOCK_THREAD_CPUTIME_ID": 3,
+      "CLOCK_MONOTONIC_RAW": 4,
+      "CLOCK_REALTIME_COARSE": 5,
+      "CLOCK_MONOTONIC_COARSE": 6,
+      "CLOCK_BOOTTIME": 7,
+      "CLOCK_REALTIME_ALARM": 8,
+      "CLOCK_BOOTTIME_ALARM": 9,
+      "CLOCK_TAI": 11
+    },
+    "random": {
+      "GRND_NONBLOCK": 1,
+      "GRND_RANDOM": 2,
+      "GRND_INSECURE": 4
+    },
+    "rlimit": {
+      "RLIMIT_CPU": 0,
+      "RLIMIT_FSIZE": 1,
+      "RLIMIT_DATA": 2,
+      "RLIMIT_STACK": 3,
+      "RLIMIT_CORE": 4,
+      "RLIMIT_RSS": 5,
+      "RLIMIT_NPROC": 6,
+      "RLIMIT_NOFILE": 7,
+      "RLIMIT_MEMLOCK": 8,
+      "RLIMIT_AS": 9,
+      "RLIMIT_LOCKS": 10,
+      "RLIMIT_SIGPENDING": 11,
+      "RLIMIT_MSGQUEUE": 12,
+      "RLIMIT_NICE": 13,
+      "RLIMIT_RTPRIO": 14,
+      "RLIMIT_RTTIME": 15,
+      "RLIM_NLIMITS": 16
+    },
+    "close_range": {
+      "CLOSE_RANGE_UNSHARE": 2,
+      "CLOSE_RANGE_CLOEXEC": 4
+    },
+    "ioctl": {
+      "TCGETS": 21505,
+      "TIOCGWINSZ": 21523,
+      "FIONREAD": 21531,
+      "FIONBIO": 21537,
+      "FIONCLEX": 21584,
+      "FIOCLEX": 21585,
+      "FIOASYNC": 21586,
+      "FIOQSIZE": 21600
+    },
+    "magic": {
+      "TMPFS_MAGIC": 16914836,
+      "PROC_SUPER_MAGIC": 40864
+    },
+    "statfs": {
+      "ST_RDONLY": 1,
+      "ST_NOSUID": 2,
+      "ST_NODEV": 4,
+      "ST_NOEXEC": 8,
+      "ST_RELATIME": 4096
+    }
+  },
+  "structs": {
+    "stat": {
+      "size": 128,
+      "align": 8,
+      "fields": [
+        {
+          "name": "st_dev",
+          "offset": 0,
+          "size": 8,
+          "type": "u64"
+        },
+        {
+          "name": "st_ino",
+          "offset": 8,
+          "size": 8,
+          "type": "u64"
+        },
+        {
+          "name": "st_mode",
+          "offset": 16,
+          "size": 4,
+          "type": "u32"
+        },
+        {
+          "name": "st_nlink",
+          "offset": 20,
+          "size": 4,
+          "type": "u32"
+        },
+        {
+          "name": "st_uid",
+          "offset": 24,
+          "size": 4,
+          "type": "u32"
+        },
+        {
+          "name": "st_gid",
+          "offset": 28,
+          "size": 4,
+          "type": "u32"
+        },
+        {
+          "name": "st_rdev",
+          "offset": 32,
+          "size": 8,
+          "type": "u64"
+        },
+        {
+          "name": "st_size",
+          "offset": 48,
+          "size": 8,
+          "type": "i64"
+        },
+        {
+          "name": "st_blksize",
+          "offset": 56,
+          "size": 4,
+          "type": "i32"
+        },
+        {
+          "name": "st_blocks",
+          "offset": 64,
+          "size": 8,
+          "type": "i64"
+        },
+        {
+          "name": "st_atime",
+          "offset": 72,
+          "size": 8,
+          "type": "i64"
+        },
+        {
+          "name": "st_atime_nsec",
+          "offset": 80,
+          "size": 8,
+          "type": "i64"
+        },
+        {
+          "name": "st_mtime",
+          "offset": 88,
+          "size": 8,
+          "type": "i64"
+        },
+        {
+          "name": "st_mtime_nsec",
+          "offset": 96,
+          "size": 8,
+          "type": "i64"
+        },
+        {
+          "name": "st_ctime",
+          "offset": 104,
+          "size": 8,
+          "type": "i64"
+        },
+        {
+          "name": "st_ctime_nsec",
+          "offset": 112,
+          "size": 8,
+          "type": "i64"
+        }
+      ]
+    },
+    "linux_dirent64": {
+      "size": 280,
+      "align": 8,
+      "fields": [
+        {
+          "name": "d_ino",
+          "offset": 0,
+          "size": 8,
+          "type": "u64"
+        },
+        {
+          "name": "d_off",
+          "offset": 8,
+          "size": 8,
+          "type": "i64"
+        },
+        {
+          "name": "d_reclen",
+          "offset": 16,
+          "size": 2,
+          "type": "u16"
+        },
+        {
+          "name": "d_type",
+          "offset": 18,
+          "size": 1,
+          "type": "u8"
+        },
+        {
+          "name": "d_name",
+          "offset": 19,
+          "size": 256,
+          "type": "bytes"
+        }
+      ],
+      "libc": "dirent64"
+    },
+    "timespec": {
+      "size": 16,
+      "align": 8,
+      "fields": [
+        {
+          "name": "tv_sec",
+          "offset": 0,
+          "size": 8,
+          "type": "i64"
+        },
+        {
+          "name": "tv_nsec",
+          "offset": 8,
+          "size": 8,
+          "type": "i64"
+        }
+      ]
+    },
+    "statx": {
+      "size": 256,
+      "align": 8,
+      "fields": [
+        {
+          "name": "stx_mask",
+          "offset": 0,
+          "size": 4,
+          "type": "u32"
+        },
+        {
+          "name": "stx_blksize",
+          "offset": 4,
+          "size": 4,
+          "type": "u32"
+        },
+        {
+          "name": "stx_attributes",
+          "offset": 8,
+          "size": 8,
+          "type": "u64"
+        },
+        {
+          "name": "stx_nlink",
+          "offset": 16,
+          "size": 4,
+          "type": "u32"
+        },
+        {
+          "name": "stx_uid",
+          "offset": 20,
+          "size": 4,
+          "type": "u32"
+        },
+        {
+          "name": "stx_gid",
+          "offset": 24,
+          "size": 4,
+          "type": "u32"
+        },
+        {
+          "name": "stx_mode",
+          "offset": 28,
+          "size": 2,
+          "type": "u16"
+        },
+        {
+          "name": "stx_ino",
+          "offset": 32,
+          "size": 8,
+          "type": "u64"
+        },
+        {
+          "name": "stx_size",
+          "offset": 40,
+          "size": 8,
+          "type": "u64"
+        },
+        {
+          "name": "stx_blocks",
+          "offset": 48,
+          "size": 8,
+          "type": "u64"
+        },
+        {
+          "name": "stx_attributes_mask",
+          "offset": 56,
+          "size": 8,
+          "type": "u64"
+        },
+        {
+          "name": "stx_atime_sec",
+          "offset": 64,
+          "size": 8,
+          "type": "i64",
+          "libc": "stx_atime.tv_sec"
+        },
+        {
+          "name": "stx_atime_nsec",
+          "offset": 72,
+          "size": 4,
+          "type": "u32",
+          "libc": "stx_atime.tv_nsec"
+        },
+        {
+          "name": "stx_btime_sec",
+          "offset": 80,
+          "size": 8,
+          "type": "i64",
+          "libc": "stx_btime.tv_sec"
+        },
+        {
+          "name": "stx_btime_nsec",
+          "offset": 88,
+          "size": 4,
+          "type": "u32",
+          "libc": "stx_btime.tv_nsec"
+        },
+        {
+          "name": "stx_ctime_sec",
+          "offset": 96,
+          "size": 8,
+          "type": "i64",
+          "libc": "stx_ctime.tv_sec"
+        },
+        {
+          "name": "stx_ctime_nsec",
+          "offset": 104,
+          "size": 4,
+          "type": "u32",
+          "libc": "stx_ctime.tv_nsec"
+        },
+        {
+          "name": "stx_mtime_sec",
+          "offset": 112,
+          "size": 8,
+          "type": "i64",
+          "libc": "stx_mtime.tv_sec"
+        },
+        {
+          "name": "stx_mtime_nsec",
+          "offset": 120,
+          "size": 4,
+          "type": "u32",
+          "libc": "stx_mtime.tv_nsec"
+        },
+        {
+          "name": "stx_rdev_major",
+          "offset": 128,
+          "size": 4,
+          "type": "u32"
+        },
+        {
+          "name": "stx_rdev_minor",
+          "offset": 132,
+          "size": 4,
+          "type": "u32"
+        },
+        {
+          "name": "stx_dev_major",
+          "offset": 136,
+          "size": 4,
+          "type": "u32"
+        },
+        {
+          "name": "stx_dev_minor",
+          "offset": 140,
+          "size": 4,
+          "type": "u32"
+        },
+        {
+          "name": "stx_mnt_id",
+          "offset": 144,
+          "size": 8,
+          "type": "u64"
+        },
+        {
+          "name": "stx_dio_mem_align",
+          "offset": 152,
+          "size": 4,
+          "type": "u32"
+        },
+        {
+          "name": "stx_dio_offset_align",
+          "offset": 156,
+          "size": 4,
+          "type": "u32"
+        }
+      ]
+    },
+    "statfs": {
+      "size": 120,
+      "align": 8,
+      "fields": [
+        {
+          "name": "f_type",
+          "offset": 0,
+          "size": 8,
+          "type": "i64"
+        },
+        {
+          "name": "f_bsize",
+          "offset": 8,
+          "size": 8,
+          "type": "i64"
+        },
+        {
+          "name": "f_blocks",
+          "offset": 16,
+          "size": 8,
+          "type": "u64"
+        },
+        {
+          "name": "f_bfree",
+          "offset": 24,
+          "size": 8,
+          "type": "u64"
+        },
+        {
+          "name": "f_bavail",
+          "offset": 32,
+          "size": 8,
+          "type": "u64"
+        },
+        {
+          "name": "f_files",
+          "offset": 40,
+          "size": 8,
+          "type": "u64"
+        },
+        {
+          "name": "f_ffree",
+          "offset": 48,
+          "size": 8,
+          "type": "u64"
+        },
+        {
+          "name": "f_fsid",
+          "offset": 56,
+          "size": 8,
+          "type": "i32[2]"
+        },
+        {
+          "name": "f_namelen",
+          "offset": 64,
+          "size": 8,
+          "type": "i64"
+        },
+        {
+          "name": "f_frsize",
+          "offset": 72,
+          "size": 8,
+          "type": "i64"
+        },
+        {
+          "name": "f_flags",
+          "offset": 80,
+          "size": 8,
+          "type": "i64",
+          "libc": null
+        }
+      ]
+    },
+    "utsname": {
+      "size": 390,
+      "align": 1,
+      "fields": [
+        {
+          "name": "sysname",
+          "offset": 0,
+          "size": 65,
+          "type": "u8[65]"
+        },
+        {
+          "name": "nodename",
+          "offset": 65,
+          "size": 65,
+          "type": "u8[65]"
+        },
+        {
+          "name": "release",
+          "offset": 130,
+          "size": 65,
+          "type": "u8[65]"
+        },
+        {
+          "name": "version",
+          "offset": 195,
+          "size": 65,
+          "type": "u8[65]"
+        },
+        {
+          "name": "machine",
+          "offset": 260,
+          "size": 65,
+          "type": "u8[65]"
+        },
+        {
+          "name": "domainname",
+          "offset": 325,
+          "size": 65,
+          "type": "u8[65]"
+        }
+      ]
+    },
+    "sysinfo": {
+      "size": 112,
+      "align": 8,
+      "fields": [
+        {
+          "name": "uptime",
+          "offset": 0,
+          "size": 8,
+          "type": "i64"
+        },
+        {
+          "name": "loads",
+          "offset": 8,
+          "size": 24,
+          "type": "u64[3]"
+        },
+        {
+          "name": "totalram",
+          "offset": 32,
+          "size": 8,
+          "type": "u64"
+        },
+        {
+          "name": "freeram",
+          "offset": 40,
+          "size": 8,
+          "type": "u64"
+        },
+        {
+          "name": "sharedram",
+          "offset": 48,
+          "size": 8,
+          "type": "u64"
+        },
+        {
+          "name": "bufferram",
+          "offset": 56,
+          "size": 8,
+          "type": "u64"
+        },
+        {
+          "name": "totalswap",
+          "offset": 64,
+          "size": 8,
+          "type": "u64"
+        },
+        {
+          "name": "freeswap",
+          "offset": 72,
+          "size": 8,
+          "type": "u64"
+        },
+        {
+          "name": "procs",
+          "offset": 80,
+          "size": 2,
+          "type": "u16"
+        },
+        {
+          "name": "pad",
+          "offset": 82,
+          "size": 2,
+          "type": "u16"
+        },
+        {
+          "name": "totalhigh",
+          "offset": 88,
+          "size": 8,
+          "type": "u64"
+        },
+        {
+          "name": "freehigh",
+          "offset": 96,
+          "size": 8,
+          "type": "u64"
+        },
+        {
+          "name": "mem_unit",
+          "offset": 104,
+          "size": 4,
+          "type": "u32"
+        }
+      ]
+    },
+    "rlimit": {
+      "size": 16,
+      "align": 8,
+      "fields": [
+        {
+          "name": "rlim_cur",
+          "offset": 0,
+          "size": 8,
+          "type": "u64"
+        },
+        {
+          "name": "rlim_max",
+          "offset": 8,
+          "size": 8,
+          "type": "u64"
+        }
+      ]
+    },
+    "timeval": {
+      "size": 16,
+      "align": 8,
+      "fields": [
+        {
+          "name": "tv_sec",
+          "offset": 0,
+          "size": 8,
+          "type": "i64"
+        },
+        {
+          "name": "tv_usec",
+          "offset": 8,
+          "size": 8,
+          "type": "i64"
+        }
+      ]
+    },
+    "timezone": {
+      "size": 8,
+      "align": 4,
+      "fields": [
+        {
+          "name": "tz_minuteswest",
+          "offset": 0,
+          "size": 4,
+          "type": "i32"
+        },
+        {
+          "name": "tz_dsttime",
+          "offset": 4,
+          "size": 4,
+          "type": "i32"
+        }
+      ],
+      "libc": null,
+      "$comment": "libc declares timezone as an opaque type; the layout is two ints per gettimeofday(2)"
+    },
+    "iovec": {
+      "size": 16,
+      "align": 8,
+      "fields": [
+        {
+          "name": "iov_base",
+          "offset": 0,
+          "size": 8,
+          "type": "i64"
+        },
+        {
+          "name": "iov_len",
+          "offset": 8,
+          "size": 8,
+          "type": "u64"
+        }
+      ]
+    }
+  },
+  "syscalls": [
+    {
+      "name": "io_setup",
+      "nr": 0,
+      "status": "enosys"
+    },
+    {
+      "name": "io_destroy",
+      "nr": 1,
+      "status": "enosys"
+    },
+    {
+      "name": "io_submit",
+      "nr": 2,
+      "status": "enosys"
+    },
+    {
+      "name": "io_cancel",
+      "nr": 3,
+      "status": "enosys"
+    },
+    {
+      "name": "io_getevents",
+      "nr": 4,
+      "status": "enosys"
+    },
+    {
+      "name": "setxattr",
+      "nr": 5,
+      "status": "enosys"
+    },
+    {
+      "name": "lsetxattr",
+      "nr": 6,
+      "status": "enosys"
+    },
+    {
+      "name": "fsetxattr",
+      "nr": 7,
+      "status": "enosys"
+    },
+    {
+      "name": "getxattr",
+      "nr": 8,
+      "status": "enosys"
+    },
+    {
+      "name": "lgetxattr",
+      "nr": 9,
+      "status": "enosys"
+    },
+    {
+      "name": "fgetxattr",
+      "nr": 10,
+      "status": "enosys"
+    },
+    {
+      "name": "listxattr",
+      "nr": 11,
+      "status": "enosys"
+    },
+    {
+      "name": "llistxattr",
+      "nr": 12,
+      "status": "enosys"
+    },
+    {
+      "name": "flistxattr",
+      "nr": 13,
+      "status": "enosys"
+    },
+    {
+      "name": "removexattr",
+      "nr": 14,
+      "status": "enosys"
+    },
+    {
+      "name": "lremovexattr",
+      "nr": 15,
+      "status": "enosys"
+    },
+    {
+      "name": "fremovexattr",
+      "nr": 16,
+      "status": "enosys"
+    },
+    {
+      "name": "getcwd",
+      "nr": 17,
+      "status": "implemented",
+      "args": [
+        {
+          "name": "buf",
+          "type": "bytes",
+          "dir": "out",
+          "size": {
+            "arg": "size"
+          },
+          "written": "ret",
+          "records": "cstr"
+        },
+        {
+          "name": "size",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "buf"
+        }
+      ],
+      "ret": "count"
+    },
+    {
+      "name": "lookup_dcookie",
+      "nr": 18,
+      "status": "enosys"
+    },
+    {
+      "name": "eventfd2",
+      "nr": 19,
+      "status": "enosys"
+    },
+    {
+      "name": "epoll_create1",
+      "nr": 20,
+      "status": "enosys"
+    },
+    {
+      "name": "epoll_ctl",
+      "nr": 21,
+      "status": "enosys"
+    },
+    {
+      "name": "epoll_pwait",
+      "nr": 22,
+      "status": "enosys"
+    },
+    {
+      "name": "dup",
+      "nr": 23,
+      "status": "implemented",
+      "args": [
+        {
+          "name": "oldfd",
+          "type": "fd",
+          "dir": "in"
+        }
+      ],
+      "ret": "fd"
+    },
+    {
+      "name": "dup3",
+      "nr": 24,
+      "status": "implemented",
+      "args": [
+        {
+          "name": "oldfd",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "newfd",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "flags",
+          "type": "dup3_flags",
+          "dir": "in"
+        }
+      ],
+      "ret": "fd"
+    },
+    {
+      "name": "fcntl",
+      "nr": 25,
+      "status": "implemented",
+      "args": [
+        {
+          "name": "fd",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "cmd",
+          "type": "fcntl_cmd",
+          "dir": "in"
+        },
+        {
+          "name": "arg",
+          "type": "fcntl_arg",
+          "dir": "in"
+        }
+      ],
+      "ret": "fcntl"
+    },
+    {
+      "name": "inotify_init1",
+      "nr": 26,
+      "status": "enosys"
+    },
+    {
+      "name": "inotify_add_watch",
+      "nr": 27,
+      "status": "enosys"
+    },
+    {
+      "name": "inotify_rm_watch",
+      "nr": 28,
+      "status": "enosys"
+    },
+    {
+      "name": "ioctl",
+      "nr": 29,
+      "status": "implemented",
+      "args": [
+        {
+          "name": "fd",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "request",
+          "type": "ioctl_request",
+          "dir": "in",
+          "argument": "arg",
+          "requests": {
+            "FIOCLEX": null,
+            "FIONCLEX": null,
+            "FIONBIO": {
+              "dir": "in",
+              "size": {
+                "fixed": 4
+              }
+            },
+            "FIOASYNC": {
+              "dir": "in",
+              "size": {
+                "fixed": 4
+              }
+            },
+            "FIONREAD": {
+              "dir": "out",
+              "size": {
+                "fixed": 4
+              },
+              "written": "all"
+            },
+            "FIOQSIZE": {
+              "dir": "out",
+              "size": {
+                "fixed": 8
+              },
+              "written": "all"
+            }
+          }
+        },
+        {
+          "name": "arg",
+          "type": "ioctl_arg",
+          "dir": "inout",
+          "sizeFrom": "request"
+        }
+      ],
+      "ret": "zero"
+    },
+    {
+      "name": "ioprio_set",
+      "nr": 30,
+      "status": "enosys"
+    },
+    {
+      "name": "ioprio_get",
+      "nr": 31,
+      "status": "enosys"
+    },
+    {
+      "name": "flock",
+      "nr": 32,
+      "status": "enosys"
+    },
+    {
+      "name": "mknodat",
+      "nr": 33,
+      "status": "enosys"
+    },
+    {
+      "name": "mkdirat",
+      "nr": 34,
+      "status": "implemented",
+      "args": [
+        {
+          "name": "dirfd",
+          "type": "dirfd",
+          "dir": "in"
+        },
+        {
+          "name": "path",
+          "type": "path",
+          "dir": "in",
+          "size": "nul"
+        },
+        {
+          "name": "mode",
+          "type": "mode",
+          "dir": "in"
+        }
+      ],
+      "ret": "zero"
+    },
+    {
+      "name": "unlinkat",
+      "nr": 35,
+      "status": "implemented",
+      "args": [
+        {
+          "name": "dirfd",
+          "type": "dirfd",
+          "dir": "in"
+        },
+        {
+          "name": "path",
+          "type": "path",
+          "dir": "in",
+          "size": "nul"
+        },
+        {
+          "name": "flags",
+          "type": "at_flags",
+          "dir": "in",
+          "allow": [
+            "AT_REMOVEDIR"
+          ]
+        }
+      ],
+      "ret": "zero"
+    },
+    {
+      "name": "symlinkat",
+      "nr": 36,
+      "status": "implemented",
+      "args": [
+        {
+          "name": "target",
+          "type": "path",
+          "dir": "in",
+          "size": "nul"
+        },
+        {
+          "name": "newdirfd",
+          "type": "dirfd",
+          "dir": "in"
+        },
+        {
+          "name": "linkpath",
+          "type": "path",
+          "dir": "in",
+          "size": "nul"
+        }
+      ],
+      "ret": "zero"
+    },
+    {
+      "name": "linkat",
+      "nr": 37,
+      "status": "implemented",
+      "args": [
+        {
+          "name": "olddirfd",
+          "type": "dirfd",
+          "dir": "in"
+        },
+        {
+          "name": "oldpath",
+          "type": "path",
+          "dir": "in",
+          "size": "nul"
+        },
+        {
+          "name": "newdirfd",
+          "type": "dirfd",
+          "dir": "in"
+        },
+        {
+          "name": "newpath",
+          "type": "path",
+          "dir": "in",
+          "size": "nul"
+        },
+        {
+          "name": "flags",
+          "type": "at_flags",
+          "dir": "in",
+          "allow": [
+            "AT_SYMLINK_FOLLOW",
+            "AT_EMPTY_PATH"
+          ]
+        }
+      ],
+      "ret": "zero"
+    },
+    {
+      "name": "renameat",
+      "nr": 38,
+      "status": "enosys"
+    },
+    {
+      "name": "umount2",
+      "nr": 39,
+      "status": "enosys"
+    },
+    {
+      "name": "mount",
+      "nr": 40,
+      "status": "enosys"
+    },
+    {
+      "name": "pivot_root",
+      "nr": 41,
+      "status": "not_planned"
+    },
+    {
+      "name": "nfsservctl",
+      "nr": 42,
+      "status": "enosys"
+    },
+    {
+      "name": "statfs",
+      "nr": 43,
+      "status": "implemented",
+      "args": [
+        {
+          "name": "path",
+          "type": "path",
+          "dir": "in",
+          "size": "nul"
+        },
+        {
+          "name": "buf",
+          "type": "struct",
+          "dir": "out",
+          "struct": "statfs",
+          "size": {
+            "struct": "statfs"
+          },
+          "written": "all"
+        }
+      ],
+      "ret": "zero"
+    },
+    {
+      "name": "fstatfs",
+      "nr": 44,
+      "status": "implemented",
+      "args": [
+        {
+          "name": "fd",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "buf",
+          "type": "struct",
+          "dir": "out",
+          "struct": "statfs",
+          "size": {
+            "struct": "statfs"
+          },
+          "written": "all"
+        }
+      ],
+      "ret": "zero"
+    },
+    {
+      "name": "truncate",
+      "nr": 45,
+      "status": "enosys"
+    },
+    {
+      "name": "ftruncate",
+      "nr": 46,
+      "status": "implemented",
+      "args": [
+        {
+          "name": "fd",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "length",
+          "type": "off",
+          "dir": "in"
+        }
+      ],
+      "ret": "zero"
+    },
+    {
+      "name": "fallocate",
+      "nr": 47,
+      "status": "enosys"
+    },
+    {
+      "name": "faccessat",
+      "nr": 48,
+      "status": "implemented",
+      "args": [
+        {
+          "name": "dirfd",
+          "type": "dirfd",
+          "dir": "in"
+        },
+        {
+          "name": "path",
+          "type": "path",
+          "dir": "in",
+          "size": "nul"
+        },
+        {
+          "name": "mode",
+          "type": "access_mode",
+          "dir": "in"
+        }
+      ],
+      "ret": "zero"
+    },
+    {
+      "name": "chdir",
+      "nr": 49,
+      "status": "implemented",
+      "args": [
+        {
+          "name": "path",
+          "type": "path",
+          "dir": "in",
+          "size": "nul"
+        }
+      ],
+      "ret": "zero"
+    },
+    {
+      "name": "fchdir",
+      "nr": 50,
+      "status": "implemented",
+      "args": [
+        {
+          "name": "fd",
+          "type": "fd",
+          "dir": "in"
+        }
+      ],
+      "ret": "zero"
+    },
+    {
+      "name": "chroot",
+      "nr": 51,
+      "status": "enosys"
+    },
+    {
+      "name": "fchmod",
+      "nr": 52,
+      "status": "implemented",
+      "args": [
+        {
+          "name": "fd",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "mode",
+          "type": "mode",
+          "dir": "in"
+        }
+      ],
+      "ret": "zero"
+    },
+    {
+      "name": "fchmodat",
+      "nr": 53,
+      "status": "implemented",
+      "args": [
+        {
+          "name": "dirfd",
+          "type": "dirfd",
+          "dir": "in"
+        },
+        {
+          "name": "path",
+          "type": "path",
+          "dir": "in",
+          "size": "nul"
+        },
+        {
+          "name": "mode",
+          "type": "mode",
+          "dir": "in"
+        }
+      ],
+      "ret": "zero"
+    },
+    {
+      "name": "fchownat",
+      "nr": 54,
+      "status": "implemented",
+      "args": [
+        {
+          "name": "dirfd",
+          "type": "dirfd",
+          "dir": "in"
+        },
+        {
+          "name": "path",
+          "type": "path",
+          "dir": "in",
+          "size": "nul"
+        },
+        {
+          "name": "owner",
+          "type": "owner_id",
+          "dir": "in"
+        },
+        {
+          "name": "group",
+          "type": "owner_id",
+          "dir": "in"
+        },
+        {
+          "name": "flags",
+          "type": "at_flags",
+          "dir": "in",
+          "allow": [
+            "AT_SYMLINK_NOFOLLOW",
+            "AT_EMPTY_PATH"
+          ]
+        }
+      ],
+      "ret": "zero"
+    },
+    {
+      "name": "fchown",
+      "nr": 55,
+      "status": "implemented",
+      "args": [
+        {
+          "name": "fd",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "owner",
+          "type": "owner_id",
+          "dir": "in"
+        },
+        {
+          "name": "group",
+          "type": "owner_id",
+          "dir": "in"
+        }
+      ],
+      "ret": "zero"
+    },
+    {
+      "name": "openat",
+      "nr": 56,
+      "status": "implemented",
+      "args": [
+        {
+          "name": "dirfd",
+          "type": "dirfd",
+          "dir": "in"
+        },
+        {
+          "name": "path",
+          "type": "path",
+          "dir": "in",
+          "size": "nul"
+        },
+        {
+          "name": "flags",
+          "type": "open_flags",
+          "dir": "in"
+        },
+        {
+          "name": "mode",
+          "type": "mode",
+          "dir": "in"
+        }
+      ],
+      "ret": "fd"
+    },
+    {
+      "name": "close",
+      "nr": 57,
+      "status": "implemented",
+      "args": [
+        {
+          "name": "fd",
+          "type": "fd",
+          "dir": "in"
+        }
+      ],
+      "ret": "zero"
+    },
+    {
+      "name": "vhangup",
+      "nr": 58,
+      "status": "enosys"
+    },
+    {
+      "name": "pipe2",
+      "nr": 59,
+      "status": "enosys"
+    },
+    {
+      "name": "quotactl",
+      "nr": 60,
+      "status": "enosys"
+    },
+    {
+      "name": "getdents64",
+      "nr": 61,
+      "status": "implemented",
+      "args": [
+        {
+          "name": "fd",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "dirp",
+          "type": "bytes",
+          "dir": "out",
+          "size": {
+            "arg": "count"
+          },
+          "written": "ret",
+          "records": "dirent64"
+        },
+        {
+          "name": "count",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "dirp"
+        }
+      ],
+      "ret": "count"
+    },
+    {
+      "name": "lseek",
+      "nr": 62,
+      "status": "implemented",
+      "args": [
+        {
+          "name": "fd",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "offset",
+          "type": "off",
+          "dir": "in"
+        },
+        {
+          "name": "whence",
+          "type": "whence",
+          "dir": "in"
+        }
+      ],
+      "ret": "offset"
+    },
+    {
+      "name": "read",
+      "nr": 63,
+      "status": "implemented",
+      "args": [
+        {
+          "name": "fd",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "buf",
+          "type": "bytes",
+          "dir": "out",
+          "size": {
+            "arg": "count"
+          },
+          "written": "ret"
+        },
+        {
+          "name": "count",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "buf"
+        }
+      ],
+      "ret": "count"
+    },
+    {
+      "name": "write",
+      "nr": 64,
+      "status": "implemented",
+      "args": [
+        {
+          "name": "fd",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "buf",
+          "type": "bytes",
+          "dir": "in",
+          "size": {
+            "arg": "count"
+          }
+        },
+        {
+          "name": "count",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "buf"
+        }
+      ],
+      "ret": "count"
+    },
+    {
+      "name": "readv",
+      "nr": 65,
+      "status": "implemented",
+      "args": [
+        {
+          "name": "fd",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "iov",
+          "type": "iovec",
+          "dir": "out",
+          "struct": "iovec",
+          "count": {
+            "arg": "iovcnt"
+          },
+          "written": "ret"
+        },
+        {
+          "name": "iovcnt",
+          "type": "count",
+          "dir": "in",
+          "countOf": "iov"
+        }
+      ],
+      "ret": "count"
+    },
+    {
+      "name": "writev",
+      "nr": 66,
+      "status": "implemented",
+      "args": [
+        {
+          "name": "fd",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "iov",
+          "type": "iovec",
+          "dir": "in",
+          "struct": "iovec",
+          "count": {
+            "arg": "iovcnt"
+          }
+        },
+        {
+          "name": "iovcnt",
+          "type": "count",
+          "dir": "in",
+          "countOf": "iov"
+        }
+      ],
+      "ret": "count"
+    },
+    {
+      "name": "pread64",
+      "nr": 67,
+      "status": "implemented",
+      "args": [
+        {
+          "name": "fd",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "buf",
+          "type": "bytes",
+          "dir": "out",
+          "size": {
+            "arg": "count"
+          },
+          "written": "ret"
+        },
+        {
+          "name": "count",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "buf"
+        },
+        {
+          "name": "offset",
+          "type": "off",
+          "dir": "in"
+        }
+      ],
+      "ret": "count"
+    },
+    {
+      "name": "pwrite64",
+      "nr": 68,
+      "status": "implemented",
+      "args": [
+        {
+          "name": "fd",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "buf",
+          "type": "bytes",
+          "dir": "in",
+          "size": {
+            "arg": "count"
+          }
+        },
+        {
+          "name": "count",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "buf"
+        },
+        {
+          "name": "offset",
+          "type": "off",
+          "dir": "in"
+        }
+      ],
+      "ret": "count"
+    },
+    {
+      "name": "preadv",
+      "nr": 69,
+      "status": "implemented",
+      "args": [
+        {
+          "name": "fd",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "iov",
+          "type": "iovec",
+          "dir": "out",
+          "struct": "iovec",
+          "count": {
+            "arg": "iovcnt"
+          },
+          "written": "ret"
+        },
+        {
+          "name": "iovcnt",
+          "type": "count",
+          "dir": "in",
+          "countOf": "iov"
+        },
+        {
+          "name": "offset",
+          "type": "off",
+          "dir": "in"
+        },
+        {
+          "name": "pos_h",
+          "type": "ignored",
+          "dir": "in"
+        }
+      ],
+      "ret": "count"
+    },
+    {
+      "name": "pwritev",
+      "nr": 70,
+      "status": "implemented",
+      "args": [
+        {
+          "name": "fd",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "iov",
+          "type": "iovec",
+          "dir": "in",
+          "struct": "iovec",
+          "count": {
+            "arg": "iovcnt"
+          }
+        },
+        {
+          "name": "iovcnt",
+          "type": "count",
+          "dir": "in",
+          "countOf": "iov"
+        },
+        {
+          "name": "offset",
+          "type": "off",
+          "dir": "in"
+        },
+        {
+          "name": "pos_h",
+          "type": "ignored",
+          "dir": "in"
+        }
+      ],
+      "ret": "count"
+    },
+    {
+      "name": "sendfile",
+      "nr": 71,
+      "status": "enosys"
+    },
+    {
+      "name": "pselect6",
+      "nr": 72,
+      "status": "enosys"
+    },
+    {
+      "name": "ppoll",
+      "nr": 73,
+      "status": "enosys"
+    },
+    {
+      "name": "signalfd4",
+      "nr": 74,
+      "status": "enosys"
+    },
+    {
+      "name": "vmsplice",
+      "nr": 75,
+      "status": "enosys"
+    },
+    {
+      "name": "splice",
+      "nr": 76,
+      "status": "enosys"
+    },
+    {
+      "name": "tee",
+      "nr": 77,
+      "status": "enosys"
+    },
+    {
+      "name": "readlinkat",
+      "nr": 78,
+      "status": "implemented",
+      "args": [
+        {
+          "name": "dirfd",
+          "type": "dirfd",
+          "dir": "in"
+        },
+        {
+          "name": "path",
+          "type": "path",
+          "dir": "in",
+          "size": "nul"
+        },
+        {
+          "name": "buf",
+          "type": "bytes",
+          "dir": "out",
+          "size": {
+            "arg": "bufsiz"
+          },
+          "written": "ret"
+        },
+        {
+          "name": "bufsiz",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "buf"
+        }
+      ],
+      "ret": "count"
+    },
+    {
+      "name": "newfstatat",
+      "nr": 79,
+      "status": "implemented",
+      "args": [
+        {
+          "name": "dirfd",
+          "type": "dirfd",
+          "dir": "in"
+        },
+        {
+          "name": "path",
+          "type": "path",
+          "dir": "in",
+          "size": "nul"
+        },
+        {
+          "name": "statbuf",
+          "type": "struct",
+          "dir": "out",
+          "struct": "stat",
+          "size": {
+            "struct": "stat"
+          },
+          "written": "all"
+        },
+        {
+          "name": "flags",
+          "type": "at_flags",
+          "dir": "in",
+          "allow": [
+            "AT_SYMLINK_NOFOLLOW",
+            "AT_EMPTY_PATH",
+            "AT_NO_AUTOMOUNT",
+            "AT_STATX_FORCE_SYNC",
+            "AT_STATX_DONT_SYNC"
+          ]
+        }
+      ],
+      "ret": "zero"
+    },
+    {
+      "name": "fstat",
+      "nr": 80,
+      "status": "implemented",
+      "args": [
+        {
+          "name": "fd",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "statbuf",
+          "type": "struct",
+          "dir": "out",
+          "struct": "stat",
+          "size": {
+            "struct": "stat"
+          },
+          "written": "all"
+        }
+      ],
+      "ret": "zero"
+    },
+    {
+      "name": "sync",
+      "nr": 81,
+      "status": "enosys"
+    },
+    {
+      "name": "fsync",
+      "nr": 82,
+      "status": "implemented",
+      "args": [
+        {
+          "name": "fd",
+          "type": "fd",
+          "dir": "in"
+        }
+      ],
+      "ret": "zero"
+    },
+    {
+      "name": "fdatasync",
+      "nr": 83,
+      "status": "implemented",
+      "args": [
+        {
+          "name": "fd",
+          "type": "fd",
+          "dir": "in"
+        }
+      ],
+      "ret": "zero"
+    },
+    {
+      "name": "sync_file_range",
+      "nr": 84,
+      "status": "enosys"
+    },
+    {
+      "name": "timerfd_create",
+      "nr": 85,
+      "status": "enosys"
+    },
+    {
+      "name": "timerfd_settime",
+      "nr": 86,
+      "status": "enosys"
+    },
+    {
+      "name": "timerfd_gettime",
+      "nr": 87,
+      "status": "enosys"
+    },
+    {
+      "name": "utimensat",
+      "nr": 88,
+      "status": "implemented",
+      "args": [
+        {
+          "name": "dirfd",
+          "type": "dirfd",
+          "dir": "in"
+        },
+        {
+          "name": "path",
+          "type": "path_or_null",
+          "dir": "in",
+          "size": "nul"
+        },
+        {
+          "name": "times",
+          "type": "timespec_pair_or_null",
+          "dir": "in",
+          "size": {
+            "fixed": 32
+          }
+        },
+        {
+          "name": "flags",
+          "type": "at_flags",
+          "dir": "in",
+          "allow": [
+            "AT_SYMLINK_NOFOLLOW",
+            "AT_EMPTY_PATH"
+          ]
+        }
+      ],
+      "ret": "zero"
+    },
+    {
+      "name": "acct",
+      "nr": 89,
+      "status": "not_planned"
+    },
+    {
+      "name": "capget",
+      "nr": 90,
+      "status": "enosys"
+    },
+    {
+      "name": "capset",
+      "nr": 91,
+      "status": "enosys"
+    },
+    {
+      "name": "personality",
+      "nr": 92,
+      "status": "enosys"
+    },
+    {
+      "name": "exit",
+      "nr": 93,
+      "status": "enosys"
+    },
+    {
+      "name": "exit_group",
+      "nr": 94,
+      "status": "enosys"
+    },
+    {
+      "name": "waitid",
+      "nr": 95,
+      "status": "enosys"
+    },
+    {
+      "name": "set_tid_address",
+      "nr": 96,
+      "status": "enosys"
+    },
+    {
+      "name": "unshare",
+      "nr": 97,
+      "status": "not_planned"
+    },
+    {
+      "name": "futex",
+      "nr": 98,
+      "status": "enosys"
+    },
+    {
+      "name": "set_robust_list",
+      "nr": 99,
+      "status": "enosys"
+    },
+    {
+      "name": "get_robust_list",
+      "nr": 100,
+      "status": "enosys"
+    },
+    {
+      "name": "nanosleep",
+      "nr": 101,
+      "status": "enosys"
+    },
+    {
+      "name": "getitimer",
+      "nr": 102,
+      "status": "enosys"
+    },
+    {
+      "name": "setitimer",
+      "nr": 103,
+      "status": "enosys"
+    },
+    {
+      "name": "kexec_load",
+      "nr": 104,
+      "status": "not_planned"
+    },
+    {
+      "name": "init_module",
+      "nr": 105,
+      "status": "not_planned"
+    },
+    {
+      "name": "delete_module",
+      "nr": 106,
+      "status": "not_planned"
+    },
+    {
+      "name": "timer_create",
+      "nr": 107,
+      "status": "enosys"
+    },
+    {
+      "name": "timer_gettime",
+      "nr": 108,
+      "status": "enosys"
+    },
+    {
+      "name": "timer_getoverrun",
+      "nr": 109,
+      "status": "enosys"
+    },
+    {
+      "name": "timer_settime",
+      "nr": 110,
+      "status": "enosys"
+    },
+    {
+      "name": "timer_delete",
+      "nr": 111,
+      "status": "enosys"
+    },
+    {
+      "name": "clock_settime",
+      "nr": 112,
+      "status": "enosys"
+    },
+    {
+      "name": "clock_gettime",
+      "nr": 113,
+      "status": "implemented",
+      "args": [
+        {
+          "name": "clockid",
+          "type": "clock_id",
+          "dir": "in"
+        },
+        {
+          "name": "tp",
+          "type": "struct",
+          "dir": "out",
+          "struct": "timespec",
+          "size": {
+            "struct": "timespec"
+          },
+          "written": "all"
+        }
+      ],
+      "ret": "zero"
+    },
+    {
+      "name": "clock_getres",
+      "nr": 114,
+      "status": "implemented",
+      "args": [
+        {
+          "name": "clockid",
+          "type": "clock_id",
+          "dir": "in"
+        },
+        {
+          "name": "res",
+          "type": "struct",
+          "dir": "out",
+          "struct": "timespec",
+          "size": {
+            "struct": "timespec"
+          },
+          "written": "all",
+          "nullable": true
+        }
+      ],
+      "ret": "zero"
+    },
+    {
+      "name": "clock_nanosleep",
+      "nr": 115,
+      "status": "enosys"
+    },
+    {
+      "name": "syslog",
+      "nr": 116,
+      "status": "enosys"
+    },
+    {
+      "name": "ptrace",
+      "nr": 117,
+      "status": "enosys"
+    },
+    {
+      "name": "sched_setparam",
+      "nr": 118,
+      "status": "enosys"
+    },
+    {
+      "name": "sched_setscheduler",
+      "nr": 119,
+      "status": "enosys"
+    },
+    {
+      "name": "sched_getscheduler",
+      "nr": 120,
+      "status": "enosys"
+    },
+    {
+      "name": "sched_getparam",
+      "nr": 121,
+      "status": "enosys"
+    },
+    {
+      "name": "sched_setaffinity",
+      "nr": 122,
+      "status": "enosys"
+    },
+    {
+      "name": "sched_getaffinity",
+      "nr": 123,
+      "status": "implemented",
+      "args": [
+        {
+          "name": "pid",
+          "type": "pid",
+          "dir": "in"
+        },
+        {
+          "name": "len",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "mask"
+        },
+        {
+          "name": "mask",
+          "type": "bytes",
+          "dir": "out",
+          "size": {
+            "arg": "len"
+          },
+          "written": "ret"
+        }
+      ],
+      "ret": "count"
+    },
+    {
+      "name": "sched_yield",
+      "nr": 124,
+      "status": "enosys"
+    },
+    {
+      "name": "sched_get_priority_max",
+      "nr": 125,
+      "status": "enosys"
+    },
+    {
+      "name": "sched_get_priority_min",
+      "nr": 126,
+      "status": "enosys"
+    },
+    {
+      "name": "sched_rr_get_interval",
+      "nr": 127,
+      "status": "enosys"
+    },
+    {
+      "name": "restart_syscall",
+      "nr": 128,
+      "status": "enosys"
+    },
+    {
+      "name": "kill",
+      "nr": 129,
+      "status": "enosys"
+    },
+    {
+      "name": "tkill",
+      "nr": 130,
+      "status": "enosys"
+    },
+    {
+      "name": "tgkill",
+      "nr": 131,
+      "status": "enosys"
+    },
+    {
+      "name": "sigaltstack",
+      "nr": 132,
+      "status": "enosys"
+    },
+    {
+      "name": "rt_sigsuspend",
+      "nr": 133,
+      "status": "enosys"
+    },
+    {
+      "name": "rt_sigaction",
+      "nr": 134,
+      "status": "enosys"
+    },
+    {
+      "name": "rt_sigprocmask",
+      "nr": 135,
+      "status": "enosys"
+    },
+    {
+      "name": "rt_sigpending",
+      "nr": 136,
+      "status": "enosys"
+    },
+    {
+      "name": "rt_sigtimedwait",
+      "nr": 137,
+      "status": "enosys"
+    },
+    {
+      "name": "rt_sigqueueinfo",
+      "nr": 138,
+      "status": "enosys"
+    },
+    {
+      "name": "rt_sigreturn",
+      "nr": 139,
+      "status": "enosys"
+    },
+    {
+      "name": "setpriority",
+      "nr": 140,
+      "status": "enosys"
+    },
+    {
+      "name": "getpriority",
+      "nr": 141,
+      "status": "enosys"
+    },
+    {
+      "name": "reboot",
+      "nr": 142,
+      "status": "not_planned"
+    },
+    {
+      "name": "setregid",
+      "nr": 143,
+      "status": "enosys"
+    },
+    {
+      "name": "setgid",
+      "nr": 144,
+      "status": "enosys"
+    },
+    {
+      "name": "setreuid",
+      "nr": 145,
+      "status": "enosys"
+    },
+    {
+      "name": "setuid",
+      "nr": 146,
+      "status": "enosys"
+    },
+    {
+      "name": "setresuid",
+      "nr": 147,
+      "status": "enosys"
+    },
+    {
+      "name": "getresuid",
+      "nr": 148,
+      "status": "enosys"
+    },
+    {
+      "name": "setresgid",
+      "nr": 149,
+      "status": "enosys"
+    },
+    {
+      "name": "getresgid",
+      "nr": 150,
+      "status": "enosys"
+    },
+    {
+      "name": "setfsuid",
+      "nr": 151,
+      "status": "enosys"
+    },
+    {
+      "name": "setfsgid",
+      "nr": 152,
+      "status": "enosys"
+    },
+    {
+      "name": "times",
+      "nr": 153,
+      "status": "enosys"
+    },
+    {
+      "name": "setpgid",
+      "nr": 154,
+      "status": "enosys"
+    },
+    {
+      "name": "getpgid",
+      "nr": 155,
+      "status": "enosys"
+    },
+    {
+      "name": "getsid",
+      "nr": 156,
+      "status": "enosys"
+    },
+    {
+      "name": "setsid",
+      "nr": 157,
+      "status": "enosys"
+    },
+    {
+      "name": "getgroups",
+      "nr": 158,
+      "status": "enosys"
+    },
+    {
+      "name": "setgroups",
+      "nr": 159,
+      "status": "enosys"
+    },
+    {
+      "name": "uname",
+      "nr": 160,
+      "status": "implemented",
+      "args": [
+        {
+          "name": "buf",
+          "type": "struct",
+          "dir": "out",
+          "struct": "utsname",
+          "size": {
+            "struct": "utsname"
+          },
+          "written": "all"
+        }
+      ],
+      "ret": "zero"
+    },
+    {
+      "name": "sethostname",
+      "nr": 161,
+      "status": "enosys"
+    },
+    {
+      "name": "setdomainname",
+      "nr": 162,
+      "status": "enosys"
+    },
+    {
+      "name": "getrlimit",
+      "nr": 163,
+      "status": "implemented",
+      "args": [
+        {
+          "name": "resource",
+          "type": "uint",
+          "dir": "in"
+        },
+        {
+          "name": "rlim",
+          "type": "struct",
+          "dir": "out",
+          "struct": "rlimit",
+          "size": {
+            "struct": "rlimit"
+          },
+          "written": "all"
+        }
+      ],
+      "ret": "zero"
+    },
+    {
+      "name": "setrlimit",
+      "nr": 164,
+      "status": "implemented",
+      "args": [
+        {
+          "name": "resource",
+          "type": "uint",
+          "dir": "in"
+        },
+        {
+          "name": "rlim",
+          "type": "struct",
+          "dir": "in",
+          "struct": "rlimit",
+          "size": {
+            "struct": "rlimit"
+          }
+        }
+      ],
+      "ret": "zero"
+    },
+    {
+      "name": "getrusage",
+      "nr": 165,
+      "status": "enosys"
+    },
+    {
+      "name": "umask",
+      "nr": 166,
+      "status": "implemented",
+      "args": [
+        {
+          "name": "mask",
+          "type": "mode",
+          "dir": "in"
+        }
+      ],
+      "ret": "mode"
+    },
+    {
+      "name": "prctl",
+      "nr": 167,
+      "status": "enosys"
+    },
+    {
+      "name": "getcpu",
+      "nr": 168,
+      "status": "enosys"
+    },
+    {
+      "name": "gettimeofday",
+      "nr": 169,
+      "status": "implemented",
+      "args": [
+        {
+          "name": "tv",
+          "type": "struct",
+          "dir": "out",
+          "struct": "timeval",
+          "size": {
+            "struct": "timeval"
+          },
+          "written": "all",
+          "nullable": true
+        },
+        {
+          "name": "tz",
+          "type": "struct",
+          "dir": "out",
+          "struct": "timezone",
+          "size": {
+            "struct": "timezone"
+          },
+          "written": "all",
+          "nullable": true
+        }
+      ],
+      "ret": "zero"
+    },
+    {
+      "name": "settimeofday",
+      "nr": 170,
+      "status": "enosys"
+    },
+    {
+      "name": "adjtimex",
+      "nr": 171,
+      "status": "enosys"
+    },
+    {
+      "name": "getpid",
+      "nr": 172,
+      "status": "implemented",
+      "args": [],
+      "ret": "pid"
+    },
+    {
+      "name": "getppid",
+      "nr": 173,
+      "status": "implemented",
+      "args": [],
+      "ret": "pid"
+    },
+    {
+      "name": "getuid",
+      "nr": 174,
+      "status": "implemented",
+      "args": [],
+      "ret": "id"
+    },
+    {
+      "name": "geteuid",
+      "nr": 175,
+      "status": "implemented",
+      "args": [],
+      "ret": "id"
+    },
+    {
+      "name": "getgid",
+      "nr": 176,
+      "status": "implemented",
+      "args": [],
+      "ret": "id"
+    },
+    {
+      "name": "getegid",
+      "nr": 177,
+      "status": "implemented",
+      "args": [],
+      "ret": "id"
+    },
+    {
+      "name": "gettid",
+      "nr": 178,
+      "status": "implemented",
+      "args": [],
+      "ret": "pid"
+    },
+    {
+      "name": "sysinfo",
+      "nr": 179,
+      "status": "implemented",
+      "args": [
+        {
+          "name": "info",
+          "type": "struct",
+          "dir": "out",
+          "struct": "sysinfo",
+          "size": {
+            "struct": "sysinfo"
+          },
+          "written": "all"
+        }
+      ],
+      "ret": "zero"
+    },
+    {
+      "name": "mq_open",
+      "nr": 180,
+      "status": "enosys"
+    },
+    {
+      "name": "mq_unlink",
+      "nr": 181,
+      "status": "enosys"
+    },
+    {
+      "name": "mq_timedsend",
+      "nr": 182,
+      "status": "enosys"
+    },
+    {
+      "name": "mq_timedreceive",
+      "nr": 183,
+      "status": "enosys"
+    },
+    {
+      "name": "mq_notify",
+      "nr": 184,
+      "status": "enosys"
+    },
+    {
+      "name": "mq_getsetattr",
+      "nr": 185,
+      "status": "enosys"
+    },
+    {
+      "name": "msgget",
+      "nr": 186,
+      "status": "enosys"
+    },
+    {
+      "name": "msgctl",
+      "nr": 187,
+      "status": "enosys"
+    },
+    {
+      "name": "msgrcv",
+      "nr": 188,
+      "status": "enosys"
+    },
+    {
+      "name": "msgsnd",
+      "nr": 189,
+      "status": "enosys"
+    },
+    {
+      "name": "semget",
+      "nr": 190,
+      "status": "enosys"
+    },
+    {
+      "name": "semctl",
+      "nr": 191,
+      "status": "enosys"
+    },
+    {
+      "name": "semtimedop",
+      "nr": 192,
+      "status": "enosys"
+    },
+    {
+      "name": "semop",
+      "nr": 193,
+      "status": "enosys"
+    },
+    {
+      "name": "shmget",
+      "nr": 194,
+      "status": "enosys"
+    },
+    {
+      "name": "shmctl",
+      "nr": 195,
+      "status": "enosys"
+    },
+    {
+      "name": "shmat",
+      "nr": 196,
+      "status": "enosys"
+    },
+    {
+      "name": "shmdt",
+      "nr": 197,
+      "status": "enosys"
+    },
+    {
+      "name": "socket",
+      "nr": 198,
+      "status": "enosys"
+    },
+    {
+      "name": "socketpair",
+      "nr": 199,
+      "status": "enosys"
+    },
+    {
+      "name": "bind",
+      "nr": 200,
+      "status": "enosys"
+    },
+    {
+      "name": "listen",
+      "nr": 201,
+      "status": "enosys"
+    },
+    {
+      "name": "accept",
+      "nr": 202,
+      "status": "enosys"
+    },
+    {
+      "name": "connect",
+      "nr": 203,
+      "status": "enosys"
+    },
+    {
+      "name": "getsockname",
+      "nr": 204,
+      "status": "enosys"
+    },
+    {
+      "name": "getpeername",
+      "nr": 205,
+      "status": "enosys"
+    },
+    {
+      "name": "sendto",
+      "nr": 206,
+      "status": "enosys"
+    },
+    {
+      "name": "recvfrom",
+      "nr": 207,
+      "status": "enosys"
+    },
+    {
+      "name": "setsockopt",
+      "nr": 208,
+      "status": "enosys"
+    },
+    {
+      "name": "getsockopt",
+      "nr": 209,
+      "status": "enosys"
+    },
+    {
+      "name": "shutdown",
+      "nr": 210,
+      "status": "enosys"
+    },
+    {
+      "name": "sendmsg",
+      "nr": 211,
+      "status": "enosys"
+    },
+    {
+      "name": "recvmsg",
+      "nr": 212,
+      "status": "enosys"
+    },
+    {
+      "name": "readahead",
+      "nr": 213,
+      "status": "enosys"
+    },
+    {
+      "name": "brk",
+      "nr": 214,
+      "status": "enosys"
+    },
+    {
+      "name": "munmap",
+      "nr": 215,
+      "status": "enosys"
+    },
+    {
+      "name": "mremap",
+      "nr": 216,
+      "status": "enosys"
+    },
+    {
+      "name": "add_key",
+      "nr": 217,
+      "status": "enosys"
+    },
+    {
+      "name": "request_key",
+      "nr": 218,
+      "status": "enosys"
+    },
+    {
+      "name": "keyctl",
+      "nr": 219,
+      "status": "enosys"
+    },
+    {
+      "name": "clone",
+      "nr": 220,
+      "status": "enosys"
+    },
+    {
+      "name": "execve",
+      "nr": 221,
+      "status": "enosys"
+    },
+    {
+      "name": "mmap",
+      "nr": 222,
+      "status": "enosys"
+    },
+    {
+      "name": "fadvise64",
+      "nr": 223,
+      "status": "enosys"
+    },
+    {
+      "name": "swapon",
+      "nr": 224,
+      "status": "not_planned"
+    },
+    {
+      "name": "swapoff",
+      "nr": 225,
+      "status": "not_planned"
+    },
+    {
+      "name": "mprotect",
+      "nr": 226,
+      "status": "enosys"
+    },
+    {
+      "name": "msync",
+      "nr": 227,
+      "status": "enosys"
+    },
+    {
+      "name": "mlock",
+      "nr": 228,
+      "status": "enosys"
+    },
+    {
+      "name": "munlock",
+      "nr": 229,
+      "status": "enosys"
+    },
+    {
+      "name": "mlockall",
+      "nr": 230,
+      "status": "enosys"
+    },
+    {
+      "name": "munlockall",
+      "nr": 231,
+      "status": "enosys"
+    },
+    {
+      "name": "mincore",
+      "nr": 232,
+      "status": "enosys"
+    },
+    {
+      "name": "madvise",
+      "nr": 233,
+      "status": "enosys"
+    },
+    {
+      "name": "remap_file_pages",
+      "nr": 234,
+      "status": "enosys"
+    },
+    {
+      "name": "mbind",
+      "nr": 235,
+      "status": "enosys"
+    },
+    {
+      "name": "get_mempolicy",
+      "nr": 236,
+      "status": "enosys"
+    },
+    {
+      "name": "set_mempolicy",
+      "nr": 237,
+      "status": "enosys"
+    },
+    {
+      "name": "migrate_pages",
+      "nr": 238,
+      "status": "enosys"
+    },
+    {
+      "name": "move_pages",
+      "nr": 239,
+      "status": "enosys"
+    },
+    {
+      "name": "rt_tgsigqueueinfo",
+      "nr": 240,
+      "status": "enosys"
+    },
+    {
+      "name": "perf_event_open",
+      "nr": 241,
+      "status": "enosys"
+    },
+    {
+      "name": "accept4",
+      "nr": 242,
+      "status": "enosys"
+    },
+    {
+      "name": "recvmmsg",
+      "nr": 243,
+      "status": "enosys"
+    },
+    {
+      "name": "wait4",
+      "nr": 260,
+      "status": "enosys"
+    },
+    {
+      "name": "prlimit64",
+      "nr": 261,
+      "status": "implemented",
+      "args": [
+        {
+          "name": "pid",
+          "type": "pid",
+          "dir": "in"
+        },
+        {
+          "name": "resource",
+          "type": "uint",
+          "dir": "in"
+        },
+        {
+          "name": "new_limit",
+          "type": "struct",
+          "dir": "in",
+          "struct": "rlimit",
+          "size": {
+            "struct": "rlimit"
+          },
+          "nullable": true
+        },
+        {
+          "name": "old_limit",
+          "type": "struct",
+          "dir": "out",
+          "struct": "rlimit",
+          "size": {
+            "struct": "rlimit"
+          },
+          "written": "all",
+          "nullable": true
+        }
+      ],
+      "ret": "zero"
+    },
+    {
+      "name": "fanotify_init",
+      "nr": 262,
+      "status": "enosys"
+    },
+    {
+      "name": "fanotify_mark",
+      "nr": 263,
+      "status": "enosys"
+    },
+    {
+      "name": "name_to_handle_at",
+      "nr": 264,
+      "status": "enosys"
+    },
+    {
+      "name": "open_by_handle_at",
+      "nr": 265,
+      "status": "enosys"
+    },
+    {
+      "name": "clock_adjtime",
+      "nr": 266,
+      "status": "enosys"
+    },
+    {
+      "name": "syncfs",
+      "nr": 267,
+      "status": "enosys"
+    },
+    {
+      "name": "setns",
+      "nr": 268,
+      "status": "not_planned"
+    },
+    {
+      "name": "sendmmsg",
+      "nr": 269,
+      "status": "enosys"
+    },
+    {
+      "name": "process_vm_readv",
+      "nr": 270,
+      "status": "enosys"
+    },
+    {
+      "name": "process_vm_writev",
+      "nr": 271,
+      "status": "enosys"
+    },
+    {
+      "name": "kcmp",
+      "nr": 272,
+      "status": "enosys"
+    },
+    {
+      "name": "finit_module",
+      "nr": 273,
+      "status": "not_planned"
+    },
+    {
+      "name": "sched_setattr",
+      "nr": 274,
+      "status": "enosys"
+    },
+    {
+      "name": "sched_getattr",
+      "nr": 275,
+      "status": "enosys"
+    },
+    {
+      "name": "renameat2",
+      "nr": 276,
+      "status": "implemented",
+      "args": [
+        {
+          "name": "olddirfd",
+          "type": "dirfd",
+          "dir": "in"
+        },
+        {
+          "name": "oldpath",
+          "type": "path",
+          "dir": "in",
+          "size": "nul"
+        },
+        {
+          "name": "newdirfd",
+          "type": "dirfd",
+          "dir": "in"
+        },
+        {
+          "name": "newpath",
+          "type": "path",
+          "dir": "in",
+          "size": "nul"
+        },
+        {
+          "name": "flags",
+          "type": "rename_flags",
+          "dir": "in"
+        }
+      ],
+      "ret": "zero"
+    },
+    {
+      "name": "seccomp",
+      "nr": 277,
+      "status": "enosys"
+    },
+    {
+      "name": "getrandom",
+      "nr": 278,
+      "status": "implemented",
+      "args": [
+        {
+          "name": "buf",
+          "type": "bytes",
+          "dir": "out",
+          "size": {
+            "arg": "count"
+          },
+          "written": "ret"
+        },
+        {
+          "name": "count",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "buf"
+        },
+        {
+          "name": "flags",
+          "type": "getrandom_flags",
+          "dir": "in"
+        }
+      ],
+      "ret": "count"
+    },
+    {
+      "name": "memfd_create",
+      "nr": 279,
+      "status": "enosys"
+    },
+    {
+      "name": "bpf",
+      "nr": 280,
+      "status": "enosys"
+    },
+    {
+      "name": "execveat",
+      "nr": 281,
+      "status": "enosys"
+    },
+    {
+      "name": "userfaultfd",
+      "nr": 282,
+      "status": "enosys"
+    },
+    {
+      "name": "membarrier",
+      "nr": 283,
+      "status": "enosys"
+    },
+    {
+      "name": "mlock2",
+      "nr": 284,
+      "status": "enosys"
+    },
+    {
+      "name": "copy_file_range",
+      "nr": 285,
+      "status": "enosys"
+    },
+    {
+      "name": "preadv2",
+      "nr": 286,
+      "status": "enosys"
+    },
+    {
+      "name": "pwritev2",
+      "nr": 287,
+      "status": "enosys"
+    },
+    {
+      "name": "pkey_mprotect",
+      "nr": 288,
+      "status": "enosys"
+    },
+    {
+      "name": "pkey_alloc",
+      "nr": 289,
+      "status": "enosys"
+    },
+    {
+      "name": "pkey_free",
+      "nr": 290,
+      "status": "enosys"
+    },
+    {
+      "name": "statx",
+      "nr": 291,
+      "status": "implemented",
+      "args": [
+        {
+          "name": "dirfd",
+          "type": "dirfd",
+          "dir": "in"
+        },
+        {
+          "name": "path",
+          "type": "path_or_null",
+          "dir": "in",
+          "size": "nul"
+        },
+        {
+          "name": "flags",
+          "type": "at_flags",
+          "dir": "in",
+          "allow": [
+            "AT_SYMLINK_NOFOLLOW",
+            "AT_NO_AUTOMOUNT",
+            "AT_EMPTY_PATH",
+            "AT_STATX_FORCE_SYNC",
+            "AT_STATX_DONT_SYNC"
+          ],
+          "exclusive": [
+            "AT_STATX_FORCE_SYNC",
+            "AT_STATX_DONT_SYNC"
+          ]
+        },
+        {
+          "name": "mask",
+          "type": "statx_mask",
+          "dir": "in"
+        },
+        {
+          "name": "statxbuf",
+          "type": "struct",
+          "dir": "out",
+          "struct": "statx",
+          "size": {
+            "struct": "statx"
+          },
+          "written": "all"
+        }
+      ],
+      "ret": "zero"
+    },
+    {
+      "name": "rseq",
+      "nr": 293,
+      "status": "enosys"
+    },
+    {
+      "name": "kexec_file_load",
+      "nr": 294,
+      "status": "not_planned"
+    },
+    {
+      "name": "pidfd_send_signal",
+      "nr": 424,
+      "status": "enosys"
+    },
+    {
+      "name": "io_uring_setup",
+      "nr": 425,
+      "status": "not_planned"
+    },
+    {
+      "name": "io_uring_enter",
+      "nr": 426,
+      "status": "not_planned"
+    },
+    {
+      "name": "io_uring_register",
+      "nr": 427,
+      "status": "not_planned"
+    },
+    {
+      "name": "open_tree",
+      "nr": 428,
+      "status": "enosys"
+    },
+    {
+      "name": "move_mount",
+      "nr": 429,
+      "status": "enosys"
+    },
+    {
+      "name": "fsopen",
+      "nr": 430,
+      "status": "enosys"
+    },
+    {
+      "name": "fsconfig",
+      "nr": 431,
+      "status": "enosys"
+    },
+    {
+      "name": "fsmount",
+      "nr": 432,
+      "status": "enosys"
+    },
+    {
+      "name": "fspick",
+      "nr": 433,
+      "status": "enosys"
+    },
+    {
+      "name": "pidfd_open",
+      "nr": 434,
+      "status": "enosys"
+    },
+    {
+      "name": "clone3",
+      "nr": 435,
+      "status": "enosys"
+    },
+    {
+      "name": "close_range",
+      "nr": 436,
+      "status": "implemented",
+      "args": [
+        {
+          "name": "first",
+          "type": "uint",
+          "dir": "in"
+        },
+        {
+          "name": "last",
+          "type": "uint",
+          "dir": "in"
+        },
+        {
+          "name": "flags",
+          "type": "close_range_flags",
+          "dir": "in"
+        }
+      ],
+      "ret": "zero"
+    },
+    {
+      "name": "openat2",
+      "nr": 437,
+      "status": "enosys"
+    },
+    {
+      "name": "pidfd_getfd",
+      "nr": 438,
+      "status": "enosys"
+    },
+    {
+      "name": "faccessat2",
+      "nr": 439,
+      "status": "implemented",
+      "args": [
+        {
+          "name": "dirfd",
+          "type": "dirfd",
+          "dir": "in"
+        },
+        {
+          "name": "path",
+          "type": "path",
+          "dir": "in",
+          "size": "nul"
+        },
+        {
+          "name": "mode",
+          "type": "access_mode",
+          "dir": "in"
+        },
+        {
+          "name": "flags",
+          "type": "at_flags",
+          "dir": "in",
+          "allow": [
+            "AT_EACCESS",
+            "AT_SYMLINK_NOFOLLOW",
+            "AT_EMPTY_PATH"
+          ]
+        }
+      ],
+      "ret": "zero"
+    },
+    {
+      "name": "process_madvise",
+      "nr": 440,
+      "status": "enosys"
+    },
+    {
+      "name": "epoll_pwait2",
+      "nr": 441,
+      "status": "enosys"
+    },
+    {
+      "name": "mount_setattr",
+      "nr": 442,
+      "status": "enosys"
+    },
+    {
+      "name": "quotactl_fd",
+      "nr": 443,
+      "status": "enosys"
+    },
+    {
+      "name": "landlock_create_ruleset",
+      "nr": 444,
+      "status": "enosys"
+    },
+    {
+      "name": "landlock_add_rule",
+      "nr": 445,
+      "status": "enosys"
+    },
+    {
+      "name": "landlock_restrict_self",
+      "nr": 446,
+      "status": "enosys"
+    },
+    {
+      "name": "memfd_secret",
+      "nr": 447,
+      "status": "enosys"
+    },
+    {
+      "name": "process_mrelease",
+      "nr": 448,
+      "status": "enosys"
+    },
+    {
+      "name": "futex_waitv",
+      "nr": 449,
+      "status": "enosys"
+    },
+    {
+      "name": "set_mempolicy_home_node",
+      "nr": 450,
+      "status": "enosys"
+    },
+    {
+      "name": "mseal",
+      "nr": 462,
+      "status": "enosys"
+    },
+    {
+      "name": "nuriteo_readfile",
+      "nr": 32768,
+      "extension": true,
+      "status": "implemented",
+      "doc": "openat(dirfd, path, O_RDONLY | O_CLOEXEC) + fstat + read until EOF or buf is full + close, in one round trip; returns the bytes read",
+      "args": [
+        {
+          "name": "dirfd",
+          "type": "dirfd",
+          "dir": "in"
+        },
+        {
+          "name": "path",
+          "type": "path",
+          "dir": "in",
+          "size": "nul"
+        },
+        {
+          "name": "flags",
+          "type": "at_flags",
+          "dir": "in",
+          "allow": []
+        },
+        {
+          "name": "statbuf",
+          "type": "struct",
+          "dir": "out",
+          "struct": "stat",
+          "size": {
+            "struct": "stat"
+          },
+          "written": "all"
+        },
+        {
+          "name": "buf",
+          "type": "bytes",
+          "dir": "out",
+          "size": {
+            "arg": "bufsize"
+          },
+          "written": "ret"
+        },
+        {
+          "name": "bufsize",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "buf"
+        }
+      ],
+      "ret": "count"
+    },
+    {
+      "name": "nuriteo_spawn",
+      "nr": 32769,
+      "extension": true,
+      "status": "enosys",
+      "doc": "posix_spawn-shaped process creation (design 8.2)"
+    }
+  ]
+}

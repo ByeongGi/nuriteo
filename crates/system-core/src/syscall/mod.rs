@@ -1,0 +1,270 @@
+//! Syscall handlers, grouped by what they operate on.
+
+mod fd;
+mod io;
+mod path;
+mod process;
+mod stat;
+mod system;
+
+use std::cell::Cell;
+use std::rc::Rc;
+
+use crate::abi::{Cloexec, DirFd, Errno, Fd, OpenFlags, Syscall, Timespec, open};
+use crate::file::{FdEntry, FileKind, OpenFile};
+use crate::host::Host;
+use crate::kernel::Kernel;
+use crate::task::{Cred, Pid, Process, TaskId, Tasks};
+use crate::vfs::{Backing, Follow, Fs, Parent, SystemInfo, Vfs, Vnode, Walker};
+
+type SysResult = Result<i64, Errno>;
+
+pub(crate) fn dispatch(kernel: &mut Kernel, task: TaskId, call: Syscall<'_>) -> SysResult {
+    let Kernel {
+        tasks, vfs, host, ..
+    } = kernel;
+    let pid = tasks.pid_of(task).ok_or(Errno::ESRCH)?;
+    let mut cx = Cx {
+        task,
+        pid,
+        tasks,
+        vfs,
+        host: host.as_mut(),
+    };
+    match call {
+        Syscall::Openat(a) => cx.openat(a),
+        Syscall::Close(a) => cx.close(a.fd),
+        Syscall::CloseRange(a) => cx.close_range(a.first, a.last, a.flags),
+        Syscall::Read(a) => cx.readv(a.fd, &mut [a.buf], None),
+        Syscall::Readv(a) => cx.readv(a.fd, &mut { a.iov }, None),
+        Syscall::Pread64(a) => cx.readv(a.fd, &mut [a.buf], Some(a.offset)),
+        Syscall::Preadv(a) => cx.readv(a.fd, &mut { a.iov }, Some(a.offset)),
+        Syscall::Write(a) => cx.writev(a.fd, &[a.buf], None),
+        Syscall::Writev(a) => cx.writev(a.fd, &a.iov, None),
+        Syscall::Pwrite64(a) => cx.writev(a.fd, &[a.buf], Some(a.offset)),
+        Syscall::Pwritev(a) => cx.writev(a.fd, &a.iov, Some(a.offset)),
+        Syscall::Lseek(a) => cx.lseek(a.fd, a.offset, a.whence),
+        Syscall::Ioctl(a) => cx.ioctl(a.fd, a.request),
+        Syscall::Fsync(a) => cx.fsync(a.fd),
+        Syscall::Fdatasync(a) => cx.fsync(a.fd),
+        Syscall::Fstat(a) => cx.fstat(a.fd, a.statbuf),
+        Syscall::Newfstatat(a) => cx.newfstatat(a),
+        Syscall::Statx(a) => cx.statx(a),
+        Syscall::Statfs(a) => cx.statfs(a.path.as_bytes(), a.buf),
+        Syscall::Fstatfs(a) => cx.fstatfs(a.fd, a.buf),
+        Syscall::Getdents64(a) => cx.getdents64(a.fd, a.dirp),
+        Syscall::Mkdirat(a) => cx.mkdirat(a),
+        Syscall::Unlinkat(a) => cx.unlinkat(a),
+        Syscall::Renameat2(a) => cx.renameat2(a),
+        Syscall::Symlinkat(a) => cx.symlinkat(a),
+        Syscall::Readlinkat(a) => cx.readlinkat(a),
+        Syscall::Linkat(a) => cx.linkat(a),
+        Syscall::Ftruncate(a) => cx.ftruncate(a.fd, a.length),
+        Syscall::Getcwd(a) => cx.getcwd(a.buf),
+        Syscall::Chdir(a) => cx.chdir(a.path.as_bytes()),
+        Syscall::Fchdir(a) => cx.fchdir(a.fd),
+        Syscall::Dup(a) => cx.dup(a.oldfd),
+        Syscall::Dup3(a) => cx.dup3(a.oldfd, a.newfd, a.flags.0),
+        Syscall::Fcntl(a) => cx.fcntl(a.fd, a.cmd),
+        Syscall::Faccessat(a) => cx.faccessat(a.dirfd, a.path.as_bytes(), a.mode, None),
+        Syscall::Faccessat2(a) => cx.faccessat(a.dirfd, a.path.as_bytes(), a.mode, Some(a.flags)),
+        Syscall::Fchmod(a) => cx.fchmod(a.fd, a.mode),
+        Syscall::Fchmodat(a) => cx.fchmodat(a),
+        Syscall::Fchown(a) => cx.fchown(a.fd, a.owner, a.group),
+        Syscall::Fchownat(a) => cx.fchownat(a),
+        Syscall::Utimensat(a) => cx.utimensat(a),
+        Syscall::Umask(a) => Ok(cx.umask(a.mask)),
+        Syscall::Getpid => Ok(i64::from(cx.pid.as_u32())),
+        Syscall::Getppid => Ok(i64::from(cx.proc().parent.as_u32())),
+        Syscall::Gettid => Ok(i64::from(cx.task.as_u32())),
+        Syscall::Getuid | Syscall::Geteuid => Ok(i64::from(cx.cred().uid)),
+        Syscall::Getgid | Syscall::Getegid => Ok(i64::from(cx.cred().gid)),
+        Syscall::Prlimit64(a) => cx.prlimit(a.pid, a.resource, a.new_limit, a.old_limit),
+        Syscall::Getrlimit(a) => cx.prlimit(0, a.resource, None, Some(a.rlim)),
+        Syscall::Setrlimit(a) => cx.prlimit(0, a.resource, Some(a.rlim), None),
+        Syscall::SchedGetaffinity(a) => cx.sched_getaffinity(a.pid, a.mask),
+        Syscall::Uname(a) => cx.uname(a.buf),
+        Syscall::Sysinfo(a) => cx.sysinfo(a.info),
+        Syscall::Getrandom(a) => cx.getrandom(a.buf),
+        Syscall::ClockGettime(a) => cx.clock_gettime(a.clockid, a.tp),
+        Syscall::ClockGetres(a) => cx.clock_getres(a.clockid, a.res),
+        Syscall::Gettimeofday(a) => cx.gettimeofday(a.tv, a.tz),
+        Syscall::NuriteoReadfile(a) => cx.readfile(a),
+        Syscall::Unimplemented(_) => Err(Errno::ENOSYS),
+    }
+}
+
+/// Everything one handler touches: the caller, the process table, the namespace, and the host.
+struct Cx<'k> {
+    task: TaskId,
+    pid: Pid,
+    tasks: &'k mut Tasks,
+    vfs: &'k mut Vfs,
+    host: &'k mut dyn Host,
+}
+
+impl Cx<'_> {
+    fn now(&self) -> Timespec {
+        self.host.now()
+    }
+
+    fn proc(&self) -> &Process {
+        self.tasks
+            .get(self.pid)
+            .expect("the calling process exists")
+    }
+
+    fn proc_mut(&mut self) -> &mut Process {
+        self.tasks
+            .get_mut(self.pid)
+            .expect("the calling process exists")
+    }
+
+    fn cred(&self) -> Cred {
+        self.proc().cred
+    }
+
+    fn walker(&self) -> Walker<'_> {
+        Walker {
+            vfs: self.vfs,
+            tasks: self.tasks,
+            pid: self.pid,
+            cred: self.cred(),
+        }
+    }
+
+    fn system_info(&self) -> SystemInfo {
+        SystemInfo {
+            cpus: self.host.cpu_count(),
+            memory: self.host.memory_bytes(),
+            used: self.memory_used(),
+            uptime: self.host.monotonic(),
+            processes: self.tasks.count(),
+        }
+    }
+
+    /// Bytes held by memory-backed filesystems, which count against host memory.
+    fn memory_used(&self) -> u64 {
+        self.vfs
+            .mounts()
+            .filter(|(_, mount)| matches!(mount.fs, Fs::Memfs(Backing::Memory)))
+            .map(|(id, _)| self.vfs.used_bytes(id))
+            .sum()
+    }
+
+    /// The open file behind `fd`; `O_PATH` descriptors fail with `EBADF` as Linux `fdget` does.
+    fn file(&self, fd: Fd) -> Result<Rc<OpenFile>, Errno> {
+        let file = self.file_raw(fd)?;
+        if matches!(file.kind, FileKind::Path(_)) {
+            return Err(Errno::EBADF);
+        }
+        Ok(file)
+    }
+
+    /// The open file behind `fd`, `O_PATH` descriptors included, as Linux `fdget_raw` does.
+    fn file_raw(&self, fd: Fd) -> Result<Rc<OpenFile>, Errno> {
+        Ok(Rc::clone(&self.proc().fds.get(fd)?.file))
+    }
+
+    /// The directory a relative path starts from.
+    fn base(&self, dirfd: DirFd, path: &[u8]) -> Result<Vnode, Errno> {
+        if path.first() == Some(&b'/') {
+            return Ok(self.vfs.root());
+        }
+        self.dirfd_node(dirfd, Require::Directory)
+    }
+
+    fn dirfd_node(&self, dirfd: DirFd, require: Require) -> Result<Vnode, Errno> {
+        let DirFd::Fd(fd) = dirfd else {
+            return Ok(self.proc().cwd);
+        };
+        let node = self.file_raw(fd)?.kind.vnode();
+        if require == Require::Directory && !self.walker().attr(node).is_dir() {
+            return Err(Errno::ENOTDIR);
+        }
+        Ok(node)
+    }
+
+    fn walk_at(&self, dirfd: DirFd, path: &[u8], hops: &mut u32) -> Result<Parent, Errno> {
+        let path = nonempty(path)?;
+        let base = self.base(dirfd, path)?;
+        self.walker().walk(base, path, hops)
+    }
+
+    fn resolve_at(&self, dirfd: DirFd, path: &[u8], follow: Follow) -> Result<Vnode, Errno> {
+        let mut hops = 0;
+        let parent = self.walk_at(dirfd, path, &mut hops)?;
+        self.walker().lookup(&parent, follow, &mut hops)
+    }
+
+    /// Resolves `path`, or the `dirfd` itself when the path is empty and `AT_EMPTY_PATH` is set.
+    fn resolve_or_empty(
+        &self,
+        dirfd: DirFd,
+        path: &[u8],
+        empty_path: bool,
+        follow: Follow,
+    ) -> Result<Vnode, Errno> {
+        if path.is_empty() && empty_path {
+            return self.dirfd_node(dirfd, Require::Any);
+        }
+        self.resolve_at(dirfd, path, follow)
+    }
+
+    fn install(&mut self, kind: FileKind, flags: OpenFlags, cloexec: Cloexec) -> SysResult {
+        let node = kind.vnode();
+        let file = Rc::new(OpenFile {
+            flags: Cell::new(flags),
+            offset: Cell::new(0),
+            kind,
+        });
+        let limit = self.proc().limits.nofile();
+        let fd = self
+            .proc_mut()
+            .fds
+            .insert_lowest(FdEntry { file, cloexec }, 0, limit)?;
+        self.vfs.acquire(node);
+        Ok(i64::from(fd.as_u32()))
+    }
+
+    /// Drops one descriptor's share of an open file, closing the file on the last share.
+    fn release(&mut self, entry: FdEntry) {
+        if let Ok(file) = Rc::try_unwrap(entry.file) {
+            self.vfs.release(file.kind.vnode());
+        }
+    }
+
+    fn set_cwd(&mut self, dir: Vnode) {
+        self.vfs.acquire(dir);
+        let old = std::mem::replace(&mut self.proc_mut().cwd, dir);
+        self.vfs.release(old);
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Require {
+    Directory,
+    Any,
+}
+
+fn nonempty(path: &[u8]) -> Result<&[u8], Errno> {
+    if path.is_empty() {
+        Err(Errno::ENOENT)
+    } else {
+        Ok(path)
+    }
+}
+
+fn count(n: usize) -> i64 {
+    i64::try_from(n).expect("byte counts fit in i64")
+}
+
+fn follow_unless(nofollow: bool) -> Follow {
+    if nofollow { Follow::No } else { Follow::Yes }
+}
+
+/// `O_RDONLY | O_CLOEXEC`: how `nuriteo_readfile` opens its file.
+fn readfile_flags() -> OpenFlags {
+    OpenFlags::decode(i64::from(open::O_RDONLY | open::O_CLOEXEC))
+        .expect("O_RDONLY | O_CLOEXEC is valid")
+}

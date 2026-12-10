@@ -9,5 +9,8 @@ rust-version.workspace = true
 [lib]
 path = "src/lib.rs"
 
+[features]
+kernel = []
+
 [lints]
 workspace = true

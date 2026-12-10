@@ -1,0 +1,23 @@
+[package]
+name = "system-conformance"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "linux-runner"
+path = "src/bin/linux-runner.rs"
+
+[dependencies]
+system-core = { path = "../system-core", features = ["kernel"] }
+
+[target.'cfg(all(target_os = "linux", target_arch = "aarch64"))'.dependencies]
+libc = "0.2.190"
+
+[lints]
+workspace = true

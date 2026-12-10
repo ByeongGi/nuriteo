@@ -10,6 +10,7 @@
   },
   "scripts": {
     "generate:protocol": "node tooling/generators/generate-protocol.ts",
+    "check:protocol": "node tooling/generators/generate-protocol.ts --check",
     "generate:next-csp-factory": "node tooling/generators/build-next-csp-factory.ts",
     "generate:bundler-csp-factories": "node --experimental-strip-types tooling/generators/build-bundler-csp-factories.ts",
     "generate:rspack-wasi-browser": "node --experimental-strip-types tooling/generators/build-rspack-wasi-browser.ts",

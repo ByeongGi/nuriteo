@@ -1,15 +1,17 @@
 import fs from "node:fs";
 import path from "node:path";
 
+const checkOnly = process.argv.includes("--check");
 const schemaPath = path.resolve("packages/protocol/schema.json");
 const schema = JSON.parse(fs.readFileSync(schemaPath, "utf8"));
+const table = JSON.parse(fs.readFileSync(path.resolve("packages/protocol/syscalls.json"), "utf8"));
 
 function magicAsU32(magic) {
   const bytes = new TextEncoder().encode(magic);
   if (bytes.length !== 4) {
     throw new Error("schema magic must be exactly 4 ASCII bytes");
   }
-  return bytes[0] | (bytes[1] << 8) | (bytes[2] << 16) | (bytes[3] << 24);
+  return (bytes[0] | (bytes[1] << 8) | (bytes[2] << 16) | (bytes[3] << 24)) >>> 0;
 }
 
 function rustName(name) {
@@ -73,7 +75,595 @@ pub const GOLDEN_REQUEST_HEX: &str =
     "${schema.golden.request.wireHex}";
 `;
 
-fs.writeFileSync(path.resolve("packages/protocol/src/generated.ts"), ts);
-fs.writeFileSync(path.resolve("crates/system-core/src/protocol/generated.rs"), rust);
+const syscallNotice = `${generatedNotice} Source: packages/protocol/syscalls.json.`;
+const frameMagic = magicAsU32(table.frame.magic);
+const implemented = table.syscalls.filter((call) => call.status === "implemented");
 
-console.log("protocol generated");
+function pascal(name) {
+  return name
+    .split("_")
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join("");
+}
+
+const flagTypes = {
+  open: "u32",
+  at: "u32",
+  fcntl: "u32",
+  seek: "u32",
+  access: "u32",
+  rename: "u32",
+  utime: "i64",
+  mode: "u32",
+  dirent: "u8",
+  limits: "usize",
+  statx: "u32",
+  clock: "u32",
+  random: "u32",
+  rlimit: "u32",
+  close_range: "u32",
+  ioctl: "u32",
+  magic: "i64",
+  statfs: "i64",
+};
+
+function flagType(group, value) {
+  const type = flagTypes[group];
+  if (!type) throw new Error(`no Rust type for flag group ${group}`);
+  return value < 0 ? "i32" : type;
+}
+
+function structName(name) {
+  return pascal(name);
+}
+
+function fieldShape(field) {
+  const match = field.type.match(/^(\w+)\[(\d+)\]$/);
+  if (!match) return { scalar: field.type, count: null };
+  return { scalar: match[1], count: Number(match[2]) };
+}
+
+const scalarSizes = { u8: 1, u16: 2, u32: 4, i32: 4, u64: 8, i64: 8 };
+
+function arrayOffset(offset, width) {
+  return offset === 0 ? `index * ${width}` : `${offset} + index * ${width}`;
+}
+
+function rustStruct(name, layout) {
+  const typeName = structName(name);
+  const scalars = layout.fields.filter((field) => field.type !== "bytes");
+  const tail = layout.fields.find((field) => field.type === "bytes");
+  const size = tail ? tail.offset : layout.size;
+  const hasLargeArray = scalars.some((field) => (fieldShape(field).count ?? 0) > 32);
+  const fields = scalars
+    .map((field) => {
+      const { scalar, count } = fieldShape(field);
+      const type = count === null ? scalar : `[${scalar}; ${count}]`;
+      return `    /// \`${field.name}\` field.\n    pub ${field.name}: ${type},`;
+    })
+    .join("\n");
+  const offsets = layout.fields
+    .map((field) => `    /// Byte offset of \`${field.name}\`.\n    pub const OFFSET_${field.name.toUpperCase()}: usize = ${field.offset};`)
+    .join("\n");
+  const encode = scalars
+    .map((field) => {
+      const { scalar, count } = fieldShape(field);
+      if (count === null) {
+        return `        out[${field.offset}..${field.offset + field.size}].copy_from_slice(&self.${field.name}.to_le_bytes());`;
+      }
+      if (scalar === "u8") return `        out[${field.offset}..${field.offset + field.size}].copy_from_slice(&self.${field.name});`;
+      const width = scalarSizes[scalar];
+      return `        for (index, value) in self.${field.name}.iter().enumerate() {\n            let at = ${arrayOffset(field.offset, width)};\n            out[at..at + ${width}].copy_from_slice(&value.to_le_bytes());\n        }`;
+    })
+    .join("\n");
+  const decode = scalars
+    .map((field) => {
+      const { scalar, count } = fieldShape(field);
+      if (count === null) return `            ${field.name}: ${scalar}::from_le_bytes(field(bytes, ${field.offset})),`;
+      if (scalar === "u8") return `            ${field.name}: field(bytes, ${field.offset}),`;
+      const width = scalarSizes[scalar];
+      return `            ${field.name}: std::array::from_fn(|index| ${scalar}::from_le_bytes(field(bytes, ${arrayOffset(field.offset, width)}))),`;
+    })
+    .join("\n");
+  const sizeDoc = tail ? "Byte size of the fixed part before the trailing name." : "Byte size of the encoded struct.";
+  const derives = hasLargeArray
+    ? "Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash"
+    : "Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default";
+  return `/// aarch64 Linux \`${name}\` with padding omitted.
+#[derive(${derives})]
+pub struct ${typeName} {
+${fields}
+}
+
+impl ${typeName} {
+    /// ${sizeDoc}
+    pub const SIZE: usize = ${size};
+${offsets}
+
+    /// Writes the struct into the first \`SIZE\` bytes of \`out\`, zeroing padding.
+    ///
+    /// # Panics
+    ///
+    /// Panics when \`out\` is shorter than \`SIZE\`.
+    pub fn encode(&self, out: &mut [u8]) {
+        out[..Self::SIZE].fill(0);
+${encode}
+    }
+
+    /// Reads the struct from the first \`SIZE\` bytes of \`bytes\`.
+    ///
+    /// # Panics
+    ///
+    /// Panics when \`bytes\` is shorter than \`SIZE\`.
+    #[must_use]
+    pub fn decode(bytes: &[u8]) -> Self {
+        Self {
+${decode}
+        }
+    }
+}`;
+}
+
+const argKinds = {
+  fd: { type: "Fd", decode: (a) => `Fd::from_raw(${a})` },
+  dirfd: { type: "DirFd", decode: (a) => `DirFd::from_raw(${a})` },
+  path: { type: "PathArg<'f>", borrows: true, decode: (a) => `r.path(${a})?` },
+  path_or_null: { type: "Option<PathArg<'f>>", borrows: true, decode: (a) => `r.path_or_null(${a})?` },
+  open_flags: { type: "OpenFlags", decode: (a) => `OpenFlags::decode(${a})?` },
+  mode: { type: "Mode", decode: (a) => `Mode::from_raw(${a})` },
+  rename_flags: { type: "RenameFlags", decode: (a) => `RenameFlags::decode(${a})?` },
+  dup3_flags: { type: "Dup3Flags", decode: (a) => `Dup3Flags::decode(${a})?` },
+  access_mode: { type: "AccessMode", decode: (a) => `AccessMode::decode(${a})?` },
+  whence: { type: "Whence", decode: (a) => `Whence::decode(${a})?` },
+  off: { type: "i64", decode: (a) => a },
+  uint: { type: "u32", decode: (a) => `uint(${a})` },
+  pid: { type: "i32", decode: (a) => `sint(${a})` },
+  owner_id: { type: "Option<u32>", decode: (a) => `owner_id(${a})` },
+  close_range_flags: { type: "CloseRangeFlags", decode: (a) => `CloseRangeFlags::decode(${a})?` },
+  getrandom_flags: { type: "GetrandomFlags", decode: (a) => `GetrandomFlags::decode(${a})?` },
+  clock_id: { type: "ClockId", decode: (a) => `ClockId::decode(${a})?` },
+  statx_mask: { type: "StatxMask", decode: (a) => `StatxMask::decode(${a})?` },
+  timespec_pair_or_null: { type: "Option<[Timespec; 2]>", decode: (a) => `r.timespec_pair_or_null(${a})?` },
+};
+
+/** Argument types that only size or accompany another argument and get no field of their own. */
+const fieldless = new Set(["size", "count", "fcntl_arg", "ioctl_arg", "ignored"]);
+
+function argIndex(call, name) {
+  const index = call.args.findIndex((other) => other.name === name);
+  if (index < 0) throw new Error(`${call.name}: unknown arg ${name}`);
+  return index;
+}
+
+function regionLength(call, arg) {
+  if (arg.size.arg) return `len(a[${argIndex(call, arg.size.arg)}])`;
+  if (arg.size.struct) return `${structName(arg.size.struct)}::SIZE as u64`;
+  if (arg.size.fixed) return `${arg.size.fixed}`;
+  throw new Error(`${call.name}.${arg.name}: unsupported size source`);
+}
+
+function nullable(arg, raw, expr) {
+  return arg.nullable ? `if ${raw} == 0 { None } else { Some(${expr}) }` : expr;
+}
+
+function ioctlVariant(name) {
+  return pascal(name.toLowerCase());
+}
+
+function ioctlRequestType(call, arg) {
+  const valueIndex = argIndex(call, arg.argument);
+  const variants = Object.entries(arg.requests).map(([name, shape]) => {
+    const variant = ioctlVariant(name);
+    if (shape === null) {
+      return { name, doc: `    /// \`${name}\`; the argument is unused.\n    ${variant},`, decode: `ioctl::${name} => IoctlRequest::${variant},` };
+    }
+    const length = regionLength(call, shape);
+    const [type, decode] =
+      shape.dir === "in"
+        ? ["&'f [u8]", `r.input(a[${valueIndex}], ${length})?`]
+        : ["&'f mut [u8]", `r.output(a[${valueIndex}], ${length})?`];
+    return {
+      name,
+      doc: `    /// \`${name}\` with its ${shape.dir === "in" ? "input" : "output"} bytes.\n    ${variant}(${type}),`,
+      decode: `ioctl::${name} => IoctlRequest::${variant}(${decode}),`,
+    };
+  });
+  const definition = `/// An \`ioctl\` request with its argument decoded by request number.
+#[derive(Debug)]
+pub enum IoctlRequest<'f> {
+${variants.map((variant) => variant.doc).join("\n")}
+    /// A request the decoder does not know, with its raw argument.
+    Other {
+        /// Request number.
+        request: u32,
+        /// Raw argument register.
+        arg: i64,
+    },
+}`;
+  const decode = (raw) =>
+    `match uint(${raw}) {\n${variants.map((variant) => `                ${variant.decode}`).join("\n")}\n                request => IoctlRequest::Other { request, arg: a[${valueIndex}] },\n            }`;
+  return { definition, decode };
+}
+
+const extraTypes = [];
+
+function argField(call, arg, index) {
+  const raw = `a[${index}]`;
+  if (fieldless.has(arg.type)) return null;
+  if (arg.type === "fcntl_cmd") {
+    return { type: "FcntlCmd", decode: `FcntlCmd::decode(${raw}, a[${index + 1}])?` };
+  }
+  if (arg.type === "ioctl_request") {
+    const request = ioctlRequestType(call, arg);
+    extraTypes.push(request.definition);
+    return { type: "IoctlRequest<'f>", borrows: true, decode: request.decode(raw) };
+  }
+  if (arg.type === "at_flags") {
+    const allowed = arg.allow.length ? arg.allow.map((flag) => `at::${flag}`).join(" | ") : "0";
+    if (arg.exclusive) {
+      const exclusive = arg.exclusive.map((flag) => `at::${flag}`).join(" | ");
+      return { type: "AtFlags", decode: `AtFlags::decode_exclusive(${raw}, ${allowed}, ${exclusive})?` };
+    }
+    return { type: "AtFlags", decode: `AtFlags::decode(${raw}, ${allowed})?` };
+  }
+  if (arg.type === "iovec") {
+    const count = `a[${argIndex(call, arg.count.arg)}]`;
+    if (arg.dir === "in") return { type: "Vec<&'f [u8]>", borrows: true, decode: `r.iovec_in(${raw}, ${count})?` };
+    return { type: "Vec<&'f mut [u8]>", borrows: true, decode: `r.iovec_out(${raw}, ${count})?` };
+  }
+  if (arg.type === "struct" && arg.dir === "in") {
+    const typeName = structName(arg.struct);
+    const decode = `${typeName}::decode(r.input(${raw}, ${typeName}::SIZE as u64)?)`;
+    return { type: arg.nullable ? `Option<${typeName}>` : typeName, decode: nullable(arg, raw, decode) };
+  }
+  if (arg.type === "bytes" || arg.type === "struct") {
+    const length = regionLength(call, arg);
+    if (arg.dir === "in") return { type: "&'f [u8]", borrows: true, decode: nullable(arg, raw, `r.input(${raw}, ${length})?`) };
+    const type = arg.nullable ? "Option<&'f mut [u8]>" : "&'f mut [u8]";
+    return { type, borrows: true, decode: nullable(arg, raw, `r.output(${raw}, ${length})?`) };
+  }
+  const kind = argKinds[arg.type];
+  if (!kind) throw new Error(`${call.name}.${arg.name}: unknown arg type ${arg.type}`);
+  return { type: kind.type, borrows: kind.borrows ?? false, decode: kind.decode(raw) };
+}
+
+function checkCall(call) {
+  if (call.args.length > table.frame.argCount) throw new Error(`${call.name}: too many args`);
+  for (const arg of call.args) {
+    if (!["in", "out", "inout"].includes(arg.dir)) throw new Error(`${call.name}.${arg.name}: bad dir ${arg.dir}`);
+    if (arg.dir !== "in" && arg.type !== "ioctl_arg" && !arg.written) {
+      throw new Error(`${call.name}.${arg.name}: an output must say how much the kernel writes`);
+    }
+  }
+  if (call.extension && call.nr < 0x8000) throw new Error(`${call.name}: extension numbers start at 0x8000`);
+  if (!call.extension && call.nr >= 0x8000) throw new Error(`${call.name}: Linux numbers stay below 0x8000`);
+}
+
+for (const call of table.syscalls) checkCall({ args: [], ...call });
+
+const callTypes = implemented.map((call) => {
+  const fields = call.args.map((arg, index) => ({ arg, field: argField(call, arg, index) })).filter((entry) => entry.field);
+  const borrows = fields.some((entry) => entry.field.borrows);
+  return { call, fields, borrows, variant: pascal(call.name), argsType: `${pascal(call.name)}Args` };
+});
+
+const argStructs = callTypes
+  .filter((entry) => entry.fields.length > 0)
+  .map((entry) => {
+    const lifetime = entry.borrows ? "<'f>" : "";
+    const fields = entry.fields.map(({ arg, field }) => `    /// \`${arg.name}\` argument.\n    pub ${arg.name}: ${field.type},`).join("\n");
+    return `/// Arguments of \`${entry.call.name}\`.\n#[derive(Debug)]\npub struct ${entry.argsType}${lifetime} {\n${fields}\n}`;
+  })
+  .join("\n\n");
+
+function numberText(call) {
+  return call.extension ? `0x${call.nr.toString(16)}` : `${call.nr}`;
+}
+
+const syscallVariants = callTypes
+  .map((entry) => {
+    const doc = `    /// \`${entry.call.name}\` (${numberText(entry.call)}).`;
+    if (entry.fields.length === 0) return `${doc}\n    ${entry.variant},`;
+    return `${doc}\n    ${entry.variant}(${entry.argsType}${entry.borrows ? "<'f>" : ""}),`;
+  })
+  .join("\n");
+
+const nrArms = callTypes
+  .map((entry) => `            Self::${entry.variant}${entry.fields.length ? "(_)" : ""} => nr::${rustName(entry.call.name)},`)
+  .join("\n");
+
+const decodeArms = callTypes
+  .map((entry) => {
+    const constName = `nr::${rustName(entry.call.name)}`;
+    if (entry.fields.length === 0) return `        ${constName} => Syscall::${entry.variant},`;
+    const fields = entry.fields.map(({ arg, field }) => `            ${arg.name}: ${field.decode},`).join("\n");
+    return `        ${constName} => Syscall::${entry.variant}(${entry.argsType} {\n${fields}\n        }),`;
+  })
+  .join("\n");
+
+const errnoEntries = Object.entries(table.errno);
+const statusVariant = { implemented: "Implemented", enosys: "Enosys", not_planned: "NotPlanned" };
+
+const flagModules = Object.entries(table.flags)
+  .map(([group, entries]) => {
+    const constants = Object.entries(entries)
+      .map(([name, value]) => `    /// \`${name}\`.\n    pub const ${name}: ${flagType(group, value)} = ${value};`)
+      .join("\n");
+    return `/// \`${group}\` constants.\npub mod ${group} {\n${constants}\n}`;
+  })
+  .join("\n\n");
+
+const abiRust = `// ${syscallNotice}
+
+use super::frame::{Regions, len};
+use super::types::{
+    AccessMode, AtFlags, ClockId, CloseRangeFlags, DirFd, Dup3Flags, FcntlCmd, Fd, GetrandomFlags,
+    Mode, OpenFlags, PathArg, RenameFlags, StatxMask, Whence, owner_id, sint, uint,
+};
+
+/// Magic number at the start of every syscall request frame.
+pub const FRAME_MAGIC: u32 = 0x${frameMagic.toString(16)};
+/// ABI version carried in every syscall request frame.
+pub const FRAME_ABI_VERSION: u16 = ${table.frame.abiVersion};
+/// Byte length of the fixed frame header before the data area.
+pub const FRAME_HEADER_LENGTH: usize = ${table.frame.headerLength};
+/// Largest data area one frame carries.
+pub const FRAME_MAX_DATA_LENGTH: usize = ${table.frame.maxDataLength};
+/// Number of argument slots in a frame.
+pub const FRAME_ARG_COUNT: usize = ${table.frame.argCount};
+
+/// aarch64 Linux syscall numbers, then NURITEO extension numbers from \`0x8000\`.
+pub mod nr {
+${table.syscalls.map((call) => `    /// \`${call.name}\`${call.extension ? " (extension)" : ""}.\n    pub const ${rustName(call.name)}: u32 = ${numberText(call)};`).join("\n")}
+}
+
+/// Implementation status of a syscall in the virtual kernel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Status {
+    /// The kernel handles the call.
+    Implemented,
+    /// The kernel returns \`ENOSYS\` and counts the call.
+    Enosys,
+    /// The kernel returns \`ENOSYS\` and no implementation is planned.
+    NotPlanned,
+}
+
+/// Name and status of one syscall table row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct SyscallInfo {
+    /// Linux name of the syscall, or the NURITEO name of an extension.
+    pub name: &'static str,
+    /// Implementation status in the virtual kernel.
+    pub status: Status,
+    /// Whether the call is a NURITEO extension rather than a Linux syscall.
+    pub extension: bool,
+}
+
+/// Returns the table row for a syscall number, or \`None\` when the table does not list it.
+#[must_use]
+pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
+    let (name, status, extension) = match number {
+${table.syscalls.map((call) => `        nr::${rustName(call.name)} => ("${call.name}", Status::${statusVariant[call.status]}, ${Boolean(call.extension)}),`).join("\n")}
+        _ => return None,
+    };
+    Some(SyscallInfo { name, status, extension })
+}
+
+/// Linux error numbers.
+#[allow(clippy::upper_case_acronyms)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[repr(i32)]
+pub enum Errno {
+${errnoEntries.map(([name, value]) => `    /// \`${name}\` (${value}).\n    ${name} = ${value},`).join("\n")}
+}
+
+impl Errno {
+    /// Returns the errno for a positive Linux error number.
+    #[must_use]
+    pub fn from_raw(raw: i32) -> Option<Self> {
+        Some(match raw {
+${errnoEntries.map(([name, value]) => `            ${value} => Self::${name},`).join("\n")}
+            _ => return None,
+        })
+    }
+
+    /// Returns the positive Linux error number.
+    #[must_use]
+    pub fn as_raw(self) -> i32 {
+        self as i32
+    }
+
+    /// Returns the Linux name, such as \`ENOENT\`.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+${errnoEntries.map(([name]) => `            Self::${name} => "${name}",`).join("\n")}
+        }
+    }
+}
+
+${flagModules}
+
+${Object.entries(table.structs).map(([name, layout]) => rustStruct(name, layout)).join("\n\n")}
+
+fn field<const N: usize>(bytes: &[u8], offset: usize) -> [u8; N] {
+    let mut out = [0; N];
+    out.copy_from_slice(&bytes[offset..offset + N]);
+    out
+}
+
+${argStructs}
+
+${extraTypes.join("\n\n")}
+
+/// A decoded syscall request with typed arguments.
+#[derive(Debug)]
+pub enum Syscall<'f> {
+${syscallVariants}
+    /// A syscall the kernel does not implement; it returns \`ENOSYS\`.
+    Unimplemented(u32),
+}
+
+impl Syscall<'_> {
+    /// Returns the syscall number of the request.
+    #[must_use]
+    pub fn nr(&self) -> u32 {
+        match self {
+${nrArms}
+            Self::Unimplemented(number) => *number,
+        }
+    }
+}
+
+#[rustfmt::skip]
+pub(super) fn decode_args<'f>(
+    number: u32,
+    a: [i64; FRAME_ARG_COUNT],
+    r: &mut Regions<'f>,
+) -> Result<Syscall<'f>, Errno> {
+    Ok(match number {
+${decodeArms}
+        other => Syscall::Unimplemented(other),
+    })
+}
+`;
+
+const tsFlags = `Object.freeze({\n${Object.entries(table.flags)
+  .map(([group, entries]) => `  ${JSON.stringify(group)}: ${tsObject(entries).replace(/\n/g, "\n  ")}`)
+  .join(",\n")}\n})`;
+
+const abiTs = `// ${syscallNotice}
+
+export const SYSCALL_FRAME = Object.freeze({
+  magic: 0x${frameMagic.toString(16)},
+  abiVersion: ${table.frame.abiVersion},
+  headerLength: ${table.frame.headerLength},
+  maxDataLength: ${table.frame.maxDataLength},
+  argCount: ${table.frame.argCount}
+});
+
+export const SYSCALL_NUMBERS = ${tsObject(Object.fromEntries(table.syscalls.map((call) => [call.name, numberText(call)])))};
+
+export const ERRNO = ${tsObject(table.errno)};
+
+export const SYSCALL_FLAGS = ${tsFlags};
+`;
+
+const counts = { implemented: 0, enosys: 0, not_planned: 0 };
+for (const call of table.syscalls) counts[call.status] += 1;
+const linuxRows = table.syscalls.filter((call) => !call.extension);
+const extensionRows = table.syscalls.filter((call) => call.extension);
+const statusMd = `<!-- ${syscallNotice} -->
+
+# Syscall implementation status
+
+The virtual kernel follows the aarch64 Linux syscall table. Calls that are not implemented return \`ENOSYS\`, and the kernel counts them by number. NURITEO extension calls use numbers from \`0x8000\`.
+
+| Status | Count |
+|---|---|
+| implemented | ${counts.implemented} |
+| enosys | ${counts.enosys} |
+| not_planned | ${counts.not_planned} |
+
+## Extension calls
+
+| Number | Name | Status | Meaning |
+|---|---|---|---|
+${extensionRows.map((call) => `| ${numberText(call)} | \`${call.name}\` | ${call.status} | ${call.doc} |`).join("\n")}
+
+## Linux calls
+
+| Number | Name | Status |
+|---|---|---|
+${linuxRows.map((call) => `| ${call.nr} | \`${call.name}\` | ${call.status} |`).join("\n")}
+`;
+
+const libcSkips = new Set(Object.keys(table.libcExceptions ?? {}));
+const libcFlagChecks = Object.entries(table.flags)
+  .flatMap(([group, entries]) =>
+    Object.entries(entries)
+      .filter(([name]) => !libcSkips.has(`${group}.${name}`))
+      .map(([name, value]) => `    assert_eq!(abi::${group}::${name}, libc::${name} as ${flagType(group, value)}, "${name}");`),
+  )
+  .join("\n");
+const libcStructChecks = Object.entries(table.structs)
+  .filter(([, layout]) => layout.libc !== null)
+  .map(([name, layout]) => {
+    const libcName = layout.libc ?? name;
+    const typeName = structName(name);
+    const sizeCheck = layout.fields.some((field) => field.type === "bytes")
+      ? ""
+      : `    assert_eq!(size_of::<libc::${libcName}>(), abi::${typeName}::SIZE, "${name} size");\n`;
+    const fields = layout.fields
+      .filter((field) => field.libc !== null)
+      .map(
+        (field) =>
+          `    assert_eq!(offset_of!(libc::${libcName}, ${field.libc ?? field.name}), abi::${typeName}::OFFSET_${field.name.toUpperCase()}, "${name}.${field.name}");`,
+      )
+      .join("\n");
+    return `${sizeCheck}${fields}`;
+  })
+  .join("\n");
+
+const libcTest = `// ${syscallNotice}
+
+//! Checks every value in the syscall table against the Rust \`libc\` crate on aarch64 Linux.
+
+#![cfg(all(target_os = "linux", target_arch = "aarch64"))]
+
+use std::mem::{offset_of, size_of};
+
+use system_core::abi::{self, Errno, nr};
+
+#[rustfmt::skip]
+#[test]
+fn syscall_numbers_match_libc() {
+${linuxRows.map((call) => `    assert_eq!(i64::from(nr::${rustName(call.name)}), libc::SYS_${call.name}, "${call.name}");`).join("\n")}
+}
+
+#[rustfmt::skip]
+#[test]
+fn errno_values_match_libc() {
+${errnoEntries.map(([name]) => `    assert_eq!(Errno::${name}.as_raw(), libc::${name}, "${name}");`).join("\n")}
+}
+
+#[rustfmt::skip]
+#[allow(clippy::unnecessary_cast, clippy::cast_possible_truncation)]
+#[test]
+fn flag_values_match_libc() {
+${libcFlagChecks}
+}
+
+#[rustfmt::skip]
+#[test]
+fn struct_layouts_match_libc() {
+${libcStructChecks}
+}
+`;
+
+const outputs = [
+  ["packages/protocol/src/generated.ts", ts],
+  ["crates/system-core/src/protocol/generated.rs", rust],
+  ["crates/system-core/src/abi/generated.rs", abiRust],
+  ["packages/protocol/src/syscall-abi.ts", abiTs],
+  ["packages/protocol/syscall-status.md", statusMd],
+  ["crates/system-conformance/tests/abi_matches_libc.rs", libcTest],
+];
+
+if (checkOnly) {
+  const stale = outputs.filter(([file, content]) => {
+    const target = path.resolve(file);
+    return !fs.existsSync(target) || fs.readFileSync(target, "utf8") !== content;
+  });
+  if (stale.length > 0) {
+    console.error(`stale generated files; run pnpm generate:protocol:\n${stale.map(([file]) => `  ${file}`).join("\n")}`);
+    process.exit(1);
+  }
+  console.log(`protocol generated files are current (${outputs.length} files)`);
+} else {
+  for (const [file, content] of outputs) {
+    fs.mkdirSync(path.dirname(path.resolve(file)), { recursive: true });
+    fs.writeFileSync(path.resolve(file), content);
+  }
+  console.log("protocol generated");
+}

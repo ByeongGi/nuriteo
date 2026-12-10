@@ -1,0 +1,272 @@
+//! System calls whose results depend on the host or on kernel identity: `uname`, `sysinfo`,
+//! randomness, clocks, affinity, limits, process ids, and `fsync`.
+
+#![cfg(feature = "kernel")]
+
+mod common;
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use common::{Record, RecordingHost, Session, errno};
+use system_core::abi::{
+    Errno, FrameBuilder, Rlimit, Sysinfo, Timespec, Utsname, clock, nr, open, random, rlimit,
+};
+use system_core::host::TestHost;
+use system_core::{ProcessImage, TaskId};
+
+fn c_field(field: &[u8]) -> &str {
+    let end = field
+        .iter()
+        .position(|byte| *byte == 0)
+        .expect("NUL-padded");
+    std::str::from_utf8(&field[..end]).expect("ascii")
+}
+
+#[test]
+fn uname_reports_the_documented_identity() {
+    let mut session = Session::new();
+    let mut builder = FrameBuilder::new(nr::UNAME, 1);
+    builder.output(0, Utsname::SIZE);
+    let (ret, out) = session.run(&builder);
+    assert_eq!(ret, 0);
+    let uts = Utsname::decode(&out);
+    assert_eq!(c_field(&uts.sysname), "Linux");
+    assert_eq!(c_field(&uts.nodename), "nuriteo");
+    assert_eq!(c_field(&uts.release), "6.12.0-nuriteo");
+    assert_eq!(c_field(&uts.version), "#1 SMP NURITEO");
+    assert_eq!(
+        c_field(&uts.machine),
+        "wasm32",
+        "design 5.1: machine matches process.arch"
+    );
+    assert_eq!(c_field(&uts.domainname), "(none)");
+}
+
+fn sysinfo(session: &mut Session) -> Sysinfo {
+    let mut builder = FrameBuilder::new(nr::SYSINFO, 1);
+    builder.output(0, Sysinfo::SIZE);
+    let (ret, out) = session.run(&builder);
+    assert_eq!(ret, 0);
+    Sysinfo::decode(&out)
+}
+
+#[test]
+fn sysinfo_reports_host_memory_and_tmpfs_use() {
+    let mut session = Session::new();
+    let before = sysinfo(&mut session);
+    assert_eq!(
+        (before.totalram, before.mem_unit, before.procs),
+        (TestHost::MEMORY, 1, 1)
+    );
+    assert!(before.freeram <= before.totalram);
+    assert_eq!((before.totalswap, before.freeswap), (0, 0));
+    session.write_file("/tmp/big", &vec![1; 1 << 20]);
+    session.write_file("/home/user/stored", &vec![1; 1 << 20]);
+    session
+        .kernel
+        .create_process(TaskId::INIT, ProcessImage::default())
+        .expect("init exists");
+    let after = sysinfo(&mut session);
+    assert_eq!(
+        before.freeram - after.freeram,
+        1 << 20,
+        "only /tmp counts against memory"
+    );
+    assert_eq!(after.sharedram - before.sharedram, 1 << 20);
+    assert_eq!(after.procs, 2);
+    assert!(after.uptime >= before.uptime);
+}
+
+#[test]
+fn random_bytes_come_from_the_host_in_chunks_it_can_serve() {
+    let record = Rc::new(RefCell::new(Record::default()));
+    let mut session = Session::with_host(RecordingHost::new(Rc::clone(&record)));
+    let len = 200_000;
+    let mut builder = FrameBuilder::new(nr::GETRANDOM, 1);
+    builder
+        .output(0, len)
+        .arg(1, i64::try_from(len).expect("small"))
+        .arg(2, 0);
+    let (ret, out) = session.run(&builder);
+    assert_eq!(ret, i64::try_from(len).expect("small"));
+    assert!(
+        out.iter().any(|byte| *byte != 0),
+        "the host filled the buffer"
+    );
+    assert_eq!(
+        record.borrow().random_chunks,
+        vec![65_536, 65_536, 65_536, 3_392]
+    );
+
+    record.borrow_mut().random_chunks.clear();
+    let fd = session.open("/dev/urandom", open::O_RDONLY);
+    let mut read = FrameBuilder::new(nr::READ, 1);
+    read.arg(0, fd).output(1, 70_000).arg(2, 70_000);
+    assert_eq!(session.ret(&read), 70_000);
+    assert_eq!(record.borrow().random_chunks, vec![65_536, 4_464]);
+
+    for flags in [
+        random::GRND_NONBLOCK,
+        random::GRND_RANDOM,
+        random::GRND_INSECURE,
+    ] {
+        let mut builder = FrameBuilder::new(nr::GETRANDOM, 1);
+        builder.output(0, 8).arg(1, 8).arg(2, i64::from(flags));
+        assert_eq!(
+            session.ret(&builder),
+            8,
+            "flags {flags:#x} never block on a ready pool"
+        );
+    }
+}
+
+fn clock_gettime(session: &mut Session, id: u32) -> Timespec {
+    let mut builder = FrameBuilder::new(nr::CLOCK_GETTIME, 1);
+    builder.arg(0, i64::from(id)).output(1, Timespec::SIZE);
+    let (ret, out) = session.run(&builder);
+    assert_eq!(ret, 0, "clock {id}");
+    Timespec::decode(&out)
+}
+
+#[test]
+fn clocks_follow_the_host() {
+    let mut session = Session::new();
+    let wall = clock_gettime(&mut session, clock::CLOCK_REALTIME);
+    assert!(
+        wall.tv_sec >= TestHost::EPOCH_SECS,
+        "realtime is the host wall clock"
+    );
+    let first = clock_gettime(&mut session, clock::CLOCK_MONOTONIC);
+    let second = clock_gettime(&mut session, clock::CLOCK_BOOTTIME);
+    assert!(second > first, "monotonic clocks advance");
+    assert!(
+        first.tv_sec < TestHost::EPOCH_SECS,
+        "monotonic counts from boot"
+    );
+    let cpu = clock_gettime(&mut session, clock::CLOCK_PROCESS_CPUTIME_ID);
+    assert!(cpu < clock_gettime(&mut session, clock::CLOCK_MONOTONIC));
+    let mut tod = FrameBuilder::new(nr::GETTIMEOFDAY, 1);
+    tod.output(0, 16).arg(1, 0);
+    let (ret, out) = session.run(&tod);
+    assert_eq!(ret, 0);
+    let usec = i64::from_le_bytes(out[8..16].try_into().expect("8 bytes"));
+    assert!((0..1_000_000).contains(&usec), "tv_usec is microseconds");
+    for (id, nanos) in [
+        (clock::CLOCK_MONOTONIC, 1),
+        (clock::CLOCK_REALTIME_COARSE, 1_000_000),
+    ] {
+        let mut res = FrameBuilder::new(nr::CLOCK_GETRES, 1);
+        res.arg(0, i64::from(id)).output(1, Timespec::SIZE);
+        let (ret, out) = session.run(&res);
+        assert_eq!(
+            (ret, Timespec::decode(&out).tv_nsec),
+            (0, nanos),
+            "clock {id}"
+        );
+    }
+}
+
+#[test]
+fn sched_getaffinity_sets_one_bit_per_host_cpu() {
+    let mut session = Session::new();
+    let mut builder = FrameBuilder::new(nr::SCHED_GETAFFINITY, 1);
+    builder.arg(0, 0).arg(1, 128).output(2, 128);
+    let (ret, out) = session.run(&builder);
+    assert_eq!(ret, 8, "one unsigned long covers four CPUs");
+    assert_eq!(out[0], 0b1111);
+    assert!(out[1..].iter().all(|byte| *byte == 0));
+}
+
+fn getrlimit(session: &mut Session, resource: u32) -> Rlimit {
+    let mut builder = FrameBuilder::new(nr::GETRLIMIT, 1);
+    builder.arg(0, i64::from(resource)).output(1, Rlimit::SIZE);
+    let (ret, out) = session.run(&builder);
+    assert_eq!(ret, 0);
+    Rlimit::decode(&out)
+}
+
+#[test]
+fn rlimits_start_at_linux_defaults_and_children_inherit_them() {
+    let mut session = Session::new();
+    let nofile = getrlimit(&mut session, rlimit::RLIMIT_NOFILE);
+    assert_eq!((nofile.rlim_cur, nofile.rlim_max), (1024, 4096));
+    let stack = getrlimit(&mut session, rlimit::RLIMIT_STACK);
+    assert_eq!(stack.rlim_cur, 8 << 20);
+    let mut lower = FrameBuilder::new(nr::SETRLIMIT, 1);
+    let mut bytes = [0; Rlimit::SIZE];
+    Rlimit {
+        rlim_cur: 3,
+        rlim_max: 4096,
+    }
+    .encode(&mut bytes);
+    lower
+        .arg(0, i64::from(rlimit::RLIMIT_NOFILE))
+        .input(1, &bytes);
+    assert_eq!(session.ret(&lower), 0);
+    let child = session
+        .kernel
+        .create_process(TaskId::INIT, ProcessImage::default())
+        .expect("init exists");
+    session.task = child;
+    assert_eq!(
+        getrlimit(&mut session, rlimit::RLIMIT_NOFILE).rlim_cur,
+        3,
+        "inherited"
+    );
+    for expected in [0, 1, 2] {
+        assert_eq!(session.open("/etc/hosts", open::O_RDONLY), expected);
+    }
+    assert_eq!(
+        session.open("/etc/hosts", open::O_RDONLY),
+        errno(Errno::EMFILE)
+    );
+}
+
+#[test]
+fn process_ids_reflect_parent_and_task() {
+    let mut session = Session::new();
+    let ppid = session.ret(&FrameBuilder::new(nr::GETPPID, 1));
+    assert_eq!(ppid, 0, "pid 1 has no parent");
+    let child = session
+        .kernel
+        .create_process(TaskId::INIT, ProcessImage::default())
+        .expect("init exists");
+    session.task = child;
+    assert_eq!(session.ret(&FrameBuilder::new(nr::GETPPID, 1)), 1);
+    assert_eq!(
+        session.ret(&FrameBuilder::new(nr::GETTID, 1)),
+        i64::from(child.as_u32())
+    );
+    for number in [nr::GETUID, nr::GETEUID, nr::GETGID, nr::GETEGID] {
+        assert_eq!(session.ret(&FrameBuilder::new(number, 1)), 1000);
+    }
+}
+
+#[test]
+fn fsync_commits_storage_for_the_root_filesystem_only() {
+    let record = Rc::new(RefCell::new(Record::default()));
+    let mut session = Session::with_host(RecordingHost::new(Rc::clone(&record)));
+    session.write_file("/home/user/f", b"x");
+    session.write_file("/tmp/f", b"x");
+    let stored = session.open("/home/user/f", open::O_RDONLY);
+    let memory = session.open("/tmp/f", open::O_RDONLY);
+    let fsync = |fd| {
+        let mut builder = FrameBuilder::new(nr::FSYNC, 1);
+        builder.arg(0, fd);
+        builder
+    };
+    assert_eq!(session.ret(&fsync(memory)), 0);
+    assert_eq!(record.borrow().commits, 0, "/tmp is memory only");
+    assert_eq!(session.ret(&fsync(stored)), 0);
+    let mut fdatasync = FrameBuilder::new(nr::FDATASYNC, 1);
+    fdatasync.arg(0, stored);
+    assert_eq!(session.ret(&fdatasync), 0);
+    assert_eq!(
+        record.borrow().commits,
+        2,
+        "fsync and fdatasync commit the journal"
+    );
+    record.borrow_mut().fail_commits = true;
+    assert_eq!(session.ret(&fsync(stored)), errno(Errno::EIO));
+}

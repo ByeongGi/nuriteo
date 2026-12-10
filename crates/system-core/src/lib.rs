@@ -2,6 +2,35 @@
 //!
 //! Files, processes, pipes, and the wire protocol live here so the WASM
 //! adapter can dispatch them without a host operating system.
+//!
+//! With the `kernel` feature, `Kernel` is the virtual kernel with the Linux
+//! syscall ABI in `abi`. The `fs`, `io`, `net`, `process`, and `protocol`
+//! modules serve the shipped adapter until its callers move to `Kernel`; the
+//! feature keeps the shipped `system-wasm` build byte-identical until then.
+
+#[cfg(feature = "kernel")]
+pub mod abi;
+#[cfg(feature = "kernel")]
+mod file;
+#[cfg(feature = "kernel")]
+pub mod host;
+#[cfg(feature = "kernel")]
+mod identity;
+#[cfg(feature = "kernel")]
+mod kernel;
+#[cfg(feature = "kernel")]
+mod syscall;
+#[cfg(feature = "kernel")]
+mod task;
+#[cfg(feature = "kernel")]
+mod vfs;
+#[cfg(feature = "kernel")]
+pub mod wait;
+
+#[cfg(feature = "kernel")]
+pub use kernel::Kernel;
+#[cfg(feature = "kernel")]
+pub use task::{Pid, ProcessImage, TaskId};
 
 /// In-memory filesystem shared by guest processes.
 pub mod fs;

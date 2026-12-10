@@ -1,0 +1,540 @@
+//! Handlers that resolve paths: open, create, remove, rename, link, access, and ownership.
+
+use super::{Cx, Require, SysResult, count, follow_unless, nonempty, readfile_flags};
+use crate::abi::{
+    Access, AccessMode, AtFlags, Cloexec, DirFd, Errno, FchmodatArgs, FchownatArgs, LinkatArgs,
+    MkdiratArgs, Mode, NuriteoReadfileArgs, OpenFlags, OpenatArgs, ReadlinkatArgs, RenameFlags,
+    Renameat2Args, SymlinkatArgs, Timespec, UnlinkatArgs, UtimensatArgs, Whiteout, at, open, utime,
+};
+use crate::file::{Device, FileKind};
+use crate::vfs::{
+    DevNumber, FileType, Follow, Kind, Last, Link, MAY_EXEC, MAY_READ, MAY_WRITE, Node, Vfs, Vnode,
+};
+
+impl Cx<'_> {
+    pub(super) fn openat(&mut self, a: OpenatArgs<'_>) -> SysResult {
+        let flags = a.flags;
+        let creating = flags.has(open::O_CREAT);
+        let cred = self.cred();
+        let mut hops = 0;
+        let mut parent = self.walk_at(a.dirfd, a.path.as_bytes(), &mut hops)?;
+        if flags.tmpfile() {
+            let walker = self.walker();
+            let dir = walker.lookup(&parent, Follow::Yes, &mut hops)?;
+            if !walker.attr(dir).is_dir() {
+                return Err(Errno::ENOTDIR);
+            }
+            walker.require_dir_writable(dir)?;
+            return Err(Errno::EOPNOTSUPP);
+        }
+        let (node, created) = loop {
+            let walker = self.walker();
+            if !creating {
+                let follow = follow_unless(flags.has(open::O_NOFOLLOW));
+                break (walker.lookup(&parent, follow, &mut hops)?, false);
+            }
+            if parent.trailing_slash {
+                return Err(Errno::EISDIR);
+            }
+            let Some(name) = parent.name() else {
+                return Err(Errno::EISDIR);
+            };
+            match walker.entry(parent.dir, name) {
+                Some(_) if flags.has(open::O_EXCL) => return Err(Errno::EEXIST),
+                Some(existing) => match walker.link(existing) {
+                    Some(_) if flags.has(open::O_NOFOLLOW) => return Err(Errno::ELOOP),
+                    Some(link) => match link? {
+                        Link::Jump(node) => break (node, false),
+                        Link::Path(target) => {
+                            hops += 1;
+                            if hops > crate::vfs::MAX_SYMLINKS {
+                                return Err(Errno::ELOOP);
+                            }
+                            let target = nonempty(&target)?;
+                            parent = walker.walk(parent.dir, target, &mut hops)?;
+                        }
+                    },
+                    None => {
+                        let node = walker.lookup(&parent, Follow::No, &mut hops)?;
+                        if walker.attr(node).is_dir() {
+                            return Err(Errno::EISDIR);
+                        }
+                        break (node, false);
+                    }
+                },
+                None => {
+                    parent.dir.require_creatable()?;
+                    walker.require_dir_writable(parent.dir)?;
+                    let dir = Vfs::stored(parent.dir)?;
+                    let perm = a.mode.bits() & !self.proc().umask.bits();
+                    let name = name.to_vec();
+                    let now = self.now();
+                    let id = self
+                        .vfs
+                        .create(dir, name, Kind::File(Vec::new()), perm, cred, now);
+                    break (Vnode::Inode(id), true);
+                }
+            }
+        };
+        self.open_node(node, flags, created)
+    }
+
+    /// Opens a resolved node with `flags`, as Linux `do_open` and `may_open` do.
+    fn open_node(&mut self, node: Vnode, flags: OpenFlags, created: bool) -> SysResult {
+        let attr = self.walker().attr(node);
+        if flags.has(open::O_DIRECTORY) && !attr.is_dir() {
+            return Err(Errno::ENOTDIR);
+        }
+        let cloexec = if flags.has(open::O_CLOEXEC) {
+            Cloexec::Close
+        } else {
+            Cloexec::Keep
+        };
+        let kept = OpenFlags::from_bits(flags.bits() & !OpenFlags::OPEN_ONLY);
+        if flags.has(open::O_PATH) {
+            return self.install(FileKind::Path(node), kept, cloexec);
+        }
+        let mut want = match flags.access() {
+            Access::Read => MAY_READ,
+            Access::Write => MAY_WRITE,
+            Access::ReadWrite | Access::None => MAY_READ | MAY_WRITE,
+        };
+        if flags.has(open::O_TRUNC) {
+            want |= MAY_WRITE;
+        }
+        match attr.kind {
+            FileType::Symlink => return Err(Errno::ELOOP),
+            FileType::Directory if want & MAY_WRITE != 0 => return Err(Errno::EISDIR),
+            FileType::Directory | FileType::Regular | FileType::CharDev => {}
+        }
+        let cred = self.cred();
+        if !created && !attr.permits(cred, want) {
+            return Err(Errno::EACCES);
+        }
+        if flags.has(open::O_NOATIME) && attr.uid != cred.uid {
+            return Err(Errno::EPERM);
+        }
+        let kind = match (attr.kind, node) {
+            (FileType::Directory, _) => FileKind::Directory(node),
+            (FileType::Regular, Vnode::Inode(id)) => {
+                if flags.has(open::O_TRUNC) && !created {
+                    let now = self.now();
+                    let inode = self.vfs.inode_mut(id);
+                    if let Node::File(data) = &mut inode.node {
+                        data.clear();
+                    }
+                    inode.mtime = now;
+                    inode.ctime = now;
+                }
+                FileKind::Regular(id)
+            }
+            (FileType::Regular, Vnode::Proc(proc)) => {
+                let info = self.system_info();
+                FileKind::Proc(proc, self.walker().proc_content(proc, &info).into())
+            }
+            (FileType::CharDev, Vnode::Inode(id)) => {
+                FileKind::Device(id, Device::for_number(attr.rdev)?)
+            }
+            (FileType::CharDev, Vnode::Proc(_)) | (FileType::Symlink, _) => {
+                unreachable!("/proc has no devices and symlinks returned above")
+            }
+        };
+        self.install(kind, kept, cloexec)
+    }
+
+    /// `nuriteo_readfile`: `openat(O_RDONLY | O_CLOEXEC)`, `fstat`, `read` until end of file or
+    /// a full buffer, then `close`; any failure after the open closes the file first.
+    pub(super) fn readfile(&mut self, a: NuriteoReadfileArgs<'_>) -> SysResult {
+        let fd = self.openat(OpenatArgs {
+            dirfd: a.dirfd,
+            path: a.path,
+            flags: readfile_flags(),
+            mode: Mode::new(0),
+        })?;
+        let fd = crate::abi::Fd::from_raw(fd);
+        let result = self.fstat(fd, a.statbuf).and_then(|_| {
+            let mut total = 0;
+            while total < a.buf.len() {
+                let n = self.readv(fd, &mut [&mut a.buf[total..]], None)?;
+                if n == 0 {
+                    break;
+                }
+                total += usize::try_from(n).expect("reads return a count");
+            }
+            Ok(count(total))
+        });
+        self.close(fd)?;
+        result
+    }
+
+    pub(super) fn mkdirat(&mut self, a: MkdiratArgs<'_>) -> SysResult {
+        let cred = self.cred();
+        let parent = self.walk_at(a.dirfd, a.path.as_bytes(), &mut 0)?;
+        let walker = self.walker();
+        let Some(name) = parent.name() else {
+            return Err(Errno::EEXIST);
+        };
+        if walker.entry(parent.dir, name).is_some() {
+            return Err(Errno::EEXIST);
+        }
+        parent.dir.require_creatable()?;
+        walker.require_dir_writable(parent.dir)?;
+        let dir = Vfs::stored(parent.dir)?;
+        let perm = a.mode.bits() & 0o1777 & !self.proc().umask.bits();
+        let name = name.to_vec();
+        let now = self.now();
+        self.vfs.create(dir, name, Kind::Dir, perm, cred, now);
+        Ok(0)
+    }
+
+    pub(super) fn unlinkat(&mut self, a: UnlinkatArgs<'_>) -> SysResult {
+        let removedir = a.flags.has(at::AT_REMOVEDIR);
+        let parent = self.walk_at(a.dirfd, a.path.as_bytes(), &mut 0)?;
+        let name = match (&parent.last, removedir) {
+            (Last::Name(name), _) => name.clone(),
+            (Last::Dot, true) => return Err(Errno::EINVAL),
+            (Last::DotDot, true) => return Err(Errno::ENOTEMPTY),
+            (Last::Root, true) => return Err(Errno::EBUSY),
+            (Last::Dot | Last::DotDot | Last::Root, false) => return Err(Errno::EISDIR),
+        };
+        let walker = self.walker();
+        let victim = walker.entry(parent.dir, &name).ok_or(Errno::ENOENT)?;
+        let is_dir = walker.attr(victim).is_dir();
+        if !removedir && parent.trailing_slash {
+            return Err(if is_dir {
+                Errno::EISDIR
+            } else {
+                Errno::ENOTDIR
+            });
+        }
+        parent.dir.require_stored_dir()?;
+        walker.require_may_delete(parent.dir, victim)?;
+        match (removedir, is_dir) {
+            (true, false) => return Err(Errno::ENOTDIR),
+            (false, true) => return Err(Errno::EISDIR),
+            _ => {}
+        }
+        let dir = Vfs::stored(parent.dir)?;
+        let victim = Vfs::stored(victim)?;
+        if self.vfs.is_mountpoint(victim) {
+            return Err(Errno::EBUSY);
+        }
+        if self
+            .vfs
+            .inode(victim)
+            .dir()
+            .is_some_and(|dir| !dir.entries.is_empty())
+        {
+            return Err(Errno::ENOTEMPTY);
+        }
+        let now = self.now();
+        self.vfs.remove_entry(dir, &name, now);
+        Ok(0)
+    }
+
+    pub(super) fn renameat2(&mut self, a: Renameat2Args<'_>) -> SysResult {
+        let old = self.walk_at(a.olddirfd, a.oldpath.as_bytes(), &mut 0)?;
+        let new = self.walk_at(a.newdirfd, a.newpath.as_bytes(), &mut 0)?;
+        if self.vfs.mount_of(old.dir) != self.vfs.mount_of(new.dir) {
+            return Err(Errno::EXDEV);
+        }
+        let exchange = a.flags == RenameFlags::Exchange;
+        let Some(old_name) = old.name() else {
+            return Err(Errno::EBUSY);
+        };
+        let Some(new_name) = new.name() else {
+            return Err(if matches!(a.flags, RenameFlags::NoReplace(_)) {
+                Errno::EEXIST
+            } else {
+                Errno::EBUSY
+            });
+        };
+        let walker = self.walker();
+        let source = walker.entry(old.dir, old_name).ok_or(Errno::ENOENT)?;
+        let target = walker.entry(new.dir, new_name);
+        if target.is_none() {
+            new.dir.require_creatable()?;
+        }
+        match (a.flags, target) {
+            (RenameFlags::NoReplace(_), Some(_)) => return Err(Errno::EEXIST),
+            (RenameFlags::Exchange, None) => return Err(Errno::ENOENT),
+            _ => {}
+        }
+        let source_is_dir = walker.attr(source).is_dir();
+        let target_is_dir = target.is_some_and(|target| walker.attr(target).is_dir());
+        if exchange && !target_is_dir && new.trailing_slash {
+            return Err(Errno::ENOTDIR);
+        }
+        if !source_is_dir && (old.trailing_slash || (!exchange && new.trailing_slash)) {
+            return Err(Errno::ENOTDIR);
+        }
+        let ancestor = |dir: Vnode, of: Vnode| match (dir.inode(), of.inode()) {
+            (Some(dir), Some(of)) => self.vfs.is_ancestor(dir, of),
+            _ => false,
+        };
+        if source_is_dir && ancestor(source, new.dir) {
+            return Err(Errno::EINVAL);
+        }
+        if target_is_dir && target.is_some_and(|target| ancestor(target, old.dir)) {
+            return Err(if exchange {
+                Errno::EINVAL
+            } else {
+                Errno::ENOTEMPTY
+            });
+        }
+        if target == Some(source) {
+            return Ok(0);
+        }
+        old.dir.require_stored_dir()?;
+        walker.require_may_delete(old.dir, source)?;
+        match target {
+            Some(target) => {
+                walker.require_may_delete(new.dir, target)?;
+                if !exchange {
+                    match (source_is_dir, target_is_dir) {
+                        (true, false) => return Err(Errno::ENOTDIR),
+                        (false, true) => return Err(Errno::EISDIR),
+                        _ => {}
+                    }
+                }
+            }
+            None => walker.require_dir_writable(new.dir)?,
+        }
+        if old.dir != new.dir {
+            if source_is_dir && !walker.permits(source, MAY_WRITE) {
+                return Err(Errno::EACCES);
+            }
+            if exchange
+                && target_is_dir
+                && target.is_some_and(|target| !walker.permits(target, MAY_WRITE))
+            {
+                return Err(Errno::EACCES);
+            }
+        }
+        let (old_dir, new_dir) = (Vfs::stored(old.dir)?, Vfs::stored(new.dir)?);
+        let source = Vfs::stored(source)?;
+        let target = target.map(Vfs::stored).transpose()?;
+        if self.vfs.is_mountpoint(source)
+            || target.is_some_and(|target| self.vfs.is_mountpoint(target))
+        {
+            return Err(Errno::EBUSY);
+        }
+        let nonempty = |target: crate::vfs::InodeId| {
+            self.vfs
+                .inode(target)
+                .dir()
+                .is_some_and(|dir| !dir.entries.is_empty())
+        };
+        if !exchange && target.is_some_and(nonempty) {
+            return Err(Errno::ENOTEMPTY);
+        }
+        let (old_name, new_name) = (old_name.to_vec(), new_name.to_vec());
+        let now = self.now();
+        let cred = self.cred();
+        match a.flags {
+            RenameFlags::Exchange => self
+                .vfs
+                .exchange(old_dir, &old_name, new_dir, &new_name, now),
+            RenameFlags::Replace(whiteout) | RenameFlags::NoReplace(whiteout) => {
+                self.vfs.rename(old_dir, &old_name, new_dir, new_name, now);
+                if whiteout == Whiteout::Leave {
+                    let kind = Kind::CharDev(DevNumber::NONE);
+                    self.vfs.create(old_dir, old_name, kind, 0, cred, now);
+                }
+            }
+        }
+        Ok(0)
+    }
+
+    pub(super) fn symlinkat(&mut self, a: SymlinkatArgs<'_>) -> SysResult {
+        let target = nonempty(a.target.as_bytes())?.to_vec();
+        let cred = self.cred();
+        let parent = self.walk_at(a.newdirfd, a.linkpath.as_bytes(), &mut 0)?;
+        let name = self.creatable_name(&parent.last, parent.dir, parent.trailing_slash)?;
+        self.walker().require_dir_writable(parent.dir)?;
+        let dir = Vfs::stored(parent.dir)?;
+        let now = self.now();
+        self.vfs
+            .create(dir, name, Kind::Symlink(target), 0o777, cred, now);
+        Ok(0)
+    }
+
+    /// The name a non-directory may be created under: `EEXIST` when taken, `ENOENT` for a trailing slash.
+    fn creatable_name(
+        &self,
+        last: &Last,
+        dir: Vnode,
+        trailing_slash: bool,
+    ) -> Result<Vec<u8>, Errno> {
+        let Last::Name(name) = last else {
+            return Err(Errno::EEXIST);
+        };
+        if self.walker().entry(dir, name).is_some() {
+            return Err(Errno::EEXIST);
+        }
+        dir.require_creatable()?;
+        if trailing_slash {
+            return Err(Errno::ENOENT);
+        }
+        Ok(name.clone())
+    }
+
+    pub(super) fn readlinkat(&mut self, a: ReadlinkatArgs<'_>) -> SysResult {
+        if a.buf.is_empty() {
+            return Err(Errno::EINVAL);
+        }
+        let empty_path = a.dirfd != DirFd::Cwd;
+        let node = self.resolve_or_empty(a.dirfd, a.path.as_bytes(), empty_path, Follow::No)?;
+        let walker = self.walker();
+        let target = match walker.link(node).ok_or(Errno::EINVAL)?? {
+            Link::Path(target) => target,
+            Link::Jump(node) => walker
+                .path_of(node)
+                .unwrap_or_else(|_| b"(deleted)".to_vec()),
+        };
+        let n = target.len().min(a.buf.len());
+        a.buf[..n].copy_from_slice(&target[..n]);
+        Ok(count(n))
+    }
+
+    pub(super) fn linkat(&mut self, a: LinkatArgs<'_>) -> SysResult {
+        let follow = follow_unless(!a.flags.has(at::AT_SYMLINK_FOLLOW));
+        let source = self.resolve_or_empty(
+            a.olddirfd,
+            a.oldpath.as_bytes(),
+            a.flags.has(at::AT_EMPTY_PATH),
+            follow,
+        )?;
+        let parent = self.walk_at(a.newdirfd, a.newpath.as_bytes(), &mut 0)?;
+        let name = self.creatable_name(&parent.last, parent.dir, parent.trailing_slash)?;
+        if self.vfs.mount_of(source) != self.vfs.mount_of(parent.dir) {
+            return Err(Errno::EXDEV);
+        }
+        let walker = self.walker();
+        walker.require_dir_writable(parent.dir)?;
+        let attr = walker.attr(source);
+        if attr.is_dir() {
+            return Err(Errno::EPERM);
+        }
+        if attr.nlink == 0 {
+            return Err(Errno::ENOENT);
+        }
+        let dir = Vfs::stored(parent.dir)?;
+        let source = source.inode().ok_or(Errno::EPERM)?;
+        let now = self.now();
+        self.vfs.link(dir, name, source, now);
+        Ok(0)
+    }
+
+    /// `faccessat` and, with `flags`, `faccessat2`; every process has one user, so `AT_EACCESS`
+    /// changes nothing.
+    pub(super) fn faccessat(
+        &mut self,
+        dirfd: DirFd,
+        path: &[u8],
+        mode: AccessMode,
+        flags: Option<AtFlags>,
+    ) -> SysResult {
+        let has = |flag| flags.is_some_and(|flags| flags.has(flag));
+        let node = self.resolve_or_empty(
+            dirfd,
+            path,
+            has(at::AT_EMPTY_PATH),
+            follow_unless(has(at::AT_SYMLINK_NOFOLLOW)),
+        )?;
+        if !self.walker().permits(node, mode.bits()) {
+            return Err(Errno::EACCES);
+        }
+        Ok(0)
+    }
+
+    pub(super) fn fchmodat(&mut self, a: FchmodatArgs<'_>) -> SysResult {
+        let node = self.resolve_at(a.dirfd, a.path.as_bytes(), Follow::Yes)?;
+        self.chmod_node(node, a.mode)
+    }
+
+    pub(super) fn fchownat(&mut self, a: FchownatArgs<'_>) -> SysResult {
+        let node = self.resolve_or_empty(
+            a.dirfd,
+            a.path.as_bytes(),
+            a.flags.has(at::AT_EMPTY_PATH),
+            follow_unless(a.flags.has(at::AT_SYMLINK_NOFOLLOW)),
+        )?;
+        self.chown_node(node, a.owner, a.group)
+    }
+
+    pub(super) fn utimensat(&mut self, a: UtimensatArgs<'_>) -> SysResult {
+        let times = match a.times {
+            Some(times) if times.iter().any(|time| !nsec_valid(time.tv_nsec)) => {
+                return Err(Errno::EINVAL);
+            }
+            Some(times) if times.iter().all(|time| time.tv_nsec == utime::UTIME_NOW) => None,
+            other => other,
+        };
+        let follow = follow_unless(a.flags.has(at::AT_SYMLINK_NOFOLLOW));
+        let node = match a.path {
+            None if a.dirfd == DirFd::Cwd => return Err(Errno::EFAULT),
+            None => self.dirfd_node(a.dirfd, Require::Any)?,
+            Some(path) => self.resolve_or_empty(
+                a.dirfd,
+                path.as_bytes(),
+                a.flags.has(at::AT_EMPTY_PATH),
+                follow,
+            )?,
+        };
+        if times.is_some_and(|times| times.iter().all(|time| time.tv_nsec == utime::UTIME_OMIT)) {
+            return Ok(0);
+        }
+        let walker = self.walker();
+        let owner = walker.attr(node).uid == self.cred().uid;
+        match times {
+            Some(_) if !owner => return Err(Errno::EPERM),
+            None if !owner && !walker.permits(node, MAY_WRITE) => return Err(Errno::EACCES),
+            _ => {}
+        }
+        let Vnode::Inode(id) = node else {
+            return Err(Errno::EPERM);
+        };
+        let now = self.now();
+        let [atime, mtime] = times.unwrap_or(
+            [Timespec {
+                tv_sec: 0,
+                tv_nsec: utime::UTIME_NOW,
+            }; 2],
+        );
+        let inode = self.vfs.inode_mut(id);
+        if let Some(atime) = pick(atime, now) {
+            inode.atime = atime;
+        }
+        if let Some(mtime) = pick(mtime, now) {
+            inode.mtime = mtime;
+        }
+        inode.ctime = now;
+        Ok(0)
+    }
+
+    pub(super) fn chdir(&mut self, path: &[u8]) -> SysResult {
+        let node = self.resolve_at(DirFd::Cwd, path, Follow::Yes)?;
+        let walker = self.walker();
+        if !walker.attr(node).is_dir() {
+            return Err(Errno::ENOTDIR);
+        }
+        if !walker.permits(node, MAY_EXEC) {
+            return Err(Errno::EACCES);
+        }
+        self.set_cwd(node);
+        Ok(0)
+    }
+}
+
+fn nsec_valid(nsec: i64) -> bool {
+    (0..1_000_000_000).contains(&nsec) || nsec == utime::UTIME_NOW || nsec == utime::UTIME_OMIT
+}
+
+fn pick(time: Timespec, now: Timespec) -> Option<Timespec> {
+    match time.tv_nsec {
+        utime::UTIME_OMIT => None,
+        utime::UTIME_NOW => Some(now),
+        _ => Some(time),
+    }
+}

@@ -1,0 +1,597 @@
+//! Scripts: sequences of raw syscalls with the comparison each step expects.
+
+use system_core::abi::{FRAME_ARG_COUNT, Timespec, at, nr};
+
+/// Which process a step runs in; `TaskLabel(0)` is the first process.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct TaskLabel(pub u8);
+
+/// One raw argument, resolved by each runner into a register value.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Arg {
+    /// A plain integer.
+    Int(i64),
+    /// The return value of an earlier step, by index.
+    Ret(usize),
+    /// Input bytes passed by pointer.
+    In(Vec<u8>),
+    /// A path passed by pointer with a NUL terminator appended.
+    Str(Vec<u8>),
+    /// An absolute path under the runner's scratch directory, NUL-terminated.
+    RootPath(Vec<u8>),
+    /// An output buffer of this many bytes passed by pointer.
+    Out(usize),
+    /// An `iovec` array whose entries point at these input buffers.
+    IovIn(Vec<Vec<u8>>),
+    /// An `iovec` array whose entries point at output buffers of these lengths.
+    IovOut(Vec<usize>),
+    /// A null pointer.
+    Null,
+}
+
+/// A syscall number with its raw arguments.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Call {
+    /// aarch64 syscall number.
+    pub nr: u32,
+    /// Up to six arguments.
+    pub args: Vec<Arg>,
+}
+
+impl Call {
+    /// Replaces argument `index` with a null pointer.
+    #[must_use]
+    pub fn with_null(mut self, index: usize) -> Self {
+        self.args[index] = Arg::Null;
+        self
+    }
+}
+
+/// Which filesystem-specific values are erased before comparing.
+///
+/// Inode and device numbers, `st_blocks`, `st_blksize`, `d_off`, directory sizes, and dirent
+/// order are always erased; they differ between Linux filesystems.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Normalizer {
+    /// Erase `st_atime` and `st_mtime`.
+    pub times: bool,
+    /// How much of a successful result is compared.
+    pub detail: Detail,
+}
+
+/// How much of a successful result a comparison looks at; errors always compare by errno.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Detail {
+    /// Return value and decoded output.
+    Full,
+    /// Return value only.
+    Return,
+    /// Only that the call succeeded, for opaque values such as directory offsets.
+    Success,
+}
+
+impl Normalizer {
+    /// Erases times; compares everything else.
+    pub const DEFAULT: Self = Self {
+        times: true,
+        detail: Detail::Full,
+    };
+    /// Keeps `st_atime` and `st_mtime`, for steps after explicit `utimensat`.
+    pub const KEEP_TIMES: Self = Self {
+        times: false,
+        detail: Detail::Full,
+    };
+    /// Compares only the return value.
+    pub const RETURN_ONLY: Self = Self {
+        times: true,
+        detail: Detail::Return,
+    };
+    /// Compares only success or the errno.
+    pub const SUCCESS_ONLY: Self = Self {
+        times: true,
+        detail: Detail::Success,
+    };
+}
+
+/// What a step's result must satisfy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Expect {
+    /// Equal after [`Normalizer::DEFAULT`].
+    Same,
+    /// Not compared.
+    Ignore,
+    /// Equal after the given normalization.
+    Normalize(Normalizer),
+    /// The call does not return until step `until` has completed, then compares like `then`.
+    BlocksUntil {
+        /// Index of the step that unblocks this one.
+        until: usize,
+        /// Comparison applied once it returns.
+        then: Normalizer,
+    },
+}
+
+impl Expect {
+    /// The normalization this expectation compares with, or `None` when it is not compared.
+    #[must_use]
+    pub fn normalizer(self) -> Option<Normalizer> {
+        match self {
+            Self::Same => Some(Normalizer::DEFAULT),
+            Self::Ignore => None,
+            Self::Normalize(normalizer)
+            | Self::BlocksUntil {
+                then: normalizer, ..
+            } => Some(normalizer),
+        }
+    }
+}
+
+/// One syscall in a script.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Step {
+    /// The process making the call.
+    pub task: TaskLabel,
+    /// The call.
+    pub call: Call,
+    /// How its result is compared.
+    pub expect: Expect,
+}
+
+/// Where a script comes from, so the Linux runner can rebuild it in its own process.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Source {
+    /// A hand-written script, by name.
+    Named(&'static str),
+    /// A generated script.
+    Random {
+        /// Generator seed.
+        seed: u64,
+        /// Number of steps.
+        len: usize,
+    },
+}
+
+/// A named sequence of steps.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Script {
+    /// How to rebuild the script.
+    pub source: Source,
+    /// The steps, run in order.
+    pub steps: Vec<Step>,
+}
+
+impl Script {
+    /// Starts an empty script.
+    #[must_use]
+    pub fn new(source: Source) -> Self {
+        Self {
+            source,
+            steps: Vec::new(),
+        }
+    }
+
+    /// Appends a step in the first process compared with [`Expect::Same`] and returns a
+    /// reference to its return value.
+    pub fn step(&mut self, call: Call) -> Arg {
+        self.step_with(TaskLabel(0), call, Expect::Same)
+    }
+
+    /// Appends a step compared with `expect`.
+    pub fn expect(&mut self, call: Call, expect: Expect) -> Arg {
+        self.step_with(TaskLabel(0), call, expect)
+    }
+
+    /// Appends a step in `task`.
+    pub fn step_with(&mut self, task: TaskLabel, call: Call, expect: Expect) -> Arg {
+        assert!(
+            call.args.len() <= FRAME_ARG_COUNT,
+            "syscall {} has {} args",
+            call.nr,
+            call.args.len()
+        );
+        self.steps.push(Step { task, call, expect });
+        Arg::Ret(self.steps.len() - 1)
+    }
+}
+
+/// A relative path argument.
+#[must_use]
+pub fn p(path: &str) -> Arg {
+    Arg::Str(path.as_bytes().to_vec())
+}
+
+/// An absolute path argument under the scratch directory.
+#[must_use]
+pub fn root(path: &str) -> Arg {
+    Arg::RootPath(path.as_bytes().to_vec())
+}
+
+/// `AT_FDCWD`.
+#[must_use]
+pub fn cwd() -> Arg {
+    Arg::Int(i64::from(at::AT_FDCWD))
+}
+
+fn call(nr: u32, args: impl Into<Vec<Arg>>) -> Call {
+    Call {
+        nr,
+        args: args.into(),
+    }
+}
+
+fn int(value: impl Into<i64>) -> Arg {
+    Arg::Int(value.into())
+}
+
+fn len_arg(len: usize) -> Arg {
+    Arg::Int(i64::try_from(len).expect("buffer lengths fit in i64"))
+}
+
+/// Size of `struct stat` on aarch64.
+const STAT_SIZE: usize = system_core::abi::Stat::SIZE;
+
+fn rlimit_bytes(cur: u64, max: u64) -> Arg {
+    let mut bytes = vec![0; system_core::abi::Rlimit::SIZE];
+    system_core::abi::Rlimit {
+        rlim_cur: cur,
+        rlim_max: max,
+    }
+    .encode(&mut bytes);
+    Arg::In(bytes)
+}
+
+/// Raw syscall builders, one per implemented call.
+pub mod sys {
+    use super::*;
+
+    /// `openat`.
+    #[must_use]
+    pub fn openat(dirfd: Arg, path: Arg, flags: u32, mode: u32) -> Call {
+        call(nr::OPENAT, [dirfd, path, int(flags), int(mode)])
+    }
+    /// `close`.
+    #[must_use]
+    pub fn close(fd: Arg) -> Call {
+        call(nr::CLOSE, [fd])
+    }
+    /// `read` into a buffer of `len` bytes.
+    #[must_use]
+    pub fn read(fd: Arg, len: usize) -> Call {
+        call(nr::READ, [fd, Arg::Out(len), len_arg(len)])
+    }
+    /// `write`.
+    #[must_use]
+    pub fn write(fd: Arg, data: &[u8]) -> Call {
+        call(nr::WRITE, [fd, Arg::In(data.to_vec()), len_arg(data.len())])
+    }
+    /// `pread64`.
+    #[must_use]
+    pub fn pread(fd: Arg, len: usize, offset: i64) -> Call {
+        call(nr::PREAD64, [fd, Arg::Out(len), len_arg(len), int(offset)])
+    }
+    /// `pwrite64`.
+    #[must_use]
+    pub fn pwrite(fd: Arg, data: &[u8], offset: i64) -> Call {
+        call(
+            nr::PWRITE64,
+            [fd, Arg::In(data.to_vec()), len_arg(data.len()), int(offset)],
+        )
+    }
+    /// `lseek`.
+    #[must_use]
+    pub fn lseek(fd: Arg, offset: i64, whence: u32) -> Call {
+        call(nr::LSEEK, [fd, int(offset), int(whence)])
+    }
+    /// `fstat`.
+    #[must_use]
+    pub fn fstat(fd: Arg) -> Call {
+        call(nr::FSTAT, [fd, Arg::Out(STAT_SIZE)])
+    }
+    /// `newfstatat`.
+    #[must_use]
+    pub fn fstatat(dirfd: Arg, path: Arg, flags: u32) -> Call {
+        call(
+            nr::NEWFSTATAT,
+            [dirfd, path, Arg::Out(STAT_SIZE), int(flags)],
+        )
+    }
+    /// `getdents64` into a buffer of `len` bytes.
+    #[must_use]
+    pub fn getdents(fd: Arg, len: usize) -> Call {
+        call(nr::GETDENTS64, [fd, Arg::Out(len), len_arg(len)])
+    }
+    /// `mkdirat`.
+    #[must_use]
+    pub fn mkdirat(dirfd: Arg, path: Arg, mode: u32) -> Call {
+        call(nr::MKDIRAT, [dirfd, path, int(mode)])
+    }
+    /// `unlinkat`.
+    #[must_use]
+    pub fn unlinkat(dirfd: Arg, path: Arg, flags: u32) -> Call {
+        call(nr::UNLINKAT, [dirfd, path, int(flags)])
+    }
+    /// `renameat2`.
+    #[must_use]
+    pub fn renameat2(olddirfd: Arg, oldpath: Arg, newdirfd: Arg, newpath: Arg, flags: u32) -> Call {
+        call(
+            nr::RENAMEAT2,
+            [olddirfd, oldpath, newdirfd, newpath, int(flags)],
+        )
+    }
+    /// `symlinkat`.
+    #[must_use]
+    pub fn symlinkat(target: Arg, newdirfd: Arg, linkpath: Arg) -> Call {
+        call(nr::SYMLINKAT, [target, newdirfd, linkpath])
+    }
+    /// `readlinkat` into a buffer of `len` bytes.
+    #[must_use]
+    pub fn readlinkat(dirfd: Arg, path: Arg, len: usize) -> Call {
+        call(nr::READLINKAT, [dirfd, path, Arg::Out(len), len_arg(len)])
+    }
+    /// `linkat`.
+    #[must_use]
+    pub fn linkat(olddirfd: Arg, oldpath: Arg, newdirfd: Arg, newpath: Arg, flags: u32) -> Call {
+        call(
+            nr::LINKAT,
+            [olddirfd, oldpath, newdirfd, newpath, int(flags)],
+        )
+    }
+    /// `ftruncate`.
+    #[must_use]
+    pub fn ftruncate(fd: Arg, length: i64) -> Call {
+        call(nr::FTRUNCATE, [fd, int(length)])
+    }
+    /// `getcwd` into a buffer of `len` bytes.
+    #[must_use]
+    pub fn getcwd(len: usize) -> Call {
+        call(nr::GETCWD, [Arg::Out(len), len_arg(len)])
+    }
+    /// `chdir`.
+    #[must_use]
+    pub fn chdir(path: Arg) -> Call {
+        call(nr::CHDIR, [path])
+    }
+    /// `fchdir`.
+    #[must_use]
+    pub fn fchdir(fd: Arg) -> Call {
+        call(nr::FCHDIR, [fd])
+    }
+    /// `dup`.
+    #[must_use]
+    pub fn dup(fd: Arg) -> Call {
+        call(nr::DUP, [fd])
+    }
+    /// `dup3`.
+    #[must_use]
+    pub fn dup3(oldfd: Arg, newfd: Arg, flags: u32) -> Call {
+        call(nr::DUP3, [oldfd, newfd, int(flags)])
+    }
+    /// `fcntl`.
+    #[must_use]
+    pub fn fcntl(fd: Arg, cmd: u32, arg: i64) -> Call {
+        call(nr::FCNTL, [fd, int(cmd), int(arg)])
+    }
+    /// `faccessat`.
+    #[must_use]
+    pub fn faccessat(dirfd: Arg, path: Arg, mode: u32) -> Call {
+        call(nr::FACCESSAT, [dirfd, path, int(mode)])
+    }
+    /// `fchmod`.
+    #[must_use]
+    pub fn fchmod(fd: Arg, mode: u32) -> Call {
+        call(nr::FCHMOD, [fd, int(mode)])
+    }
+    /// `fchmodat`.
+    #[must_use]
+    pub fn fchmodat(dirfd: Arg, path: Arg, mode: u32) -> Call {
+        call(nr::FCHMODAT, [dirfd, path, int(mode)])
+    }
+    /// `utimensat`; `times` of `None` passes a null pointer.
+    #[must_use]
+    pub fn utimensat(dirfd: Arg, path: Arg, times: Option<[Timespec; 2]>, flags: u32) -> Call {
+        let times = times.map_or(Arg::Null, |times| {
+            let mut bytes = vec![0; 2 * Timespec::SIZE];
+            times[0].encode(&mut bytes);
+            times[1].encode(&mut bytes[Timespec::SIZE..]);
+            Arg::In(bytes)
+        });
+        call(nr::UTIMENSAT, [dirfd, path, times, int(flags)])
+    }
+    /// `umask`.
+    #[must_use]
+    pub fn umask(mask: u32) -> Call {
+        call(nr::UMASK, [int(mask)])
+    }
+    /// `getpid`.
+    #[must_use]
+    pub fn getpid() -> Call {
+        call(nr::GETPID, [])
+    }
+    /// `readv` into buffers of these lengths.
+    #[must_use]
+    pub fn readv(fd: Arg, lens: &[usize]) -> Call {
+        call(
+            nr::READV,
+            [fd, Arg::IovOut(lens.to_vec()), len_arg(lens.len())],
+        )
+    }
+    /// `writev` of these chunks.
+    #[must_use]
+    pub fn writev(fd: Arg, chunks: &[&[u8]]) -> Call {
+        let chunks: Vec<Vec<u8>> = chunks.iter().map(|chunk| chunk.to_vec()).collect();
+        let count = len_arg(chunks.len());
+        call(nr::WRITEV, [fd, Arg::IovIn(chunks), count])
+    }
+    /// `preadv` into buffers of these lengths.
+    #[must_use]
+    pub fn preadv(fd: Arg, lens: &[usize], offset: i64) -> Call {
+        let count = len_arg(lens.len());
+        call(
+            nr::PREADV,
+            [fd, Arg::IovOut(lens.to_vec()), count, int(offset), int(0)],
+        )
+    }
+    /// `pwritev` of these chunks.
+    #[must_use]
+    pub fn pwritev(fd: Arg, chunks: &[&[u8]], offset: i64) -> Call {
+        let chunks: Vec<Vec<u8>> = chunks.iter().map(|chunk| chunk.to_vec()).collect();
+        let count = len_arg(chunks.len());
+        call(
+            nr::PWRITEV,
+            [fd, Arg::IovIn(chunks), count, int(offset), int(0)],
+        )
+    }
+    /// `readv` with a raw `iovcnt` and no buffers.
+    #[must_use]
+    pub fn readv_count(fd: Arg, iovcnt: i64) -> Call {
+        call(nr::READV, [fd, Arg::IovOut(Vec::new()), int(iovcnt)])
+    }
+    /// `statx` with an output buffer.
+    #[must_use]
+    pub fn statx(dirfd: Arg, path: Arg, flags: u32, mask: u32) -> Call {
+        call(
+            nr::STATX,
+            [
+                dirfd,
+                path,
+                int(flags),
+                int(mask),
+                Arg::Out(system_core::abi::Statx::SIZE),
+            ],
+        )
+    }
+    /// `statfs`.
+    #[must_use]
+    pub fn statfs(path: Arg) -> Call {
+        call(nr::STATFS, [path, Arg::Out(system_core::abi::Statfs::SIZE)])
+    }
+    /// `fstatfs`.
+    #[must_use]
+    pub fn fstatfs(fd: Arg) -> Call {
+        call(nr::FSTATFS, [fd, Arg::Out(system_core::abi::Statfs::SIZE)])
+    }
+    /// `fchownat`; `-1` keeps an id.
+    #[must_use]
+    pub fn fchownat(dirfd: Arg, path: Arg, owner: i64, group: i64, flags: u32) -> Call {
+        call(
+            nr::FCHOWNAT,
+            [dirfd, path, int(owner), int(group), int(flags)],
+        )
+    }
+    /// `fchown`; `-1` keeps an id.
+    #[must_use]
+    pub fn fchown(fd: Arg, owner: i64, group: i64) -> Call {
+        call(nr::FCHOWN, [fd, int(owner), int(group)])
+    }
+    /// `faccessat2`.
+    #[must_use]
+    pub fn faccessat2(dirfd: Arg, path: Arg, mode: u32, flags: u32) -> Call {
+        call(nr::FACCESSAT2, [dirfd, path, int(mode), int(flags)])
+    }
+    /// `close_range`.
+    #[must_use]
+    pub fn close_range(first: u32, last: u32, flags: u32) -> Call {
+        call(nr::CLOSE_RANGE, [int(first), int(last), int(flags)])
+    }
+    /// `fsync`.
+    #[must_use]
+    pub fn fsync(fd: Arg) -> Call {
+        call(nr::FSYNC, [fd])
+    }
+    /// `fdatasync`.
+    #[must_use]
+    pub fn fdatasync(fd: Arg) -> Call {
+        call(nr::FDATASYNC, [fd])
+    }
+    /// `ioctl` with an explicit argument.
+    #[must_use]
+    pub fn ioctl(fd: Arg, request: u32, arg: Arg) -> Call {
+        call(nr::IOCTL, [fd, int(request), arg])
+    }
+    /// `uname`.
+    #[must_use]
+    pub fn uname() -> Call {
+        call(nr::UNAME, [Arg::Out(system_core::abi::Utsname::SIZE)])
+    }
+    /// `sysinfo`.
+    #[must_use]
+    pub fn sysinfo() -> Call {
+        call(nr::SYSINFO, [Arg::Out(system_core::abi::Sysinfo::SIZE)])
+    }
+    /// `sched_getaffinity` into a mask of `len` bytes.
+    #[must_use]
+    pub fn sched_getaffinity(pid: Arg, len: usize) -> Call {
+        call(nr::SCHED_GETAFFINITY, [pid, len_arg(len), Arg::Out(len)])
+    }
+    /// `getrandom` of `len` bytes.
+    #[must_use]
+    pub fn getrandom(len: usize, flags: u32) -> Call {
+        call(nr::GETRANDOM, [Arg::Out(len), len_arg(len), int(flags)])
+    }
+    /// `clock_gettime`.
+    #[must_use]
+    pub fn clock_gettime(clock: i64) -> Call {
+        call(nr::CLOCK_GETTIME, [int(clock), Arg::Out(Timespec::SIZE)])
+    }
+    /// `clock_getres`; `out` of false passes a null pointer.
+    #[must_use]
+    pub fn clock_getres(clock: i64, out: bool) -> Call {
+        let res = if out {
+            Arg::Out(Timespec::SIZE)
+        } else {
+            Arg::Null
+        };
+        call(nr::CLOCK_GETRES, [int(clock), res])
+    }
+    /// `gettimeofday`; each `false` passes a null pointer.
+    #[must_use]
+    pub fn gettimeofday(tv: bool, tz: bool) -> Call {
+        let tv = if tv { Arg::Out(16) } else { Arg::Null };
+        let tz = if tz { Arg::Out(8) } else { Arg::Null };
+        call(nr::GETTIMEOFDAY, [tv, tz])
+    }
+    /// `prlimit64`; `new` of `None` and `old` of false pass null pointers.
+    #[must_use]
+    pub fn prlimit64(pid: Arg, resource: u32, new: Option<(u64, u64)>, old: bool) -> Call {
+        let new = new.map_or(Arg::Null, |(cur, max)| rlimit_bytes(cur, max));
+        let old = if old {
+            Arg::Out(system_core::abi::Rlimit::SIZE)
+        } else {
+            Arg::Null
+        };
+        call(nr::PRLIMIT64, [pid, int(resource), new, old])
+    }
+    /// `getrlimit`.
+    #[must_use]
+    pub fn getrlimit(resource: u32) -> Call {
+        call(
+            nr::GETRLIMIT,
+            [int(resource), Arg::Out(system_core::abi::Rlimit::SIZE)],
+        )
+    }
+    /// `setrlimit`.
+    #[must_use]
+    pub fn setrlimit(resource: u32, cur: u64, max: u64) -> Call {
+        call(nr::SETRLIMIT, [int(resource), rlimit_bytes(cur, max)])
+    }
+    /// `nuriteo_readfile` into a buffer of `len` bytes; the virtual kernel only.
+    #[must_use]
+    pub fn readfile(dirfd: Arg, path: Arg, len: usize) -> Call {
+        call(
+            nr::NURITEO_READFILE,
+            [
+                dirfd,
+                path,
+                int(0),
+                Arg::Out(STAT_SIZE),
+                Arg::Out(len),
+                len_arg(len),
+            ],
+        )
+    }
+    /// Any syscall by number with integer arguments.
+    #[must_use]
+    pub fn raw(nr: u32, args: &[i64]) -> Call {
+        call(nr, args.iter().copied().map(Arg::Int).collect::<Vec<_>>())
+    }
+}

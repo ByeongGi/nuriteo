@@ -1,0 +1,355 @@
+//! Syscall request frames: layout, a builder for callers, and the decoder into [`Syscall`].
+//!
+//! A pointer argument is a byte offset from the start of the frame, so `0` is `NULL`. Input
+//! pointers address the input region and output pointers the output region that follows it.
+//! Each output argument carries its own offset and size; outputs of one call must not overlap.
+//! An `iovec` array lives in the input region and its entries are offsets into the input region
+//! (`writev`) or the output region (`readv`).
+
+use super::generated::{
+    Errno, FRAME_ABI_VERSION, FRAME_ARG_COUNT, FRAME_HEADER_LENGTH, FRAME_MAGIC,
+    FRAME_MAX_DATA_LENGTH, Iovec, Syscall, Timespec, decode_args, limits,
+};
+use super::types::{PathArg, timespec_pair};
+
+const MAGIC: usize = 0;
+const ABI: usize = 4;
+const FLAGS: usize = 6;
+const NR: usize = 8;
+const TID: usize = 12;
+const ARGS: usize = 16;
+const RET: usize = 64;
+const IN_LEN: usize = 72;
+const OUT_LEN: usize = 76;
+
+/// A decoded request: the thread id the caller claims and the typed call.
+#[derive(Debug)]
+pub struct Request<'f> {
+    /// Thread id from the header; the channel, not this field, identifies the caller.
+    pub tid: u32,
+    /// The typed syscall.
+    pub call: Syscall<'f>,
+}
+
+/// Decodes a request frame, borrowing its input and output regions.
+///
+/// # Errors
+///
+/// `EINVAL` for a malformed header or flags the call rejects, `EFAULT` for a pointer outside its
+/// region or outputs that overlap, and `ENAMETOOLONG` for a path of `PATH_MAX` bytes or more.
+pub fn decode_request(frame: &mut [u8]) -> Result<Request<'_>, Errno> {
+    if frame.len() < FRAME_HEADER_LENGTH
+        || u32_at(frame, MAGIC) != FRAME_MAGIC
+        || u16_at(frame, ABI) != FRAME_ABI_VERSION
+        || u16_at(frame, FLAGS) != 0
+    {
+        return Err(Errno::EINVAL);
+    }
+    let number = u32_at(frame, NR);
+    let tid = u32_at(frame, TID);
+    let in_len = usize_at(frame, IN_LEN);
+    let out_len = usize_at(frame, OUT_LEN);
+    let data_len = in_len.checked_add(out_len).ok_or(Errno::EINVAL)?;
+    if data_len > FRAME_MAX_DATA_LENGTH || data_len > frame.len() - FRAME_HEADER_LENGTH {
+        return Err(Errno::EINVAL);
+    }
+    let mut args = [0; FRAME_ARG_COUNT];
+    for (index, arg) in args.iter_mut().enumerate() {
+        *arg = i64_at(frame, ARGS + index * 8);
+    }
+    let data = &mut frame[FRAME_HEADER_LENGTH..FRAME_HEADER_LENGTH + data_len];
+    let (input, output) = data.split_at_mut(in_len);
+    let mut regions = Regions {
+        input,
+        free: vec![(0, output)],
+        out_start: FRAME_HEADER_LENGTH + in_len,
+    };
+    let call = decode_args(number, args, &mut regions)?;
+    Ok(Request { tid, call })
+}
+
+/// Writes the return value into a frame header.
+///
+/// # Panics
+///
+/// Panics when the frame is shorter than the header.
+pub fn set_frame_ret(frame: &mut [u8], ret: i64) {
+    frame[RET..RET + 8].copy_from_slice(&ret.to_le_bytes());
+}
+
+/// Reads the return value from a frame header.
+///
+/// # Panics
+///
+/// Panics when the frame is shorter than the header.
+#[must_use]
+pub fn frame_ret(frame: &[u8]) -> i64 {
+    i64_at(frame, RET)
+}
+
+/// Returns the output region of a frame.
+///
+/// # Panics
+///
+/// Panics when the frame is shorter than its header says.
+#[must_use]
+pub fn frame_output(frame: &[u8]) -> &[u8] {
+    let start = FRAME_HEADER_LENGTH + usize_at(frame, IN_LEN);
+    &frame[start..start + usize_at(frame, OUT_LEN)]
+}
+
+/// Builds a request frame from raw arguments, input bytes, and output reservations.
+#[derive(Debug, Clone)]
+pub struct FrameBuilder {
+    number: u32,
+    tid: u32,
+    args: [i64; FRAME_ARG_COUNT],
+    input: Vec<u8>,
+    outputs: Vec<(usize, usize)>,
+    iovec_outputs: Vec<(usize, usize)>,
+    out_len: usize,
+}
+
+impl FrameBuilder {
+    /// Starts a frame for syscall `number` from thread `tid`.
+    #[must_use]
+    pub fn new(number: u32, tid: u32) -> Self {
+        Self {
+            number,
+            tid,
+            args: [0; FRAME_ARG_COUNT],
+            input: Vec::new(),
+            outputs: Vec::new(),
+            iovec_outputs: Vec::new(),
+            out_len: 0,
+        }
+    }
+
+    /// Sets argument `index` to a plain value.
+    pub fn arg(&mut self, index: usize, value: i64) -> &mut Self {
+        self.args[index] = value;
+        self
+    }
+
+    /// Copies `bytes` into the input region and points argument `index` at them.
+    pub fn input(&mut self, index: usize, bytes: &[u8]) -> &mut Self {
+        self.args[index] = offset(FRAME_HEADER_LENGTH + self.input.len());
+        self.input.extend_from_slice(bytes);
+        self
+    }
+
+    /// Reserves `len` output bytes and points argument `index` at them.
+    pub fn output(&mut self, index: usize, len: usize) -> &mut Self {
+        self.outputs.push((index, self.out_len));
+        self.out_len += len;
+        self
+    }
+
+    /// Copies each buffer into the input region and points argument `index` at an `iovec`
+    /// array describing them.
+    pub fn input_iovec(&mut self, index: usize, buffers: &[&[u8]]) -> &mut Self {
+        let entries: Vec<(i64, usize)> = buffers
+            .iter()
+            .map(|buffer| {
+                let base = offset(FRAME_HEADER_LENGTH + self.input.len());
+                self.input.extend_from_slice(buffer);
+                (base, buffer.len())
+            })
+            .collect();
+        self.args[index] = offset(FRAME_HEADER_LENGTH + self.input.len());
+        for (base, len) in entries {
+            self.push_iovec(base, len);
+        }
+        self
+    }
+
+    /// Reserves one output buffer per length and points argument `index` at an `iovec` array
+    /// describing them, in order.
+    pub fn output_iovec(&mut self, index: usize, lens: &[usize]) -> &mut Self {
+        self.args[index] = offset(FRAME_HEADER_LENGTH + self.input.len());
+        for &len in lens {
+            self.iovec_outputs.push((self.input.len(), self.out_len));
+            self.push_iovec(0, len);
+            self.out_len += len;
+        }
+        self
+    }
+
+    fn push_iovec(&mut self, base: i64, len: usize) {
+        let mut entry = [0; Iovec::SIZE];
+        Iovec {
+            iov_base: base,
+            iov_len: len as u64,
+        }
+        .encode(&mut entry);
+        self.input.extend_from_slice(&entry);
+    }
+
+    /// Encodes the frame.
+    #[must_use]
+    pub fn build(&self) -> Vec<u8> {
+        let mut args = self.args;
+        let out_start = FRAME_HEADER_LENGTH + self.input.len();
+        for &(index, start) in &self.outputs {
+            args[index] = offset(out_start + start);
+        }
+        let mut frame = vec![0; out_start + self.out_len];
+        frame[MAGIC..MAGIC + 4].copy_from_slice(&FRAME_MAGIC.to_le_bytes());
+        frame[ABI..ABI + 2].copy_from_slice(&FRAME_ABI_VERSION.to_le_bytes());
+        frame[NR..NR + 4].copy_from_slice(&self.number.to_le_bytes());
+        frame[TID..TID + 4].copy_from_slice(&self.tid.to_le_bytes());
+        for (index, arg) in args.iter().enumerate() {
+            frame[ARGS + index * 8..ARGS + index * 8 + 8].copy_from_slice(&arg.to_le_bytes());
+        }
+        frame[IN_LEN..IN_LEN + 4].copy_from_slice(&len_u32(self.input.len()).to_le_bytes());
+        frame[OUT_LEN..OUT_LEN + 4].copy_from_slice(&len_u32(self.out_len).to_le_bytes());
+        frame[FRAME_HEADER_LENGTH..out_start].copy_from_slice(&self.input);
+        for &(entry, start) in &self.iovec_outputs {
+            let at = FRAME_HEADER_LENGTH + entry + Iovec::OFFSET_IOV_BASE;
+            frame[at..at + 8].copy_from_slice(&offset(out_start + start).to_le_bytes());
+        }
+        frame
+    }
+}
+
+fn offset(value: usize) -> i64 {
+    i64::try_from(value).expect("frame offsets fit in i64")
+}
+
+fn len_u32(value: usize) -> u32 {
+    u32::try_from(value).expect("frame regions fit in u32")
+}
+
+/// Converts a raw size argument to a byte count.
+pub(super) fn len(raw: i64) -> u64 {
+    raw.cast_unsigned()
+}
+
+/// The input and output regions of one frame, consumed by the generated argument decoder.
+///
+/// Output slices are cut from `free`, the parts of the output region not yet handed out, so
+/// two outputs of one call can never alias.
+pub(super) struct Regions<'f> {
+    input: &'f [u8],
+    free: Vec<(usize, &'f mut [u8])>,
+    out_start: usize,
+}
+
+impl<'f> Regions<'f> {
+    pub(super) fn input(&self, ptr: i64, len: u64) -> Result<&'f [u8], Errno> {
+        if len == 0 {
+            return Ok(&[]);
+        }
+        let start = region_start(ptr, FRAME_HEADER_LENGTH)?;
+        let end = region_end(start, len, self.input.len())?;
+        Ok(&self.input[start..end])
+    }
+
+    pub(super) fn output(&mut self, ptr: i64, len: u64) -> Result<&'f mut [u8], Errno> {
+        if len == 0 {
+            return Ok(&mut []);
+        }
+        let start = region_start(ptr, self.out_start)?;
+        let len = usize::try_from(len).map_err(|_| Errno::EFAULT)?;
+        let end = start.checked_add(len).ok_or(Errno::EFAULT)?;
+        let index = self
+            .free
+            .iter()
+            .position(|(at, chunk)| *at <= start && end <= at + chunk.len())
+            .ok_or(Errno::EFAULT)?;
+        let (at, chunk) = self.free.swap_remove(index);
+        let (before, rest) = chunk.split_at_mut(start - at);
+        let (taken, after) = rest.split_at_mut(len);
+        self.free.push((at, before));
+        self.free.push((end, after));
+        Ok(taken)
+    }
+
+    pub(super) fn path(&self, ptr: i64) -> Result<PathArg<'f>, Errno> {
+        let start = region_start(ptr, FRAME_HEADER_LENGTH)?;
+        let rest = self.input.get(start..).ok_or(Errno::EFAULT)?;
+        let len = rest
+            .iter()
+            .position(|byte| *byte == 0)
+            .ok_or(Errno::EFAULT)?;
+        if len >= limits::PATH_MAX {
+            return Err(Errno::ENAMETOOLONG);
+        }
+        Ok(PathArg::new(&rest[..len]))
+    }
+
+    pub(super) fn path_or_null(&self, ptr: i64) -> Result<Option<PathArg<'f>>, Errno> {
+        if ptr == 0 {
+            Ok(None)
+        } else {
+            self.path(ptr).map(Some)
+        }
+    }
+
+    pub(super) fn timespec_pair_or_null(&self, ptr: i64) -> Result<Option<[Timespec; 2]>, Errno> {
+        if ptr == 0 {
+            return Ok(None);
+        }
+        let bytes = self.input(ptr, 2 * Timespec::SIZE as u64)?;
+        Ok(Some(timespec_pair(bytes)))
+    }
+
+    /// Reads an `iovec` array of `count` entries, as Linux `import_iovec` checks it.
+    fn iovecs(&self, ptr: i64, count: i64) -> Result<Vec<Iovec>, Errno> {
+        let count = u64::try_from(count)
+            .ok()
+            .filter(|count| *count <= limits::UIO_MAXIOV as u64)
+            .ok_or(Errno::EINVAL)?;
+        let bytes = self.input(ptr, count * Iovec::SIZE as u64)?;
+        let entries: Vec<Iovec> = bytes.chunks_exact(Iovec::SIZE).map(Iovec::decode).collect();
+        if entries.iter().any(|entry| entry.iov_len.cast_signed() < 0) {
+            return Err(Errno::EINVAL);
+        }
+        Ok(entries)
+    }
+
+    pub(super) fn iovec_in(&self, ptr: i64, count: i64) -> Result<Vec<&'f [u8]>, Errno> {
+        self.iovecs(ptr, count)?
+            .into_iter()
+            .map(|entry| self.input(entry.iov_base, entry.iov_len))
+            .collect()
+    }
+
+    pub(super) fn iovec_out(&mut self, ptr: i64, count: i64) -> Result<Vec<&'f mut [u8]>, Errno> {
+        self.iovecs(ptr, count)?
+            .into_iter()
+            .map(|entry| self.output(entry.iov_base, entry.iov_len))
+            .collect()
+    }
+}
+
+fn region_start(ptr: i64, base: usize) -> Result<usize, Errno> {
+    usize::try_from(ptr)
+        .ok()
+        .and_then(|ptr| ptr.checked_sub(base))
+        .ok_or(Errno::EFAULT)
+}
+
+fn region_end(start: usize, len: u64, region: usize) -> Result<usize, Errno> {
+    usize::try_from(len)
+        .ok()
+        .and_then(|len| start.checked_add(len))
+        .filter(|end| *end <= region)
+        .ok_or(Errno::EFAULT)
+}
+
+fn u16_at(frame: &[u8], at: usize) -> u16 {
+    u16::from_le_bytes([frame[at], frame[at + 1]])
+}
+
+fn u32_at(frame: &[u8], at: usize) -> u32 {
+    u32::from_le_bytes(frame[at..at + 4].try_into().expect("4 bytes"))
+}
+
+fn usize_at(frame: &[u8], at: usize) -> usize {
+    usize::try_from(u32_at(frame, at)).expect("u32 fits in usize")
+}
+
+fn i64_at(frame: &[u8], at: usize) -> i64 {
+    i64::from_le_bytes(frame[at..at + 8].try_into().expect("8 bytes"))
+}
