@@ -33,6 +33,7 @@ jobs:
       - run: pnpm check:self-hosted-baseline
       - run: pnpm check:types
       - run: pnpm test:protocol
+      - run: pnpm test:kernel-channel
       - run: pnpm test:node-runtime
       - run: pnpm test:preview
       - run: pnpm test:service-backend
