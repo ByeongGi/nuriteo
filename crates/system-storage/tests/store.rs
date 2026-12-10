@@ -317,6 +317,38 @@ fn compaction_reclaims_overwritten_bytes_and_keeps_contents() {
 }
 
 #[test]
+fn maintenance_commits_then_compacts_one_pack_per_call() {
+    let policy = Policy {
+        compact_min_bytes: 1,
+        ..small()
+    };
+    let mut store = Store::open(MemDevice::new(), policy).unwrap();
+    populate(&mut store);
+    let nm = store.lookup(Ino::ROOT, b"node_modules").unwrap();
+    let pkg = store.lookup(nm, b"vite").unwrap();
+    let index = store.lookup(pkg, b"index.js").unwrap();
+    for round in 0..4u8 {
+        store.write(index, 0, &vec![round; 300_000], t(30)).unwrap();
+    }
+    assert!(store.dirty());
+    let want = digest(&mut store);
+    let mut steps = Vec::new();
+    loop {
+        let did = store.maintain().unwrap();
+        assert!(did.compacted <= 1, "one pack per call: {did:?}");
+        steps.push(did);
+        if !did.more {
+            break;
+        }
+    }
+    assert!(steps[0].committed && !store.dirty());
+    assert!(steps.len() > 1, "{steps:?}");
+    assert_eq!(digest(&mut store), want);
+    let mut store = reopen(store.into_device()).unwrap();
+    assert_eq!(digest(&mut store), want);
+}
+
+#[test]
 fn clone_copies_a_snapshot_into_an_independent_store() {
     let mut store = Store::open(MemDevice::new(), small()).unwrap();
     populate(&mut store);

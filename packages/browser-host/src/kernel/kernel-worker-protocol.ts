@@ -1,7 +1,8 @@
 import { isTaskId } from "../../../protocol/src/kernel-channel/index.ts";
 import type { KernelServerStats, OpenedChannel, TaskId } from "../../../protocol/src/kernel-channel/index.ts";
 import type { InotifyEvent, SockAddr } from "../../../protocol/src/sys/socket.ts";
-import type { PortEvent } from "./kernel-module.ts";
+import type { DeviceTimings } from "../storage-opfs/device.ts";
+import type { BootFailure, PortEvent } from "./kernel-module.ts";
 import type { ProcessSnapshot } from "./process-host.ts";
 
 export type KernelWasmSource = WebAssembly.Module | ArrayBuffer | Uint8Array<ArrayBuffer>;
@@ -13,9 +14,27 @@ export type KernelWasmSource = WebAssembly.Module | ArrayBuffer | Uint8Array<Arr
  */
 export type RunnerConfig = { readonly entry: string; readonly programs: readonly string[]; readonly shared?: unknown };
 
+/**
+ * Where `/` persists: the OPFS store of `project`, which one worker at a time may hold (browsers);
+ * store files in a host directory (Node); or a memory device that ends with the worker.
+ */
+export type StorageConfig =
+  | { readonly kind: "opfs"; readonly project: string }
+  | { readonly kind: "directory"; readonly path: string }
+  | { readonly kind: "memory" };
+
 /** Messages to the kernel worker. Each but `panic` gets exactly one `reply` with its `id`. */
 export type KernelCommand =
-  | { readonly kind: "boot"; readonly id: number; readonly wasm: KernelWasmSource; readonly cpuCount?: number; readonly runner?: RunnerConfig }
+  | {
+      readonly kind: "boot";
+      readonly id: number;
+      readonly wasm: KernelWasmSource;
+      readonly cpuCount?: number;
+      readonly runner?: RunnerConfig;
+      readonly storage?: StorageConfig;
+    }
+  | { readonly kind: "sync"; readonly id: number }
+  | { readonly kind: "storage"; readonly id: number }
   | { readonly kind: "spawn"; readonly id: number; readonly parent?: number }
   | { readonly kind: "thread"; readonly id: number; readonly sibling: number }
   | { readonly kind: "release"; readonly id: number; readonly task: TaskId }
@@ -34,7 +53,7 @@ export type KernelCommand =
  */
 export type KernelEvent =
   | { readonly kind: "reply"; readonly id: number; readonly ok: true; readonly value: unknown }
-  | { readonly kind: "reply"; readonly id: number; readonly ok: false; readonly message: string }
+  | { readonly kind: "reply"; readonly id: number; readonly ok: false; readonly message: string; readonly failure?: BootFailure }
   | { readonly kind: "died"; readonly message: string }
   | ({ readonly kind: "port" } & PortEvent)
   | { readonly kind: "watch"; readonly watch: number; readonly event: InotifyEvent };
@@ -73,14 +92,19 @@ export function parseCommand(value: unknown): KernelCommand {
     case "boot": {
       const cpuCount = optionalInteger(record, "cpuCount");
       const runner = record["runner"] === undefined ? undefined : runnerConfig(record["runner"]);
+      const storage = record["storage"] === undefined ? undefined : storageConfig(record["storage"]);
       return {
         kind,
         id: integer(record, "id"),
         wasm: wasmSource(record["wasm"]),
         ...(cpuCount === undefined ? {} : { cpuCount }),
-        ...(runner === undefined ? {} : { runner })
+        ...(runner === undefined ? {} : { runner }),
+        ...(storage === undefined ? {} : { storage })
       };
     }
+    case "sync":
+    case "storage":
+      return { kind, id: integer(record, "id") };
     case "spawn": {
       const parent = optionalInteger(record, "parent");
       return parent === undefined ? { kind, id: integer(record, "id") } : { kind, id: integer(record, "id"), parent };
@@ -109,6 +133,21 @@ export function parseCommand(value: unknown): KernelCommand {
     default:
       throw new TypeError(`unknown kernel command ${String(kind)}`);
   }
+}
+
+function storageConfig(value: unknown): StorageConfig {
+  const record = fields(value);
+  const { kind, project, path } = record;
+  if (kind === "opfs" && typeof project === "string" && project.length > 0) return { kind, project };
+  if (kind === "directory" && typeof path === "string" && path.length > 0) return { kind, path };
+  if (kind === "memory") return { kind };
+  throw new TypeError("storage needs an OPFS project, a directory path, or kind memory");
+}
+
+const BOOT_FAILURES: readonly BootFailure[] = ["held-elsewhere", "corrupt", "version", "device", "seed"];
+
+function bootFailure(value: unknown): BootFailure | undefined {
+  return BOOT_FAILURES.find((failure) => failure === value);
 }
 
 function runnerConfig(value: unknown): RunnerConfig {
@@ -157,7 +196,9 @@ export function parseEvent(value: unknown): KernelEvent {
   if (record["kind"] === "watch") return { kind: "watch", watch: integer(record, "watch"), event: inotifyEvent(record["event"]) };
   if (record["kind"] !== "reply") throw new TypeError(`unknown kernel event ${String(record["kind"])}`);
   const id = integer(record, "id");
-  return record["ok"] === true ? { kind: "reply", id, ok: true, value: record["value"] } : { kind: "reply", id, ok: false, message: String(record["message"]) };
+  if (record["ok"] === true) return { kind: "reply", id, ok: true, value: record["value"] };
+  const failure = bootFailure(record["failure"]);
+  return { kind: "reply", id, ok: false, message: String(record["message"]), ...(failure === undefined ? {} : { failure }) };
 }
 
 export function parseOpened(value: unknown): OpenedChannel {
@@ -173,6 +214,15 @@ export function parseOpened(value: unknown): OpenedChannel {
 export function parseStats(value: unknown): KernelServerStats {
   const record = fields(value);
   return { calls: integer(record, "calls"), parks: integer(record, "parks"), spinHits: integer(record, "spinHits"), yields: integer(record, "yields") };
+}
+
+/** The kernel's live heap and, when `/` persists, every device call it made so far. */
+export type StorageStats = { readonly heapBytes: number; readonly device: DeviceTimings | undefined };
+
+export function parseStorageStats(value: unknown): StorageStats {
+  const record = fields(value);
+  const device = record["device"];
+  return { heapBytes: integer(record, "heapBytes"), device: device === null || device === undefined ? undefined : (fields(device) as DeviceTimings) };
 }
 
 export function parseCounts(value: unknown): Map<number, number> {

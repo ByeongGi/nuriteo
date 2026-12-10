@@ -7,16 +7,98 @@
 //!
 //! A panic reports its message through the `panic` import and then traps, so the worker sees
 //! a `WebAssembly.RuntimeError` and must treat the instance as dead.
+//!
+//! A persistent boot keeps `/` in a `system_storage::Store` on the `storage_device` imports
+//! (see `system_storage::HostDevice`): one module, so file bytes cross into the worker only at
+//! the device call.
 
+use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::RefCell;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 pub mod driver;
 pub mod host;
 
 use driver::{Driver, Outcome};
 use host::{WasmHost, decode_sockaddr, encode_sockaddr};
+use system_core::Kernel;
 use system_core::abi::Errno;
 use system_core::host::{ConnId, HostEvent};
+use system_core::storage::{Error as StoreError, Policy, Store};
+
+#[cfg(target_arch = "wasm32")]
+type BootDevice = system_core::storage::HostDevice;
+#[cfg(not(target_arch = "wasm32"))]
+type BootDevice = system_core::storage::MemDevice;
+
+/// Counts live heap bytes, so the host can measure what the store's index costs.
+struct CountingAllocator;
+
+static LIVE: AtomicUsize = AtomicUsize::new(0);
+
+// SAFETY: forwards to the system allocator and only adds bookkeeping.
+unsafe impl GlobalAlloc for CountingAllocator {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        LIVE.fetch_add(layout.size(), Ordering::Relaxed);
+        // SAFETY: the caller upholds `GlobalAlloc::alloc`'s contract.
+        unsafe { System.alloc(layout) }
+    }
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        LIVE.fetch_sub(layout.size(), Ordering::Relaxed);
+        // SAFETY: `ptr` came from `alloc` with this layout.
+        unsafe { System.dealloc(ptr, layout) }
+    }
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        LIVE.fetch_add(new_size, Ordering::Relaxed);
+        LIVE.fetch_sub(layout.size(), Ordering::Relaxed);
+        // SAFETY: the caller upholds `GlobalAlloc::realloc`'s contract.
+        unsafe { System.realloc(ptr, layout, new_size) }
+    }
+}
+
+#[global_allocator]
+static ALLOCATOR: CountingAllocator = CountingAllocator;
+
+/// How [`kernel_boot`] ended; any status but [`BootStatus::Booted`] leaves its message in
+/// [`kernel_scratch`], [`kernel_scratch_len`] bytes long, and no kernel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u32)]
+pub enum BootStatus {
+    /// The kernel runs.
+    Booted = 0,
+    /// Committed bytes of the store fail a check.
+    Corrupt = 1,
+    /// The store was written by another format version.
+    Version = 2,
+    /// The device failed.
+    Device = 3,
+    /// The store holds something where a seeded entry belongs.
+    Seed = 4,
+}
+
+/// How a persistent store packs file bytes: small enough that compacting one pack, at most half
+/// of it live, moves 8 MiB in one upkeep step.
+fn policy() -> Policy {
+    Policy {
+        pack_cap: 16 << 20,
+        ..Policy::default()
+    }
+}
+
+fn boot(persistent: bool) -> Result<Kernel, (BootStatus, String)> {
+    if !persistent {
+        return Ok(Kernel::new(WasmHost));
+    }
+    let store = Store::open(BootDevice::default(), policy()).map_err(|err| {
+        let status = match err {
+            StoreError::Version { .. } => BootStatus::Version,
+            StoreError::Device(_) => BootStatus::Device,
+            _ => BootStatus::Corrupt,
+        };
+        (status, err.to_string())
+    })?;
+    Kernel::with_root(WasmHost, Box::new(store)).map_err(|err| (BootStatus::Seed, err.to_string()))
+}
 
 /// Reply fields the worker reads from wasm memory, laid out for a `DataView`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -89,11 +171,49 @@ fn publish_reply(driver: &Driver) -> bool {
 }
 
 /// Boots a fresh kernel, replacing any previous one, and routes panics to the `panic` import.
+/// With `persistent` nonzero `/` is the store on the `storage_device` imports, opened and
+/// recovered here; otherwise `/` lives in memory. Returns a [`BootStatus`].
+#[must_use]
 #[unsafe(no_mangle)]
-pub extern "C" fn kernel_boot() {
+pub extern "C" fn kernel_boot(persistent: u32) -> u32 {
     std::panic::set_hook(Box::new(|info| host::report_panic(&info.to_string())));
-    DRIVER.with(|driver| *driver.borrow_mut() = Some(Driver::new(WasmHost::default())));
+    DRIVER.with(|driver| *driver.borrow_mut() = None);
     REPLY.with(|header| *header.borrow_mut() = ReplyHeader::default());
+    match boot(persistent != 0) {
+        Ok(kernel) => {
+            DRIVER.with(|driver| *driver.borrow_mut() = Some(Driver::with_kernel(kernel)));
+            BootStatus::Booted as u32
+        }
+        Err((status, message)) => {
+            with_scratch(|scratch| {
+                scratch.clear();
+                scratch.extend_from_slice(message.as_bytes());
+            });
+            status as u32
+        }
+    }
+}
+
+/// Commits `/` now, as `sync` does; the host calls it when the page is hidden or the worker
+/// stops. Returns `0` or `-errno`.
+#[must_use]
+#[unsafe(no_mangle)]
+pub extern "C" fn kernel_sync() -> i32 {
+    with_driver(|driver| driver.sync().map_or_else(errno_ret, |()| 0))
+}
+
+/// Live heap bytes of the module.
+#[must_use]
+#[unsafe(no_mangle)]
+pub extern "C" fn kernel_heap_bytes() -> u32 {
+    count(LIVE.load(Ordering::Relaxed))
+}
+
+/// Byte length of the scratch buffer's current contents.
+#[must_use]
+#[unsafe(no_mangle)]
+pub extern "C" fn kernel_scratch_len() -> u32 {
+    with_scratch(|scratch| count(scratch.len()))
 }
 
 /// Address of the [`ReplyHeader`]; stable for the life of the module.

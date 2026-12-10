@@ -59,6 +59,7 @@ export class SlotDevice implements StorageDevice {
   private readonly free: Slot[] = [];
   private nextIndex = 0;
   private readonly dir: SlotDirectory;
+  private refilling: Promise<void> | undefined;
 
   private constructor(dir: SlotDirectory) {
     this.dir = dir;
@@ -157,12 +158,22 @@ export class SlotDevice implements StorageDevice {
     this.free.push(slot);
   };
 
+  /** Creating a slot file is asynchronous, so a claim that leaves few spares starts a refill that runs once the synchronous caller returns. */
+  private refillSoon(): void {
+    if (this.refilling !== undefined || this.free.length >= SPARE_SLOTS / 2) return;
+    this.refilling = this.refill().finally(() => {
+      this.refilling = undefined;
+    });
+    this.refilling.catch(() => undefined);
+  }
+
   private claim(name: string): Slot {
     const existing = this.byName.get(name);
     if (existing !== undefined) return existing;
     const header = encodeHeader(name);
     const slot = this.free.pop();
     if (slot === undefined) throw new DeviceError(DEVICE_ERRNO.ENOSPC, `no free slot file for ${name}; refill() was not called in time`);
+    this.refillSoon();
     slot.handle.write(header, { at: 0 });
     slot.name = name;
     this.byName.set(name, slot);

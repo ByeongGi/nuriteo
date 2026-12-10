@@ -147,6 +147,8 @@ impl Cx<'_> {
             Syscall::Lseek(a) => cx.lseek(a.fd, a.offset, a.whence),
             Syscall::Fsync(a) => cx.fsync(a.fd),
             Syscall::Fdatasync(a) => cx.fsync(a.fd),
+            Syscall::Sync => cx.sync(),
+            Syscall::Syncfs(a) => cx.syncfs(a.fd),
             Syscall::Fstat(a) => cx.fstat(a.fd, a.statbuf),
             Syscall::Newfstatat(a) => cx.newfstatat(a),
             Syscall::Statx(a) => cx.statx(a),

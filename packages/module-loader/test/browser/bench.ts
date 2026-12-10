@@ -1,7 +1,9 @@
 /**
- * Link time through the real kernel for Vite 8's entry graph and a 1,001-module synthetic
- * graph, cold (empty helper caches) and warm (helper caches filled by an earlier run), each in
- * a fresh guest worker so the browser's module map is always empty. Cold and warm alternate.
+ * `node <entry>` through the real kernel for Vite 8's entry graph and a 1,001-module synthetic
+ * graph, cold (empty helper caches) and warm (helper caches filled by an earlier run), each a
+ * new Node process (a fresh worker, so the browser's module map is always empty), with the
+ * helper on the page so its probes can read it. Cold and warm alternate. Times include Node's
+ * boot.
  * One extra traced run per graph, not reported in the timings, attributes guest-thread time to
  * V8 compile and evaluation.
  *
@@ -11,7 +13,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { loadTree, newGuest, openSession, runIn } from "./harness.ts";
+import { loadTree, openSession, runNode } from "./harness.ts";
 import type { Session } from "./harness.ts";
 
 const RUNS = Number(process.env["RUNS"] ?? "7");
@@ -35,23 +37,21 @@ function wideGraph(dir: string, modules: number): void {
   );
 }
 
-async function measure(session: Session, graph: string, entry: string, guestOptions: Parameters<typeof newGuest>[1], cold: boolean, run: number): Promise<Row> {
+async function measure(session: Session, graph: string, entry: string, cwd: string, cold: boolean, run: number): Promise<Row> {
   const { page } = session;
   if (cold) await page.evaluate(() => window.vk.resetHost());
   await page.evaluate(() => window.vk.resetHostStats());
-  const guest = await newGuest(page, guestOptions);
   const swBefore = await page.evaluate(() => window.vk.swStats());
-  const result = await runIn(page, guest, entry);
+  const result = await runNode(page, [entry], { cwd });
   const sw = await page.evaluate(() => window.vk.swStats());
   const host = await page.evaluate(() => window.vk.hostStats());
-  await page.evaluate((id) => window.vk.kill(id), guest);
   const requests = sw.requests - swBefore.requests;
   const respondMs = sw.respondMs - swBefore.respondMs;
   return {
     graph,
     run,
     side: cold ? "cold" : "warm",
-    ok: result.outcome.ok,
+    ok: result.status.kind === "exited" && result.status.code === 0,
     linkMs: +result.ms.toFixed(1),
     requests,
     helperLoads: host.loads,
@@ -64,7 +64,6 @@ async function measure(session: Session, graph: string, entry: string, guestOpti
     swHopMsPerRequest: +((respondMs - host.loadMs) / Math.max(requests, 1)).toFixed(3),
     readKB: Math.round(host.readBytes / 1024),
     servedKB: Math.round(host.servedBytes / 1024),
-    guestResolves: result.stats["resolves"] ?? 0,
     cacheEntries: host.cacheEntries,
     cacheKB: Math.round(host.cacheBytes / 1024)
   };
@@ -107,16 +106,16 @@ const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "vk-bench-"));
 wideGraph(path.join(scratch, "wide"), 1000);
 const hasVite = fs.existsSync(path.join(project, "node_modules/vite/package.json"));
 console.log(`load average ${os.loadavg().map((value) => value.toFixed(2)).join(" ")}, ${os.cpus().length} cores, ${RUNS} runs per side`);
-const session = await openSession();
+const session = await openSession({ helper: "page" });
 const { page } = session;
 try {
   await loadTree(page, path.join(scratch, "wide"), `${MOUNT}/wide`);
-  const graphs: Array<[string, string, Parameters<typeof newGuest>[1]]> = [["wide-1001", `${MOUNT}/wide/main.js`, { cwd: `${MOUNT}/wide` }]];
+  const graphs: Array<[string, string, string]> = [["wide-1001", `${MOUNT}/wide/main.js`, `${MOUNT}/wide`]];
   if (hasVite) {
     await loadTree(page, path.join(project, "node_modules"), `${MOUNT}/vite/node_modules`);
     await page.evaluate((dir) => window.vk.write(`${dir}/package.json`, '{"type":"module"}\n', "entries"), `${MOUNT}/vite`);
-    await page.evaluate((dir) => window.vk.write(`${dir}/entry.js`, 'import * as vite from "vite";\nexport default () => Object.keys(vite).length;\n', "entries"), `${MOUNT}/vite`);
-    graphs.push(["vite-8", `${MOUNT}/vite/entry.js`, { cwd: `${MOUNT}/vite`, platform: "linux", arch: "wasm32", stubAddons: true }]);
+    await page.evaluate((dir) => window.vk.write(`${dir}/entry.js`, 'import * as vite from "vite";\nconsole.log(Object.keys(vite).length);\n', "entries"), `${MOUNT}/vite`);
+    graphs.push(["vite-8", `${MOUNT}/vite/entry.js`, `${MOUNT}/vite`]);
   } else console.log(`vite skipped: no node_modules/vite under ${project}`);
   const rows: Row[] = [];
   for (const [graph, entry, options] of graphs) {

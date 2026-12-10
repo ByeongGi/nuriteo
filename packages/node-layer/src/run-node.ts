@@ -11,6 +11,9 @@ import type { Host } from "./host.ts";
 import type { Kernel } from "./kernel.ts";
 import { Loop } from "./loop.ts";
 import { PROMISE_REJECT_EVENTS, UTIL_CONSTANTS } from "./bindings/core.ts";
+import { installEsm } from "./esm.ts";
+import { defaultSubstitutionTable } from "../../module-loader/src/resolver/resolver.ts";
+import { substitutionEnvironment } from "../../module-loader/src/substitution/table.ts";
 import { BindingRegistry } from "./registry.ts";
 import { SignalRouter } from "./signal-router.ts";
 import type { BindingUse } from "./registry.ts";
@@ -180,7 +183,8 @@ export function runNode(options: RunNodeOptions): void {
     argv: command.argv,
     execArgv: command.execArgv,
     execPath: context.image.path,
-    env: context.env,
+    // The substitution table's variables are defaults the process's own environment overrides.
+    env: { ...substitutionEnvironment(defaultSubstitutionTable()), ...context.env },
     options: command.options
   };
   const process = processObject(config, exitInfo, privateSymbols, writeStderr);
@@ -201,6 +205,7 @@ export function runNode(options: RunNodeOptions): void {
     internalBinding: undefined,
     emitWarningSync: undefined,
     promiseRejectCallback: undefined,
+    esm: undefined,
     writeStderr,
     onExit: (hook) => onExitHooks.push(hook),
     exit
@@ -231,9 +236,13 @@ export function runNode(options: RunNodeOptions): void {
       loop.start();
       return;
     }
+    const unsettled = runtime.esm?.unsettledEntry();
+    // node.cc: an entry point still waiting on top-level await when the loop runs dry.
+    if (unsettled !== undefined) writeStderr(`Warning: Detected unsettled top-level await at ${unsettled}\n`);
+    const code = exitCode(unsettled === undefined ? 0 : 13);
     exitInfo[UTIL_CONSTANTS.kExiting] = 1;
-    emit("exit", exitCode(0));
-    exit(exitCode(0));
+    emit("exit", code);
+    exit(code);
   }
 
   context.trapFaults({
@@ -267,6 +276,9 @@ export function runNode(options: RunNodeOptions): void {
     builtins.compile(id)(process, requireBuiltin, internalBinding, primordials);
   }
   options.onBootstrapped?.();
-  loop.callback(() => builtins.compile(`internal/main/${command.main}`)(process, requireBuiltin, internalBinding, primordials));
+  loop.callback(() => {
+    runtime.esm = installEsm(runtime);
+    builtins.compile(`internal/main/${command.main}`)(process, requireBuiltin, internalBinding, primordials);
+  });
   loop.start();
 }

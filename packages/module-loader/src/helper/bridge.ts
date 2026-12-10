@@ -1,7 +1,7 @@
 /**
- * Page side of the service worker connection: serves the helper on a MessagePort and hands
- * a fresh port to any service worker that asks, which a restarted worker does on its first
- * module request.
+ * Page side of the service worker connection: hands a fresh port to the helper to any service
+ * worker that asks, which a restarted worker does on its first module request. The helper may
+ * run on this page (`servePort`) or in its own worker (helper/service.ts).
  */
 import { isMessageOfType, parseLoadRequest, PORT_GRANT, PORT_REQUEST } from "../service-worker/protocol.ts";
 import type { LoadReply } from "../service-worker/protocol.ts";
@@ -21,9 +21,12 @@ export function servePort(host: ModuleHost, port: MessagePort): void {
 
 type ServiceWorkerTarget = { postMessage(message: unknown, transfer: Transferable[]): void };
 
-function grant(host: ModuleHost, target: ServiceWorkerTarget): void {
+/** Takes one end of a new channel and answers load requests on it. */
+export type PortServer = (port: MessagePort) => void;
+
+function grant(serve: PortServer, target: ServiceWorkerTarget): void {
   const channel = new MessageChannel();
-  servePort(host, channel.port1);
+  serve(channel.port1);
   target.postMessage({ type: PORT_GRANT }, [channel.port2]);
 }
 
@@ -32,11 +35,11 @@ function isServiceWorkerTarget(value: unknown): value is ServiceWorkerTarget {
 }
 
 /** Grants a port whenever a service worker asks, and once up front to the current controller. Returns a function that stops listening. */
-export function connectServiceWorker(host: ModuleHost, container: ServiceWorkerContainer): () => void {
+export function connectServiceWorker(serve: PortServer, container: ServiceWorkerContainer): () => void {
   const listener = (event: MessageEvent) => {
-    if (isMessageOfType(event.data, PORT_REQUEST) && isServiceWorkerTarget(event.source)) grant(host, event.source);
+    if (isMessageOfType(event.data, PORT_REQUEST) && isServiceWorkerTarget(event.source)) grant(serve, event.source);
   };
   container.addEventListener("message", listener);
-  if (container.controller !== null) grant(host, container.controller);
+  if (container.controller !== null) grant(serve, container.controller);
   return () => container.removeEventListener("message", listener);
 }

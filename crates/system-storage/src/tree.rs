@@ -40,11 +40,74 @@ pub(crate) enum Body<C> {
     Special(FileKind, u64),
 }
 
+/// The directories holding an entry for a non-directory, one per link. Kept in memory only and
+/// rebuilt from the entries at load, so the kernel can name the inode in watch events.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) enum Parents {
+    #[default]
+    None,
+    One(Ino),
+    Many(Vec<Ino>),
+}
+
+impl Parents {
+    fn add(&mut self, dir: Ino) {
+        *self = match std::mem::take(self) {
+            Self::None => Self::One(dir),
+            Self::One(first) => Self::Many(vec![first, dir]),
+            Self::Many(mut dirs) => {
+                dirs.push(dir);
+                Self::Many(dirs)
+            }
+        };
+    }
+
+    fn remove(&mut self, dir: Ino) {
+        match self {
+            Self::One(only) if *only == dir => *self = Self::None,
+            Self::Many(dirs) => {
+                if let Some(at) = dirs.iter().position(|d| *d == dir) {
+                    dirs.swap_remove(at);
+                }
+                if let [only] = dirs[..] {
+                    *self = Self::One(only);
+                }
+            }
+            Self::None | Self::One(_) => {}
+        }
+    }
+
+    fn distinct(&self) -> Vec<Ino> {
+        let mut dirs = match self {
+            Self::None => Vec::new(),
+            Self::One(dir) => vec![*dir],
+            Self::Many(dirs) => dirs.clone(),
+        };
+        dirs.sort_unstable();
+        dirs.dedup();
+        dirs
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Inode<C> {
     pub(crate) meta: Meta,
     pub(crate) body: Body<C>,
+    /// Holders outside the tree (open files, working directories), plus one per removed
+    /// subdirectory still held, whose `..` keeps this directory alive.
     pub(crate) refs: u32,
+    pub(crate) parents: Parents,
+}
+
+impl<C> Inode<C> {
+    pub(crate) fn new(meta: Meta, body: Body<C>) -> Self {
+        Self {
+            meta,
+            body,
+            refs: 0,
+            parents: Parents::None,
+        }
+    }
 }
 
 impl<C: Content> Inode<C> {
@@ -156,31 +219,91 @@ pub(crate) struct Tree<C> {
 
 impl<C: Content> Tree<C> {
     pub(crate) fn new() -> Self {
+        Self::with_root(0o755, Timespec::default())
+    }
+
+    /// A tree holding only a root directory owned by root with `perm` and every time `now`.
+    pub(crate) fn with_root(perm: u32, now: Timespec) -> Self {
         let mut inodes = BTreeMap::new();
         inodes.insert(
             Ino::ROOT,
-            Inode {
-                meta: Meta {
-                    perm: 0o755,
+            Inode::new(
+                Meta {
+                    perm: perm & 0o7777,
                     uid: 0,
                     gid: 0,
                     nlink: 2,
-                    atime: Timespec::default(),
-                    mtime: Timespec::default(),
-                    ctime: Timespec::default(),
-                    btime: Timespec::default(),
+                    atime: now,
+                    mtime: now,
+                    ctime: now,
+                    btime: now,
                 },
-                body: Body::Dir(Dir {
+                Body::Dir(Dir {
                     entries: BTreeMap::new(),
                     parent: Ino::ROOT,
                 }),
-                refs: 0,
-            },
+            ),
         );
         Self {
             inodes,
             next_ino: Ino::ROOT.0 + 1,
         }
+    }
+
+    /// Rebuilds every non-directory's [`Parents`] from the directory entries.
+    pub(crate) fn rebuild_parents(&mut self) {
+        let mut links: Vec<(Ino, Ino)> = Vec::new();
+        for (&dir, inode) in &self.inodes {
+            if let Body::Dir(d) = &inode.body {
+                links.extend(d.entries.values().map(|child| (*child, dir)));
+            }
+        }
+        for inode in self.inodes.values_mut() {
+            inode.parents = Parents::None;
+        }
+        for (child, dir) in links {
+            if let Some(inode) = self.inodes.get_mut(&child)
+                && !matches!(inode.body, Body::Dir(_))
+            {
+                inode.parents.add(dir);
+            }
+        }
+    }
+
+    pub(crate) fn usage(&self) -> crate::fs::Usage {
+        crate::fs::Usage {
+            bytes: self
+                .inodes
+                .values()
+                .map(|inode| match &inode.body {
+                    Body::File(data) => data.size(),
+                    Body::Symlink(target) => target.len() as u64,
+                    Body::Dir(_) | Body::Special(..) => 0,
+                })
+                .sum(),
+            inodes: self.inodes.len() as u64,
+        }
+    }
+
+    /// Every entry naming `ino`, as `(directory, name)`; none for the root or a removed inode.
+    pub(crate) fn links(&self, ino: Ino) -> Result<Vec<(Ino, Vec<u8>)>, Error> {
+        let inode = self.get(ino)?;
+        let dirs = match &inode.body {
+            Body::Dir(d) if inode.meta.nlink > 0 && ino != Ino::ROOT => vec![d.parent],
+            Body::Dir(_) => Vec::new(),
+            _ => inode.parents.distinct(),
+        };
+        let mut out = Vec::new();
+        for dir in dirs {
+            let entries = &self.get(dir)?.dir()?.entries;
+            out.extend(
+                entries
+                    .iter()
+                    .filter(|(_, child)| **child == ino)
+                    .map(|(name, _)| (dir, name.clone())),
+            );
+        }
+        Ok(out)
     }
 
     pub(crate) fn get(&self, ino: Ino) -> Result<&Inode<C>, Error> {
@@ -257,10 +380,25 @@ impl<C: Content> Tree<C> {
         Ok(())
     }
 
-    pub(crate) fn release(&mut self, ino: Ino) -> Result<Option<Inode<C>>, Error> {
+    /// Drops one holder; returns what that freed, a removed directory's held parents included.
+    pub(crate) fn release(&mut self, ino: Ino) -> Result<Vec<(Ino, Inode<C>)>, Error> {
         let inode = self.get_mut(ino)?;
         inode.refs = inode.refs.checked_sub(1).ok_or(Error::Invalid)?;
-        Ok(self.free_if_unused(ino))
+        let mut freed = Vec::new();
+        let mut next = Some(ino);
+        while let Some(ino) = next.take() {
+            if let Some(inode) = self.free_if_unused(ino) {
+                if let Body::Dir(d) = &inode.body
+                    && d.parent != ino
+                    && let Some(parent) = self.inodes.get_mut(&d.parent)
+                {
+                    parent.refs -= 1;
+                    next = Some(d.parent);
+                }
+                freed.push((ino, inode));
+            }
+        }
+        Ok(freed)
     }
 
     fn free_if_unused(&mut self, ino: Ino) -> Option<Inode<C>> {
@@ -299,7 +437,7 @@ impl<C: Content> Tree<C> {
         meta.ctime = now;
     }
 
-    pub(crate) fn apply(&mut self, op: &MetaOp) -> Result<Vec<Inode<C>>, Error> {
+    pub(crate) fn apply(&mut self, op: &MetaOp) -> Result<Vec<(Ino, Inode<C>)>, Error> {
         match op {
             MetaOp::Create {
                 parent,
@@ -377,23 +515,23 @@ impl<C: Content> Tree<C> {
             NodeKind::Socket => Body::Special(FileKind::Socket, 0),
         };
         let is_dir = matches!(body, Body::Dir(_));
-        self.inodes.insert(
-            ino,
-            Inode {
-                meta: Meta {
-                    perm: node.perm & 0o7777,
-                    uid: node.uid,
-                    gid: node.gid,
-                    nlink: if is_dir { 2 } else { 1 },
-                    atime: now,
-                    mtime: now,
-                    ctime: now,
-                    btime: now,
-                },
-                body,
-                refs: 0,
+        let mut inode = Inode::new(
+            Meta {
+                perm: node.perm & 0o7777,
+                uid: node.uid,
+                gid: node.gid,
+                nlink: if is_dir { 2 } else { 1 },
+                atime: now,
+                mtime: now,
+                ctime: now,
+                btime: now,
             },
+            body,
         );
+        if !is_dir {
+            inode.parents.add(parent);
+        }
+        self.inodes.insert(ino, inode);
         self.next_ino = ino.0 + 1;
         let dir = self.get_mut(parent)?;
         if is_dir {
@@ -416,9 +554,10 @@ impl<C: Content> Tree<C> {
         if self.live_dir(parent)?.entries.contains_key(name) {
             return Err(Error::Exists);
         }
-        let meta = &mut self.get_mut(ino)?.meta;
-        meta.nlink += 1;
-        meta.ctime = now;
+        let target = self.get_mut(ino)?;
+        target.meta.nlink += 1;
+        target.meta.ctime = now;
+        target.parents.add(parent);
         self.get_mut(parent)?
             .dir_mut()?
             .entries
@@ -445,7 +584,7 @@ impl<C: Content> Tree<C> {
         name: &[u8],
         dir: bool,
         now: Timespec,
-    ) -> Result<Vec<Inode<C>>, Error> {
+    ) -> Result<Vec<(Ino, Inode<C>)>, Error> {
         let ino = self.check_remove(parent, name, dir)?;
         Ok(self
             .drop_entry(parent, name, ino, now)
@@ -459,7 +598,7 @@ impl<C: Content> Tree<C> {
         name: &[u8],
         ino: Ino,
         now: Timespec,
-    ) -> Option<Inode<C>> {
+    ) -> Option<(Ino, Inode<C>)> {
         let p = self.inodes.get_mut(&parent).expect("checked parent");
         if let Body::Dir(d) = &mut p.body {
             d.entries.remove(name);
@@ -468,16 +607,18 @@ impl<C: Content> Tree<C> {
         child.meta.ctime = now;
         if matches!(child.body, Body::Dir(_)) {
             child.meta.nlink = 0;
-            self.inodes
-                .get_mut(&parent)
-                .expect("checked parent")
-                .meta
-                .nlink -= 1;
+            let held = child.refs > 0;
+            let p = self.inodes.get_mut(&parent).expect("checked parent");
+            p.meta.nlink -= 1;
+            if held {
+                p.refs += 1;
+            }
         } else {
             child.meta.nlink -= 1;
+            child.parents.remove(parent);
         }
         self.touch_dir(parent, now);
-        self.free_if_unused(ino)
+        self.free_if_unused(ino).map(|inode| (ino, inode))
     }
 
     fn rename(
@@ -488,7 +629,7 @@ impl<C: Content> Tree<C> {
         to_name: &[u8],
         mode: RenameMode,
         now: Timespec,
-    ) -> Result<Vec<Inode<C>>, Error> {
+    ) -> Result<Vec<(Ino, Inode<C>)>, Error> {
         check_name(from_name)?;
         check_name(to_name)?;
         self.live_dir(to_parent)?;
@@ -558,7 +699,10 @@ impl<C: Content> Tree<C> {
         if from == to {
             return;
         }
-        let Body::Dir(d) = &mut self.inodes.get_mut(&ino).expect("checked").body else {
+        let inode = self.inodes.get_mut(&ino).expect("checked");
+        let Body::Dir(d) = &mut inode.body else {
+            inode.parents.remove(from);
+            inode.parents.add(to);
             return;
         };
         d.parent = to;
@@ -597,6 +741,39 @@ impl<C: Content> Tree<C> {
             }
         }
         *links.entry(Ino::ROOT).or_default() += 1;
+        let mut parents: BTreeMap<Ino, Vec<Ino>> = BTreeMap::new();
+        for (&dir, inode) in &self.inodes {
+            if let Body::Dir(d) = &inode.body {
+                for child in d.entries.values() {
+                    if self
+                        .inodes
+                        .get(child)
+                        .is_some_and(|c| !matches!(c.body, Body::Dir(_)))
+                    {
+                        parents.entry(*child).or_default().push(dir);
+                    }
+                }
+            }
+        }
+        for (&ino, inode) in &self.inodes {
+            if matches!(inode.body, Body::Dir(_)) {
+                continue;
+            }
+            let mut want = parents.remove(&ino).unwrap_or_default();
+            let mut have = match &inode.parents {
+                Parents::None => Vec::new(),
+                Parents::One(dir) => vec![*dir],
+                Parents::Many(dirs) => dirs.clone(),
+            };
+            want.sort_unstable();
+            have.sort_unstable();
+            if want != have {
+                return Err(format!(
+                    "inode {} lists parents {have:?} but {want:?}",
+                    ino.0
+                ));
+            }
+        }
         for (&ino, inode) in &self.inodes {
             let want = links.get(&ino).copied().unwrap_or(0);
             if inode.meta.nlink != want && !(inode.meta.nlink == 0 && inode.refs > 0) {
@@ -797,8 +974,89 @@ mod tests {
             Err(Error::NotFound),
             "an unlinked inode cannot be linked again"
         );
-        assert!(tree.release(f).unwrap().is_some());
+        assert_eq!(tree.release(f).unwrap().len(), 1);
         assert!(tree.get(f).is_err());
+    }
+
+    #[test]
+    fn hard_links_are_listed_by_directory_and_name() {
+        let mut tree = Tree::<Vec<u8>>::new();
+        let d = mk(&mut tree, Ino::ROOT, b"d", NodeKind::Directory);
+        let f = mk(&mut tree, Ino::ROOT, b"f", NodeKind::Regular);
+        for (parent, name) in [(Ino::ROOT, &b"g"[..]), (d, b"h")] {
+            tree.apply(&MetaOp::Link {
+                parent,
+                name: name.to_vec(),
+                ino: f,
+                now: t(2),
+            })
+            .unwrap();
+        }
+        let names = |tree: &Tree<Vec<u8>>| tree.links(f).unwrap();
+        assert_eq!(
+            names(&tree),
+            vec![
+                (Ino::ROOT, b"f".to_vec()),
+                (Ino::ROOT, b"g".to_vec()),
+                (d, b"h".to_vec())
+            ]
+        );
+        rename(&mut tree, (d, b"h"), (Ino::ROOT, b"h"), RenameMode::Replace).unwrap();
+        rename(&mut tree, (Ino::ROOT, b"f"), (d, b"f"), RenameMode::Replace).unwrap();
+        assert_eq!(
+            names(&tree),
+            vec![
+                (Ino::ROOT, b"g".to_vec()),
+                (Ino::ROOT, b"h".to_vec()),
+                (d, b"f".to_vec())
+            ]
+        );
+        assert_eq!(tree.links(d).unwrap(), vec![(Ino::ROOT, b"d".to_vec())]);
+        let x = mk(&mut tree, Ino::ROOT, b"x", NodeKind::Regular);
+        rename(&mut tree, (Ino::ROOT, b"x"), (d, b"x"), RenameMode::Replace).unwrap();
+        assert_eq!(
+            tree.links(x).unwrap(),
+            vec![(d, b"x".to_vec())],
+            "a moved file is listed where it went"
+        );
+        assert!(tree.links(Ino::ROOT).unwrap().is_empty());
+        tree.check().unwrap();
+        let mut rebuilt = tree.clone();
+        rebuilt.rebuild_parents();
+        assert_eq!(rebuilt, tree);
+    }
+
+    #[test]
+    fn a_removed_directory_held_open_keeps_its_removed_parent() {
+        let mut tree = Tree::<Vec<u8>>::new();
+        let outer = mk(&mut tree, Ino::ROOT, b"a", NodeKind::Directory);
+        let inner = mk(&mut tree, outer, b"b", NodeKind::Directory);
+        tree.retain(inner).unwrap();
+        let rmdir = |tree: &mut Tree<Vec<u8>>, parent, name: &[u8]| {
+            tree.apply(&MetaOp::Rmdir {
+                parent,
+                name: name.to_vec(),
+                now: t(3),
+            })
+            .unwrap()
+            .len()
+        };
+        assert_eq!(rmdir(&mut tree, outer, b"b"), 0);
+        assert_eq!(
+            rmdir(&mut tree, Ino::ROOT, b"a"),
+            0,
+            "held by the child's .."
+        );
+        assert_eq!(tree.parent(inner).unwrap(), outer);
+        let freed: Vec<Ino> = tree
+            .release(inner)
+            .unwrap()
+            .into_iter()
+            .map(|(ino, _)| ino)
+            .collect();
+        assert_eq!(freed, vec![inner, outer]);
+        assert_eq!(tree.inodes.len(), 1);
+        tree.check().unwrap();
     }
 
     #[test]

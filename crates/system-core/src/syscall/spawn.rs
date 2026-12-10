@@ -7,7 +7,7 @@ use crate::abi::{
 use crate::file::FdTable;
 use crate::task::signal::{Action, SigSet};
 use crate::task::{Child, ImageKind, Pid, ProcessImage, TaskId};
-use crate::vfs::{FileType, Follow, MAY_EXEC, Node, Vnode};
+use crate::vfs::{FileType, Follow, MAY_EXEC, Vnode};
 
 /// Bytes of an executable the kernel reads to classify it, as Linux `BINPRM_BUF_SIZE`.
 const HEAD: usize = 256;
@@ -200,14 +200,17 @@ impl Cx<'_> {
     }
 
     /// The first bytes of a regular file.
-    fn head(&self, node: Vnode) -> Result<Vec<u8>, Errno> {
+    fn head(&mut self, node: Vnode) -> Result<Vec<u8>, Errno> {
         let Vnode::Inode(id) = node else {
             return Err(Errno::EACCES);
         };
-        match &self.vfs.inode(id).node {
-            Node::File(data) => Ok(data[..data.len().min(HEAD)].to_vec()),
-            Node::Dir(_) | Node::Symlink(_) | Node::CharDev(_) | Node::Socket => Err(Errno::EACCES),
+        if self.vfs.inode_attr(id).kind != FileType::Regular {
+            return Err(Errno::EACCES);
         }
+        let mut head = vec![0; HEAD];
+        let n = self.vfs.read(id, 0, &mut head)?;
+        head.truncate(n);
+        Ok(head)
     }
 
     /// Drops a child that failed to spawn: no `SIGCHLD`, no zombie.

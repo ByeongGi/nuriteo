@@ -32,9 +32,13 @@ mod vfs;
 pub mod wait;
 
 #[cfg(feature = "kernel")]
-pub use kernel::{Kernel, PROGRAM_PLACEHOLDER};
+pub use kernel::{COMMIT_INTERVAL, Kernel, PROGRAM_PLACEHOLDER};
+#[cfg(feature = "kernel")]
+pub use system_storage as storage;
 #[cfg(feature = "kernel")]
 pub use task::{ImageKind, Pid, ProcessImage, TaskId};
+#[cfg(feature = "kernel")]
+pub use vfs::SeedError;
 #[cfg(feature = "kernel")]
 pub use vfs::watch::{WatchEvent, WatchId};
 

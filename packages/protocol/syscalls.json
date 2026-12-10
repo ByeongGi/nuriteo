@@ -3370,7 +3370,9 @@
     {
       "name": "sync",
       "nr": 81,
-      "status": "enosys"
+      "status": "implemented",
+      "args": [],
+      "ret": "zero"
     },
     {
       "name": "fsync",
@@ -5304,7 +5306,15 @@
     {
       "name": "syncfs",
       "nr": 267,
-      "status": "enosys"
+      "status": "implemented",
+      "args": [
+        {
+          "name": "fd",
+          "type": "fd",
+          "dir": "in"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "setns",

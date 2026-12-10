@@ -1,20 +1,22 @@
 // modules (the package.json reader), contextify (compiling CommonJS and vm scripts in this
-// realm), and module_wrap. ES modules belong to another unit and fail with EsmNotSupportedError.
+// realm), and module_wrap. ES modules are linked by the browser through src/esm.ts; what is left
+// of module_wrap is the builtin facades and require(esm)'s interop object.
 import { SyscallError } from "../../../protocol/src/kernel-channel/index.ts";
 
 import { compileWrapped, isCallable } from "../builtins.ts";
+import { DYNAMIC_IMPORT_HOOK, rewriteDynamicImports } from "../esm.ts";
 import { readWholeFile } from "../kernel.ts";
 import type { BindingObject } from "../registry.ts";
 import { notImplemented } from "../registry.ts";
 import type { Runtime } from "../runtime.ts";
 import { requireBuiltin } from "../runtime.ts";
 
-/** Thrown for `import()`, `.mjs`, and `require()` of an ES module until the ESM loader lands. */
+/** Thrown where an ES module would need a module record this realm cannot build: `vm.SourceTextModule`, or a worker with no module service. */
 export class EsmNotSupportedError extends Error {
   readonly code = "ERR_NODE_LAYER_ESM_NOT_SUPPORTED";
   readonly specifier: string;
-  constructor(specifier: string, how: string) {
-    super(`${how} '${specifier}' needs ES module support, which the node layer does not have yet`);
+  constructor(specifier: string, how: string, why: string) {
+    super(`${how} '${specifier}' is not supported: ${why}`);
     this.name = "EsmNotSupportedError";
     this.specifier = specifier;
   }
@@ -141,10 +143,21 @@ export function contextifyBinding(rt: Runtime): BindingObject {
   /** A hashbang line is legal only at the start of a script; the wrapper puts it mid-function. */
   const withoutHashbang = (source: string): string => (source.startsWith("#!") ? `//${source.slice(2)}` : source);
 
+  /** The module function, with `import(` bound to this file's own `import()` when the source has one. */
+  const compileModuleFunction = (source: string, filename: string): unknown => {
+    const rewritten = rt.esm === undefined ? null : rewriteDynamicImports(source, filename);
+    if (rewritten === null || rt.esm === undefined) return compileWrapped(CJS_PARAMETERS, source, filename);
+    const outer = compileWrapped([DYNAMIC_IMPORT_HOOK], `return function (${CJS_PARAMETERS.join(", ")}) {${rewritten}\n}`, filename);
+    return outer(rt.esm.dynamicImport(filename));
+  };
+
+  /** vm and eval code: `import(` resolves from the working directory, through the global hook. */
+  const scriptSource = (code: string, filename: string): string => (rt.esm === undefined ? null : rewriteDynamicImports(code, filename)) ?? code;
+
   function compileCommonJS(content: string, filename: string, shouldDetectModule: boolean): object {
     const source = withoutHashbang(content);
     try {
-      const fn = compileWrapped(CJS_PARAMETERS, source, filename);
+      const fn = compileModuleFunction(source, filename);
       return { cachedDataRejected: false, sourceMapURL: undefined, sourceURL: undefined, function: fn, canParseAsESM: false };
     } catch (error) {
       if (shouldDetectModule && error instanceof SyntaxError && !parses(content, "script") && parses(content, "module")) {
@@ -168,8 +181,9 @@ export function contextifyBinding(rt: Runtime): BindingObject {
     }
     runInContext(context: unknown): unknown {
       if (context !== null && context !== undefined) notImplemented("contextify", "ContextifyScript.runInContext", "a worker cannot create a second realm (design 8.5)")();
-      const indirectEval = eval;
-      return indirectEval(`${this.#code}\n//# sourceURL=${this.#filename}`);
+      // `(0, eval)` stays an indirect (global-scope) eval through bundling; an alias can be folded into a direct one.
+  const indirectEval = (code: string): unknown => (0, eval)(code);
+      return indirectEval(`${scriptSource(this.#code, this.#filename)}\n//# sourceURL=${this.#filename}`);
     }
     createCachedData(): Uint8Array {
       return new Uint8Array(0);
@@ -185,7 +199,7 @@ export function contextifyBinding(rt: Runtime): BindingObject {
       if (context !== undefined || (Array.isArray(extensions) && extensions.length > 0)) {
         notImplemented("contextify", "compileFunction", "a worker cannot create a second realm (design 8.5)")();
       }
-      return { function: compileWrapped(params ?? [], code, filename), sourceMapURL: undefined, cachedDataRejected: false };
+      return { function: compileWrapped(params ?? [], scriptSource(code, filename), filename), sourceMapURL: undefined, cachedDataRejected: false };
     },
     ContextifyScript,
     makeContext: notImplemented("contextify", "makeContext", "a worker cannot create a second realm (design 8.5)"),
@@ -199,7 +213,7 @@ export function contextifyBinding(rt: Runtime): BindingObject {
 /** src/module_wrap.h `ModuleStatus` and `ModulePhase`. */
 const MODULE_STATUS = { kUninstantiated: 0, kInstantiating: 1, kInstantiated: 2, kEvaluating: 3, kEvaluated: 4, kErrored: 5, kSourcePhase: 1, kEvaluationPhase: 2 } as const;
 
-export function moduleWrapBinding(): BindingObject {
+export function moduleWrapBinding(rt: Runtime): BindingObject {
   /** Only synthetic modules (builtin facades) work; source text needs the engine's module API in this realm. */
   class ModuleWrap {
     readonly url: string;
@@ -207,7 +221,7 @@ export function moduleWrapBinding(): BindingObject {
     readonly #evaluate: (() => void) | undefined;
     constructor(url: string, _context: unknown, sourceOrExports: unknown, evaluationSteps?: unknown) {
       this.url = url;
-      if (!Array.isArray(sourceOrExports)) throw new EsmNotSupportedError(url, "Loading the ES module");
+      if (!Array.isArray(sourceOrExports)) throw new EsmNotSupportedError(url, "Compiling", "a worker cannot build a module record from source text (vm.SourceTextModule); modules load through import()");
       for (const name of sourceOrExports) if (typeof name === "string") this.#namespace[name] = undefined;
       this.#evaluate = isCallable(evaluationSteps) ? () => evaluationSteps.call(this) : undefined;
     }
@@ -230,8 +244,10 @@ export function moduleWrapBinding(): BindingObject {
     ModuleWrap,
     setImportModuleDynamicallyCallback() {},
     setInitializeImportMetaObjectCallback() {},
-    createRequiredModuleFacade(wrap: { url?: string }) {
-      throw new EsmNotSupportedError(wrap.url ?? "module", "require() of the ES module");
+    /** require(esm) of a module with a default export: Node's `__esModule` interop object (src/esm.ts hands over the wrap). */
+    createRequiredModuleFacade(wrap: { filename: string }) {
+      if (rt.esm === undefined) throw new Error("require(esm) before the ES module runtime was installed");
+      return rt.esm.loader.requireModule(wrap.filename, undefined);
     },
     throwIfPromiseRejected() {}
   };

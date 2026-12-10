@@ -59,7 +59,8 @@ function guarded<T extends number | bigint>(fail: (code: number) => T, onError: 
   }
 }
 
-function deviceImports(device: StorageDevice, memory: () => WebAssembly.Memory, onError: (error: unknown) => void): WebAssembly.ModuleImports {
+/** The `storage_device` import module a wasm store calls `device` through; `onError` sees each failure before it becomes an error code. */
+export function deviceImports(device: StorageDevice, memory: () => WebAssembly.Memory, onError: (error: unknown) => void): WebAssembly.ModuleImports {
   const bytes = (ptr: number, len: number) => new Uint8Array(memory().buffer, ptr, len);
   const name = (ptr: number, len: number) => decoder.decode(bytes(ptr, len));
   const code = (call: () => number) => guarded((c) => c, onError, call);

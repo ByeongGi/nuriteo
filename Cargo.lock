@@ -4001,6 +4001,9 @@ dependencies = [
 [[package]]
 name = "system-core"
 version = "0.1.0"
+dependencies = [
+ "system-storage",
+]
 
 [[package]]
 name = "system-storage"

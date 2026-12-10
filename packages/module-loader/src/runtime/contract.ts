@@ -43,6 +43,8 @@ export type EsmLoader = {
    * throws `ERR_VK_REQUIRE_ESM_NOT_LOADED` (see RequireEsmNotLoadedError).
    */
   requireModule(filename: Filename, parent: Filename | undefined): unknown;
+  /** The evaluated namespace `requireModule` derives its result from (Node's `importSyncForRequire`); throws as it does. */
+  requireNamespace(filename: Filename, parent: Filename | undefined): object;
   /** `import()` from CommonJS code (Node's `importModuleDynamically` for a CommonJS module). */
   importModule(specifier: string, parent: Filename | undefined, options?: unknown): Promise<object>;
   /** Runs an ES module entry point, as `node file.mjs` does; `import.meta.main` is true in it. */
