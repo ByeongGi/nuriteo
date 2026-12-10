@@ -2,7 +2,7 @@
 
 use system_core::abi::{Errno, Timespec};
 use system_core::host::{BlobId, Extent, Host, MemoryStorage, Storage, StorageError, StorageImage};
-use system_core::{Pid, ProcessImage, TaskId};
+use system_core::{ImageKind, Pid, ProcessImage, TaskId};
 
 const NANOS_PER_SEC: i64 = 1_000_000_000;
 
@@ -19,6 +19,9 @@ mod imports {
         pub(super) fn memory_bytes() -> u64;
         pub(super) fn storage_commit(ptr: *const u8, len: usize) -> u32;
         pub(super) fn panic(ptr: *const u8, len: usize);
+        pub(super) fn start_process(pid: u32, image: *const u8, len: usize) -> u32;
+        pub(super) fn stop_process(pid: u32);
+        pub(super) fn signal_pending(task: u32, pending: u32);
     }
 }
 
@@ -66,6 +69,14 @@ mod imports {
     }
 
     pub(super) unsafe fn panic(_ptr: *const u8, _len: usize) {}
+
+    pub(super) unsafe fn start_process(_pid: u32, _image: *const u8, _len: usize) -> u32 {
+        38
+    }
+
+    pub(super) unsafe fn stop_process(_pid: u32) {}
+
+    pub(super) unsafe fn signal_pending(_task: u32, _pending: u32) {}
 }
 
 /// Reports a panic message to the kernel worker just before the module traps.
@@ -121,13 +132,59 @@ impl Host for WasmHost {
         unsafe { imports::memory_bytes() }
     }
 
-    fn start_process(&mut self, _pid: Pid, _image: ProcessImage) -> Result<(), Errno> {
-        Err(Errno::ENOSYS)
+    /// The host must not call back into the module from this import: the kernel is mid-call.
+    fn start_process(&mut self, pid: Pid, image: ProcessImage) -> Result<(), Errno> {
+        let bytes = encode_image(&image);
+        // SAFETY: the import only reads `bytes.len()` bytes at the pointer, which `bytes` keeps
+        // alive for the call.
+        let errno = unsafe { imports::start_process(pid.as_u32(), bytes.as_ptr(), bytes.len()) };
+        match errno {
+            0 => Ok(()),
+            raw => Err(i32::try_from(raw)
+                .ok()
+                .and_then(Errno::from_raw)
+                .unwrap_or(Errno::EAGAIN)),
+        }
     }
 
-    fn stop_process(&mut self, _pid: Pid) {}
+    fn stop_process(&mut self, pid: Pid) {
+        // SAFETY: the import takes a plain integer.
+        unsafe { imports::stop_process(pid.as_u32()) }
+    }
 
-    fn signal_pending(&mut self, _task: TaskId, _pending: bool) {}
+    fn signal_pending(&mut self, task: TaskId, pending: bool) {
+        // SAFETY: the import takes plain integers.
+        unsafe { imports::signal_pending(task.as_u32(), u32::from(pending)) }
+    }
+}
+
+/// Lays out `image` for the `start_process` import, all integers little-endian `u32`:
+/// `kind` (`0` script, `1` wasm, `2` ELF), the path as `len, bytes`, then `argc` and each
+/// argument as `len, bytes`, then `envc` and each environment string as `len, bytes`.
+#[must_use]
+pub fn encode_image(image: &ProcessImage) -> Vec<u8> {
+    fn put(out: &mut Vec<u8>, value: usize) {
+        let value = u32::try_from(value).expect("image parts fit in u32");
+        out.extend_from_slice(&value.to_le_bytes());
+    }
+    fn put_bytes(out: &mut Vec<u8>, bytes: &[u8]) {
+        put(out, bytes.len());
+        out.extend_from_slice(bytes);
+    }
+    let kind: u32 = match image.kind {
+        ImageKind::Script => 0,
+        ImageKind::Wasm => 1,
+        ImageKind::Elf => 2,
+    };
+    let mut out = kind.to_le_bytes().to_vec();
+    put_bytes(&mut out, &image.path);
+    for strings in [&image.argv, &image.envp] {
+        put(&mut out, strings.len());
+        for string in strings {
+            put_bytes(&mut out, string);
+        }
+    }
+    out
 }
 
 fn timespec(nanos: i64) -> Timespec {
@@ -167,7 +224,25 @@ impl Storage for CommitToHost {
 
 #[cfg(test)]
 mod tests {
-    use super::timespec;
+    use super::{encode_image, timespec};
+    use system_core::{ImageKind, ProcessImage};
+
+    #[test]
+    fn an_image_is_laid_out_as_length_prefixed_parts() {
+        let image = ProcessImage {
+            path: b"/bin/cat".to_vec(),
+            argv: vec![b"cat".to_vec(), b"-".to_vec()],
+            envp: vec![b"A=1".to_vec()],
+            kind: ImageKind::Wasm,
+        };
+        let mut expected = vec![1, 0, 0, 0, 8, 0, 0, 0];
+        expected.extend_from_slice(b"/bin/cat");
+        expected.extend_from_slice(&[2, 0, 0, 0, 3, 0, 0, 0]);
+        expected.extend_from_slice(b"cat");
+        expected.extend_from_slice(&[1, 0, 0, 0, b'-', 1, 0, 0, 0, 3, 0, 0, 0]);
+        expected.extend_from_slice(b"A=1");
+        assert_eq!(encode_image(&image), expected);
+    }
 
     #[test]
     fn nanoseconds_split_into_a_normalized_timespec() {

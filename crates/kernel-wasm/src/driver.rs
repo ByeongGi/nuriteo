@@ -1,9 +1,9 @@
 //! The kernel behind numeric task ids and slots, with a recycled request buffer.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::VecDeque;
 
 use system_core::abi::{Errno, FRAME_HEADER_LENGTH, FRAME_MAX_DATA_LENGTH};
-use system_core::host::Host;
+use system_core::host::{Host, HostEvent};
 use system_core::wait::{Reply, Slot, SysOutcome};
 use system_core::{Kernel, Pid, ProcessImage, TaskId};
 
@@ -103,10 +103,11 @@ pub struct ReplyView<'a> {
     pub output: &'a [u8],
 }
 
-/// One kernel, the task ids the host may name, and the request and reply buffers.
+/// One kernel and the request and reply buffers.
+///
+/// The host binds each channel to a task, so any task the kernel knows may submit.
 pub struct Driver {
     kernel: Kernel,
-    tasks: BTreeMap<u32, TaskId>,
     request: Vec<u8>,
     current: Option<Finished>,
     completions: VecDeque<Reply>,
@@ -115,7 +116,6 @@ pub struct Driver {
 impl std::fmt::Debug for Driver {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Driver")
-            .field("tasks", &self.tasks)
             .field("pending", &self.completions.len())
             .finish_non_exhaustive()
     }
@@ -126,7 +126,6 @@ impl Driver {
     pub fn new(host: impl Host + 'static) -> Self {
         Self {
             kernel: Kernel::new(host),
-            tasks: BTreeMap::new(),
             request: Vec::new(),
             current: None,
             completions: VecDeque::new(),
@@ -158,9 +157,8 @@ impl Driver {
     ///
     /// A task or slot the kernel does not know finishes with `ESRCH` or `EINVAL`.
     pub fn submit(&mut self, task: u32, slot: u32, len: usize) -> Outcome {
-        let (Some(id), Some(slot_id)) = (self.tasks.get(&task).copied(), slot_from_raw(slot))
-        else {
-            let errno = if self.tasks.contains_key(&task) {
+        let (Some(id), Some(slot_id)) = (self.task(task), slot_from_raw(slot)) else {
+            let errno = if self.task(task).is_some() {
                 Errno::EINVAL
             } else {
                 Errno::ESRCH
@@ -218,7 +216,7 @@ impl Driver {
 
     /// Drops the call parked in `slot` of `task`; returns whether one was parked.
     pub fn cancel(&mut self, task: u32, slot: u32) -> bool {
-        let (Some(id), Some(slot)) = (self.tasks.get(&task).copied(), slot_from_raw(slot)) else {
+        let (Some(id), Some(slot)) = (self.task(task), slot_from_raw(slot)) else {
             return false;
         };
         let cancelled = self.kernel.cancel(id, slot);
@@ -232,14 +230,34 @@ impl Driver {
         let child = self
             .kernel
             .create_process(Pid::from_raw(parent), ProcessImage::default())?;
-        Some(self.register(child))
+        Some(child.as_u32())
     }
 
     /// Adds a thread to the process of `sibling`; returns its task id.
     pub fn create_thread(&mut self, sibling: u32) -> Option<u32> {
-        let sibling = *self.tasks.get(&sibling)?;
-        let thread = self.kernel.create_thread(sibling)?;
-        Some(self.register(thread))
+        let thread = self.kernel.create_thread(self.task(sibling)?)?;
+        Some(thread.as_u32())
+    }
+
+    /// The pid of the process `task` belongs to, or `None` when the task has exited.
+    #[must_use]
+    pub fn pid_of(&self, task: u32) -> Option<u32> {
+        self.kernel.pid_of(TaskId::from_raw(task)).map(Pid::as_u32)
+    }
+
+    /// The runner of `pid` failed to start after `start_process` accepted it; the process
+    /// exits with status 127.
+    pub fn start_failed(&mut self, pid: u32) {
+        self.kernel
+            .host_event(HostEvent::StartFailed(Pid::from_raw(pid)));
+        self.collect();
+    }
+
+    /// The runner of `task` stopped without `exit`; its process ends as killed by `SIGKILL`.
+    pub fn runner_lost(&mut self, task: u32) {
+        self.kernel
+            .host_event(HostEvent::RunnerLost(TaskId::from_raw(task)));
+        self.collect();
     }
 
     /// `ENOSYS` calls by syscall number, in ascending number order.
@@ -247,10 +265,9 @@ impl Driver {
         self.kernel.enosys_counts()
     }
 
-    fn register(&mut self, task: TaskId) -> u32 {
-        let raw = task.as_u32();
-        self.tasks.insert(raw, task);
-        raw
+    fn task(&self, raw: u32) -> Option<TaskId> {
+        let task = TaskId::from_raw(raw);
+        self.kernel.pid_of(task).map(|_| task)
     }
 
     fn collect(&mut self) {

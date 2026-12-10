@@ -1,7 +1,7 @@
 //! The driver as the kernel worker uses it: request buffer in, reply and completions out.
 
 use kernel_wasm::driver::{Driver, MAX_FRAME_LENGTH, Outcome};
-use system_core::abi::{Errno, FrameBuilder, nr};
+use system_core::abi::{Errno, FrameBuilder, SpawnBlock, at, nr, open};
 use system_core::host::TestHost;
 
 const SYNC: u32 = 0;
@@ -223,4 +223,62 @@ fn a_header_that_claims_more_than_was_submitted_never_reaches_older_bytes() {
         &FrameBuilder::new(nr::GETPID, first).build(),
     );
     assert_eq!(ret, i64::from(first), "a short frame after a long one");
+}
+
+#[test]
+fn a_spawned_child_submits_without_registering_and_a_lost_runner_is_reaped() {
+    let (mut driver, first) = boot();
+    let path = b"/tmp/tool.wasm\0";
+    let (fd, _) = done(
+        &mut driver,
+        first,
+        &FrameBuilder::new(nr::OPENAT, first)
+            .arg(0, i64::from(at::AT_FDCWD))
+            .input(1, path)
+            .arg(2, i64::from(open::O_CREAT | open::O_WRONLY))
+            .arg(3, 0o755)
+            .build(),
+    );
+    let module = b"\0asm\x01\0\0\0";
+    let write = FrameBuilder::new(nr::WRITE, first)
+        .arg(0, fd)
+        .input(1, module)
+        .arg(2, 8)
+        .build();
+    assert_eq!(done(&mut driver, first, &write).0, 8);
+    let block = SpawnBlock::new(&[b"tool"]).encode();
+    let spawn = FrameBuilder::new(nr::NURITEO_SPAWN, first)
+        .arg(0, i64::from(at::AT_FDCWD))
+        .input(1, path)
+        .input(2, &block)
+        .arg(3, i64::try_from(block.len()).expect("small"))
+        .build();
+    let (pid, _) = done(&mut driver, first, &spawn);
+    let child = u32::try_from(pid).expect("a pid");
+    assert_eq!(driver.pid_of(child), Some(child));
+    let getppid = FrameBuilder::new(nr::GETPPID, child).build();
+    assert_eq!(
+        done(&mut driver, child, &getppid).0,
+        i64::from(first),
+        "the child's channel reaches the kernel as soon as it exists"
+    );
+
+    driver.runner_lost(child);
+    assert_eq!(driver.pid_of(child), None);
+    let wait = FrameBuilder::new(nr::WAIT4, first)
+        .arg(0, pid)
+        .output(1, 4)
+        .arg(2, 0)
+        .build();
+    let (reaped, status) = done(&mut driver, first, &wait);
+    assert_eq!(
+        (reaped, &status[..4]),
+        (pid, &9_i32.to_le_bytes()[..]),
+        "killed by SIGKILL"
+    );
+    assert_eq!(
+        done(&mut driver, child, &getppid).0,
+        errno(Errno::ESRCH),
+        "a reaped task can no longer submit"
+    );
 }

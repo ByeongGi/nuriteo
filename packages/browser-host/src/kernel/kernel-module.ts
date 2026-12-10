@@ -1,5 +1,8 @@
 /** One instance of `kernel_wasm.wasm`: frames in, replies out, host services through imports. */
 
+import { decodeProcessImage } from "./process-image.ts";
+import type { ProcessServices } from "./process-image.ts";
+
 export const SLOT_NUMBER = Object.freeze({ sync: 0, park: 1 });
 
 export type SlotNumber = (typeof SLOT_NUMBER)[keyof typeof SLOT_NUMBER];
@@ -12,6 +15,8 @@ export type KernelServices = {
   readonly monotonicNs: () => bigint;
   readonly cpuCount: number;
   readonly memoryBytes: bigint;
+  /** Without it the kernel cannot start processes: `nuriteo_spawn` fails with `ENOSYS`. */
+  readonly processes?: ProcessServices;
 };
 
 /** A reply as the module left it: `output` is a view into wasm memory, valid until the next call. */
@@ -40,6 +45,9 @@ type Exports = {
   readonly kernel_cancel: (task: number, slot: number) => number;
   readonly kernel_create_process: (parent: number) => number;
   readonly kernel_create_thread: (sibling: number) => number;
+  readonly kernel_pid_of: (task: number) => number;
+  readonly kernel_start_failed: (pid: number) => number;
+  readonly kernel_runner_lost: (task: number) => number;
   readonly kernel_enosys_counts: () => number;
   readonly kernel_scratch: () => number;
   readonly kernel_inject_panic: () => void;
@@ -55,6 +63,9 @@ const EXPORTED_FUNCTIONS = [
   "kernel_cancel",
   "kernel_create_process",
   "kernel_create_thread",
+  "kernel_pid_of",
+  "kernel_start_failed",
+  "kernel_runner_lost",
   "kernel_enosys_counts",
   "kernel_scratch",
   "kernel_inject_panic"
@@ -65,6 +76,7 @@ const REPLY = Object.freeze({ ret: 0, task: 8, slot: 12, output: 16, outputLen: 
 const ENOSYS_RECORD_BYTES = 16;
 const RANDOM_CHUNK = 65_536;
 const TWO_POW_32 = 2 ** 32;
+const ENOSYS = 38;
 
 type PanicCell = { message: string | undefined };
 
@@ -119,7 +131,11 @@ export class KernelModule {
         storage_commit: () => 0,
         panic: (ptr: number, len: number) => {
           panic.message = new TextDecoder().decode(bytes(ptr, len).slice());
-        }
+        },
+        start_process: (pid: number, ptr: number, len: number) =>
+          services.processes?.startProcess(pid, decodeProcessImage(bytes(ptr, len))) ?? ENOSYS,
+        stop_process: (pid: number) => services.processes?.stopProcess(pid),
+        signal_pending: (task: number, pending: number) => services.processes?.signalPending(task, pending !== 0)
       }
     };
     const instance = await WebAssembly.instantiate(module, imports);
@@ -180,6 +196,22 @@ export class KernelModule {
   createThread(sibling: number): number | undefined {
     const task = this.#exports.kernel_create_thread(sibling);
     return task === 0 ? undefined : task;
+  }
+
+  /** The pid of the process `task` belongs to, or `undefined` once the task has exited. */
+  pidOf(task: number): number | undefined {
+    const pid = this.#exports.kernel_pid_of(task);
+    return pid === 0 ? undefined : pid;
+  }
+
+  /** The runner of `pid` failed after `startProcess` accepted it; the process exits with status 127. */
+  startFailed(pid: number): void {
+    this.#exports.kernel_start_failed(pid);
+  }
+
+  /** The runner of `task` stopped without `exit`; its process ends as killed by `SIGKILL`. */
+  runnerLost(task: number): void {
+    this.#exports.kernel_runner_lost(task);
   }
 
   /** `ENOSYS` calls by syscall number, in ascending number order. */

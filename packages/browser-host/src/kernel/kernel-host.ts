@@ -2,16 +2,20 @@ import { BLOCKED, done, EXITED, FRAME, FRAME_FIELD, isTaskId, KernelServer } fro
 import type { KernelHandler, OpenedChannel, Outcome, SlotName, TaskId } from "../../../protocol/src/kernel-channel/index.ts";
 import { KernelModule, SLOT_NUMBER, SUBMIT_OUTCOME } from "./kernel-module.ts";
 import type { Reply } from "./kernel-module.ts";
+import type { ProcessServices } from "./process-image.ts";
 
 /** The kernel's initial process (pid 1). It has no worker and no channel. */
 export const INIT_TASK = 1;
 
-/** The kernel has no asynchronous host work yet; `postHostEvent` is unused. */
-type HostEvent = never;
+/** Runner outcomes the host reports outside a kernel call, through `server.postHostEvent`. */
+export type HostEvent =
+  | { readonly kind: "start-failed"; readonly pid: number }
+  | { readonly kind: "runner-lost"; readonly task: number };
 
 export type KernelHostOptions = {
   readonly cpuCount?: number;
   readonly memoryBytes?: bigint;
+  readonly processes?: ProcessServices;
   readonly onDeath?: (error: unknown, panicMessage: string | undefined) => void;
 };
 
@@ -62,7 +66,8 @@ export class KernelHost implements KernelHandler<HostEvent> {
       wakeAt: (deadline) => wakeAt?.(deadline),
       monotonicNs,
       cpuCount: options.cpuCount ?? navigator.hardwareConcurrency,
-      memoryBytes: options.memoryBytes ?? 4n << 30n
+      memoryBytes: options.memoryBytes ?? 4n << 30n,
+      ...(options.processes === undefined ? {} : { processes: options.processes })
     });
     const host = new KernelHost(module, options.onDeath);
     wakeAt = (deadline) => host.#wakeAt(deadline);
@@ -100,6 +105,11 @@ export class KernelHost implements KernelHandler<HostEvent> {
       this.#drain();
     });
     return existed;
+  }
+
+  /** The pid of the process `task` belongs to, or `undefined` once it exited or the kernel died. */
+  pidOf(task: number): number | undefined {
+    return this.#dead ? undefined : this.#call(() => this.#module.pidOf(task));
   }
 
   enosysCounts(): Map<number, number> {
@@ -154,7 +164,14 @@ export class KernelHost implements KernelHandler<HostEvent> {
     });
   }
 
-  hostEvent(): void {}
+  hostEvent(event: HostEvent): void {
+    if (this.#dead) return;
+    this.#call(() => {
+      if (event.kind === "start-failed") this.#module.startFailed(event.pid);
+      else this.#module.runnerLost(event.task);
+      this.#drain();
+    });
+  }
 
   #wakeAt(deadline: bigint): void {
     this.#deadlineNs = deadline;

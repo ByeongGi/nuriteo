@@ -52,7 +52,9 @@ impl TaskId {
         Self(pid.0)
     }
 
-    pub(crate) fn from_raw(raw: u32) -> Self {
+    /// The task numbered `raw`, as a host's channel names it.
+    #[must_use]
+    pub fn from_raw(raw: u32) -> Self {
         Self(raw)
     }
 

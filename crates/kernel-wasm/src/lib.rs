@@ -158,6 +158,35 @@ pub extern "C" fn kernel_create_process(parent: u32) -> u32 {
     with_driver(|driver| driver.create_process(parent).unwrap_or(0))
 }
 
+/// The pid of the process `task` belongs to, or `0` when the task has exited.
+#[must_use]
+#[unsafe(no_mangle)]
+pub extern "C" fn kernel_pid_of(task: u32) -> u32 {
+    with_driver(|driver| driver.pid_of(task).unwrap_or(0))
+}
+
+/// Reports that the runner of `pid` failed to start after the `start_process` import accepted
+/// it; the process exits with status 127. Returns how many replies wait.
+#[must_use]
+#[unsafe(no_mangle)]
+pub extern "C" fn kernel_start_failed(pid: u32) -> u32 {
+    with_driver(|driver| {
+        driver.start_failed(pid);
+        count(driver.pending())
+    })
+}
+
+/// Reports that the runner of `task` stopped without `exit`; its process ends as killed by
+/// `SIGKILL` and its parent is told. Returns how many replies wait.
+#[must_use]
+#[unsafe(no_mangle)]
+pub extern "C" fn kernel_runner_lost(task: u32) -> u32 {
+    with_driver(|driver| {
+        driver.runner_lost(task);
+        count(driver.pending())
+    })
+}
+
 /// Adds a thread to the process of `sibling`; returns its task id, or `0` when unknown.
 #[must_use]
 #[unsafe(no_mangle)]
