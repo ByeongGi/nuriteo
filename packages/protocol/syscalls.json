@@ -17,7 +17,18 @@
     "abiVersion": 2,
     "headerLength": 80,
     "maxDataLength": 1048576,
-    "argCount": 6
+    "argCount": 6,
+    "fields": {
+      "magic": 0,
+      "abi": 4,
+      "flags": 6,
+      "nr": 8,
+      "tid": 12,
+      "args": 16,
+      "ret": 64,
+      "inLen": 72,
+      "outLen": 76
+    }
   },
   "errno": {
     "EPERM": 1,

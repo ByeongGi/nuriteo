@@ -1,26 +1,7 @@
 import { ERRNO, FrameError } from "./errors.ts";
+import { FRAME, FRAME_FIELD } from "./generated.ts";
 
-// Mirrors the "frame" block of packages/protocol/syscalls.json and the field offsets of
-// crates/system-core/src/abi/frame.rs. The integration step generates these from the table.
-export const FRAME = Object.freeze({
-  magic: 0x4e4f4343,
-  abiVersion: 2,
-  headerLength: 80,
-  maxDataLength: 1024 * 1024,
-  argCount: 6
-});
-
-export const FRAME_FIELD = Object.freeze({
-  magic: 0,
-  abi: 4,
-  flags: 6,
-  nr: 8,
-  tid: 12,
-  args: 16,
-  ret: 64,
-  inLen: 72,
-  outLen: 76
-});
+export { FRAME, FRAME_FIELD };
 
 const I64_BYTES = 8;
 const TWO_POW_32 = 2 ** 32;
