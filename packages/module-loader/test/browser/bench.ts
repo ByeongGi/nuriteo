@@ -1,0 +1,160 @@
+/**
+ * Link time through the real kernel for Vite 8's entry graph and a 1,001-module synthetic
+ * graph, cold (empty helper caches) and warm (helper caches filled by an earlier run), each in
+ * a fresh guest worker so the browser's module map is always empty. Cold and warm alternate.
+ * One extra traced run per graph, not reported in the timings, attributes guest-thread time to
+ * V8 compile and evaluation.
+ *
+ *   RUNS=7 VK_VITE_PROJECT=<dir> node packages/module-loader/test/browser/bench.ts
+ */
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+import { loadTree, newGuest, openSession, runIn } from "./harness.ts";
+import type { Session } from "./harness.ts";
+
+const RUNS = Number(process.env["RUNS"] ?? "7");
+const project = process.env["VK_VITE_PROJECT"] ?? "/private/tmp/claude-501/s/683499648818/scratchpad/vk-experiments/p4/project";
+const MOUNT = "/workspace/bench";
+
+type Row = Record<string, number | string | boolean>;
+
+function median(values: readonly number[]): { readonly median: number; readonly min: number; readonly max: number } {
+  const sorted = [...values].sort((a, b) => a - b);
+  return { median: sorted[Math.floor(sorted.length / 2)] ?? Number.NaN, min: sorted[0] ?? Number.NaN, max: sorted[sorted.length - 1] ?? Number.NaN };
+}
+
+function wideGraph(dir: string, modules: number): void {
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, "package.json"), '{"type":"module"}\n');
+  for (let index = 0; index < modules; index += 1) fs.writeFileSync(path.join(dir, `m${index}.js`), `export const v = ${index};\n`);
+  fs.writeFileSync(
+    path.join(dir, "main.js"),
+    `${Array.from({ length: modules }, (_value, index) => `import { v as v${index} } from "./m${index}.js";`).join("\n")}\nexport default () => ${Array.from({ length: modules }, (_value, index) => `v${index}`).join("+")};\n`
+  );
+}
+
+async function measure(session: Session, graph: string, entry: string, guestOptions: Parameters<typeof newGuest>[1], cold: boolean, run: number): Promise<Row> {
+  const { page } = session;
+  if (cold) await page.evaluate(() => window.vk.resetHost());
+  await page.evaluate(() => window.vk.resetHostStats());
+  const guest = await newGuest(page, guestOptions);
+  const swBefore = await page.evaluate(() => window.vk.swStats());
+  const result = await runIn(page, guest, entry);
+  const sw = await page.evaluate(() => window.vk.swStats());
+  const host = await page.evaluate(() => window.vk.hostStats());
+  await page.evaluate((id) => window.vk.kill(id), guest);
+  const requests = sw.requests - swBefore.requests;
+  const respondMs = sw.respondMs - swBefore.respondMs;
+  return {
+    graph,
+    run,
+    side: cold ? "cold" : "warm",
+    ok: result.outcome.ok,
+    linkMs: +result.ms.toFixed(1),
+    requests,
+    helperLoads: host.loads,
+    cacheHits: host.cacheHits,
+    helperLoadMsSum: +host.loadMs.toFixed(1),
+    readMsSum: +host.readMs.toFixed(1),
+    resolveMsSum: +host.resolveMs.toFixed(1),
+    transformOnlyMsSum: +(host.transformMs - host.resolveMs).toFixed(1),
+    swRespondMsSum: +respondMs.toFixed(1),
+    swHopMsPerRequest: +((respondMs - host.loadMs) / Math.max(requests, 1)).toFixed(3),
+    readKB: Math.round(host.readBytes / 1024),
+    servedKB: Math.round(host.servedBytes / 1024),
+    guestResolves: result.stats["resolves"] ?? 0,
+    cacheEntries: host.cacheEntries,
+    cacheKB: Math.round(host.cacheBytes / 1024)
+  };
+}
+
+type TraceEvent = { readonly name?: string; readonly ph?: string; readonly ts?: number; readonly dur?: number; readonly tid?: number; readonly pid?: number; readonly args?: { readonly name?: string } };
+
+/** Per traced thread: busy time (union of its complete events) and time in selected V8 events, in ms. */
+function traceBreakdown(trace: Buffer): string[] {
+  const parsed: unknown = JSON.parse(trace.toString("utf8"));
+  const events: TraceEvent[] = Array.isArray(parsed) ? parsed : typeof parsed === "object" && parsed !== null && "traceEvents" in parsed && Array.isArray(parsed.traceEvents) ? parsed.traceEvents : [];
+  const names = new Map(events.filter((event) => event.name === "thread_name").map((event) => [`${event.pid}:${event.tid}`, event.args?.name ?? "?"]));
+  const byThread = new Map<string, TraceEvent[]>();
+  for (const event of events) {
+    if (event.ph !== "X" || event.dur === undefined || event.ts === undefined) continue;
+    const key = `${event.pid}:${event.tid}`;
+    byThread.set(key, [...(byThread.get(key) ?? []), event]);
+  }
+  const lines: string[] = [];
+  for (const [key, list] of byThread) {
+    const name = names.get(key) ?? key;
+    if (!/DedicatedWorker|ServiceWorker|CrRendererMain/.test(name)) continue;
+    list.sort((a, b) => (a.ts ?? 0) - (b.ts ?? 0));
+    let busy = 0;
+    let end = -Infinity;
+    for (const event of list) {
+      const start = event.ts ?? 0;
+      const stop = start + (event.dur ?? 0);
+      if (stop <= end) continue;
+      busy += stop - Math.max(start, end);
+      end = stop;
+    }
+    const sum = (wanted: string) => list.filter((event) => event.name === wanted).reduce((total, event) => total + (event.dur ?? 0), 0) / 1000;
+    lines.push(`${name} busy ${(busy / 1000).toFixed(1)} ms (v8.compileModule ${sum("v8.compileModule").toFixed(1)}, v8.evaluateModule ${sum("v8.evaluateModule").toFixed(1)}, V8.CompileCode ${sum("V8.CompileCode").toFixed(1)})`);
+  }
+  return lines;
+}
+
+const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "vk-bench-"));
+wideGraph(path.join(scratch, "wide"), 1000);
+const hasVite = fs.existsSync(path.join(project, "node_modules/vite/package.json"));
+console.log(`load average ${os.loadavg().map((value) => value.toFixed(2)).join(" ")}, ${os.cpus().length} cores, ${RUNS} runs per side`);
+const session = await openSession();
+const { page } = session;
+try {
+  await loadTree(page, path.join(scratch, "wide"), `${MOUNT}/wide`);
+  const graphs: Array<[string, string, Parameters<typeof newGuest>[1]]> = [["wide-1001", `${MOUNT}/wide/main.js`, { cwd: `${MOUNT}/wide` }]];
+  if (hasVite) {
+    await loadTree(page, path.join(project, "node_modules"), `${MOUNT}/vite/node_modules`);
+    await page.evaluate((dir) => window.vk.write(`${dir}/package.json`, '{"type":"module"}\n', "entries"), `${MOUNT}/vite`);
+    await page.evaluate((dir) => window.vk.write(`${dir}/entry.js`, 'import * as vite from "vite";\nexport default () => Object.keys(vite).length;\n', "entries"), `${MOUNT}/vite`);
+    graphs.push(["vite-8", `${MOUNT}/vite/entry.js`, { cwd: `${MOUNT}/vite`, platform: "linux", arch: "wasm32", stubAddons: true }]);
+  } else console.log(`vite skipped: no node_modules/vite under ${project}`);
+  const rows: Row[] = [];
+  for (const [graph, entry, options] of graphs) {
+    await measure(session, graph, entry, options, true, -1);
+    for (let run = 0; run < RUNS; run += 1) {
+      for (const cold of [true, false]) {
+        const row = await measure(session, graph, entry, options, cold, run);
+        rows.push(row);
+        console.log(JSON.stringify(row));
+      }
+    }
+    for (const side of ["cold", "warm"]) {
+      const picked = rows.filter((row) => row["graph"] === graph && row["side"] === side);
+      const failures = picked.filter((row) => row["ok"] !== true).length;
+      const stat = (key: string) => median(picked.map((row) => Number(row[key])));
+      const link = stat("linkMs");
+      console.log(
+        `SUMMARY ${graph} ${side}: link ${link.median} ms (min ${link.min}, max ${link.max}, n=${picked.length}, failures ${failures}); ` +
+          `medians: helper load sum ${stat("helperLoadMsSum").median}, read ${stat("readMsSum").median}, resolve ${stat("resolveMsSum").median}, transform ${stat("transformOnlyMsSum").median}, ` +
+          `sw respond sum ${stat("swRespondMsSum").median}, sw hop/request ${stat("swHopMsPerRequest").median} ms, requests ${stat("requests").median}, cache ${stat("cacheEntries").median} entries ${stat("cacheKB").median} KB, read ${stat("readKB").median} KB`
+      );
+    }
+    await measure(session, graph, entry, options, true, -3);
+    const replay = await page.evaluate(() => window.vk.replay());
+    const show = (pass: Record<string, number>) =>
+      `wall ${pass["wallMs"]?.toFixed(1)} ms = read ${pass["readMs"]?.toFixed(1)} + resolve ${pass["resolveMs"]?.toFixed(1)} + transform ${pass["transformOnlyMs"]?.toFixed(1)} + other; ${pass["cacheHits"]} cache hits`;
+    console.log(`REPLAY ${graph}: ${replay.requests} requests one at a time on the helper. cold: ${show(replay.cold)}. warm: ${show(replay.warm)}`);
+    const probeUrl = graph === "vite-8" ? `/__vfs${MOUNT}/vite/node_modules/vite/dist/node/index.js` : `/__vfs${MOUNT}/wide/m1.js`;
+    const hop = await page.evaluate(([url, count]) => window.vk.hopProbe(url, count), [probeUrl, 200] as const);
+    console.log(`HOP ${graph}: serial fetch through the service worker ${hop.fetchMs.toFixed(3)} ms per request, of which the helper ${hop.helperMs.toFixed(3)} ms (warm cache hit)`);
+    await page.evaluate(() => window.vk.resetHost());
+    await session.browser.startTracing(page, { categories: ["v8", "disabled-by-default-v8.compile", "devtools.timeline", "loading", "blink"] });
+    const traced = await measure(session, graph, entry, options, true, -2);
+    const trace = await session.browser.stopTracing();
+    const breakdown = traceBreakdown(trace);
+    console.log(`TRACE ${graph} cold (one traced run, link ${traced["linkMs"]} ms):\n  ${breakdown.join("\n  ")}`);
+  }
+} finally {
+  await session.close();
+  fs.rmSync(scratch, { recursive: true, force: true });
+}

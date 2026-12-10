@@ -48,13 +48,14 @@ export type ModuleEndpoint = {
   handleFetch(event: FetchEventLike): boolean;
   /** Accepts a port grant; returns false for messages that are not one. */
   handleMessage(event: MessageEvent): boolean;
-  readonly stats: { requests: number; portRequests: number; retries: number };
+  /** `respondMs` sums the time from fetch event to response per request; requests overlap. */
+  readonly stats: { requests: number; portRequests: number; retries: number; respondMs: number };
 };
 
 export function createModuleEndpoint(scope: ServiceWorkerScope, options: EndpointOptions = {}): ModuleEndpoint {
   const replyTimeoutMs = options.replyTimeoutMs ?? 10_000;
   const portTimeoutMs = options.portTimeoutMs ?? 10_000;
-  const stats = { requests: 0, portRequests: 0, retries: 0 };
+  const stats = { requests: 0, portRequests: 0, retries: 0, respondMs: 0 };
   const pending = new Map<number, (reply: LoadReply) => void>();
   let port: MessagePort | undefined;
   let waiting: PromiseWithResolvers<MessagePort> | undefined;
@@ -107,6 +108,15 @@ export function createModuleEndpoint(scope: ServiceWorkerScope, options: Endpoin
   };
 
   const respond = async (url: URL): Promise<Response> => {
+    const started = performance.now();
+    try {
+      return await answer(url);
+    } finally {
+      stats.respondMs += performance.now() - started;
+    }
+  };
+
+  const answer = async (url: URL): Promise<Response> => {
     stats.requests += 1;
     const request = { pathname: url.pathname, search: url.search };
     try {

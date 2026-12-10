@@ -13,6 +13,7 @@ import { ModuleHost } from "../../src/helper/module-host.ts";
 import { asyncKernelFs } from "../../src/kernel-fs.ts";
 import { Resolver } from "../../src/resolver/resolver.ts";
 import type { FsChange } from "../../src/resolver/resolver.ts";
+import type { ModuleRequest, ModuleResponse } from "../../src/helper/module-host.ts";
 import type { GuestInit, GuestResult, GuestRun } from "./guest.ts";
 
 const { at: AT, open: O } = SYSCALL_FLAGS;
@@ -22,13 +23,22 @@ type PackEntry = { readonly p: string; readonly k: "d" | "f" | "l"; readonly n?:
 
 let kernel: KernelWorkerClient | undefined;
 let sys: AsyncSys | undefined;
-let host: ModuleHost | undefined;
+/** Records every request it answers, so a benchmark can replay the same list serially. */
+class RecordingHost extends ModuleHost {
+  readonly requests: ModuleRequest[] = [];
+  override load(request: ModuleRequest): Promise<ModuleResponse> {
+    this.requests.push({ pathname: request.pathname, search: request.search });
+    return super.load(request);
+  }
+}
+
+let host: RecordingHost | undefined;
 let disconnect: (() => void) | undefined;
 const guests = new Map<number, Worker>();
 let nextGuest = 1;
 let nextRun = 1;
 
-function booted(): { readonly kernel: KernelWorkerClient; readonly sys: AsyncSys; readonly host: ModuleHost } {
+function booted(): { readonly kernel: KernelWorkerClient; readonly sys: AsyncSys; readonly host: RecordingHost } {
   if (kernel === undefined || sys === undefined || host === undefined) throw new Error("vk.boot() first");
   return { kernel, sys, host };
 }
@@ -69,7 +79,7 @@ const vk = {
     kernel = client;
     sys = asyncSys(new AsyncClient(attachChannel((await client.spawn()).endpoint)));
     const files = asyncKernelFs(sys);
-    host = new ModuleHost({ files, resolver: new Resolver() });
+    host = new RecordingHost({ files, resolver: new Resolver() });
     const container = navigator.serviceWorker;
     disconnect = connectServiceWorker(host, container);
     await container.register("/sw.js", { type: "module", scope: "/" });
@@ -161,25 +171,54 @@ const vk = {
     return { ...helper.timings, served: Object.fromEntries(helper.served), cacheEntries: helper.cacheEntries, cacheBytes: helper.cacheBytes };
   },
 
+  /**
+   * Replays the requests the current helper answered, one at a time, on a fresh helper: the
+   * phase timings are then exclusive. Runs the list twice, cold then warm.
+   */
+  async replay(): Promise<{ readonly requests: number; readonly cold: Record<string, number>; readonly warm: Record<string, number> }> {
+    const { sys: target, host: recorded } = booted();
+    const replayed = new ModuleHost({ files: asyncKernelFs(target), resolver: new Resolver() });
+    const pass = async () => {
+      Object.assign(replayed.timings, { loads: 0, loadMs: 0, cacheHits: 0, readMs: 0, resolveMs: 0, transformMs: 0, readBytes: 0, servedBytes: 0 });
+      const started = performance.now();
+      for (const request of recorded.requests) await replayed.load(request);
+      return { wallMs: performance.now() - started, ...replayed.timings, transformOnlyMs: replayed.timings.transformMs - replayed.timings.resolveMs };
+    };
+    const cold = await pass();
+    const warm = await pass();
+    return { requests: recorded.requests.length, cold, warm };
+  },
+
+  /** Serial fetches of one module URL through the service worker, against the helper's own time for the same loads. */
+  async hopProbe(url: string, count: number): Promise<{ readonly fetchMs: number; readonly helperMs: number }> {
+    const { host: helper } = booted();
+    await (await fetch(url)).arrayBuffer();
+    const helperBefore = helper.timings.loadMs;
+    const started = performance.now();
+    for (let at = 0; at < count; at += 1) await (await fetch(url)).arrayBuffer();
+    return { fetchMs: (performance.now() - started) / count, helperMs: (helper.timings.loadMs - helperBefore) / count };
+  },
+
   resetHostStats(): void {
     const { host: helper } = booted();
     Object.assign(helper.timings, { loads: 0, loadMs: 0, cacheHits: 0, readMs: 0, resolveMs: 0, transformMs: 0, readBytes: 0, servedBytes: 0 });
     helper.served.clear();
+    helper.requests.length = 0;
   },
 
   /** A new helper with empty caches, granted to the service worker in place of the old one. */
   resetHost(): void {
     const { sys: target } = booted();
     disconnect?.();
-    host = new ModuleHost({ files: asyncKernelFs(target), resolver: new Resolver() });
+    host = new RecordingHost({ files: asyncKernelFs(target), resolver: new Resolver() });
     disconnect = connectServiceWorker(host, navigator.serviceWorker);
   },
 
-  swStats(): Promise<{ readonly id: string; readonly requests: number; readonly portRequests: number; readonly retries: number }> {
+  swStats(): Promise<{ readonly id: string; readonly requests: number; readonly portRequests: number; readonly retries: number; readonly respondMs: number }> {
     const controller = navigator.serviceWorker.controller;
     if (controller === null) throw new Error("page is not controlled");
     const channel = new MessageChannel();
-    const reply = new Promise<{ id: string; requests: number; portRequests: number; retries: number }>((resolve) => {
+    const reply = new Promise<{ id: string; requests: number; portRequests: number; retries: number; respondMs: number }>((resolve) => {
       channel.port1.onmessage = (event) => resolve(event.data);
     });
     controller.postMessage({ type: "vk-test-stats" }, [channel.port2]);

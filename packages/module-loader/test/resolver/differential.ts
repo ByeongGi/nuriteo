@@ -34,11 +34,12 @@ export function format(pair: Pair, outcome: ResolveOutcome): Answer {
   return { ok: true, value: url.href };
 }
 
-export function askNode(pairs: readonly Pair[], env: NodeJS.ProcessEnv = process.env): Answer[] {
+export function askNode(pairs: readonly Pair[], cwd: string = process.cwd()): Answer[] {
   const run = spawnSync(process.execPath, ["--expose-internals", "--no-warnings", new URL("./oracle.ts", import.meta.url).pathname], {
     input: JSON.stringify(pairs),
     maxBuffer: 1 << 30,
-    env: { ...env, NODE_PATH: "" }
+    cwd,
+    env: { ...process.env, NODE_PATH: "" }
   });
   if (run.status !== 0) throw new Error(`oracle failed: ${run.stderr.toString()}`);
   return JSON.parse(run.stdout.toString());

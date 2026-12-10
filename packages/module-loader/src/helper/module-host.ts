@@ -259,7 +259,9 @@ export class ModuleHost {
     // A source the lexer rejects goes to the engine unchanged, so the SyntaxError is the engine's own.
     if ("error" in parsed) return javascript(`${source}\n//# sourceURL=${pathToFileUrl(path).href}`);
     const scan: EsmScan = scanEsm(parsed.imports);
-    const targets = await Promise.all(scan.statics.map((site) => this.#staticTarget(site, path)));
+    // One at a time: the syscall client runs calls in order anyway, and this keeps phase timings exclusive.
+    const targets: StaticTarget[] = [];
+    for (const site of scan.statics) targets.push(await this.#staticTarget(site, path));
     return javascript(renderEsm(source, scan, targets, { path, url: moduleUrl({ kind: "module", path, search }) }));
   }
 
@@ -291,12 +293,11 @@ export class ModuleHost {
 
   async #wasm(path: string, bytes: Uint8Array): Promise<ModuleResponse> {
     const shape = readWasmInterface(bytes);
-    const imports = await Promise.all(
-      shape.importModules.map(async (module) => {
-        const target = await this.#staticTarget({ specifier: module, start: 0, end: 0, statementEnd: 0, attributes: null, phase: null }, path);
-        return { module, url: target.url };
-      })
-    );
+    const imports: { module: string; url: string }[] = [];
+    for (const module of shape.importModules) {
+      const target = await this.#staticTarget({ specifier: module, start: 0, end: 0, statementEnd: 0, attributes: null, phase: null }, path);
+      imports.push({ module, url: target.url });
+    }
     return javascript(wasmFacade(moduleUrl({ kind: "raw", path }), imports, shape.exports));
   }
 }
