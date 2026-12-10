@@ -1,4 +1,6 @@
 import type { UtilityTable } from "./registry.ts";
 
 /** This group's utilities by name; each module loads on first use. */
-export const SEARCH_UTILITIES: UtilityTable = {};
+export const SEARCH_UTILITIES: UtilityTable = {
+  grep: async () => (await import("./grep.ts")).default
+};
