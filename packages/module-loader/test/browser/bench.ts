@@ -147,8 +147,17 @@ try {
     const probeUrl = graph === "vite-8" ? `/__vfs${MOUNT}/vite/node_modules/vite/dist/node/index.js` : `/__vfs${MOUNT}/wide/m1.js`;
     const hop = await page.evaluate(([url, count]) => window.vk.hopProbe(url, count), [probeUrl, 200] as const);
     console.log(`HOP ${graph}: serial fetch through the service worker ${hop.fetchMs.toFixed(3)} ms per request, of which the helper ${hop.helperMs.toFixed(3)} ms (warm cache hit)`);
+    if (graph === "vite-8") {
+      for (const file of ["@rolldown/binding-wasm32-wasi/rolldown-binding.wasm32-wasi.wasm", "vite/dist/node/chunks/node.js"]) {
+        const probe = await page.evaluate((target) => window.vk.largeFileProbe(target), `${MOUNT}/vite/node_modules/${file}`);
+        console.log(
+          `LARGE ${file}: ${(probe.bytes / 1e6).toFixed(2)} MB; helper raw ${probe.helperRawMs.toFixed(1)} ms (read through syscalls ${probe.helperReadMs.toFixed(1)} ms, ${(probe.bytes / 1e6 / (probe.helperReadMs / 1000)).toFixed(0)} MB/s), ` +
+            `fetch through the service worker ${probe.fetchRawMs.toFixed(1)} ms, served as a transformed module ${probe.helperModuleMs.toFixed(1)} ms`
+        );
+      }
+    }
     await page.evaluate(() => window.vk.resetHost());
-    await session.browser.startTracing(page, { categories: ["v8", "disabled-by-default-v8.compile", "devtools.timeline", "loading", "blink"] });
+    await session.browser.startTracing(page, { categories: ["toplevel", "v8", "disabled-by-default-v8.compile", "devtools.timeline", "loading", "blink"] });
     const traced = await measure(session, graph, entry, options, true, -2);
     const trace = await session.browser.stopTracing();
     const breakdown = traceBreakdown(trace);

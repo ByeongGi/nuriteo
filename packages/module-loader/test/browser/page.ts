@@ -199,6 +199,24 @@ const vk = {
     return { fetchMs: (performance.now() - started) / count, helperMs: (helper.timings.loadMs - helperBefore) / count };
   },
 
+  /** One large file through the helper and through the service worker: the copy-heavy path. */
+  async largeFileProbe(path: string): Promise<{ readonly bytes: number; readonly helperRawMs: number; readonly helperReadMs: number; readonly fetchRawMs: number; readonly helperModuleMs: number }> {
+    const { host: helper } = booted();
+    const raw = new URL(`/__vfs-raw${path}`, location.origin);
+    const module = new URL(`/__vfs${path}`, location.origin);
+    let started = performance.now();
+    const readBefore = helper.timings.readMs;
+    const response = await helper.load({ pathname: raw.pathname, search: "" });
+    const helperRawMs = performance.now() - started;
+    const helperReadMs = helper.timings.readMs - readBefore;
+    started = performance.now();
+    await (await fetch(raw)).arrayBuffer();
+    const fetchRawMs = performance.now() - started;
+    started = performance.now();
+    await helper.load({ pathname: module.pathname, search: "" });
+    return { bytes: response.body.byteLength, helperRawMs, helperReadMs, fetchRawMs, helperModuleMs: performance.now() - started };
+  },
+
   resetHostStats(): void {
     const { host: helper } = booted();
     Object.assign(helper.timings, { loads: 0, loadMs: 0, cacheHits: 0, readMs: 0, resolveMs: 0, transformMs: 0, readBytes: 0, servedBytes: 0 });

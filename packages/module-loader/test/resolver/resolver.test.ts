@@ -6,6 +6,7 @@ import path from "node:path";
 import { Resolver } from "../../src/resolver/resolver.ts";
 import type { ResolveOutcome } from "../../src/resolver/resolver.ts";
 import { parseRange, satisfies } from "../../src/substitution/semver.ts";
+import { parseSubstitutionTable, substitutionEnvironment } from "../../src/substitution/table.ts";
 import { hostFs } from "../host-fs.ts";
 import { check } from "../report.ts";
 import { askNode, compare, format, NODE_DEFAULT_CONDITIONS } from "./differential.ts";
@@ -74,14 +75,30 @@ function filePath(outcome: ResolveOutcome): string {
     assert.match(wrongVersion.message, /esbuild-wasm@0\.25\.0 is installed but 0\.27\.0 is required\. Install it with: npm install esbuild-wasm@0\.27\.0$/);
     assert.equal(filePath(resolver.resolveSync({ specifier: "rollup", parent, mode }, hostFs)), path.join(root, "node_modules/rollup/index.js"), "rollup 3 is outside the entry's range");
     assert.equal(filePath(resolver.resolveSync({ specifier: "@swc/core", parent, mode }, hostFs)), path.join(root, "node_modules/@swc/wasm/wasm.js"));
-    assert.equal(failure(resolver.resolveSync({ specifier: "@swc/core/inner.js", parent, mode }, hostFs)).code, mode === "import" ? "ERR_PACKAGE_PATH_NOT_EXPORTED" : "ERR_PACKAGE_PATH_NOT_EXPORTED", "a subpath goes through the replacement's exports");
+    assert.equal(failure(resolver.resolveSync({ specifier: "@swc/core/inner.js", parent, mode }, hostFs)).code, "ERR_PACKAGE_PATH_NOT_EXPORTED", "a subpath goes through the replacement's exports");
   }
   const fromInside = path.join(root, "node_modules/@swc/core/index.js");
   assert.equal(filePath(resolver.resolveSync({ specifier: "@swc/core", parent: fromInside, mode: "require" }, hostFs)), fromInside, "a package's own files are not redirected");
   fs.writeFileSync(path.join(root, "node_modules/esbuild-wasm/package.json"), pkg("esbuild-wasm", "0.27.0"));
   resolver.invalidate({ kind: "content", path: path.join(root, "node_modules/esbuild-wasm/package.json") });
   assert.equal(filePath(resolver.resolveSync({ specifier: "esbuild", parent, mode: "import" }, hostFs)), path.join(root, "node_modules/esbuild-wasm/index.js"));
-  check("substitution: missing and wrong-version replacements fail with the install command; ranges, subpaths and self files respected");
+  const envModules = path.join(root, "env/node_modules");
+  const provided = new Resolver({
+    substitutions: parseSubstitutionTable(
+      [{ package: "lightningcss", versions: "*", replacement: { package: "lightningcss-wasm", versions: "^1", from: envModules }, env: { LIGHTNINGCSS_WASM: "1" }, reason: "test" }],
+      (text) => parseRange(text) !== null
+    )
+  });
+  assert.match(failure(provided.resolveSync({ specifier: "lightningcss", parent, mode: "import" }, hostFs)).message, /lightningcss-wasm is not in .*env\/node_modules, where the environment is configured to provide it\.$/);
+  fs.mkdirSync(path.join(envModules, "lightningcss-wasm"), { recursive: true });
+  fs.writeFileSync(path.join(envModules, "lightningcss-wasm/package.json"), pkg("lightningcss-wasm", "1.30.1"));
+  fs.writeFileSync(path.join(envModules, "lightningcss-wasm/index.js"), "");
+  provided.invalidate({ kind: "entries", path: path.join(envModules, "lightningcss-wasm") });
+  for (const mode of ["import", "require"] as const) {
+    assert.equal(filePath(provided.resolveSync({ specifier: "lightningcss", parent, mode }, hostFs)), path.join(envModules, "lightningcss-wasm/index.js"), `${mode} finds the environment's copy`);
+  }
+  assert.deepEqual(substitutionEnvironment(provided.substitutions ?? new Map()), { LIGHTNINGCSS_WASM: "1" });
+  check("substitution: missing and wrong-version replacements fail with the install command; ranges, subpaths, self files and an environment-provided node_modules respected");
   fs.rmSync(root, { recursive: true });
 }
 

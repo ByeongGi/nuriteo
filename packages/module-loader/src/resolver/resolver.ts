@@ -293,15 +293,25 @@ export class Resolver {
     return { entry, replacement: entry.replacement.package + subpath.slice(1), originalVersion };
   }
 
+  /** The file the replacement resolves from: the importer, or a module beside the environment's `from` directory. */
+  #replacementParent(plan: SubstitutionPlan, parentPath: string): string {
+    const from = plan.entry.replacement.from;
+    return from === undefined ? parentPath : `${dirname(from)}/.vk-substitute.js`;
+  }
+
   /** Throws when the replacement is missing or the wrong version; the message carries the install command. */
   *#checkReplacement(plan: SubstitutionPlan, parentPath: string, error: ResolutionError | undefined): Effect<void> {
     const { entry, originalVersion } = plan;
     const wanted = entry.replacement.versions === "=" ? originalVersion : entry.replacement.versions;
-    const installed = yield* this.#installed(entry.replacement.package, dirname(parentPath));
+    const installed = yield* this.#installed(entry.replacement.package, dirname(this.#replacementParent(plan, parentPath)));
     const install = `npm install ${entry.replacement.package}${wanted === undefined || wanted === "*" ? "" : `@${wanted}`}`;
     const why = `"${entry.package}" is replaced by "${entry.replacement.package}" in the browser kernel: ${entry.reason}`;
     if (installed === null) {
-      throw new ResolutionError({ code: "ERR_VK_SUBSTITUTE_NOT_INSTALLED", errorClass: "Error", message: `${why}\n${entry.replacement.package} is not installed. Install it with: ${install}` });
+      const missing =
+        entry.replacement.from === undefined
+          ? `${entry.replacement.package} is not installed. Install it with: ${install}`
+          : `${entry.replacement.package} is not in ${entry.replacement.from}, where the environment is configured to provide it.`;
+      throw new ResolutionError({ code: "ERR_VK_SUBSTITUTE_NOT_INSTALLED", errorClass: "Error", message: `${why}\n${missing}` });
     }
     const range = wanted === undefined ? null : parseRange(wanted);
     if (installed.version !== undefined && range !== null && !satisfies(installed.version, range)) {
@@ -321,7 +331,7 @@ export class Resolver {
     if (plan === undefined) return undefined;
     let resolved: URL;
     try {
-      resolved = yield* packageResolve(this.#state(false), plan.replacement, base, this.#importConditions);
+      resolved = yield* packageResolve(this.#state(false), plan.replacement, pathToFileUrl(this.#replacementParent(plan, parentPath)), this.#importConditions);
     } catch (error) {
       if (!(error instanceof ResolutionError)) throw error;
       yield* this.#checkReplacement(plan, parentPath, error);
@@ -337,7 +347,7 @@ export class Resolver {
     if (plan === undefined) return undefined;
     let result;
     try {
-      result = yield* resolveFilename(this.#state(false), plan.replacement, parent, conditions, this.#globalPaths);
+      result = yield* resolveFilename(this.#state(false), plan.replacement, { ...parent, filename: this.#replacementParent(plan, parent.filename) }, conditions, this.#globalPaths);
     } catch (error) {
       if (!(error instanceof ResolutionError)) throw error;
       yield* this.#checkReplacement(plan, parent.filename, error);

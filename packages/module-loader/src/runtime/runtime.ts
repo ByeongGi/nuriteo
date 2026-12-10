@@ -35,6 +35,17 @@ export class RequireEsmNotLoadedError extends Error {
   }
 }
 
+/** The calls generated code makes; see transform/esm.ts and transform/facades.ts for the call sites. */
+export type RuntimeHooks = {
+  readonly dynamicImport: (specifier: unknown, options: unknown, parent: Filename) => Promise<object>;
+  readonly meta: (parent: Filename) => ImportMetaObject;
+  readonly register: (path: Filename, namespace: object) => void;
+  readonly commonJsNamespace: (path: Filename, names: readonly string[]) => unknown[];
+  readonly builtinNamespace: (name: string, names: readonly string[]) => unknown[];
+  readonly requireJson: (path: Filename) => unknown;
+  readonly instantiateWasm: (url: string, imports: WebAssembly.Imports) => Promise<WebAssembly.WebAssemblyInstantiatedSource>;
+};
+
 export type RuntimeOptions = {
   readonly fs: SyncFs;
   readonly resolver: Resolver;
@@ -118,12 +129,14 @@ export class EsmRuntime implements EsmLoader {
     return this;
   }
 
-  /** The object transformed code calls; methods are bound so they can be passed around. */
-  hooks(): Readonly<Record<string, (...args: never[]) => unknown>> {
+  /** The object transformed code calls as `__vk_rt`. */
+  hooks(): RuntimeHooks {
     return {
       dynamicImport: (specifier: unknown, options: unknown, parent: string) => this.importModule(String(specifier), parent, options),
       meta: (parent: string) => this.meta(parent),
-      register: (path: string, namespace: object) => this.#namespaces.set(path, namespace),
+      register: (path: string, namespace: object) => {
+        this.#namespaces.set(path, namespace);
+      },
       commonJsNamespace: (path: string, names: readonly string[]) => {
         const exports = this.#commonJs.requireFile(path);
         return [exports, ...propertyValues(exports, names)];
