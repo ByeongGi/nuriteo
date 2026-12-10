@@ -69,6 +69,7 @@ for (const group of groups) {
     fs.mkdirSync(path.join(casesDir, id));
     fs.writeFileSync(path.join(casesDir, id, "script"), entry.script);
     if (entry.stdin !== undefined) fs.writeFileSync(path.join(casesDir, id, "stdin"), entry.stdin);
+    fs.writeFileSync(path.join(casesDir, id, "shell"), entry.shell ?? "sh");
     ids.set(id, { group: group.name, name: entry.name, hash: caseHash(entry) });
   }
 }
@@ -89,7 +90,8 @@ for id in *; do
   [ -f "/work/cases/$id/stdin" ] && in=/work/cases/$id/stdin
   s=$(cat "/work/cases/$id/script"; printf x)
   s=\${s%x}
-  (cd "$w" && exec env -i ${env} timeout -k 2 10 sh -c "$s") <"$in" >/tmp/o 2>/tmp/e
+  shell=$(cat "/work/cases/$id/shell")
+  (cd "$w" && exec env -i ${env} timeout -k 2 10 "$shell" -c "$s") <"$in" >/tmp/o 2>/tmp/e
   printf '@@CASE %s %s\\n' "$id" "$?"
   base64 -w0 /tmp/o
   printf '\\n'

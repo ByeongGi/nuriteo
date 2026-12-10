@@ -11,6 +11,8 @@ export type Case = {
   readonly script: string;
   readonly stdin?: string;
   readonly stderr?: "exact";
+  /** The interpreter: `sh` (dash) unless the case is about bash mode. */
+  readonly shell?: "bash";
 };
 
 /** A case the kernel side is known to answer differently, and why; kept honest by the runner. */
@@ -33,7 +35,7 @@ const CASES_DIR = new URL("./cases/", import.meta.url);
 export const EXPECTED_DIR = new URL("./expected/", import.meta.url);
 
 export function caseHash(entry: Case): string {
-  return createHash("sha256").update(`${entry.script}\0${entry.stdin ?? ""}`).digest("hex").slice(0, 16);
+  return createHash("sha256").update(`${entry.shell ?? ""}${entry.script}\0${entry.stdin ?? ""}`).digest("hex").slice(0, 16);
 }
 
 /** The case's directory name: the same on both sides, so printed paths agree. */

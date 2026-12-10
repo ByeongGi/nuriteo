@@ -562,11 +562,15 @@ export class Shell implements ExpandHost {
           return expr.op === "!=" ? !matched : matched;
         }
         if (expr.op === "=~") {
-          const { compileRegex } = await import("../coreutils/lib/regex.ts");
-          const source = await this.expander.string(expr.right);
-          const regex = compileRegex(source, { extended: true });
-          const match = regex.exec(left);
-          return match !== null;
+          const { parseRegex, RegexError } = await import("../coreutils/lib/regex.ts");
+          const { utf8Bin } = await import("../coreutils/lib/bytes.ts");
+          try {
+            const regex = parseRegex(utf8Bin(await this.expander.string(expr.right)), { extended: true });
+            return new RegExp(regex.alternatives.join("|")).test(utf8Bin(left));
+          } catch (error) {
+            if (error instanceof RegexError) return false;
+            throw error;
+          }
         }
         const right = await this.expander.string(expr.right);
         if (expr.op === "<") return left < right;
@@ -579,7 +583,7 @@ export class Shell implements ExpandHost {
   /** `test` with the shell's dialect; the engine is shared with /usr/bin/test. */
   async runTest(args: readonly string[]): Promise<number> {
     const { evaluateTest } = await import("../coreutils/lib/test.ts");
-    return evaluateTest(args, this.sys, "dash", (message) => this.error(`test: ${message}`));
+    return evaluateTest(args, this.sys, this.bash ? "gnu" : "dash", (message) => this.error(`test: ${message}`));
   }
 
   // ---- simple commands ----

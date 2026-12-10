@@ -74,8 +74,9 @@ async function runCase(lane: HostProcess, id: string, entry: Case): Promise<Outc
   await materialize(sys, dir);
   const input = `${IO}/${id}.in`;
   await writeFile(sys, input, entry.stdin ?? "");
-  const pid = await sys.nuriteo_spawn(AT.AT_FDCWD, "/bin/sh", {
-    argv: ["sh", "-c", entry.script],
+  const shell = entry.shell ?? "sh";
+  const pid = await sys.nuriteo_spawn(AT.AT_FDCWD, `/bin/${shell}`, {
+    argv: [shell, "-c", entry.script],
     envp: Object.entries(ENV).map(([name, value]) => `${name}=${value}`),
     pgroup: 0,
     sigdefault: ALL_SIGNALS,

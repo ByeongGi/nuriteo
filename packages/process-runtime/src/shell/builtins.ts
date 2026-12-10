@@ -131,9 +131,9 @@ function declare(shell: Shell, name: "export" | "readonly", args: readonly strin
 
 function printOptions(shell: Shell, reusable: boolean): void {
   const lines = OPTION_NAMES.map((name) =>
-    reusable ? `set ${shell.options[name] ? "-o" : "+o"} ${name}\n` : `${name.padEnd(16)}${shell.options[name] ? "on" : "off"}\n`
+    reusable ? `set ${shell.options[name] ? "-o" : "+o"} ${name}\n` : shell.bash ? `${name.padEnd(15)}\t${shell.options[name] ? "on" : "off"}\n` : `${name.padEnd(16)}${shell.options[name] ? "on" : "off"}\n`
   );
-  shell.write(1, reusable ? lines.join("") : `Current option settings\n${lines.join("")}`);
+  shell.write(1, reusable || shell.bash ? lines.join("") : `Current option settings\n${lines.join("")}`);
 }
 
 /** Applies `-e`, `+o name` and friends; returns the index of the first non-option argument. */
