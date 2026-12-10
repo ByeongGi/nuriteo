@@ -40,12 +40,15 @@ export async function hostProcess(client: KernelWorkerClient): Promise<HostProce
   return { pid: opened.task, sys, reader };
 }
 
+/** Workers kept loaded per test machine: a Node worker spends about 60 ms loading the runner's modules. */
+export const TEST_WARM = 4;
+
 /** Boots a kernel whose runner is `entry`, with a placeholder at each of `programs`; every runner gets `shared`, and `warm` workers wait loaded. */
-export async function bootMachine(entry: URL = PROCESS_WORKER, programs: readonly string[] = [...PROGRAMS.keys()], shared?: unknown, warm?: number): Promise<Machine> {
+export async function bootMachine(entry: URL = PROCESS_WORKER, programs: readonly string[] = [...PROGRAMS.keys()], shared?: unknown, warm = TEST_WARM): Promise<Machine> {
   if (!fs.existsSync(KERNEL_WASM)) throw new Error(`${KERNEL_WASM.pathname} is missing; run pnpm build:kernel-wasm`);
   const worker = new Worker(new URL("../../browser-host/src/kernel/kernel-worker.ts", import.meta.url));
   const client = new KernelWorkerClient({ postMessage: (command) => worker.postMessage(command), onMessage: (listener) => worker.on("message", listener) });
-  await client.boot(new Uint8Array(fs.readFileSync(KERNEL_WASM)), { runner: { entry: entry.href, programs, shared, ...(warm === undefined ? {} : { warm }) } });
+  await client.boot(new Uint8Array(fs.readFileSync(KERNEL_WASM)), { runner: { entry: entry.href, programs, shared, warm } });
   const { pid, sys: shell, reader } = await hostProcess(client);
   for (const fd of [0, 1, 2]) {
     if ((await shell.openat(AT.AT_FDCWD, "/dev/null", O.O_RDWR, 0)) !== fd) throw new Error(`the shell's /dev/null landed off fd ${fd}`);
