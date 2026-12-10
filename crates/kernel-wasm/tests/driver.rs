@@ -167,3 +167,33 @@ fn a_call_can_park_and_finish_within_its_own_submit() {
         "the parked read drained the pipe, so the write finished before submit returned"
     );
 }
+
+#[test]
+fn a_header_that_claims_more_than_was_submitted_never_reaches_older_bytes() {
+    let mut driver = Driver::new(TestHost::default());
+    let path = b"/workspace\0";
+    let long = FrameBuilder::new(nr::NEWFSTATAT, 1)
+        .arg(0, -100)
+        .input(1, path)
+        .output(2, 4096)
+        .arg(3, 0)
+        .build();
+    assert_eq!(done(&mut driver, 1, &long).0, 0);
+
+    let mut short = FrameBuilder::new(nr::NEWFSTATAT, 1)
+        .arg(0, -100)
+        .input(1, path)
+        .output(2, 128)
+        .arg(3, 0)
+        .build();
+    let claimed = u32::try_from(long.len() - 80 - path.len()).expect("fits");
+    short[76..80].copy_from_slice(&claimed.to_le_bytes());
+    assert_eq!(
+        done(&mut driver, 1, &short).0,
+        errno(Errno::EINVAL),
+        "the kernel sees only the submitted bytes, not the longer buffer behind them"
+    );
+
+    let (ret, _) = done(&mut driver, 1, &FrameBuilder::new(nr::GETPID, 1).build());
+    assert_eq!(ret, 1, "a short frame after a long one");
+}

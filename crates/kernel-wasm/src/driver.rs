@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
-use system_core::abi::{Errno, FRAME_HEADER_LENGTH, FRAME_MAX_DATA_LENGTH, frame_output};
+use system_core::abi::{Errno, FRAME_HEADER_LENGTH, FRAME_MAX_DATA_LENGTH};
 use system_core::host::Host;
 use system_core::wait::{Reply, Slot, SysOutcome};
 use system_core::{Kernel, ProcessImage, TaskId};
@@ -41,19 +41,28 @@ pub fn slot_to_raw(slot: Slot) -> u32 {
     }
 }
 
+fn length_field(frame: &[u8], at: usize) -> usize {
+    frame
+        .get(at..at + 4)
+        .and_then(|bytes| bytes.try_into().ok())
+        .map_or(usize::MAX, |bytes| {
+            usize::try_from(u32::from_le_bytes(bytes)).unwrap_or(usize::MAX)
+        })
+}
+
 /// The byte length a frame's header claims, or `usize::MAX` when the header is cut short.
 fn claimed_length(frame: &[u8]) -> usize {
-    let field = |at: usize| {
-        frame
-            .get(at..at + 4)
-            .and_then(|bytes| bytes.try_into().ok())
-            .map_or(usize::MAX, |bytes| {
-                usize::try_from(u32::from_le_bytes(bytes)).unwrap_or(usize::MAX)
-            })
-    };
     FRAME_HEADER_LENGTH
-        .saturating_add(field(FRAME_IN_LEN))
-        .saturating_add(field(FRAME_OUT_LEN))
+        .saturating_add(length_field(frame, FRAME_IN_LEN))
+        .saturating_add(length_field(frame, FRAME_OUT_LEN))
+}
+
+/// The output region the header names, or nothing when the header claims more than the frame
+/// holds: the kernel rejected such a frame, and its reply carries no output.
+fn output_region(frame: &[u8]) -> &[u8] {
+    let start = FRAME_HEADER_LENGTH.saturating_add(length_field(frame, FRAME_IN_LEN));
+    let end = start.saturating_add(length_field(frame, FRAME_OUT_LEN));
+    frame.get(start..end).unwrap_or_default()
 }
 
 const FRAME_IN_LEN: usize = 72;
@@ -201,11 +210,7 @@ impl Driver {
             task: finished.task,
             slot: finished.slot,
             ret: finished.ret,
-            output: if frame.is_empty() {
-                frame
-            } else {
-                frame_output(frame)
-            },
+            output: output_region(frame),
             frame,
         })
     }

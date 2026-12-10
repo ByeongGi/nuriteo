@@ -47,6 +47,7 @@ export type GuestScript =
   | "bench"
   | "hostWalk"
   | "files"
+  | "overclaim"
   | "readText"
   | "tails"
   | "writeText"
