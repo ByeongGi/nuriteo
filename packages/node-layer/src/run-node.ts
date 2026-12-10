@@ -18,6 +18,7 @@ import { substitutionEnvironment } from "../../module-loader/src/substitution/ta
 import { BindingRegistry } from "./registry.ts";
 import { SignalRouter } from "./signal-router.ts";
 import { PortHub } from "./bindings/messaging.ts";
+import type { MessageCodec } from "./bindings/port-inbox.ts";
 import { LocalEnv, ProcessEnv, SharedEnv } from "./env.ts";
 import { mainThreadShared, parseThreadPayload, ThreadClient } from "./threads.ts";
 import type { ThreadRole, Threads } from "./threads.ts";
@@ -74,6 +75,38 @@ function holdLoopForWasm(loop: Loop): void {
     Object.defineProperty(held, "length", { value: original.length });
     Object.defineProperty(wasm, name, { value: held, writable: true, configurable: true, enumerable: false });
   }
+}
+
+/**
+ * Inbox messages go through Node's own v8 Serializer: the plain one, which writes typed arrays as
+ * the engine's clone does, so a Buffer arrives as a Uint8Array. Loaded once Node's lib can be.
+ */
+const codecs = new WeakMap<Runtime, MessageCodec>();
+function messageCodec(runtime: Runtime): MessageCodec | undefined {
+  const cached = codecs.get(runtime);
+  if (cached !== undefined || runtime.requireBuiltin === undefined) return cached;
+  type Serializer = { writeHeader(): void; writeValue(value: unknown): void; releaseBuffer(): Uint8Array };
+  type Deserializer = { readHeader(): void; readValue(): unknown };
+  const v8 = runtime.requireBuiltin("v8") as { Serializer: new () => Serializer; Deserializer: new (bytes: Uint8Array) => Deserializer };
+  const codec: MessageCodec = {
+    encode(value) {
+      try {
+        const serializer = new v8.Serializer();
+        serializer.writeHeader();
+        serializer.writeValue(value);
+        return serializer.releaseBuffer();
+      } catch {
+        return undefined;
+      }
+    },
+    decode(bytes) {
+      const deserializer = new v8.Deserializer(bytes);
+      deserializer.readHeader();
+      return deserializer.readValue();
+    }
+  };
+  codecs.set(runtime, codec);
+  return codec;
 }
 
 function symbolTable(entries: readonly (readonly [string, string])[], key: "name" | "description"): SymbolTable {
@@ -214,7 +247,7 @@ export function runNode(options: RunNodeOptions): void {
   const threads: Threads = {
     role,
     shared: worker?.shared ?? mainThreadShared(sys.getpid(), Math.random().toString(36).slice(2)),
-    ports: host.ports === undefined ? undefined : new PortHub({ host, loop, perIsolateSymbols, perContextExports, privateSymbols }, host.ports),
+    ports: host.ports === undefined ? undefined : new PortHub({ host, loop, perIsolateSymbols, perContextExports, privateSymbols, codec: () => messageCodec(runtime) }, host.ports),
     client: new ThreadClient(context.host),
     shareEnv: () => env.share()
   };

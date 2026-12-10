@@ -21,6 +21,8 @@ export type ThreadPayload = {
   readonly isInternal: boolean;
   readonly shared: ThreadShared;
   readonly envPort: object;
+  /** The inboxes of `envPort`, which the parent made with it. */
+  readonly envBoxes: readonly [SharedArrayBuffer, SharedArrayBuffer] | null;
 };
 
 /** Which thread of its process a runtime is. */
@@ -41,7 +43,7 @@ const strings = (value: unknown): value is string[] => Array.isArray(value) && v
 /** Checks a thread's payload; it crossed two thread boundaries as plain data. */
 export function parseThreadPayload(value: unknown): ThreadPayload {
   if (typeof value !== "object" || value === null) throw new TypeError("thread payload must be an object");
-  const { threadId, name, env, execArgv, resourceLimits, isInternal, shared, envPort } = value as Record<string, unknown>;
+  const { threadId, name, env, execArgv, resourceLimits, isInternal, shared, envPort, envBoxes } = value as Record<string, unknown>;
   if (typeof threadId !== "number" || typeof name !== "string" || typeof isInternal !== "boolean") throw new TypeError("thread payload needs an id, a name and isInternal");
   if (!(env instanceof SharedArrayBuffer) && (typeof env !== "object" || env === null || !Object.values(env).every((item) => typeof item === "string"))) {
     throw new TypeError("thread env must map names to strings");
@@ -50,7 +52,7 @@ export function parseThreadPayload(value: unknown): ThreadPayload {
   const { ids, broadcastScope } = (shared ?? {}) as Record<string, unknown>;
   if (!(ids instanceof Int32Array) || !(ids.buffer instanceof SharedArrayBuffer) || typeof broadcastScope !== "string") throw new TypeError("thread payload needs the process's shared thread state");
   if (typeof envPort !== "object" || envPort === null) throw new TypeError("thread payload needs its port");
-  return { threadId, name, env: env as Record<string, string> | SharedArrayBuffer, execArgv, resourceLimits, isInternal, shared: { ids, broadcastScope }, envPort };
+  return { threadId, name, env: env as Record<string, string> | SharedArrayBuffer, execArgv, resourceLimits, isInternal, shared: { ids, broadcastScope }, envPort, envBoxes: envBoxes as ThreadPayload["envBoxes"] };
 }
 
 /** The main thread's share: thread id 0 is its own. */

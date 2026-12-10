@@ -1,17 +1,27 @@
 import type { HostPorts } from "../host.ts";
+import { boxBuffers, parseBoxBuffers, PortInbox } from "./port-inbox.ts";
+import type { MessageCodec, PortBoxBuffers, PortBoxes } from "./port-inbox.ts";
 import type { BindingObject } from "../registry.ts";
 import type { Runtime } from "../runtime.ts";
 
 /** What a port needs of its thread's runtime; it exists before the runtime does. */
-export type PortContext = Pick<Runtime, "host" | "loop" | "perIsolateSymbols" | "perContextExports" | "privateSymbols">;
+export type PortContext = Pick<Runtime, "host" | "loop" | "perIsolateSymbols" | "perContextExports" | "privateSymbols"> & {
+  /** The codec for inbox messages, once Node's v8 module can be loaded; undefined before. */
+  readonly codec: () => MessageCodec | undefined;
+};
 
 /**
  * Marks a message the layer sends between its own port ends; it is never dispatched to Node.
  * `close` closes the receiving end; `fin` is a thread's last message on a port, with its exit
- * code on the port it was started with.
+ * code on the port it was started with; `msg` carries a message with its sequence number and the
+ * inboxes of the ports it moves; `bell` says the receiver's inbox has messages.
  */
 const CONTROL = "\u0000nuriteo-port";
-type Control = { readonly [CONTROL]: "close" } | { readonly [CONTROL]: "fin"; readonly code?: number };
+type Control =
+  | { readonly [CONTROL]: "close" }
+  | { readonly [CONTROL]: "fin"; readonly code?: number }
+  | { readonly [CONTROL]: "bell" }
+  | { readonly [CONTROL]: "msg"; readonly seq: number; readonly data: unknown; readonly boxes: readonly (PortBoxBuffers | null)[] };
 
 function control(data: unknown): Control | undefined {
   return typeof data === "object" && data !== null && Object.hasOwn(data, CONTROL) ? (data as Control) : undefined;
@@ -27,6 +37,10 @@ type Message = { readonly data: unknown; readonly ports: readonly object[]; read
 type PortState = {
   readonly kind: "port" | "broadcast";
   readonly queue: Message[];
+  /** Absent for a broadcast endpoint, whose messages carry no order. */
+  readonly boxes: PortBoxes | undefined;
+  /** Messages that arrived ahead of an earlier one, by sequence number. */
+  readonly early: Map<number, Message>;
   engineStarted: boolean;
   receiving: boolean;
   refed: boolean;
@@ -53,6 +67,8 @@ export class PortHub {
   /** Ports sent through a port, whose entangled ends may stay here: a parent awaits their `fin`. */
   readonly #sentThrough = new WeakMap<object, object[]>();
   readonly #finWaiters = new Map<object, (code: number | undefined) => void>();
+  /** Inboxes of channel ends this hub made and has not adopted yet. */
+  readonly #pendingBoxes = new WeakMap<object, PortBoxes>();
 
   constructor(rt: PortContext, host: HostPorts) {
     this.#rt = rt;
@@ -93,6 +109,7 @@ export class PortHub {
           const state = hub.#state(this);
           state.receiving = true;
           hub.#startEngine(this, state);
+          hub.#pull(this, state);
           hub.#schedule(this, state);
         },
         writable: true,
@@ -107,13 +124,32 @@ export class PortHub {
     const [one, two] = this.#host.channel();
     this.#peers.set(one, two);
     this.#peers.set(two, one);
+    const [first, second] = [new PortInbox(), new PortInbox()];
+    this.#pendingBoxes.set(one, { inbox: first, outbox: second });
+    this.#pendingBoxes.set(two, { inbox: second, outbox: first });
     return [one, two];
   }
 
-  /** Gives an engine port Node's prototype and state, once; returns it. */
-  adopt(endpoint: object, kind: PortState["kind"] = "port"): object {
+  /** The inboxes of a channel end, to send along with it when it leaves this thread outside a message. */
+  boxesOf(endpoint: object): PortBoxBuffers | null {
+    const boxes = this.#states.get(endpoint)?.boxes ?? this.#pendingBoxes.get(endpoint);
+    return boxes === undefined ? null : boxBuffers(boxes);
+  }
+
+  /** Gives an engine port Node's prototype and state, once; returns it. `boxes` came with a port another thread sent. */
+  adopt(endpoint: object, kind: PortState["kind"] = "port", boxes?: unknown): object {
     if (this.#states.has(endpoint)) return endpoint;
-    const state: PortState = { kind, queue: [], engineStarted: kind === "broadcast", receiving: false, refed: true, closed: false, dispatchQueued: false };
+    const state: PortState = {
+      kind,
+      queue: [],
+      boxes: kind === "broadcast" ? undefined : (parseBoxBuffers(boxes) ?? this.#pendingBoxes.get(endpoint)),
+      early: new Map(),
+      engineStarted: kind === "broadcast",
+      receiving: false,
+      refed: true,
+      closed: false,
+      dispatchQueued: false
+    };
     this.#states.set(endpoint, state);
     if (kind === "port") this.#open.add(endpoint);
     Object.setPrototypeOf(endpoint, this.MessagePort.prototype);
@@ -141,6 +177,7 @@ export class PortHub {
   receive(port: object): unknown {
     const state = this.#state(port);
     this.#startEngine(port, state);
+    this.#pull(port, state);
     const message = state.queue.shift();
     return message === undefined ? this.#rt.perIsolateSymbols["no_message_symbol"] : message.data;
   }
@@ -154,6 +191,7 @@ export class PortHub {
   drain(port: object): void {
     const state = this.#states.get(port);
     if (state === undefined) return;
+    this.#pull(port, state);
     for (let message = state.queue.shift(); message !== undefined; message = state.queue.shift()) this.#dispatch(port, message);
   }
 
@@ -225,25 +263,66 @@ export class PortHub {
   #detach(port: object, state: PortState): void {
     state.closed = true;
     state.queue.length = 0;
+    state.early.clear();
     this.#open.delete(port);
     this.#finWaiters.delete(port);
     this.#rt.loop.unref(port);
   }
 
   #received(port: object, state: PortState, data: unknown, ports: readonly object[]): void {
-    const adopted = ports.map((each) => this.adopt(each));
     const marked = control(data);
     if (marked === undefined) {
-      this.#enqueue(port, state, { data, ports: adopted, type: "message" });
+      this.#enqueue(port, state, { data, ports: ports.map((each) => this.adopt(each)), type: "message" });
       return;
     }
-    if (marked[CONTROL] === "close") {
-      this.close(port, false);
-      return;
+    switch (marked[CONTROL]) {
+      case "msg": {
+        // The engine lists moved ports in transfer order, as the sender listed their inboxes.
+        const adopted = ports.map((each, index) => this.adopt(each, "port", marked.boxes[index]));
+        this.#arrived(port, state, marked.seq, { data: marked.data, ports: adopted, type: "message" });
+        return;
+      }
+      case "bell":
+        // Messages left in the inbox of a port nobody listens on travel with it if it moves.
+        if (state.receiving || this.#finWaiters.has(port)) this.#pull(port, state);
+        return;
+      case "close":
+        this.close(port, false);
+        return;
+      case "fin": {
+        this.#pull(port, state);
+        const waiter = this.#finWaiters.get(port);
+        this.#finWaiters.delete(port);
+        waiter?.(marked.code);
+      }
     }
-    const waiter = this.#finWaiters.get(port);
-    this.#finWaiters.delete(port);
-    waiter?.("code" in marked ? marked.code : undefined);
+  }
+
+  /** Takes what the inbox holds, in sequence with what the engine delivered. */
+  #pull(port: object, state: PortState): void {
+    const codec = this.#rt.codec();
+    if (state.boxes === undefined || state.closed || codec === undefined) return;
+    for (const entry of state.boxes.inbox.takeAll()) {
+      let message: Message;
+      try {
+        message = { data: codec.decode(entry.bytes), ports: [], type: "message" };
+      } catch (error) {
+        message = { data: error, ports: [], type: "messageerror" };
+      }
+      this.#arrived(port, state, entry.seq, message);
+    }
+  }
+
+  #arrived(port: object, state: PortState, seq: number, message: Message): void {
+    const inbox = state.boxes?.inbox;
+    if (inbox === undefined) return this.#enqueue(port, state, message);
+    state.early.set(seq, message);
+    for (let next = inbox.readSeq, ready = state.early.get(next); ready !== undefined; ready = state.early.get(next)) {
+      state.early.delete(next);
+      next += 1;
+      inbox.readSeq = next;
+      this.#enqueue(port, state, ready);
+    }
   }
 
   #enqueue(port: object, state: PortState, message: Message): void {
@@ -288,13 +367,14 @@ export class PortHub {
     try {
       if (peer === undefined) {
         for (const moving of sent) this.#forwardQueued(moving);
-        this.#host.post(port, args[0], transfer);
+        this.#send(port, state, args[0], transfer, sent);
       } else {
         // Both ends live here: the message skips the engine, so receiveMessageOnPort sees it at once, as in Node.
         const [data, ...moved] = this.#host.clone([args[0], ...sent], transfer) as [unknown, ...object[]];
         for (const moving of sent) this.#forwardQueued(moving);
         const peerState = this.#states.get(peer);
-        if (peerState !== undefined) this.#enqueue(peer, peerState, { data, ports: moved.map((each) => this.adopt(each)), type: "message" });
+        const ports = moved.map((each, index) => this.adopt(each, "port", sent[index] === undefined ? null : this.boxesOf(sent[index])));
+        if (peerState !== undefined) this.#enqueue(peer, peerState, { data, ports, type: "message" });
       }
     } catch (error) {
       throw this.#guestError(error);
@@ -305,6 +385,22 @@ export class PortHub {
     }
     if (sent.length > 0) this.#sentThrough.set(port, [...(this.#sentThrough.get(port) ?? []), ...sent]);
     return true;
+  }
+
+  /**
+   * To another thread: through the peer's inbox when the message is plain data, so a peer blocked
+   * in Atomics.wait can take it; through the engine, in sequence, when it moves anything.
+   */
+  #send(port: object, state: PortState, data: unknown, transfer: readonly object[], sent: readonly object[]): void {
+    const outbox = state.boxes?.outbox;
+    if (outbox === undefined) return this.#host.post(port, data, transfer);
+    const bytes = transfer.length === 0 ? this.#rt.codec()?.encode(data) : undefined;
+    const seq = outbox.claim();
+    if (bytes !== undefined && outbox.push(seq, bytes)) {
+      if (outbox.ring()) this.#host.post(port, { [CONTROL]: "bell" }, []);
+      return;
+    }
+    this.#host.post(port, { [CONTROL]: "msg", seq, data, boxes: sent.map((each) => this.boxesOf(each)) }, transfer);
   }
 
   /** The entangled end of `port` when it is open in this thread. */

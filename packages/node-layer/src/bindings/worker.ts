@@ -36,7 +36,7 @@ export function workerBinding(rt: Runtime): BindingObject {
     ...LIMITS,
     getEnvMessagePort: () => {
       if (payload === undefined || ports === undefined) return undefined;
-      envPort ??= ports.adopt(payload.envPort);
+      envPort ??= ports.adopt(payload.envPort, "port", payload.envBoxes);
       return envPort;
     }
   };
@@ -94,7 +94,8 @@ export function workerBinding(rt: Runtime): BindingObject {
           resourceLimits: [...this.#limits],
           isInternal: this.#isInternal,
           shared,
-          envPort: this.#far
+          envPort: this.#far,
+          envBoxes: ports!.boxesOf(this.#far)
         },
         (event) => this.#onHostEvent(event)
       );
