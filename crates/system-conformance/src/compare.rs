@@ -3,12 +3,12 @@
 use std::fmt::Write;
 
 use system_core::abi::{
-    EpollEvent, Errno, LinuxDirent64, Pollfd, Rlimit, Stat, Statfs, Statx, Timespec, Utsname, mode,
-    nr, syscall_info,
+    EpollEvent, Errno, LinuxDirent64, Pollfd, Rlimit, Sigaction, Siginfo, StackT, Stat, Statfs,
+    Statx, Timespec, Utsname, ioctl, mode, nr, syscall_info,
 };
 
 use crate::outcome::{Outcome, Run, Timing};
-use crate::script::{Arg, Detail, Normalizer, Script, Step};
+use crate::script::{Arg, DELIVERIES, Detail, Normalizer, Script, Step};
 
 /// One step whose normalized results differ.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -90,11 +90,14 @@ pub fn trace(script: &Script, linux: &Run, virt: &Run, last: usize, context: usi
 /// Renders a call as `name(args)` for reports.
 #[must_use]
 pub fn describe(step: &Step) -> String {
+    if step.call.nr == DELIVERIES {
+        return format!("deliveries@{:?}", step.task);
+    }
     let name = syscall_info(step.call.nr).map_or_else(
         || format!("syscall_{}", step.call.nr),
         |info| info.name.to_string(),
     );
-    format!("{name}{:?}", step.call.args)
+    format!("{name}@{:?}{:?}", step.task, step.call.args)
 }
 
 /// Renders one outcome with filesystem-specific values erased.
@@ -107,6 +110,7 @@ pub fn render(step: &Step, outcome: &Outcome, run: &Run, normalizer: Normalizer)
             render_returned(step, outcome, run, normalizer)
         ),
         Timing::Stuck => "never returned".to_string(),
+        Timing::Exited => "process exited".to_string(),
     }
 }
 
@@ -155,7 +159,77 @@ fn render_returned(step: &Step, outcome: &Outcome, run: &Run, normalizer: Normal
             let limit = Rlimit::decode(out);
             format!("cur {} max {}", limit.rlim_cur, limit.rlim_max)
         }
+        nr::IOCTL
+            if matches!(
+                step.call.args.get(1),
+                Some(Arg::Int(request))
+                    if *request == i64::from(ioctl::TIOCGPGRP)
+                        || *request == i64::from(ioctl::TIOCGSID)
+            ) && out.len() >= 4 =>
+        {
+            let id = i32::from_le_bytes(out[..4].try_into().expect("4 bytes"));
+            format!("ret {} pid {}", outcome.ret, run.ids.name(i64::from(id)))
+        }
         nr::IOCTL => format!("ret {} out {:?}", outcome.ret, out),
+        nr::GETPID
+        | nr::GETPPID
+        | nr::GETTID
+        | nr::GETPGID
+        | nr::GETSID
+        | nr::SETSID
+        | nr::NURITEO_SPAWN => format!("pid {}", run.ids.name(outcome.ret)),
+        nr::WAIT4 => {
+            let status = out
+                .get(..4)
+                .map(|word| i32::from_le_bytes(word.try_into().expect("4 bytes")));
+            match status {
+                Some(status) if outcome.ret > 0 => {
+                    format!("pid {} status {status:#x}", run.ids.name(outcome.ret))
+                }
+                _ => format!("ret {}", outcome.ret),
+            }
+        }
+        nr::WAITID | nr::RT_SIGTIMEDWAIT if out.len() >= Siginfo::SIZE => {
+            format!(
+                "ret {} {}",
+                outcome.ret,
+                render_siginfo(&Siginfo::decode(out), run)
+            )
+        }
+        nr::RT_SIGACTION if out.len() >= Sigaction::SIZE => {
+            let old = Sigaction::decode(out);
+            let handler = match old.sa_handler {
+                0 => "dfl",
+                1 => "ign",
+                _ => "handler",
+            };
+            format!(
+                "old {handler} flags {:#x} mask {:#x}",
+                old.sa_flags, old.sa_mask
+            )
+        }
+        nr::RT_SIGPROCMASK | nr::RT_SIGPENDING if out.len() >= 8 => format!(
+            "mask {:#x}",
+            u64::from_le_bytes(out[..8].try_into().expect("8 bytes"))
+        ),
+        nr::SIGALTSTACK if out.len() >= StackT::SIZE => {
+            let old = StackT::decode(out);
+            format!(
+                "old sp {:#x} flags {} size {}",
+                old.ss_sp, old.ss_flags, old.ss_size
+            )
+        }
+        DELIVERIES => {
+            let runs: Vec<String> = out
+                .chunks_exact(8)
+                .map(|run| {
+                    let signo = i32::from_le_bytes(run[..4].try_into().expect("4 bytes"));
+                    let code = i32::from_le_bytes(run[4..].try_into().expect("4 bytes"));
+                    format!("{signo}/{code}")
+                })
+                .collect();
+            format!("ran [{}]", runs.join(" "))
+        }
         nr::GETDENTS64 => format!(
             "ret>0={} {}",
             outcome.ret > 0,
@@ -184,9 +258,20 @@ fn render_returned(step: &Step, outcome: &Outcome, run: &Run, normalizer: Normal
                 .collect();
             format!("ret {} events {events:x?}", outcome.ret)
         }
-        nr::GETPID => format!("pid>0={}", outcome.ret > 0),
         _ => format!("ret {}", outcome.ret),
     }
+}
+
+/// Renders the fields of a `siginfo` a signal or child report carries, with ids by label.
+fn render_siginfo(info: &Siginfo, run: &Run) -> String {
+    format!(
+        "signo {} code {} pid {} uid {} status {}",
+        info.si_signo,
+        info.si_code,
+        run.ids.name(i64::from(info.si_pid)),
+        owner(info.si_uid, run.uid),
+        info.si_status
+    )
 }
 
 /// Folds errnos POSIX lets filesystems choose between: a plain `renameat2` onto a non-empty

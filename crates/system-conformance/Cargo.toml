@@ -12,6 +12,7 @@ path = "src/lib.rs"
 [[bin]]
 name = "linux-runner"
 path = "src/bin/linux-runner.rs"
+test = false
 
 [dependencies]
 system-core = { path = "../system-core", features = ["kernel"] }
