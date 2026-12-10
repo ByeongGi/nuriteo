@@ -207,5 +207,30 @@ const child = spawn(process.execPath, ['-e', 'console.log("detached child ran")'
 child.on('exit', (code, signal) => console.log('detached exit', code, signal));
 `
     }
+  },
+  {
+    name: "child-fork-ipc",
+    main: "main.js",
+    files: {
+      "child.js": `
+process.on('message', (m) => {
+  if (m === 'bye') return process.disconnect();
+  process.send({ echo: m, argv: process.argv.slice(2), connected: process.connected, channel: typeof process.channel });
+});
+process.on('disconnect', () => console.log('child disconnected'));
+`,
+      "main.js": `
+const { fork } = require('child_process');
+const child = fork('child.js', ['x', 'y']);
+let replies = 0;
+child.on('message', (m) => {
+  console.log('parent got', JSON.stringify(m));
+  if (++replies === 3) child.send('bye');
+});
+child.on('disconnect', () => console.log('parent saw disconnect'));
+child.on('exit', (code, signal) => console.log('child exit', code, signal, 'connected', child.connected));
+for (const value of [1, 'two', { three: [3] }]) child.send(value);
+`
+    }
   }
 ];

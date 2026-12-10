@@ -1,5 +1,6 @@
 // process_wrap and spawn_sync over nuriteo_spawn: posix_spawn with file actions, the child reaped
-// with wait4 when SIGCHLD arrives (async) or in a ppoll loop on the blocking slot (sync).
+// with wait4 when SIGCHLD arrives (async) or in a ppoll loop on the blocking slot (sync). fork's IPC
+// channel is one end of a socketpair, the other dup'd to the slot NODE_CHANNEL_FD names.
 import { SyscallError } from "../../../protocol/src/kernel-channel/index.ts";
 import { ERRNO, SYSCALL_FLAGS, SYSCALL_NUMBERS } from "../../../protocol/src/syscall-abi.ts";
 import { waitStatus } from "../../../protocol/src/sys/index.ts";
@@ -9,13 +10,12 @@ import { searchPath } from "../../../process-runtime/src/exec.ts";
 import { isCallable } from "../builtins.ts";
 import { SIGNAL_CONSTANTS } from "../generated/node-data.ts";
 import type { BindingObject } from "../registry.ts";
-import { BindingNotImplementedError } from "../registry.ts";
 import type { Runtime } from "../runtime.ts";
 import { requireBuiltin } from "../runtime.ts";
 import { bytesOf } from "./buffer.ts";
 import { negativeErrno } from "./process.ts";
 
-const { at: AT, fcntl: F, open: O, poll: POLL, signal: SIG, wait: WAIT } = SYSCALL_FLAGS;
+const { at: AT, fcntl: F, open: O, poll: POLL, signal: SIG, socket: SOCK, wait: WAIT } = SYSCALL_FLAGS;
 const READ_SIZE = 65536;
 /** Every signal bit: a child starts with default dispositions, as libuv's uv__process_child_init resets them. */
 const ALL_SIGNALS = (1n << 64n) - 1n;
@@ -33,7 +33,7 @@ type Stdio =
   | { readonly kind: "ignore" }
   | { readonly kind: "pipe"; readonly handle: StreamHandle | undefined; readonly input: Uint8Array | undefined }
   | { readonly kind: "fd"; readonly fd: number }
-  | { readonly kind: "ipc" };
+  | { readonly kind: "ipc"; readonly handle: StreamHandle | undefined };
 
 function isStreamHandle(value: unknown): value is StreamHandle {
   return typeof value === "object" && value !== null && "open" in value && "fd" in value;
@@ -48,7 +48,7 @@ function parseStdio(value: unknown): Stdio[] {
         return { kind: "ignore" };
       case "pipe":
       case "overlapped": {
-        if (slot["ipc"] === true) return { kind: "ipc" };
+        if (slot["ipc"] === true) return { kind: "ipc", handle: isStreamHandle(slot["handle"]) ? slot["handle"] : undefined };
         const input = slot["input"];
         return { kind: "pipe", handle: isStreamHandle(slot["handle"]) ? slot["handle"] : undefined, input: ArrayBuffer.isView(input) ? bytesOf(input) : undefined };
       }
@@ -93,8 +93,13 @@ function parseOptions(value: unknown): SpawnOptions {
   };
 }
 
-/** The parent's end of a pipe the spawn created for stdio slot `index`. */
-type ParentEnd = { readonly index: number; readonly fd: number; readonly direction: "to-child" | "from-child"; readonly stdio: Extract<Stdio, { kind: "pipe" }> };
+/** The parent's end of a pipe or socketpair the spawn created for stdio slot `index`. */
+type ParentEnd = {
+  readonly index: number;
+  readonly fd: number;
+  readonly direction: "to-child" | "from-child" | "both";
+  readonly stdio: Extract<Stdio, { kind: "pipe" | "ipc" }>;
+};
 
 /** A spawn ready to run: the image path, the block, and the descriptors to settle either way. */
 type Prepared = {
@@ -116,9 +121,6 @@ function closeAll(rt: Runtime, fds: Iterable<number>): void {
  */
 function prepare(rt: Runtime, options: SpawnOptions): Prepared {
   const { sys } = rt.kernel;
-  if (options.stdio.some((slot) => slot.kind === "ipc")) {
-    throw new BindingNotImplementedError("process_wrap", "Process.spawn", "fork()'s IPC channel needs socketpair(AF_UNIX) in the kernel");
-  }
   if ((options.uid !== undefined && options.uid !== sys.getuid()) || (options.gid !== undefined && options.gid !== sys.getgid())) {
     throw new SyscallError(SYSCALL_NUMBERS.nuriteo_spawn, ERRNO.EPERM);
   }
@@ -154,8 +156,14 @@ function prepare(rt: Runtime, options: SpawnOptions): Prepared {
           actions.push({ kind: "dup2", from, to: index });
           return;
         }
-        case "ipc":
+        case "ipc": {
+          const [parent, child] = sys.socketpair(SOCK.AF_UNIX, SOCK.SOCK_STREAM | SOCK.SOCK_CLOEXEC, 0);
+          made.push(parent, child);
+          parentEnds.push({ index, fd: parent, direction: "both", stdio: slot });
+          transient.push(child);
+          actions.push({ kind: "dup2", from: child, to: index });
           return;
+        }
       }
     });
     if (options.cwd !== undefined) actions.push({ kind: "chdir", path: options.cwd });
@@ -341,7 +349,7 @@ export function childBindings(rt: Runtime): { process_wrap: BindingObject; spawn
       sys.fcntl(end.fd, F.F_SETFL, O.O_NONBLOCK);
       open.set(end.fd, end);
       if (end.direction === "from-child") outputs.set(end.index, []);
-      else pendingInput.set(end.fd, end.stdio.input ?? new Uint8Array(0));
+      else pendingInput.set(end.fd, (end.stdio.kind === "pipe" ? end.stdio.input : undefined) ?? new Uint8Array(0));
     }
     const finish = (fd: number): void => {
       open.delete(fd);

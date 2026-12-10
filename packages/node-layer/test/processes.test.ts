@@ -1,5 +1,5 @@
-// Node processes as kernel processes: child_process and signals compared with host Node, fork's
-// typed gap, and a leak check. The terminal half is in terminal.test.ts.
+// Node processes as kernel processes: child_process (fork's IPC included) and signals compared with
+// host Node, and a leak check. The terminal half is in terminal.test.ts.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -54,16 +54,6 @@ try {
   }
 
   if (only === undefined) {
-    await check("fork throws a typed not-implemented error naming socketpair", async () => {
-      await session.plumber.writeFiles({
-        "/workspace/fork/main.js":
-          "try { require('child_process').fork('child.js'); } catch (e) { console.log(e.code, /socketpair/.test(e.message)); }"
-      });
-      const run = await session.run({ argv: ["/workspace/fork/main.js"], cwd: "/workspace/fork" });
-      assert.equal(run.stdout, "ERR_NODE_LAYER_BINDING_NOT_IMPLEMENTED true\n", run.stderr);
-      assert.equal(run.code, 0);
-    });
-
     await check("no process, zombie, worker, or channel is left behind", async () => {
       assert.deepEqual(await procPids(), pidsBefore, "/proc lists only the harness's own processes");
       for (let waited = 0; (await session.kernel.client.processes()).runners > snapshotBefore.runners; waited += 20) {

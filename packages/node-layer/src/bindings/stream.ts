@@ -7,6 +7,7 @@ import { Termios, Winsize } from "../../../protocol/src/sys/index.ts";
 import { isCallable } from "../builtins.ts";
 import { UV_ERRORS } from "../generated/node-data.ts";
 import type { BindingObject } from "../registry.ts";
+import { BindingNotImplementedError } from "../registry.ts";
 import type { Runtime } from "../runtime.ts";
 import { bytesOf, encodeString, encodingNamed } from "./buffer.ts";
 import { negativeErrno } from "./process.ts";
@@ -128,7 +129,11 @@ export function streamBindings(rt: Runtime): { stream_wrap: BindingObject; pipe_
       return this.#write(request, joined);
     }
 
-    writeUtf8String(request: StreamRequest, value: string): number {
+    /** On an IPC channel lib passes a handle to send with the message; that needs SCM_RIGHTS, which this layer does not send yet. */
+    writeUtf8String(request: StreamRequest, value: string, sendHandle?: unknown): number {
+      if (sendHandle !== undefined && sendHandle !== null) {
+        throw new BindingNotImplementedError("pipe_wrap", "writeUtf8String with a handle", "sending a handle over IPC needs SCM_RIGHTS in the layer; the kernel has it");
+      }
       return this.#write(request, encodeString(value, "utf8"));
     }
 
