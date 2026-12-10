@@ -6,5 +6,6 @@ export const SEARCH_UTILITIES: UtilityTable = {
   sed: async () => (await import("./sed.ts")).default,
   find: async () => (await import("./find.ts")).default,
   xargs: async () => (await import("./xargs.ts")).default,
-  cmp: async () => (await import("./cmp.ts")).default
+  cmp: async () => (await import("./cmp.ts")).default,
+  diff: async () => (await import("./diff.ts")).default
 };
