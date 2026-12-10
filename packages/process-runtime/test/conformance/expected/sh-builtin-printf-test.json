@@ -1,0 +1,107 @@
+{
+ "reference": "coreutils 9.1-1, dash 0.5.12-2, diffutils 1:3.8-4, findutils 4.9.0-4, grep 3.8-5, sed 4.9-1+deb12u1",
+ "cases": {
+  "printf-integers": {
+   "hash": "eb2053b4c8b47dd8",
+   "stdout": "42|-42|10|18446744073709551615|ff|FF|010 0xff +5  5 00042 42   |007\n",
+   "stderr": "",
+   "status": 0
+  },
+  "printf-forms": {
+   "hash": "5593c84230a3ffb7",
+   "stdout": "31 8 -16 5 12 97 0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "printf-not-numeric": {
+   "hash": "3d4e06f9d5b3a173",
+   "stdout": "0|12|12|1.500000\n1\n",
+   "stderr": "sh: 1: printf: abc: expected numeric value\nsh: 1: printf: 12abc: not completely converted\nsh: 1: printf: 12 : not completely converted\nsh: 1: printf: 1.5x: not completely converted\n",
+   "status": 0
+  },
+  "printf-range": {
+   "hash": "463c4a1e56728a25",
+   "stdout": "9223372036854775807 18446744073709551615\n1\n",
+   "stderr": "sh: 1: printf: 99999999999999999999: Numerical result out of range\nsh: 1: printf: 18446744073709551616: Numerical result out of range\n",
+   "status": 0
+  },
+  "printf-double": {
+   "hash": "54235ffa1db6c255",
+   "stdout": "0.10000000000000000555 1.0000000000000000250590918352087596856961e-300 inf 0x1p+0 0X1.999999999999AP-4\n1\n",
+   "stderr": "sh: 1: printf: 1e400: Numerical result out of range\n",
+   "status": 0
+  },
+  "printf-strings": {
+   "hash": "19c45902c7a91f3b",
+   "stdout": "       abc|ab   |h\u0000|    x|  z|w|a|    c|\n",
+   "stderr": "",
+   "status": 0
+  },
+  "printf-star": {
+   "hash": "20929ae1787bfe0e",
+   "stdout": "    1|2   |3.14|    ab|\n",
+   "stderr": "",
+   "status": 0
+  },
+  "printf-reuse": {
+   "hash": "d7d150247539c19f",
+   "stdout": "a b\nc \nplain\n|0|\u0000|\n",
+   "stderr": "",
+   "status": 0
+  },
+  "printf-escapes": {
+   "hash": "9395adf5569dcb3e",
+   "stdout": "a\tb\\cA\b1\u001b|\\q|\\x41|\\c|\\\"|\\x\n",
+   "stderr": "",
+   "status": 0
+  },
+  "printf-b": {
+   "hash": "271b4ce607d5896f",
+   "stdout": "AA\\x41\u001b\\q|   ab|cd   |ef|\na b",
+   "stderr": "",
+   "status": 0
+  },
+  "printf-invalid": {
+   "hash": "ffc6db339984ec18",
+   "stdout": "ab 2\nab 2\n 2\n 2\n",
+   "stderr": "sh: 1: printf: %z: invalid directive\nsh: 1: printf: missing format character\nsh: 1: printf: %q: invalid directive\nsh: 1: printf: %': invalid directive\n",
+   "status": 0
+  },
+  "printf-options": {
+   "hash": "a8f7eef24b38dfbe",
+   "stdout": "x\n 2\n 2\n 2\n",
+   "stderr": "sh: 1: printf: Illegal option -v\nsh: 1: printf: Illegal option --\nsh: 1: printf: usage: printf format [arg ...]\n",
+   "status": 0
+  },
+  "test-strings": {
+   "hash": "2796358a62b842f4",
+   "stdout": "0\n2\n0\n0\n0\n",
+   "stderr": "sh: 1: test: a: unexpected operator\n",
+   "status": 0
+  },
+  "test-integers": {
+   "hash": "3ba10d62d86eed9d",
+   "stdout": "0\n2\n2\n",
+   "stderr": "sh: 1: test: Illegal number: a\nsh: 1: test: Illegal number: 99999999999999999999\n",
+   "status": 0
+  },
+  "test-files": {
+   "hash": "9d5f11fda644c496",
+   "stdout": "0\n0\n1\n0\n2\n",
+   "stderr": "sh: 1: test: -N: unexpected operator\n",
+   "status": 0
+  },
+  "test-syntax": {
+   "hash": "01a1ca816cb9838e",
+   "stdout": "2\n2\n2\n2\n",
+   "stderr": "sh: 1: test: x: unexpected operator\nsh: 1: test: closing paren expected\nsh: 1: test: -eq: argument expected\nsh: 1: test: -l: unexpected operator\n",
+   "status": 0
+  },
+  "bracket": {
+   "hash": "0de7c1a3ed586409",
+   "stdout": "0\n2\n0\n2\n",
+   "stderr": "sh: 1: [: missing ]\nsh: 1: [: missing ]\n",
+   "status": 0
+  }
+ }
+}
