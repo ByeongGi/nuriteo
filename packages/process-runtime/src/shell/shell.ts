@@ -1003,7 +1003,7 @@ export class Shell implements ExpandHost {
     let pid: number | string;
     const target = this.sys.fcntl(read, F.F_DUPFD_CLOEXEC, 64);
     try {
-      pid = this.sysSpawnWith(read, target, extra.async === true, pgroup);
+      pid = this.#spawnShellProcess(read, target, extra.async === true, pgroup);
     } finally {
       this.sys.close(read);
       this.sys.close(target);
@@ -1020,7 +1020,7 @@ export class Shell implements ExpandHost {
     return pid;
   }
 
-  sysSpawnWith(read: number, target: number, async: boolean, pgroup: number): number | string {
+  #spawnShellProcess(read: number, target: number, async: boolean, pgroup: number): number | string {
     try {
       let sigdefault = this.childDefaults();
       if (async && !this.state.options.monitor) sigdefault &= ~((1n << BigInt(SIG.SIGINT - 1)) | (1n << BigInt(SIG.SIGQUIT - 1)));

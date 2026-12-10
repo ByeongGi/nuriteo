@@ -59,9 +59,13 @@ const machine = await bootMachine();
 const container = spawnSync("podman", ["run", "-d", "--rm", "--user", "1000:1000", "-v", `${path.resolve(treeDir)}:/work:ro`, "--tmpfs", "/tmp:rw,exec,mode=1777", IMAGE, "sleep", "3600"], { encoding: "utf8" });
 if (container.status !== 0) throw new Error(`podman run: ${container.stderr}`);
 const containerId = container.stdout.trim();
+// Read from tmpfs, not the virtiofs share of the host directory, as the kernel reads from memory.
+const copied = spawnSync("podman", ["exec", containerId, "sh", "-c", "mkdir -p /tmp/bench && cp -a /work/node_modules /tmp/bench/"], { encoding: "utf8" });
+if (copied.status !== 0) throw new Error(`copy into the container: ${copied.stderr}`);
 try {
   const started = performance.now();
-  const files = await load(machine.shell, path.join(treeDir, "node_modules"), "/bench/node_modules");
+  await machine.shell.mkdirat(AT.AT_FDCWD, "/tmp/bench", 0o755);
+  const files = await load(machine.shell, path.join(treeDir, "node_modules"), "/tmp/bench/node_modules");
   console.log(`loaded ${files} files into the kernel in ${((performance.now() - started) / 1000).toFixed(1)} s`);
 
   const kernel = async (script: string): Promise<{ ms: number; out: string }> => {
@@ -70,7 +74,7 @@ try {
     const pid = await machine.shell.nuriteo_spawn(AT.AT_FDCWD, "/bin/sh", {
       argv: ["sh", "-c", script],
       envp: ["PATH=/usr/bin:/bin", "LC_ALL=C"],
-      actions: [{ kind: "dup2", from: write, to: 1 }, { kind: "chdir", path: "/bench" }]
+      actions: [{ kind: "dup2", from: write, to: 1 }, { kind: "chdir", path: "/tmp/bench" }]
     });
     await machine.shell.close(write);
     let out = "";
@@ -82,7 +86,7 @@ try {
     return { ms, out };
   };
   const inContainer = (script: string): { ms: number; out: string } => {
-    const wrapped = `cd /work && s=$(date +%s%N) && out=$(LC_ALL=C sh -c "$1") && e=$(date +%s%N) && echo $(( (e - s) / 1000 )) && printf '%s\\n' "$out"`;
+    const wrapped = `cd /tmp/bench && s=$(date +%s%N) && out=$(LC_ALL=C sh -c "$1") && e=$(date +%s%N) && echo $(( (e - s) / 1000 )) && printf '%s\\n' "$out"`;
     const result = spawnSync("podman", ["exec", containerId, "sh", "-c", wrapped, "sh", script], { encoding: "utf8", maxBuffer: 1 << 28 });
     if (result.status !== 0) throw new Error(`container ${script}: ${result.stderr}`);
     const [micros = "0", ...rest] = result.stdout.split("\n");
