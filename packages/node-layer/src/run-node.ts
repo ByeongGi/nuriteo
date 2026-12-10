@@ -1,12 +1,11 @@
-import { attachChannel, ParkClient, SyncClient } from "../../protocol/src/kernel-channel/index.ts";
-import type { ChannelEndpoint } from "../../protocol/src/kernel-channel/index.ts";
 import { SYSCALL_FLAGS } from "../../protocol/src/syscall-abi.ts";
-import { parkSys, syncSys } from "../../protocol/src/sys/index.ts";
+import type { ProgramContext } from "../../process-runtime/src/runner.ts";
 
 import { bindingSpecs } from "./bindings/index.ts";
 import type { ResourceProbe } from "./bindings/process.ts";
 import { Builtins, isCallable } from "./builtins.ts";
 import type { BuiltinSources } from "./builtins.ts";
+import { NodeCliError, parseNodeCommand } from "./cli.ts";
 import { NODE_RELEASE, NODE_VERSIONS, PRIVATE_SYMBOLS, PER_ISOLATE_SYMBOLS } from "./generated/node-data.ts";
 import type { Host } from "./host.ts";
 import type { Kernel } from "./kernel.ts";
@@ -16,35 +15,30 @@ import { BindingRegistry } from "./registry.ts";
 import type { BindingUse } from "./registry.ts";
 import type { Runtime, SymbolTable } from "./runtime.ts";
 
-const { open: O, at: AT } = SYSCALL_FLAGS;
+const SIG = SYSCALL_FLAGS.signal;
 const encoder = new TextEncoder();
+/** Signals node.cc's PlatformInit leaves ignored; every other one it resets to the default. */
+const IGNORED_AT_START = new Set<number>([SIG.SIGPIPE, SIG.SIGXFSZ]);
+const LAST_SIGNAL = 31;
 
 export type RunNodeOptions = {
-  /** argv as the process sees it: `[execPath, script, ...args]`. */
-  readonly argv: readonly string[];
-  readonly env: Readonly<Record<string, string>>;
-  readonly cwd: string;
-  readonly channel: ChannelEndpoint;
+  /** The kernel process Node runs as: its argv, environment, descriptors, and signals. */
+  readonly process: ProgramContext;
   readonly lib: BuiltinSources;
   readonly host: Host;
   readonly probe: ResourceProbe;
-  /**
-   * Paths opened as descriptors 0, 1, and 2 before Node starts, in order. A process starts with no
-   * descriptors until nuriteo_spawn passes its parent's; `/dev/null` fills an omitted slot.
-   */
-  readonly stdio?: readonly [string | undefined, string | undefined, string | undefined];
-  readonly execPath?: string;
   /** Called once bootstrap finishes and before user code runs, for boot-time measurements. */
   readonly onBootstrapped?: () => void;
+  /** Called with the exit status just before `exit_group`. */
+  readonly onExit?: (code: number, usage: LayerUsage) => void;
 };
 
-export type RunNodeHandle = {
+/** What the guest used of the layer, for tests and gap reports. */
+export type LayerUsage = {
   /** Every binding member the guest read, and those it read but this layer lacks. */
   readonly bindingUse: () => BindingUse;
   readonly compiledBuiltins: () => readonly string[];
 };
-
-const DEFAULT_EXEC_PATH = "/usr/local/bin/node";
 
 function symbolTable(entries: readonly (readonly [string, string])[], key: "name" | "description"): SymbolTable {
   return Object.fromEntries(entries.map(([name, description]) => [key === "name" ? name : description, Symbol(description)]));
@@ -74,7 +68,12 @@ function environment(initial: Readonly<Record<string, string>>): Record<string, 
 }
 
 /** The object CreateProcessObject builds in C++: its prototype is the one Node rebases onto EventEmitter. */
-function processObject(options: RunNodeOptions, exitInfo: Int32Array, privateSymbols: SymbolTable, host: Host): Record<PropertyKey, unknown> {
+function processObject(
+  config: Runtime["config"],
+  exitInfo: Int32Array,
+  privateSymbols: SymbolTable,
+  writeStderr: (text: string) => void
+): Record<PropertyKey, unknown> {
   const constructor = function process(): void {};
   const process: Record<PropertyKey, unknown> = Object.create(Object.create(Object.prototype, { constructor: { value: constructor, writable: true, configurable: true } }));
   Object.assign(process, {
@@ -83,70 +82,72 @@ function processObject(options: RunNodeOptions, exitInfo: Int32Array, privateSym
     arch: "wasm32",
     platform: "linux",
     release: { ...NODE_RELEASE },
-    _rawDebug: (...args: unknown[]) => host.writeDebug(`${args.map(String).join(" ")}\n`),
-    env: environment(options.env),
-    argv: [...options.argv],
-    execArgv: []
+    _rawDebug: (...args: unknown[]) => writeStderr(`${args.map(String).join(" ")}\n`),
+    env: environment(config.env),
+    argv: [...config.argv],
+    execArgv: [...config.execArgv]
   });
   const exitSymbol = privateSymbols["exit_info_private_symbol"];
   if (exitSymbol !== undefined) Object.defineProperty(process, exitSymbol, { value: exitInfo, enumerable: false });
   return process;
 }
 
-function openStdio(kernel: Kernel, stdio: RunNodeOptions["stdio"]): void {
-  const { sys } = kernel;
-  ([0, 1, 2] as const).forEach((fd) => {
-    const path = stdio?.[fd] ?? "/dev/null";
-    const opened = sys.openat(AT.AT_FDCWD, path, fd === 0 ? O.O_RDONLY : O.O_WRONLY, 0);
-    if (opened !== fd) throw new Error(`stdio ${fd} opened as descriptor ${opened}; the process must start with no descriptors`);
-  });
-}
-
 /**
- * Boots Node's lib/ in this worker against the kernel behind `channel` and runs `argv[1]` as a
- * CommonJS main module. The returned promise never settles: the process ends through
- * `host.exit`, as `exit_group` would end it.
+ * Boots Node's lib/ as the kernel process `options.process` and runs its command line. Never
+ * settles: the process ends with `exit_group`.
  */
-export function runNode(options: RunNodeOptions): RunNodeHandle {
-  const { host } = options;
+export function runNode(options: RunNodeOptions): void {
+  const { host, process: context } = options;
   const startNow = host.clock.now();
-  const channel = attachChannel(options.channel);
-  const kernel: Kernel = { sys: syncSys(new SyncClient(channel)), park: parkSys(new ParkClient(channel)) };
-  openStdio(kernel, options.stdio);
-  kernel.sys.chdir(options.cwd);
+  const kernel: Kernel = { sys: context.sys, park: context.park };
+  const { sys } = kernel;
+
+  const writeStderr = (message: string): void => {
+    try {
+      const bytes = encoder.encode(message);
+      for (let done = 0; done < bytes.byteLength; ) done += sys.write(2, bytes.subarray(done));
+    } catch {
+      // A process without a usable fd 2 says nothing, as Node's own stderr writes would.
+    }
+  };
+
+  let command;
+  try {
+    command = parseNodeCommand(context.argv);
+  } catch (error) {
+    if (!(error instanceof NodeCliError)) throw error;
+    writeStderr(`${error.message}\n`);
+    return context.exit(error.exitCode);
+  }
+
+  for (let signal = 1; signal <= LAST_SIGNAL; signal += 1) {
+    if (signal === SIG.SIGKILL || signal === SIG.SIGSTOP) continue;
+    if (IGNORED_AT_START.has(signal)) context.signals.ignore(signal);
+    else context.signals.reset(signal);
+  }
+  sys.rt_sigprocmask(SIG.SIG_SETMASK, 0n);
 
   const builtins = new Builtins(options.lib);
   const privateSymbols = symbolTable(PRIVATE_SYMBOLS, "name");
   const perIsolateSymbols = symbolTable(PER_ISOLATE_SYMBOLS, "description");
   const exitInfo = new Int32Array(3);
   const perContextExports: Record<string, unknown> = {};
+  const onExitHooks: (() => void)[] = [];
   let enhanceStack: { before: unknown; after: unknown } | undefined;
   let exiting = false;
 
   const exit = (code: number): never => {
-    exiting = true;
-    loop.stop();
-    host.closeMacrotasks();
-    // What exit_group will do to the descriptor table; until then the kernel keeps them open.
-    try {
-      kernel.sys.close_range(0, 0x7fffffff, 0);
-    } catch {
-      // The process is ending either way.
+    if (!exiting) {
+      exiting = true;
+      loop.stop();
+      for (const hook of onExitHooks) hook();
+      options.onExit?.(code, { bindingUse: () => registry.use(), compiledBuiltins: () => builtins.compiled() });
     }
-    return host.exit(code);
+    return context.exit(code);
   };
 
   const exitCode = (fallback: number): number =>
     exitInfo[UTIL_CONSTANTS.kHasExitCode] === 1 ? (exitInfo[UTIL_CONSTANTS.kExitCode] ?? fallback) : fallback;
-
-  const writeStderr = (message: string): void => {
-    try {
-      const bytes = encoder.encode(message);
-      for (let done = 0; done < bytes.byteLength; ) done += kernel.sys.write(2, bytes.subarray(done));
-    } catch {
-      host.writeDebug(message);
-    }
-  };
 
   /** node::errors::TriggerUncaughtException: give process._fatalException a chance, else print and exit. */
   const onFatal = (error: unknown, fromPromise: boolean): void => {
@@ -179,12 +180,20 @@ export function runNode(options: RunNodeOptions): RunNodeHandle {
 
   const loop = new Loop({ host, kernel, onUncaught: (error) => onFatal(error, false), onIdle: () => onIdle() });
 
-  const process = processObject(options, exitInfo, privateSymbols, host);
+  const config: Runtime["config"] = {
+    argv: command.argv,
+    execArgv: command.execArgv,
+    execPath: context.image.path,
+    env: context.env,
+    options: command.options
+  };
+  const process = processObject(config, exitInfo, privateSymbols, writeStderr);
   const runtime: Runtime = {
     host,
     kernel,
+    signals: context.signals,
     loop,
-    config: { argv: options.argv, execArgv: [], execPath: options.execPath ?? DEFAULT_EXEC_PATH, env: options.env },
+    config,
     privateSymbols,
     perIsolateSymbols,
     builtinIds: builtins.ids,
@@ -196,6 +205,8 @@ export function runNode(options: RunNodeOptions): RunNodeHandle {
     internalBinding: undefined,
     emitWarningSync: undefined,
     promiseRejectCallback: undefined,
+    writeStderr,
+    onExit: (hook) => onExitHooks.push(hook),
     exit
   };
 
@@ -228,11 +239,11 @@ export function runNode(options: RunNodeOptions): RunNodeHandle {
     exit(exitCode(0));
   }
 
-  host.onRejection({
-    unhandled: (promise, reason) => runtime.promiseRejectCallback?.(PROMISE_REJECT_EVENTS.kPromiseRejectWithNoHandler, promise, reason),
-    handled: (promise) => runtime.promiseRejectCallback?.(PROMISE_REJECT_EVENTS.kPromiseHandlerAddedAfterReject, promise, undefined)
+  context.trapFaults({
+    error: (error) => onFatal(error, false),
+    unhandledRejection: (promise, reason) => runtime.promiseRejectCallback?.(PROMISE_REJECT_EVENTS.kPromiseRejectWithNoHandler, promise, reason),
+    rejectionHandled: (promise) => runtime.promiseRejectCallback?.(PROMISE_REJECT_EVENTS.kPromiseHandlerAddedAfterReject, promise, undefined)
   });
-  host.onEscapedError((error) => onFatal(error, false));
 
   const primordials: Record<string, unknown> = {};
   perContextExports["primordials"] = primordials;
@@ -259,8 +270,6 @@ export function runNode(options: RunNodeOptions): RunNodeHandle {
     builtins.compile(id)(process, requireBuiltin, internalBinding, primordials);
   }
   options.onBootstrapped?.();
-  loop.callback(() => builtins.compile("internal/main/run_main_module")(process, requireBuiltin, internalBinding, primordials));
+  loop.callback(() => builtins.compile(`internal/main/${command.main}`)(process, requireBuiltin, internalBinding, primordials));
   loop.start();
-
-  return { bindingUse: () => registry.use(), compiledBuiltins: () => builtins.compiled() };
 }

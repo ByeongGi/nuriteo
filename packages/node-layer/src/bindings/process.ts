@@ -180,7 +180,7 @@ export function processMethodsBinding(rt: Runtime, probe: ResourceProbe, startNo
       return sys.umask(mask);
     },
     uptime: () => (clock.now() - startNow) / 1000,
-    _rawDebug: (message: string) => rt.host.writeDebug(`${message}\n`),
+    _rawDebug: (message: string) => rt.writeStderr(`${message}\n`),
     memoryUsage(into: Float64Array) {
       const usage = probe.memoryUsage();
       into.set([usage.rss, usage.heapTotal, usage.heapUsed, usage.external, usage.arrayBuffers]);

@@ -1,4 +1,5 @@
-import { SYSCALL_FLAGS } from "../../protocol/src/syscall-abi.ts";
+import { SyscallError } from "../../protocol/src/kernel-channel/index.ts";
+import { ERRNO, SYSCALL_FLAGS } from "../../protocol/src/syscall-abi.ts";
 import type { EpollEvent } from "../../protocol/src/sys/index.ts";
 
 import type { Host, HostTimer } from "./host.ts";
@@ -277,7 +278,9 @@ export class Loop {
       (events) => this.#onReadiness(events),
       (error: unknown) => {
         this.#parked = false;
-        this.#onUncaught(error);
+        // A signal ended the wait; its handler has run (and queued its callback), so wait again.
+        if (error instanceof SyscallError && error.errno === ERRNO.EINTR) this.#park();
+        else this.#onUncaught(error);
       }
     );
   }

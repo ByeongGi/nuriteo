@@ -77,7 +77,7 @@ export function bindingSpecs(rt: Runtime, hooks: BindingHooks): ReadonlyMap<stri
     ["timers", implemented(() => timersBinding(rt))],
     ["trace_events", implemented(traceEventsBinding)],
     ["config", implemented(configBinding)],
-    ["options", implemented(optionsBinding)],
+    ["options", implemented(() => optionsBinding(rt))],
     ["mksnapshot", implemented(mksnapshotBinding)],
     ["performance", implemented(() => performanceBinding(rt, hooks.startNow))],
     ["worker", implemented(workerBinding)],

@@ -3,12 +3,29 @@ import { Worker } from "node:worker_threads";
 
 import { bootKernel, shutdown, withTimeout } from "../../browser-host/test/kernel/harness.ts";
 import type { Kernel } from "../../browser-host/test/kernel/harness.ts";
+import { AsyncClient, attachChannel } from "../../protocol/src/kernel-channel/index.ts";
+import { SYSCALL_FLAGS } from "../../protocol/src/syscall-abi.ts";
+import { asyncSys, waitStatus } from "../../protocol/src/sys/index.ts";
+import type { AsyncSys, WaitStatus } from "../../protocol/src/sys/index.ts";
 import { message } from "../../protocol/test/kernel-channel/harness.ts";
 import type { Message } from "../../protocol/test/kernel-channel/harness.ts";
+import { NODE_PATH } from "../../process-runtime/src/index.ts";
+import { REPORT_ENV } from "../src/program.ts";
+import type { NodeLayerReport } from "../src/program.ts";
+import { PROGRAM_PATHS } from "./programs.ts";
 
 export const LIB_PATH = path.resolve(import.meta.dirname, "../dist/node-lib.json");
+export const RUNNER_ENTRY = new URL("./process-worker.ts", import.meta.url);
+const { signal: SIG } = SYSCALL_FLAGS;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
+
+export type SpawnRequest = {
+  readonly path: string;
+  readonly argv: readonly string[];
+  readonly envp: readonly string[];
+  readonly actions: readonly Message[];
+};
 
 /** Requests to the harness's own kernel process, answered in order. */
 export class Plumber {
@@ -62,6 +79,15 @@ export class Plumber {
     return { read: Number(reply["read"]), write: Number(reply["write"]) };
   }
 
+  async spawn(request: SpawnRequest): Promise<number> {
+    return Number((await this.request({ kind: "spawn", ...request }))["pid"]);
+  }
+
+  /** Blocks the plumber in `wait4(pid, 0)` until the child ends. */
+  async wait(pid: number): Promise<WaitStatus> {
+    return waitStatus(Number((await this.request({ kind: "wait", pid }))["wstatus"]));
+  }
+
   terminate(): Promise<number> {
     return this.#worker.terminate();
   }
@@ -69,10 +95,12 @@ export class Plumber {
 
 export type GuestExit = {
   readonly code: number;
-  readonly timings: { readonly libLoadMs: number; readonly bootMs: number; readonly totalMs: number };
+  readonly status: WaitStatus;
+  readonly timings: NodeLayerReport["timings"];
   readonly touched: Record<string, string[]>;
   readonly missing: Record<string, string[]>;
   readonly compiled: number;
+  /** From the program's start (lib load included) to the end of bootstrap. */
   readonly bootstrappedMs: number;
   readonly heapUsedAtBoot: number;
 };
@@ -80,6 +108,7 @@ export type GuestExit = {
 export type GuestRun = GuestExit & { readonly stdout: string; readonly stderr: string; readonly stdoutBytes: Uint8Array };
 
 export type GuestOptions = {
+  /** Node's arguments: options, then the script or `-e` code, then its arguments. */
   readonly argv: readonly string[];
   readonly env?: Readonly<Record<string, string>>;
   readonly cwd?: string;
@@ -89,108 +118,95 @@ export type GuestOptions = {
 
 export const DEFAULT_ENV: Readonly<Record<string, string>> = { HOME: "/home/user", PATH: "/usr/local/bin:/usr/bin:/bin", USER: "user", TMPDIR: "/tmp" };
 
-/** A guest process whose stdio descriptors are paths the harness chose. */
-export class GuestProcess {
-  readonly exited: Promise<GuestExit>;
-  readonly started: Promise<void>;
-  readonly #worker: Worker;
-
-  constructor(kernelEndpoint: unknown, options: GuestOptions & { readonly stdio: readonly [string, string, string] }) {
-    this.#worker = new Worker(new URL("./guest-worker.ts", import.meta.url), {
-      workerData: {
-        endpoint: kernelEndpoint,
-        argv: ["/usr/local/bin/node", ...options.argv],
-        env: options.env ?? DEFAULT_ENV,
-        cwd: options.cwd ?? "/workspace",
-        stdio: options.stdio,
-        libPath: LIB_PATH
-      }
-    });
-    const started = Promise.withResolvers<void>();
-    const exited = Promise.withResolvers<GuestExit>();
-    let bootstrappedMs = Number.NaN;
-    let heapUsedAtBoot = Number.NaN;
-    this.#worker.on("message", (value: unknown) => {
-      const event = message(value);
-      if (event["kind"] === "bootstrapped") {
-        bootstrappedMs = Number(event["ms"]);
-        heapUsedAtBoot = Number(event["heapUsed"]);
-      }
-      if (event["kind"] === "started") started.resolve();
-      if (event["kind"] === "exit") {
-        started.resolve();
-        const timings = message(event["timings"]);
-        exited.resolve({
-          code: Number(event["code"]),
-          timings: { libLoadMs: Number(timings["libLoadMs"]), bootMs: Number(timings["bootMs"]), totalMs: Number(timings["totalMs"]) },
-          touched: lists(event["touched"]),
-          missing: lists(event["missing"]),
-          compiled: Number(event["compiled"]),
-          bootstrappedMs,
-          heapUsedAtBoot
-        });
-      }
-    });
-    this.#worker.on("error", (error: Error) => {
-      started.reject(error);
-      exited.reject(error);
-    });
-    this.#worker.on("exit", (code) => exited.reject(new Error(`guest worker exited with ${code} before reporting an exit`)));
-    this.started = started.promise;
-    this.exited = exited.promise;
-  }
-
-  terminate(): Promise<number> {
-    return this.#worker.terminate();
-  }
-}
-
-function lists(value: unknown): Record<string, string[]> {
-  return Object.fromEntries(Object.entries(message(value)).map(([key, members]) => [key, Array.isArray(members) ? members.map(String) : []]));
-}
-
 export type Session = {
   readonly kernel: Kernel;
   readonly plumber: Plumber;
   readonly plumberPid: number;
-  /** Runs one guest with fresh stdio pipes and returns its output once every writer closed. */
+  /** A process this thread drives, for signals sent from outside the guest's tree. */
+  readonly control: AsyncSys;
+  /** Runs `node <argv>` as a child of the plumber with fresh stdio pipes and returns its output once it was reaped. */
   readonly run: (options: GuestOptions) => Promise<GuestRun>;
   readonly close: () => Promise<void>;
 };
 
+function exitCode(status: WaitStatus): number {
+  if (status.kind === "exited") return status.code;
+  if (status.kind === "signaled") return 128 + status.signal;
+  return -1;
+}
+
+function parseReport(bytes: Uint8Array | undefined): NodeLayerReport | undefined {
+  if (bytes === undefined || bytes.byteLength === 0) return undefined;
+  return JSON.parse(decoder.decode(bytes)) as NodeLayerReport;
+}
+
 export async function openSession(): Promise<Session> {
-  const kernel = await bootKernel();
+  const kernel = await bootKernel({ runner: { entry: RUNNER_ENTRY.href, programs: [...PROGRAM_PATHS] } });
   const { plumber, pid } = await Plumber.start(kernel);
-  const fdPath = (fd: number): string => `/proc/${pid}/fd/${fd}`;
+  await plumber.request({ kind: "install", paths: [...PROGRAM_PATHS] });
+  const control = asyncSys(new AsyncClient(attachChannel((await kernel.client.spawn()).endpoint)));
+  let runs = 0;
 
   async function run(options: GuestOptions): Promise<GuestRun> {
     const stdin = await plumber.pipe();
     const stdout = await plumber.pipe();
     const stderr = await plumber.pipe();
-    const opened = await kernel.client.spawn();
-    const guest = new GuestProcess(opened.endpoint, { ...options, stdio: [fdPath(stdin.read), fdPath(stdout.write), fdPath(stderr.write)] });
+    runs += 1;
+    const reportPath = `/tmp/node-layer-report-${runs}.json`;
+    const env = { ...(options.env ?? DEFAULT_ENV), [REPORT_ENV]: reportPath };
+    const child = await plumber.spawn({
+      path: NODE_PATH,
+      argv: ["node", ...options.argv],
+      envp: Object.entries(env).map(([key, value]) => `${key}=${value}`),
+      actions: [
+        { kind: "dup2", from: stdin.read, to: 0 },
+        { kind: "dup2", from: stdout.write, to: 1 },
+        { kind: "dup2", from: stderr.write, to: 2 },
+        { kind: "chdir", path: options.cwd ?? "/workspace" }
+      ]
+    });
+    await plumber.request({ kind: "close", fds: [stdin.read, stdout.write, stderr.write] });
+    const stdinData = options.stdin === undefined ? new Uint8Array(0) : typeof options.stdin === "string" ? encoder.encode(options.stdin) : options.stdin;
     const ms = options.timeoutMs ?? 30_000;
+    const finished = (async () => {
+      const outputs = message((await plumber.request({ kind: "pump", input: { fd: stdin.write, data: stdinData }, outputs: [stdout.read, stderr.read] }))["outputs"]);
+      const status = await plumber.wait(child);
+      return { outputs, status };
+    })();
+    let ended;
     try {
-      await withTimeout(guest.started, ms, "guest start");
-      await plumber.request({ kind: "close", fds: [stdin.read, stdout.write, stderr.write] });
-      const stdinData = options.stdin === undefined ? new Uint8Array(0) : typeof options.stdin === "string" ? encoder.encode(options.stdin) : options.stdin;
-      const pumped = plumber.request({ kind: "pump", input: { fd: stdin.write, data: stdinData }, outputs: [stdout.read, stderr.read] });
-      const exit = await withTimeout(guest.exited, ms, `guest ${options.argv.join(" ")}`);
-      const outputs = message((await withTimeout(pumped, ms, "stdio drain"))["outputs"]);
-      const out = outputs[String(stdout.read)];
-      const err = outputs[String(stderr.read)];
-      const stdoutBytes = out instanceof Uint8Array ? out : new Uint8Array(0);
-      return { ...exit, stdoutBytes, stdout: decoder.decode(stdoutBytes), stderr: err instanceof Uint8Array ? decoder.decode(err) : "" };
-    } finally {
-      await guest.terminate();
-      await kernel.client.release(opened.task);
+      ended = await withTimeout(finished, ms, `guest node ${options.argv.join(" ")}`);
+    } catch (error) {
+      await control.kill(child, SIG.SIGKILL).catch(() => undefined);
+      await finished.catch(() => undefined);
+      throw error;
     }
+    const report = parseReport(await plumber.readFile(reportPath).catch(() => undefined));
+    await plumber.request({ kind: "unlink", path: reportPath });
+    const out = ended.outputs[String(stdout.read)];
+    const err = ended.outputs[String(stderr.read)];
+    const stdoutBytes = out instanceof Uint8Array ? out : new Uint8Array(0);
+    const timings = report?.timings ?? { libLoadMs: Number.NaN, bootMs: Number.NaN, totalMs: Number.NaN };
+    return {
+      code: exitCode(ended.status),
+      status: ended.status,
+      timings,
+      touched: report?.touched ?? {},
+      missing: report?.missing ?? {},
+      compiled: report?.compiled ?? 0,
+      bootstrappedMs: timings.libLoadMs + timings.bootMs,
+      heapUsedAtBoot: report?.heapUsedAtBoot ?? Number.NaN,
+      stdoutBytes,
+      stdout: decoder.decode(stdoutBytes),
+      stderr: err instanceof Uint8Array ? decoder.decode(err) : ""
+    };
   }
 
   return {
     kernel,
     plumber,
     plumberPid: pid,
+    control,
     run,
     close: async () => {
       await plumber.terminate();

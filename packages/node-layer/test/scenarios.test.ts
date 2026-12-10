@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { NODE_PATH } from "../../process-runtime/src/index.ts";
 import { openSession } from "./harness.ts";
 import type { GuestRun, Session } from "./harness.ts";
 import { SCENARIOS } from "./scenarios.ts";
@@ -39,7 +40,7 @@ const LAYER_EXPECTATIONS: Readonly<Record<string, (run: GuestRun) => void>> = {
   "process-identity": (run) => {
     const lines = run.stdout.split("\n");
     assert.equal(lines[0], "linux wasm32 v24.17.0 24.17.0 false string", "identity per design 5.1");
-    assert.equal(lines[1], "3 /usr/local/bin/node extra-arg /usr/local/bin/node /usr/local/bin/node");
+    assert.equal(lines[1], `3 ${NODE_PATH} extra-arg ${NODE_PATH} node`, "execPath is the image the kernel ran; argv0 is as spawned");
     assert.match(lines[2] ?? "", /^\/workspace\/process-identity \/home\/user number true node node$/);
     assert.equal(lines[3], "wasm32 false bigint true true");
     assert.equal(lines[4], "/tmp");

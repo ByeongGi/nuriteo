@@ -4,7 +4,7 @@ import { IMAGE_KINDS } from "../../browser-host/src/kernel/process-image.ts";
 import type { ImageKind } from "../../browser-host/src/kernel/process-image.ts";
 import { RUNNER_RUNNING, RUNNER_WAITING } from "../../browser-host/src/kernel/worker-runner.ts";
 import { runProcess } from "./runner.ts";
-import type { Process, Programs } from "./runner.ts";
+import type { Faults, Process, Programs } from "./runner.ts";
 
 function strings(value: unknown, what: string): string[] {
   if (!Array.isArray(value) || !value.every((entry) => typeof entry === "string")) throw new TypeError(`launch ${what} must be strings`);
@@ -45,30 +45,46 @@ export async function runWorker(programs: Programs): Promise<never> {
     if (attached === undefined) throw error;
     attached.fail(error);
   };
+  let faults: Faults = { error: fail, unhandledRejection: (_promise, reason) => fail(reason), rejectionHandled: () => undefined };
+  const trapFaults = (trapped: Faults): void => {
+    faults = trapped;
+  };
   if (typeof process === "object" && typeof process.versions?.node === "string") {
     const { parentPort, workerData } = await import("node:worker_threads");
     if (parentPort === null) throw new Error("a process runner must run in a worker thread");
-    process.on("uncaughtException", fail);
-    process.on("unhandledRejection", fail);
-    return runProcess(parseLaunch(workerData), programs, (running) => {
-      attached = running;
-      parentPort.postMessage({ kind: RUNNER_RUNNING });
-    });
+    process.on("uncaughtException", (error) => faults.error(error));
+    process.on("unhandledRejection", (reason, promise) => faults.unhandledRejection(promise, reason));
+    process.on("rejectionHandled", (promise: Promise<unknown>) => faults.rejectionHandled(promise));
+    return runProcess(
+      parseLaunch(workerData),
+      programs,
+      (running) => {
+        attached = running;
+        parentPort.postMessage({ kind: RUNNER_RUNNING });
+      },
+      trapFaults
+    );
   }
   addEventListener("error", (event: ErrorEvent) => {
     event.preventDefault();
-    fail(event.error);
+    faults.error(event.error);
   });
   addEventListener("unhandledrejection", (event: PromiseRejectionEvent) => {
     event.preventDefault();
-    fail(event.reason);
+    faults.unhandledRejection(event.promise, event.reason);
   });
+  addEventListener("rejectionhandled", (event: PromiseRejectionEvent) => faults.rejectionHandled(event.promise));
   const launch = await new Promise<Launch>((resolve) => {
     addEventListener("message", (event: MessageEvent<unknown>) => resolve(parseLaunch(event.data)), { once: true });
     postMessage({ kind: RUNNER_WAITING });
   });
-  return runProcess(launch, programs, (running) => {
-    attached = running;
-    postMessage({ kind: RUNNER_RUNNING });
-  });
+  return runProcess(
+    launch,
+    programs,
+    (running) => {
+      attached = running;
+      postMessage({ kind: RUNNER_RUNNING });
+    },
+    trapFaults
+  );
 }

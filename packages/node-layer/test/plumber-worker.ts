@@ -1,11 +1,12 @@
-// The harness's own kernel process: it seeds files, makes the pipes guests open as stdio through
-// /proc/<pid>/fd, feeds stdin, and drains stdout and stderr until every writer is gone.
+// The harness's own kernel process: it seeds files, spawns guests with pipes as their stdio,
+// feeds stdin, drains stdout and stderr until every writer is gone, and reaps its children.
 import { parentPort, workerData } from "node:worker_threads";
 
 import { attachChannel, SyncClient, SyscallError } from "../../protocol/src/kernel-channel/index.ts";
 import { SYSCALL_FLAGS } from "../../protocol/src/syscall-abi.ts";
 import { syncSys } from "../../protocol/src/sys/index.ts";
-import type { Pollfd } from "../../protocol/src/sys/index.ts";
+import type { Pollfd, SpawnAction } from "../../protocol/src/sys/index.ts";
+import { PROGRAM_PLACEHOLDER } from "../../browser-host/src/kernel/install-programs.ts";
 import { endpoint, message } from "../../protocol/test/kernel-channel/harness.ts";
 
 const { open: O, at: AT, poll: POLL } = SYSCALL_FLAGS;
@@ -13,6 +14,22 @@ const port = parentPort;
 if (port === null) throw new Error("plumber-worker must run in a worker thread");
 const sys = syncSys(new SyncClient(attachChannel(endpoint(message(workerData)["endpoint"]))));
 const EEXIST = 17;
+const ENOENT = 2;
+
+function strings(value: unknown): string[] {
+  return Array.isArray(value) ? value.map(String) : [];
+}
+
+function spawnActions(value: unknown): SpawnAction[] {
+  if (!Array.isArray(value)) return [];
+  return value.map((entry): SpawnAction => {
+    const action = message(entry);
+    if (action["kind"] === "dup2") return { kind: "dup2", from: Number(action["from"]), to: Number(action["to"]) };
+    if (action["kind"] === "chdir") return { kind: "chdir", path: String(action["path"]) };
+    if (action["kind"] === "close") return { kind: "close", fd: Number(action["fd"]) };
+    throw new TypeError(`unknown spawn action ${String(action["kind"])}`);
+  });
+}
 
 function mkdirp(path: string): void {
   const parts = path.split("/").filter((part) => part !== "");
@@ -119,6 +136,32 @@ port.on("message", (value: unknown) => {
       case "read":
         port.postMessage({ id, data: readFile(String(request["path"])) });
         break;
+      case "unlink":
+        try {
+          sys.unlinkat(AT.AT_FDCWD, String(request["path"]), 0);
+        } catch (error) {
+          if (!(error instanceof SyscallError) || error.errno !== ENOENT) throw error;
+        }
+        port.postMessage({ id });
+        break;
+      case "install":
+        for (const path of strings(request["paths"])) writeFile(path, PROGRAM_PLACEHOLDER, 0o755);
+        port.postMessage({ id });
+        break;
+      case "spawn": {
+        const pid = sys.nuriteo_spawn(AT.AT_FDCWD, String(request["path"]), {
+          argv: strings(request["argv"]),
+          envp: strings(request["envp"]),
+          actions: spawnActions(request["actions"])
+        });
+        port.postMessage({ id, pid });
+        break;
+      }
+      case "wait": {
+        const reaped = sys.wait4(Number(request["pid"]), 0);
+        port.postMessage({ id, pid: reaped.pid, wstatus: reaped.wstatus });
+        break;
+      }
       case "pipe": {
         const [read, write] = sys.pipe2(O.O_CLOEXEC);
         port.postMessage({ id, read, write });
