@@ -1,0 +1,91 @@
+import type { KernelServerStats, OpenedChannel, TaskId } from "../../../protocol/src/kernel-channel/index.ts";
+import { parseCounts, parseEvent, parseOpened, parseStats } from "./kernel-worker-protocol.ts";
+import type { KernelCommand, KernelWasmSource } from "./kernel-worker-protocol.ts";
+
+/** A browser `Worker` and a Node `worker_threads` `Worker` both adapt to this. */
+export type KernelWorkerPort = {
+  readonly postMessage: (command: KernelCommand) => void;
+  readonly onMessage: (listener: (data: unknown) => void) => void;
+};
+
+type Pending = { readonly resolve: (value: unknown) => void; readonly reject: (error: Error) => void };
+
+type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
+
+export class KernelWorkerError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "KernelWorkerError";
+  }
+}
+
+/** Drives a kernel worker from the thread that created it. */
+export class KernelWorkerClient {
+  /** Resolves with the panic or trap message once the kernel dies. */
+  readonly died: Promise<string>;
+  readonly #port: KernelWorkerPort;
+  readonly #pending = new Map<number, Pending>();
+  #nextId = 1;
+
+  constructor(port: KernelWorkerPort) {
+    this.#port = port;
+    const died = Promise.withResolvers<string>();
+    this.died = died.promise;
+    port.onMessage((data) => {
+      const event = parseEvent(data);
+      if (event.kind === "died") {
+        died.resolve(event.message);
+        return;
+      }
+      const pending = this.#pending.get(event.id);
+      if (pending === undefined) return;
+      this.#pending.delete(event.id);
+      if (event.ok) pending.resolve(event.value);
+      else pending.reject(new KernelWorkerError(event.message));
+    });
+  }
+
+  async boot(wasm: KernelWasmSource, options: { readonly cpuCount?: number } = {}): Promise<void> {
+    await this.#request(options.cpuCount === undefined ? { kind: "boot", wasm } : { kind: "boot", wasm, cpuCount: options.cpuCount });
+  }
+
+  /** A new process under `parent` (default: init) with its own channel. */
+  async spawn(parent?: TaskId): Promise<OpenedChannel> {
+    return parseOpened(await this.#request(parent === undefined ? { kind: "spawn" } : { kind: "spawn", parent }));
+  }
+
+  /** A new thread in the process of `sibling`, sharing its descriptors, with its own channel. */
+  async thread(sibling: TaskId): Promise<OpenedChannel> {
+    return parseOpened(await this.#request({ kind: "thread", sibling }));
+  }
+
+  /** Tells the kernel a client is gone: its channel closes and its parked calls are dropped. */
+  async release(task: TaskId): Promise<boolean> {
+    return (await this.#request({ kind: "release", task })) === true;
+  }
+
+  async enosysCounts(): Promise<Map<number, number>> {
+    return parseCounts(await this.#request({ kind: "enosys" }));
+  }
+
+  async stats(): Promise<KernelServerStats> {
+    return parseStats(await this.#request({ kind: "stats" }));
+  }
+
+  async stop(): Promise<void> {
+    await this.#request({ kind: "stop" });
+  }
+
+  injectPanic(): void {
+    this.#port.postMessage({ kind: "panic" });
+  }
+
+  #request(command: DistributiveOmit<Exclude<KernelCommand, { kind: "panic" }>, "id">): Promise<unknown> {
+    const id = this.#nextId;
+    this.#nextId += 1;
+    const reply = Promise.withResolvers<unknown>();
+    this.#pending.set(id, reply);
+    this.#port.postMessage({ ...command, id });
+    return reply.promise;
+  }
+}
