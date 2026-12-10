@@ -252,3 +252,46 @@ function hexFloat(mant: bigint, exp: number, spec: FloatSpec, format: BinaryForm
   else text = text.padEnd(spec.precision, "0");
   return `0x${lead.toString(16)}${point(text)}p${exponent < 0 ? "-" : "+"}${Math.abs(exponent)}`;
 }
+
+type Finite = Extract<Float, { kind: "finite" }>;
+
+/** The exact signed value of a finite float as `num * 2 ** exp`. */
+function exact(value: Finite): { num: bigint; exp: number } {
+  return { num: value.negative ? -value.mant : value.mant, exp: value.exp };
+}
+
+function rounded(num: bigint, exp: number, negativeZero: boolean, format: BinaryFormat): Float {
+  if (num === 0n) return { kind: "finite", negative: negativeZero, mant: 0n, exp: 0 };
+  return nearest(num < 0n, num < 0n ? -num : num, 1n, exp, format).value;
+}
+
+/** `a + b` rounded to `format`, as one floating addition. */
+export function add(a: Float, b: Float, format: BinaryFormat): Float {
+  if (a.kind === "nan" || b.kind === "nan") return { kind: "nan", negative: false };
+  if (a.kind === "inf" && b.kind === "inf" && a.negative !== b.negative) return { kind: "nan", negative: true };
+  if (a.kind === "inf") return a;
+  if (b.kind === "inf") return b;
+  const x = exact(a);
+  const y = exact(b);
+  const exp = Math.min(x.exp, y.exp);
+  const num = (x.num << BigInt(x.exp - exp)) + (y.num << BigInt(y.exp - exp));
+  return rounded(num, exp, a.negative && b.negative, format);
+}
+
+/** `value * factor` rounded to `format`, for a non-negative integer `factor`. */
+export function multiply(value: Float, factor: bigint, format: BinaryFormat): Float {
+  if (value.kind !== "finite") return factor === 0n && value.kind === "inf" ? { kind: "nan", negative: true } : value;
+  const { num, exp } = exact(value);
+  return rounded(num * factor, exp, value.negative, format);
+}
+
+/** The sign of `a - b` for non-NaN values. */
+export function compareFloats(a: Float, b: Float): number {
+  const rank = (value: Float) => (value.kind === "inf" ? (value.negative ? -1 : 1) : 0);
+  if (rank(a) !== rank(b) || rank(a) !== 0) return Math.sign(rank(a) - rank(b));
+  const x = exact(a as Finite);
+  const y = exact(b as Finite);
+  const exp = Math.min(x.exp, y.exp);
+  const diff = (x.num << BigInt(x.exp - exp)) - (y.num << BigInt(y.exp - exp));
+  return diff === 0n ? 0 : diff > 0n ? 1 : -1;
+}

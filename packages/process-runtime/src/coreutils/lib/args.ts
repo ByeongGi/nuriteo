@@ -94,7 +94,7 @@ export function parseArgs(table: readonly Opt[], argv: readonly string[], settin
     if (arg.startsWith("--")) {
       const eq = arg.indexOf("=");
       const name = eq === -1 ? arg.slice(2) : arg.slice(2, eq);
-      const opt = longOption(table, name);
+      const opt = longOption(table, name, arg);
       if (opt.arg === undefined) {
         if (eq !== -1) throw new UsageError(`option '--${opt.long ?? name}' doesn't allow an argument`);
         given.push([opt.key, undefined]);
@@ -143,14 +143,14 @@ export function parseArgs(table: readonly Opt[], argv: readonly string[], settin
   return { options: new Options(given), operands };
 }
 
-function longOption(table: readonly Opt[], name: string): Opt {
+function longOption(table: readonly Opt[], name: string, arg: string): Opt {
   const exact = table.find((opt) => opt.long === name);
   if (exact !== undefined) return exact;
   const matches = table.filter((opt) => opt.long?.startsWith(name) === true);
   const distinct = [...new Map(matches.map((opt) => [opt.key, opt])).values()];
   if (name !== "" && distinct.length === 1) return distinct[0] as Opt;
   if (name !== "" && distinct.length > 1) throw new UsageError(`option '--${name}' is ambiguous; possibilities:${distinct.map((opt) => ` '--${opt.long ?? ""}'`).join("")}`);
-  throw new UsageError(`unrecognized option '--${name}'`);
+  throw new UsageError(`unrecognized option '${arg}'`);
 }
 
 /** `--help` text: the synopsis, then each supported option. */

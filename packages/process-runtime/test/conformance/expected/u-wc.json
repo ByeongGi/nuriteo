@@ -1,0 +1,131 @@
+{
+ "reference": "coreutils 9.1-1, dash 0.5.12-2, diffutils 1:3.8-4, findutils 4.9.0-4, grep 3.8-5, sed 4.9-1+deb12u1",
+ "cases": {
+  "default": {
+   "hash": "e7de591dd174f422",
+   "stdout": " 3  3 17 a.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "files-total": {
+   "hash": "d62122cc96ac0603",
+   "stdout": "  3   3  17 a.txt\n  3   7  40 b.txt\n 20  40 151 lines.txt\n 26  50 208 total\n",
+   "stderr": "",
+   "status": 0
+  },
+  "each-counter": {
+   "hash": "31f4acbe30fe0794",
+   "stdout": "3 a.txt\n7 b.txt\n256 bin.dat\n17 utf8.txt\n17 tabs.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "counter-order": {
+   "hash": "8d7c76b666f01640",
+   "stdout": " 3  7 40 40 15 b.txt\n17  5 a.txt\n40 15 b.txt\n57 15 total\n 3  3 a.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "long-options": {
+   "hash": "ef565265fd779d88",
+   "stdout": " 3  3 17 17  5 a.txt\n3 a.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "stdin": {
+   "hash": "a8b36e3a920c71ba",
+   "stdout": " 2  3 14\n",
+   "stderr": "",
+   "status": 0
+  },
+  "stdin-single-counter": {
+   "hash": "d7bd62f2cc61e2a0",
+   "stdout": "2\n",
+   "stderr": "",
+   "status": 0
+  },
+  "stdin-dash": {
+   "hash": "c9f0b152493b0a97",
+   "stdout": " 1  2  4 -\n 3  3 17 a.txt\n 4  5 21 total\n",
+   "stderr": "",
+   "status": 0
+  },
+  "pipe": {
+   "hash": "dbc6598c9c2c52d9",
+   "stdout": "   1000    1000    3893\n1000\n2\n",
+   "stderr": "",
+   "status": 0
+  },
+  "binary": {
+   "hash": "19215f961808d6f5",
+   "stdout": "  1   1 256 bin.dat\n95 bin.dat\n1 bin.dat\n",
+   "stderr": "",
+   "status": 0
+  },
+  "max-line": {
+   "hash": "2a6af311eb045ff9",
+   "stdout": " 17 tabs.txt\n  4 crlf.txt\n 17 noeol.txt\n  5 utf8.txt\n 15 b.txt\n 17 total\n10\n",
+   "stderr": "",
+   "status": 0
+  },
+  "words": {
+   "hash": "24436f31f9978a92",
+   "stdout": "6\n1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "empty": {
+   "hash": "159124dd733168cc",
+   "stdout": "0 0 0 empty\n0 empty\n      0       0       0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "no-trailing-newline": {
+   "hash": "19fb388d4c896b45",
+   "stdout": " 1  5 23 noeol.txt\n 2  2 11 crlf.txt\n 3  7 34 total\n",
+   "stderr": "",
+   "status": 0
+  },
+  "names": {
+   "hash": "63f3bac175174e29",
+   "stdout": " 1  1  7 space name.txt\n 1  1  7 .hidden\n 3  3 17 link\n 5  5 31 total\n",
+   "stderr": "",
+   "status": 0
+  },
+  "missing": {
+   "hash": "2995881a2f7e9ca6",
+   "stdout": " 3  3 17 a.txt\n 3  3 17 total\nstatus 1\n",
+   "stderr": "wc: nope: No such file or directory\n",
+   "status": 0
+  },
+  "missing-only": {
+   "hash": "27897e621e22fe83",
+   "stdout": "status 1\n",
+   "stderr": "wc: nope: No such file or directory\n",
+   "status": 0
+  },
+  "directory": {
+   "hash": "59c9265a8e1f8339",
+   "stdout": "      0       0       0 dir\nstatus 1\n      3 a.txt\n      0 dir\n      3 total\nstatus 1\n",
+   "stderr": "wc: dir: Is a directory\nwc: dir: Is a directory\n",
+   "status": 0
+  },
+  "widths": {
+   "hash": "7dab85466dd430eb",
+   "stdout": " 3 a.txt\n 3 b.txt\n 6 total\n151 lines.txt\n256 bin.dat\n407 total\n0 0 0 empty\n0 0 0 empty\n0 0 0 total\n 0 empty\n 3 a.txt\n 3 total\n",
+   "stderr": "",
+   "status": 0
+  },
+  "bad-option": {
+   "hash": "86428df915eccc35",
+   "stdout": "1\n1\n",
+   "stderr": "wc: invalid option -- 'k'\nTry 'wc --help' for more information.\nwc: unrecognized option '--total=only'\nTry 'wc --help' for more information.\n",
+   "status": 0
+  },
+  "large": {
+   "hash": "e9658cb5d7ee0e2d",
+   "stdout": " 100000  100000  588895\n100000 100000 588895 big\n588895 big\n",
+   "stderr": "",
+   "status": 0
+  }
+ }
+}

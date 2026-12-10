@@ -1,0 +1,389 @@
+{
+ "reference": "coreutils 9.1-1, dash 0.5.12-2, diffutils 1:3.8-4, findutils 4.9.0-4, grep 3.8-5, sed 4.9-1+deb12u1",
+ "cases": {
+  "integers": {
+   "hash": "9550f5e46ef076dd",
+   "stdout": "42|-42|10|18446744073709551615|ff|FF\n",
+   "stderr": "",
+   "status": 0
+  },
+  "integer-flags": {
+   "hash": "e0bd9e6e40605a5b",
+   "stdout": "010 0xff 0XFF +5  5 00042 42   |007|  007|0ff     ||0|\n",
+   "stderr": "",
+   "status": 0
+  },
+  "integer-forms": {
+   "hash": "b9f01a362f317e16",
+   "stdout": "31 8 -16 5 12 97\n",
+   "stderr": "",
+   "status": 0
+  },
+  "char-constant-extra": {
+   "hash": "86dfd8884662b80f",
+   "stdout": "97\n0\n",
+   "stderr": "/usr/bin/printf: warning: b: character(s) following character constant have been ignored\n",
+   "status": 0
+  },
+  "char-constant-alone": {
+   "hash": "fd60d371bf991d46",
+   "stdout": "0 0.000000\n1\n",
+   "stderr": "/usr/bin/printf: '\\'': expected a numeric value\n/usr/bin/printf: '\"': expected a numeric value\n",
+   "status": 0
+  },
+  "not-numeric": {
+   "hash": "25c721dec108deba",
+   "stdout": "0|12|12\n1\n",
+   "stderr": "/usr/bin/printf: 'abc': expected a numeric value\n/usr/bin/printf: '12abc': value not completely converted\n/usr/bin/printf: '12 ': value not completely converted\n",
+   "status": 0
+  },
+  "not-numeric-2": {
+   "hash": "3581a024f57c801f",
+   "stdout": "1|0|0|0\n1\n",
+   "stderr": "/usr/bin/printf: '1.5': value not completely converted\n/usr/bin/printf: '-': expected a numeric value\n/usr/bin/printf: '0x': value not completely converted\n/usr/bin/printf: '08': value not completely converted\n",
+   "status": 0
+  },
+  "integer-range": {
+   "hash": "a0551af4b25eedc5",
+   "stdout": "9223372036854775807 -9223372036854775808 18446744073709551615 1 1777777777777777777777\n1\n",
+   "stderr": "/usr/bin/printf: '99999999999999999999': Numerical result out of range\n/usr/bin/printf: '-9223372036854775809': Numerical result out of range\n/usr/bin/printf: '18446744073709551616': Numerical result out of range\n/usr/bin/printf: '0777777777777777777777777': Numerical result out of range\n",
+   "status": 0
+  },
+  "integer-limits": {
+   "hash": "fa461c55704fae35",
+   "stdout": "-9223372036854775808 9223372036854775807 ffffffffffffffff 1777777777777777777777\n",
+   "stderr": "",
+   "status": 0
+  },
+  "empty-number": {
+   "hash": "204a0d5a4c2ccf24",
+   "stdout": "0|0.000000||\n0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "floats": {
+   "hash": "01a0eafc7f1a12f0",
+   "stdout": "3.141590|3.141590e+04|1.230000E-04|1e-05|1E+20|2.500000\n",
+   "stderr": "",
+   "status": 0
+  },
+  "float-long-double": {
+   "hash": "182ad4aa174d6623",
+   "stdout": "0.10000000000000000000 0.100000000000000000000000000000 0.2999999999999999999999999999999999903704\n",
+   "stderr": "",
+   "status": 0
+  },
+  "float-exponent-precision": {
+   "hash": "1407fb65a665ca76",
+   "stdout": "1.0000000000000000000000000000000000134518e-300\n",
+   "stderr": "",
+   "status": 0
+  },
+  "float-huge": {
+   "hash": "02c61556e12543b2",
+   "stdout": "10000000000000000000000000000000000266443668087601091359698057136235838876233428081347238094803605883776064908742832339400413971617770085899511269576171106958319723490350689677616398674028511650959946246035060958975365029742229724545739260965781827830613041060171243136542456451664962460883742741459250862584996449269023125068284479821769382222709419499407299299465788077823060855636584909969928749056.000000\n",
+   "stderr": "",
+   "status": 0
+  },
+  "float-max": {
+   "hash": "85ecd730af56705c",
+   "stdout": "1e+4932 1.189731e+4932\n",
+   "stderr": "",
+   "status": 0
+  },
+  "float-range": {
+   "hash": "3738c0ca4b940533",
+   "stdout": "inf inf 0.000000e+00\n1\n",
+   "stderr": "/usr/bin/printf: '1e5000': Numerical result out of range\n/usr/bin/printf: '1.2e4932': Numerical result out of range\n/usr/bin/printf: '3e-4966': Numerical result out of range\n",
+   "status": 0
+  },
+  "float-subnormal": {
+   "hash": "c5db75f1881dc758",
+   "stdout": "0x0.0000000cc64f1cc4376f7da08f39p-16382\n1\n",
+   "stderr": "/usr/bin/printf: '1e-4940': Numerical result out of range\n",
+   "status": 0
+  },
+  "float-rounding": {
+   "hash": "2d896a95e7795c98",
+   "stdout": "0 2 2 1e+04 1.e+04 3.\n",
+   "stderr": "",
+   "status": 0
+  },
+  "float-g": {
+   "hash": "a01a888181c7484d",
+   "stdout": "100000 1e+06 0.0001 1e-05 1.00000 1.00 2.5e-05 1234567.891 5 2e+01 5. 0.000123457\n",
+   "stderr": "",
+   "status": 0
+  },
+  "float-forms": {
+   "hash": "4ad6465a3287e172",
+   "stdout": "16.000000|3.000000|0.500000|5.000000|-0.050000|97.000000|1.500000\n",
+   "stderr": "",
+   "status": 0
+  },
+  "float-special": {
+   "hash": "283c2be535bee7f5",
+   "stdout": "inf -inf inf INF -nan nan|  inf|inf   |   inf\n",
+   "stderr": "",
+   "status": 0
+  },
+  "float-bad": {
+   "hash": "d82acf42f91253ff",
+   "stdout": "0.000000|1.500000|nan|1.000000|1.000000|0.000000\n1\n",
+   "stderr": "/usr/bin/printf: 'abc': expected a numeric value\n/usr/bin/printf: '1.5x': value not completely converted\n/usr/bin/printf: 'nanx': value not completely converted\n/usr/bin/printf: '1e': value not completely converted\n/usr/bin/printf: '1e+': value not completely converted\n/usr/bin/printf: '.': expected a numeric value\n",
+   "status": 0
+  },
+  "float-hex": {
+   "hash": "ceec588b159cfd8e",
+   "stdout": "0x1p+0 0X1.999999999999999999999999999AP-4 0x0p+0 -0x0p+0 0x1.8p+1 0x1.99ap-4 0x2p+0 0x1.p+0               0x1p+0|\n",
+   "stderr": "",
+   "status": 0
+  },
+  "float-flags": {
+   "hash": "474939207ca420ca",
+   "stdout": "3.142   |+0.000e+00|-0003.14| 1.000000|+2|-1.234e+03|0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "float-length-modifiers": {
+   "hash": "0567ea6386822e3f",
+   "stdout": "1 2 3 4.500000 6 7 8 9\n",
+   "stderr": "",
+   "status": 0
+  },
+  "q-modifier-is-conversion": {
+   "hash": "299ba6a2b9fe7ecb",
+   "stdout": "3d\n",
+   "stderr": "",
+   "status": 0
+  },
+  "strings": {
+   "hash": "5839979dcd6c3928",
+   "stdout": "       abc|ab   |||    x|\n",
+   "stderr": "",
+   "status": 0
+  },
+  "chars": {
+   "hash": "b3a2b1360e9c6a5b",
+   "stdout": "h\u0000|    x|y  |\n",
+   "stderr": "",
+   "status": 0
+  },
+  "char-missing": {
+   "hash": "c9b642c7033e2fb6",
+   "stdout": "5\u0000\n",
+   "stderr": "",
+   "status": 0
+  },
+  "star": {
+   "hash": "4d0cec7417077dd3",
+   "stdout": "    1|2   |3.14|    ab|x  |7|7   |\n",
+   "stderr": "",
+   "status": 0
+  },
+  "star-bad": {
+   "hash": "91d0fb0d8577a986",
+   "stdout": "5|5\n1\n",
+   "stderr": "/usr/bin/printf: 'x': expected a numeric value\n/usr/bin/printf: '1.5': value not completely converted\n",
+   "status": 0
+  },
+  "star-zero-pad": {
+   "hash": "2c68e43aa7207f74",
+   "stdout": "00003\n",
+   "stderr": "",
+   "status": 0
+  },
+  "reuse": {
+   "hash": "5ca7be8d2a86246a",
+   "stdout": "a b\nc \n",
+   "stderr": "",
+   "status": 0
+  },
+  "reuse-numbers": {
+   "hash": "0ac917465ee7a516",
+   "stdout": "1 2\n3 0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "missing-args": {
+   "hash": "907aa78f8454903c",
+   "stdout": "|0||0.000000\n",
+   "stderr": "",
+   "status": 0
+  },
+  "no-conversions-excess": {
+   "hash": "3ff3ffc9a163d071",
+   "stdout": "plain\n0\n",
+   "stderr": "/usr/bin/printf: warning: ignoring excess arguments, starting with 'a'\n",
+   "status": 0
+  },
+  "percent-excess": {
+   "hash": "b67f2ae4a4fbfb30",
+   "stdout": "%\n0\n",
+   "stderr": "/usr/bin/printf: warning: ignoring excess arguments, starting with 'a'\n",
+   "status": 0
+  },
+  "percent": {
+   "hash": "5fd131aeb56bd159",
+   "stdout": "%x%\n",
+   "stderr": "",
+   "status": 0
+  },
+  "escapes": {
+   "hash": "8a3dd7a98a4757c9",
+   "stdoutBase64": "YQliXGMiZEEIMUEbfAcIDA0LfFxxXD98QTQyfP98AAo=",
+   "stderr": "",
+   "status": 0
+  },
+  "escape-nul": {
+   "hash": "b8b5f45df24aed53",
+   "stdout": "\u0000\u0000\u0000\u00000|",
+   "stderr": "",
+   "status": 0
+  },
+  "escape-backslash-end": {
+   "hash": "fea8e203c190a7d6",
+   "stdout": "a\\",
+   "stderr": "",
+   "status": 0
+  },
+  "escape-hex-missing": {
+   "hash": "1af5572f385c9432",
+   "stdout": "ab1\n",
+   "stderr": "/usr/bin/printf: missing hexadecimal number in escape\n",
+   "status": 0
+  },
+  "escape-hex-missing-end": {
+   "hash": "f72e39f0b0c19c12",
+   "stdout": "A\u0004G1\n",
+   "stderr": "/usr/bin/printf: missing hexadecimal number in escape\n",
+   "status": 0
+  },
+  "escape-unicode": {
+   "hash": "b28441e2dc613d95",
+   "stdout": "\\u00E9|$|@|`|\\u00A0|\\uFFFF|\\U0001F600|\\U0010FFFF|\\U00110000\n",
+   "stderr": "",
+   "status": 0
+  },
+  "escape-unicode-invalid": {
+   "hash": "3e71c6b91d5ffece",
+   "stdout": "x1\n",
+   "stderr": "/usr/bin/printf: invalid universal character name \\u0041\n",
+   "status": 0
+  },
+  "escape-unicode-surrogate": {
+   "hash": "4813fe8ad89a8ecd",
+   "stdout": "x1\n",
+   "stderr": "/usr/bin/printf: invalid universal character name \\U0000dfff\n",
+   "status": 0
+  },
+  "escape-unicode-short": {
+   "hash": "e96c42c728d68b66",
+   "stdout": "x1\n",
+   "stderr": "/usr/bin/printf: missing hexadecimal number in escape\n",
+   "status": 0
+  },
+  "stop-format": {
+   "hash": "903647709aaa533a",
+   "stdout": "x\nA",
+   "stderr": "",
+   "status": 0
+  },
+  "b-escapes": {
+   "hash": "6201aee5db6b1cbd",
+   "stdoutBase64": "QUFBG1xxfAoBClNTNHwK/wB8Clw4XDkAYXwKYVx8Cg==",
+   "stderr": "",
+   "status": 0
+  },
+  "b-nul": {
+   "hash": "688eb7450a9f9a70",
+   "stdout": "\u0000\u0000\u0000\u0000\u00000|",
+   "stderr": "",
+   "status": 0
+  },
+  "b-stop": {
+   "hash": "173f74f3112667d4",
+   "stdout": "aaxa b",
+   "stderr": "",
+   "status": 0
+  },
+  "b-hex-missing": {
+   "hash": "1a3c223f677e07a5",
+   "stdout": "A\u0004G1\n",
+   "stderr": "/usr/bin/printf: missing hexadecimal number in escape\n",
+   "status": 0
+  },
+  "b-unicode": {
+   "hash": "b57c2f9bcc9f3d04",
+   "stdout": "\\u00E9|1\n",
+   "stderr": "/usr/bin/printf: invalid universal character name \\u0041\n",
+   "status": 0
+  },
+  "q": {
+   "hash": "2f5b93997a63b9f8",
+   "stdout": "'a b'\n\"it's\"\n''\n'a$b'\n'~a'\na~\n'#a'\na#\n-a\n'a=b'\na,b\n'!'\n'*'\n'a'\\''b\"c'\n{a}\na@b\n%\n'^'\n'a\\b'\n",
+   "stderr": "",
+   "status": 0
+  },
+  "q-more": {
+   "hash": "c99955dfb76c0355",
+   "stdout": "'it'\\''s $x'\n'it'\\''s!'\n\"a b'c\"\n\"'\"\n\"''\"\n' '\n'a|b'\n'a&b'\n'a;b'\n'a<b'\n'a(b'\n'a?b'\n'a[b'\na]b\na}b\na:b\na+b\n'=a'\n@a\n:a\n+a\n,a\n'a\"b'\n'a$'\n",
+   "stderr": "",
+   "status": 0
+  },
+  "q-unprintable": {
+   "hash": "ebd3b71a063b77cb",
+   "stdout": "/usr/bin:/bin\n'a'$'\\t''b'\n'x'$'\\n'\n/tmp/home\n",
+   "stderr": "",
+   "status": 0
+  },
+  "invalid-conversion": {
+   "hash": "95dc1e751885a3dd",
+   "stdout": "ab\u0000 0\nab 1\n 1\n",
+   "stderr": "/usr/bin/printf: %5: invalid conversion specification\n/usr/bin/printf: %: invalid conversion specification\n",
+   "status": 0
+  },
+  "invalid-flags": {
+   "hash": "20138cecef38857d",
+   "stdout": "x 1\n 1\n 1\n 1\n 1\n 1\n 1\n 1\n",
+   "stderr": "/usr/bin/printf: %#s: invalid conversion specification\n/usr/bin/printf: %.3c: invalid conversion specification\n/usr/bin/printf: %#d: invalid conversion specification\n/usr/bin/printf: %'s: invalid conversion specification\n/usr/bin/printf: %5b: invalid conversion specification\n/usr/bin/printf: %-q: invalid conversion specification\n/usr/bin/printf: %5%: invalid conversion specification\n/usr/bin/printf: %z\\: invalid conversion specification\n",
+   "status": 0
+  },
+  "valid-flags": {
+   "hash": "2228a9412214e5b9",
+   "stdout": "2|3|ff|1234567|5|1234.500000| 5|s|c|\n",
+   "stderr": "",
+   "status": 0
+  },
+  "missing-operand": {
+   "hash": "c81901c5b07557a0",
+   "stdout": "1\n",
+   "stderr": "/usr/bin/printf: missing operand\nTry '/usr/bin/printf --help' for more information.\n",
+   "status": 0
+  },
+  "double-dash": {
+   "hash": "bd9a2ba7ee440e61",
+   "stdout": "x\n1\n",
+   "stderr": "/usr/bin/printf: missing operand\nTry '/usr/bin/printf --help' for more information.\n",
+   "status": 0
+  },
+  "option-like-format": {
+   "hash": "fa6ccd1f750474c4",
+   "stdout": "-v 0\n--help 0\n",
+   "stderr": "/usr/bin/printf: warning: ignoring excess arguments, starting with 'x'\n/usr/bin/printf: warning: ignoring excess arguments, starting with 'x'\n",
+   "status": 0
+  },
+  "help-version-status": {
+   "hash": "00dbae476fc14847",
+   "stdout": "0\n0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "args-utf8": {
+   "hash": "796063b5d78d8f3f",
+   "stdoutBase64": "Y2Fmw6l8w3zDfDE5NQowCg==",
+   "stderr": "/usr/bin/printf: warning: �: character(s) following character constant have been ignored\n",
+   "status": 0
+  }
+ }
+}
