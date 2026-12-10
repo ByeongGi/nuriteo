@@ -63,6 +63,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright install --with-deps chromium
       - run: pnpm build:wasm
+      - run: pnpm build:kernel-wasm
       - run: pnpm check:system-wasm-terminal
       - run: pnpm test:browser-host
       - run: pnpm test:package-managers
