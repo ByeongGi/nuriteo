@@ -106,8 +106,11 @@ impl Cx<'_> {
         match attr.kind {
             FileType::Symlink => return Err(Errno::ELOOP),
             FileType::Directory if want & MAY_WRITE != 0 => return Err(Errno::EISDIR),
-            FileType::Anon => return Err(Errno::ENXIO),
-            FileType::Directory | FileType::Regular | FileType::CharDev | FileType::Fifo => {}
+            FileType::Directory
+            | FileType::Regular
+            | FileType::CharDev
+            | FileType::Fifo
+            | FileType::Anon => {}
         }
         let cred = self.cred();
         if !created && !attr.permits(cred, want) {
@@ -151,9 +154,10 @@ impl Cx<'_> {
                     Access::ReadWrite | Access::None => return Err(Errno::ENXIO),
                 }
             }
+            (FileType::Anon, _) => return Err(Errno::ENXIO),
             (FileType::CharDev, Vnode::Proc(_))
             | (FileType::Regular | FileType::CharDev, Vnode::Anon(_))
-            | (FileType::Symlink | FileType::Fifo | FileType::Anon, _) => {
+            | (FileType::Symlink | FileType::Fifo, _) => {
                 unreachable!("/proc has no devices; symlinks and anon nodes returned above")
             }
         };

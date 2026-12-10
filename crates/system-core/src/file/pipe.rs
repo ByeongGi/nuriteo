@@ -26,7 +26,6 @@ struct Buf {
 
 /// Which end of a pipe a file is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[expect(dead_code, reason = "poll and epoll use it in a later commit")]
 pub(crate) enum End {
     Read,
     Write,
@@ -73,7 +72,6 @@ impl Pipe {
         self.slots * PAGE
     }
 
-    #[expect(dead_code, reason = "poll and epoll use it in a later commit")]
     /// Readiness of one end as epoll bits, as Linux `pipe_poll` reports it.
     pub(crate) fn poll(&self, end: End) -> u32 {
         match end {

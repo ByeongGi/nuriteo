@@ -174,7 +174,7 @@ fn render_returned(step: &Step, outcome: &Outcome, run: &Run, normalizer: Normal
             format!("ret {} revents {revents:?}", outcome.ret)
         }
         nr::EPOLL_PWAIT | nr::EPOLL_PWAIT2 => {
-            let mut events: Vec<(u64, u32)> = out
+            let events: Vec<(u64, u32)> = out
                 .chunks_exact(EpollEvent::SIZE)
                 .take(len)
                 .map(|entry| {
@@ -182,7 +182,6 @@ fn render_returned(step: &Step, outcome: &Outcome, run: &Run, normalizer: Normal
                     (event.data, event.events)
                 })
                 .collect();
-            events.sort_unstable();
             format!("ret {} events {events:x?}", outcome.ret)
         }
         nr::GETPID => format!("pid>0={}", outcome.ret > 0),

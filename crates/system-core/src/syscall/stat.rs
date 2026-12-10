@@ -5,7 +5,16 @@ use crate::abi::{
     DirFd, Errno, Mode, NewfstatatArgs, Stat, Statfs, Statx, StatxArgs, Timespec, at, magic, mode,
     statfs, statx,
 };
-use crate::vfs::{Backing, Follow, Fs, Vnode};
+use crate::vfs::{AnonNode, Backing, Follow, Fs, Vnode};
+
+/// Ownership and mode of a node, borrowed for `chmod` and `chown`.
+struct Meta<'a> {
+    uid: &'a mut u32,
+    gid: &'a mut u32,
+    perm: &'a mut u32,
+    ctime: &'a mut Timespec,
+    dir: bool,
+}
 
 /// `ST_VALID`: Linux sets it in every `statfs` result.
 const ST_VALID: i64 = 0x20;
@@ -156,58 +165,80 @@ impl Cx<'_> {
     }
 
     pub(super) fn chmod_node(&mut self, node: Vnode, mode: Mode) -> SysResult {
-        let Vnode::Inode(id) = node else {
-            return Err(Errno::EPERM);
-        };
-        if self.vfs.inode(id).uid != self.cred().uid {
+        let now = self.now();
+        let cred = self.cred();
+        let meta = self.meta_mut(node)?;
+        if *meta.uid != cred.uid {
             return Err(Errno::EPERM);
         }
-        let now = self.now();
-        let inode = self.vfs.inode_mut(id);
-        inode.perm = mode.bits();
-        inode.ctime = now;
+        *meta.perm = mode.bits();
+        *meta.ctime = now;
         Ok(0)
     }
 
-    /// `chown` for a user without capabilities: the owner may keep its uid and move the file to
-    /// its own group; set-id bits drop as Linux `chown_common` drops them.
     pub(super) fn chown_node(
         &mut self,
         node: Vnode,
         owner: Option<u32>,
         group: Option<u32>,
     ) -> SysResult {
-        let Vnode::Inode(id) = node else {
-            return Err(Errno::EPERM);
-        };
+        let now = self.now();
         let cred = self.cred();
-        let inode = self.vfs.inode(id);
-        let is_owner = inode.uid == cred.uid;
-        if owner.is_some_and(|uid| !is_owner || uid != inode.uid) {
+        let meta = self.meta_mut(node)?;
+        let is_owner = *meta.uid == cred.uid;
+        if owner.is_some_and(|uid| !is_owner || uid != *meta.uid) {
             return Err(Errno::EPERM);
         }
-        if group.is_some_and(|gid| !is_owner || (gid != inode.gid && gid != cred.gid)) {
+        if group.is_some_and(|gid| !is_owner || (gid != *meta.gid && gid != cred.gid)) {
             return Err(Errno::EPERM);
         }
-        let mut perm = inode.perm;
-        if !inode.is_dir() {
+        let mut perm = *meta.perm;
+        if !meta.dir {
             perm &= !mode::S_ISUID;
-            let in_group = inode.gid == cred.gid;
+            let in_group = *meta.gid == cred.gid;
             if perm & mode::S_ISGID != 0 && (perm & 0o010 != 0 || !in_group) {
                 perm &= !mode::S_ISGID;
             }
         }
-        if perm != inode.perm && !is_owner {
+        if perm != *meta.perm && !is_owner {
             return Err(Errno::EPERM);
         }
-        let now = self.now();
-        let inode = self.vfs.inode_mut(id);
-        inode.perm = perm;
+        *meta.perm = perm;
         if let Some(gid) = group {
-            inode.gid = gid;
+            *meta.gid = gid;
         }
-        inode.ctime = now;
+        *meta.ctime = now;
         Ok(0)
+    }
+
+    /// The fields `chmod` and `chown` change; `/proc` refuses with `EPERM` and the anon inode
+    /// with `EOPNOTSUPP`.
+    fn meta_mut(&mut self, node: Vnode) -> Result<Meta<'_>, Errno> {
+        match node {
+            Vnode::Inode(id) => {
+                let inode = self.vfs.inode_mut(id);
+                let dir = inode.is_dir();
+                Ok(Meta {
+                    uid: &mut inode.uid,
+                    gid: &mut inode.gid,
+                    perm: &mut inode.perm,
+                    ctime: &mut inode.ctime,
+                    dir,
+                })
+            }
+            Vnode::Anon(AnonNode::Pipe(ino)) => {
+                let inode = self.vfs.pipe_inode_mut(ino);
+                Ok(Meta {
+                    uid: &mut inode.uid,
+                    gid: &mut inode.gid,
+                    perm: &mut inode.perm,
+                    ctime: &mut inode.ctime,
+                    dir: false,
+                })
+            }
+            Vnode::Anon(AnonNode::Inode(_) | AnonNode::Root) => Err(Errno::EOPNOTSUPP),
+            Vnode::Proc(_) => Err(Errno::EPERM),
+        }
     }
 }
 

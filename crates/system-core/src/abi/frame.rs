@@ -10,7 +10,7 @@ use super::generated::{
     Errno, FRAME_ABI_VERSION, FRAME_ARG_COUNT, FRAME_HEADER_LENGTH, FRAME_MAGIC,
     FRAME_MAX_DATA_LENGTH, Iovec, Syscall, Timespec, decode_args, limits,
 };
-use super::types::{PathArg, timespec_pair};
+use super::types::{PathArg, sint, timespec_pair};
 
 const MAGIC: usize = 0;
 const ABI: usize = 4;
@@ -304,6 +304,32 @@ impl<'f> Regions<'f> {
         }
         let bytes = self.input(ptr, 2 * Timespec::SIZE as u64)?;
         Ok(Some(timespec_pair(bytes)))
+    }
+
+    /// An output array of `count` structs of `size` bytes; a negative `count` is empty so the
+    /// handler can reject it with Linux's errno.
+    pub(super) fn array(
+        &mut self,
+        ptr: i64,
+        count: i64,
+        size: usize,
+    ) -> Result<&'f mut [u8], Errno> {
+        let count = u64::try_from(sint(count)).unwrap_or(0);
+        self.output(ptr, count * size as u64)
+    }
+
+    /// A signal mask argument: `None` for a null pointer.
+    ///
+    /// Linux rejects any `sigsetsize` but 8 with `EINVAL` when a mask is given.
+    pub(super) fn sigset(&self, ptr: i64, sigsetsize: i64) -> Result<Option<u64>, Errno> {
+        if ptr == 0 {
+            return Ok(None);
+        }
+        if sigsetsize != 8 {
+            return Err(Errno::EINVAL);
+        }
+        let bytes = self.input(ptr, 8)?;
+        Ok(Some(u64::from_le_bytes(bytes.try_into().expect("8 bytes"))))
     }
 
     /// Reads an `iovec` array of `count` entries, as Linux `import_iovec` checks it.

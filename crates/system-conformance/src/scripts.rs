@@ -5,6 +5,7 @@ use system_core::abi::{Timespec, access, at, fcntl, open, rename, seek, utime};
 mod blocking;
 mod io;
 mod metadata;
+mod readiness;
 mod special;
 mod system;
 
@@ -76,6 +77,25 @@ const SCRIPTS: &[(&str, Builder)] = &[
     ("pipe_buf_atomicity", blocking::pipe_buf_atomicity),
     ("pipe_packets", blocking::pipe_packets),
     ("sleeps", blocking::sleeps),
+    ("ppoll_basics", readiness::ppoll_basics),
+    (
+        "ppoll_blocks_until_write",
+        readiness::ppoll_blocks_until_write,
+    ),
+    ("epoll_basics", readiness::epoll_basics),
+    (
+        "epoll_level_edge_oneshot",
+        readiness::epoll_level_edge_oneshot,
+    ),
+    (
+        "epoll_close_while_watched",
+        readiness::epoll_close_while_watched,
+    ),
+    (
+        "epoll_blocks_until_write",
+        readiness::epoll_blocks_until_write,
+    ),
+    ("eventfd_counters", readiness::eventfd_counters),
 ];
 
 /// Names of every hand-written script.

@@ -129,7 +129,6 @@ impl Queues {
         self.wake_writers(woken);
     }
 
-    #[expect(dead_code, reason = "poll and epoll use it in a later commit")]
     pub(crate) fn keys(&self) -> [WaitKey; 2] {
         [WaitKey::Readable(self.id), WaitKey::Writable(self.id)]
     }

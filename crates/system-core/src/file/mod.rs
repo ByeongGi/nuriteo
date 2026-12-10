@@ -1,14 +1,21 @@
 //! Per-process descriptor tables and shared open file descriptions.
 
+pub(crate) mod epoll;
+pub(crate) mod eventfd;
 pub(crate) mod pipe;
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use crate::abi::{Access, Cloexec, Errno, Fd, OpenFlags, open};
-use crate::vfs::{AnonNode, DevNumber, InodeId, ProcNode, Vfs, Vnode};
-use crate::wait::WaitKey;
-use pipe::Pipe;
+use crate::abi::{Access, Cloexec, Errno, Fd, OpenFlags, epoll as bits, open};
+use crate::vfs::{AnonClass, AnonNode, DevNumber, InodeId, ProcNode, Vfs, Vnode};
+use crate::wait::{Queues, WaitKey};
+use epoll::Epoll;
+use eventfd::EventFd;
+use pipe::{End, Pipe};
+
+/// What `poll` reports for files without a poll operation, as Linux `DEFAULT_POLLMASK`.
+const ALWAYS_READY: u32 = bits::EPOLLIN | bits::EPOLLOUT | bits::EPOLLRDNORM | bits::EPOLLWRNORM;
 
 /// A character device the kernel drives, by its Linux device number.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,6 +53,8 @@ pub(crate) enum FileKind {
     Path(Vnode),
     PipeRead(Rc<RefCell<Pipe>>),
     PipeWrite(Rc<RefCell<Pipe>>),
+    Epoll(Rc<RefCell<Epoll>>),
+    EventFd(Rc<RefCell<EventFd>>),
 }
 
 impl FileKind {
@@ -57,13 +66,70 @@ impl FileKind {
             Self::PipeRead(pipe) | Self::PipeWrite(pipe) => {
                 Vnode::Anon(AnonNode::Pipe(pipe.borrow().ino))
             }
+            Self::Epoll(_) => Vnode::Anon(AnonNode::Inode(AnonClass::Eventpoll)),
+            Self::EventFd(_) => Vnode::Anon(AnonNode::Inode(AnonClass::Eventfd)),
+        }
+    }
+
+    /// Readiness as epoll bits: the one answer `ppoll`, epoll, and blocking reads share.
+    pub(crate) fn poll(&self) -> u32 {
+        match self {
+            Self::PipeRead(pipe) => pipe.borrow().poll(End::Read),
+            Self::PipeWrite(pipe) => pipe.borrow().poll(End::Write),
+            Self::EventFd(eventfd) => eventfd.borrow().poll(),
+            Self::Epoll(epoll) if epoll.borrow().ready() => bits::EPOLLIN | bits::EPOLLRDNORM,
+            Self::Epoll(_) => 0,
+            Self::Regular(_)
+            | Self::Directory(_)
+            | Self::Device(..)
+            | Self::Proc(..)
+            | Self::Path(_) => ALWAYS_READY,
+        }
+    }
+
+    /// Whether epoll may watch the file; Linux refuses files without a poll operation.
+    pub(crate) fn pollable(&self) -> bool {
+        self.queues().is_some() || matches!(self, Self::Epoll(_))
+    }
+
+    /// Adds the keys that fire when the file's readiness may change.
+    pub(crate) fn wait_keys(&self, keys: &mut Vec<WaitKey>) {
+        match self {
+            Self::Epoll(epoll) => epoll.borrow().wait_keys(keys),
+            other => keys.extend(other.queues().iter().flat_map(Queues::keys)),
+        }
+    }
+
+    /// Wakeups the file's read and write wait queues have seen, for edge-triggered epoll.
+    pub(crate) fn wakes(&self) -> (u64, u64) {
+        match self {
+            Self::Epoll(epoll) => epoll.borrow().wakes(),
+            other => other
+                .queues()
+                .map_or((0, 0), |queues| (queues.readable, queues.writable)),
+        }
+    }
+
+    fn queues(&self) -> Option<Queues> {
+        match self {
+            Self::PipeRead(pipe) | Self::PipeWrite(pipe) => Some(pipe.borrow().queues),
+            Self::EventFd(eventfd) => Some(eventfd.borrow().queues),
+            Self::Epoll(epoll) => Some(epoll.borrow().queues),
+            Self::Regular(_)
+            | Self::Directory(_)
+            | Self::Device(..)
+            | Self::Proc(..)
+            | Self::Path(_) => None,
         }
     }
 
     /// Whether the file has a position; `lseek`, `pread`, and `pwrite` fail with `ESPIPE`
     /// on the rest.
     pub(crate) fn seekable(&self) -> bool {
-        !matches!(self, Self::PipeRead(_) | Self::PipeWrite(_))
+        !matches!(
+            self,
+            Self::PipeRead(_) | Self::PipeWrite(_) | Self::Epoll(_) | Self::EventFd(_)
+        )
     }
 }
 
@@ -106,7 +172,9 @@ pub(crate) fn release(file: Rc<OpenFile>, vfs: &mut Vfs, woken: &mut Vec<WaitKey
         | FileKind::Directory(_)
         | FileKind::Device(..)
         | FileKind::Proc(..)
-        | FileKind::Path(_) => {}
+        | FileKind::Path(_)
+        | FileKind::Epoll(_)
+        | FileKind::EventFd(_) => {}
     }
     vfs.release(file.kind.vnode());
 }

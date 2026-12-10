@@ -4,6 +4,7 @@ mod fd;
 mod io;
 mod path;
 mod pipe;
+mod poll;
 mod process;
 mod stat;
 mod system;
@@ -70,9 +71,27 @@ pub(crate) fn dispatch(
     };
     match call {
         Syscall::Read(a) => cx.read_blocking(a.fd, &mut [a.buf]),
-        Syscall::Readv(a) => cx.read_blocking(a.fd, &mut { a.iov }),
+        Syscall::Readv(mut a) => {
+            if a.iov.iter().all(|buf| buf.is_empty()) {
+                a.iov.clear();
+            }
+            cx.read_blocking(a.fd, &mut a.iov)
+        }
         Syscall::Write(a) => cx.write_blocking(a.fd, &[a.buf]),
-        Syscall::Writev(a) => cx.write_blocking(a.fd, &a.iov),
+        Syscall::Writev(mut a) => {
+            if a.iov.iter().all(|buf| buf.is_empty()) {
+                a.iov.clear();
+            }
+            cx.write_blocking(a.fd, &a.iov)
+        }
+        Syscall::EpollPwait(a) => {
+            cx.epoll_wait(a.epfd, a.events, a.maxevents, poll::millis(a.timeout))
+        }
+        Syscall::EpollPwait2(a) => match a.timeout.map(crate::time::valid).transpose() {
+            Ok(timeout) => cx.epoll_wait(a.epfd, a.events, a.maxevents, timeout),
+            Err(errno) => Err(Stop::Fail(errno)),
+        },
+        Syscall::Ppoll(a) => cx.ppoll(a.fds, a.nfds, a.tmo_p),
         Syscall::Nanosleep(a) => cx.nanosleep(a.req, a.rem),
         Syscall::ClockNanosleep(a) => cx.clock_nanosleep(a.clockid, a.flags, a.req, a.rem),
         call => cx.immediate(call).map_err(Stop::Fail),
@@ -141,11 +160,17 @@ impl Cx<'_> {
             Syscall::Gettimeofday(a) => cx.gettimeofday(a.tv, a.tz),
             Syscall::NuriteoReadfile(a) => cx.readfile(a),
             Syscall::Pipe2(a) => cx.pipe2(a.pipefd, a.flags),
+            Syscall::Eventfd2(a) => cx.eventfd2(a.initval, a.flags),
+            Syscall::EpollCreate1(a) => cx.epoll_create1(a.flags),
+            Syscall::EpollCtl(a) => cx.epoll_ctl(a.epfd, a.op, a.fd, a.event),
             Syscall::Unimplemented(_) => Err(Errno::ENOSYS),
             Syscall::Read(_)
             | Syscall::Readv(_)
             | Syscall::Write(_)
             | Syscall::Writev(_)
+            | Syscall::EpollPwait(_)
+            | Syscall::EpollPwait2(_)
+            | Syscall::Ppoll(_)
             | Syscall::Nanosleep(_)
             | Syscall::ClockNanosleep(_) => {
                 unreachable!("dispatch routes blocking calls")

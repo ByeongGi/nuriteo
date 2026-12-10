@@ -178,6 +178,15 @@ impl Cx<'_> {
             FcntlCmd::SetFl(requested) => {
                 let current = raw.flags.get().bits();
                 let adding_noatime = requested & !current & crate::abi::open::O_NOATIME != 0;
+                let adding_direct = requested & !current & crate::abi::open::O_DIRECT != 0;
+                if adding_direct
+                    && !matches!(
+                        raw.kind,
+                        FileKind::Regular(_) | FileKind::PipeRead(_) | FileKind::PipeWrite(_)
+                    )
+                {
+                    return Err(Errno::EINVAL);
+                }
                 if adding_noatime && self.walker().attr(raw.kind.vnode()).uid != self.cred().uid {
                     return Err(Errno::EPERM);
                 }

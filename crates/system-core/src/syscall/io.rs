@@ -29,6 +29,9 @@ impl Cx<'_> {
         if !file.access().readable() {
             return Err(Errno::EBADF);
         }
+        if matches!(file.kind, FileKind::Epoll(_)) {
+            return Err(Errno::EINVAL);
+        }
         let start = offset.unwrap_or_else(|| file.offset.get());
         let mut total = 0;
         for buf in bufs.iter_mut() {
@@ -68,8 +71,9 @@ impl Cx<'_> {
             }
             FileKind::Directory(_) => return Err(Errno::EISDIR),
             FileKind::Path(_) => return Err(Errno::EBADF),
-            FileKind::PipeRead(_) | FileKind::PipeWrite(_) => {
-                unreachable!("pipes read through read_blocking")
+            FileKind::Epoll(_) => return Err(Errno::EINVAL),
+            FileKind::PipeRead(_) | FileKind::PipeWrite(_) | FileKind::EventFd(_) => {
+                unreachable!("pipes and eventfds read through read_blocking")
             }
         };
         let start = usize::try_from(offset)
@@ -100,6 +104,9 @@ impl Cx<'_> {
         if !file.access().writable() {
             return Err(Errno::EBADF);
         }
+        if matches!(file.kind, FileKind::Epoll(_)) {
+            return Err(Errno::EINVAL);
+        }
         let mut position = offset.unwrap_or_else(|| file.offset.get());
         let mut total = 0;
         for buf in bufs {
@@ -124,12 +131,14 @@ impl Cx<'_> {
             FileKind::Device(_, Device::Null | Device::Zero | Device::Random | Device::Urandom) => {
                 return Ok(offset + buf.len() as u64);
             }
+            FileKind::Epoll(_) => return Err(Errno::EINVAL),
             FileKind::Directory(_)
             | FileKind::Proc(..)
             | FileKind::Path(_)
             | FileKind::PipeRead(_)
-            | FileKind::PipeWrite(_) => {
-                unreachable!("only regular files and devices reach write_at")
+            | FileKind::PipeWrite(_)
+            | FileKind::EventFd(_) => {
+                unreachable!("only regular files, devices, and epoll reach write_at")
             }
         };
         let now = self.now();
@@ -157,10 +166,13 @@ impl Cx<'_> {
 
     pub(super) fn lseek(&mut self, fd: Fd, offset: i64, whence: Whence) -> SysResult {
         let file = self.file(fd)?;
+        let current = i64::try_from(file.offset.get()).expect("offsets fit in i64");
+        if matches!(file.kind, FileKind::Epoll(_) | FileKind::EventFd(_)) {
+            return Ok(current);
+        }
         if !file.kind.seekable() {
             return Err(Errno::ESPIPE);
         }
-        let current = i64::try_from(file.offset.get()).expect("offsets fit in i64");
         let target = match (&file.kind, whence) {
             (FileKind::Device(_, Device::Null | Device::Zero | Device::Full), _) => Some(0),
             (FileKind::Device(_, Device::Random | Device::Urandom), _) => return Ok(current),
@@ -178,9 +190,13 @@ impl Cx<'_> {
                 }
             }
             (FileKind::Path(_), _) => unreachable!("file() rejects O_PATH"),
-            (FileKind::PipeRead(_) | FileKind::PipeWrite(_), _) => {
-                unreachable!("pipes are not seekable")
-            }
+            (
+                FileKind::PipeRead(_)
+                | FileKind::PipeWrite(_)
+                | FileKind::Epoll(_)
+                | FileKind::EventFd(_),
+                _,
+            ) => unreachable!("checked by seekable"),
         };
         let target = target.filter(|target| *target >= 0).ok_or(Errno::EINVAL)?;
         file.offset.set(target.cast_unsigned());
@@ -227,7 +243,7 @@ impl Cx<'_> {
                 return Err(
                     if matches!(
                         file.kind,
-                        FileKind::Device(_, Device::Random | Device::Urandom)
+                        FileKind::Device(_, Device::Random | Device::Urandom) | FileKind::Epoll(_)
                     ) {
                         Errno::EINVAL
                     } else {
@@ -249,7 +265,9 @@ impl Cx<'_> {
             | FileKind::Proc(..)
             | FileKind::Path(_)
             | FileKind::PipeRead(_)
-            | FileKind::PipeWrite(_) => return Err(Errno::EINVAL),
+            | FileKind::PipeWrite(_)
+            | FileKind::Epoll(_)
+            | FileKind::EventFd(_) => return Err(Errno::EINVAL),
         };
         let mount = self.vfs.mount_of(node);
         if self.vfs.mount_entry(mount).fs == Fs::Memfs(Backing::Storage) {

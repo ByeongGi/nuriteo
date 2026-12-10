@@ -16,7 +16,6 @@ pub(crate) enum AnonNode {
     /// A pipe's inode, by inode number.
     Pipe(u64),
     /// The shared anon inode, seen through a file of this class.
-    #[expect(dead_code, reason = "poll and epoll use it in a later commit")]
     Inode(AnonClass),
     /// The root of a pseudo filesystem; no file refers to it.
     Root,
@@ -24,7 +23,6 @@ pub(crate) enum AnonNode {
 
 /// What an anon-inode file is, as its `/proc/<pid>/fd` link names it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-#[expect(dead_code, reason = "poll and epoll use it in a later commit")]
 pub(crate) enum AnonClass {
     Eventpoll,
     Eventfd,
@@ -47,7 +45,9 @@ impl AnonNode {
 pub(crate) struct PipeInode {
     /// The pipe, for opening it again through `/proc/<pid>/fd`.
     pub(crate) pipe: Weak<RefCell<Pipe>>,
-    pub(crate) cred: Cred,
+    pub(crate) uid: u32,
+    pub(crate) gid: u32,
+    pub(crate) perm: u32,
     pub(crate) atime: Timespec,
     pub(crate) mtime: Timespec,
     pub(crate) ctime: Timespec,
@@ -73,7 +73,9 @@ impl Vfs {
             ino,
             PipeInode {
                 pipe: Weak::new(),
-                cred,
+                uid: cred.uid,
+                gid: cred.gid,
+                perm: 0o600,
                 atime: now,
                 mtime: now,
                 ctime: now,
@@ -115,22 +117,24 @@ impl Vfs {
     }
 
     pub(super) fn anon_attr(&self, node: AnonNode) -> Attr {
-        let (kind, ino, cred, times, mount) = match node {
+        let (kind, ino, owner, times, mount) = match node {
             AnonNode::Pipe(ino) => {
                 let inode = &self.anon.pipes[&ino];
                 let times = (inode.atime, inode.mtime, inode.ctime);
-                (FileType::Fifo, ino, inode.cred, times, self.pipefs)
+                let owner = (inode.uid, inode.gid, inode.perm);
+                (FileType::Fifo, ino, owner, times, self.pipefs)
             }
             AnonNode::Inode(_) | AnonNode::Root => {
                 let boot = (self.boot, self.boot, self.boot);
-                (FileType::Anon, ANON_INO, Cred::ROOT, boot, self.anonfs)
+                let owner = (Cred::ROOT.uid, Cred::ROOT.gid, 0o600);
+                (FileType::Anon, ANON_INO, owner, boot, self.anonfs)
             }
         };
         Attr {
             kind,
-            perm: 0o600,
-            uid: cred.uid,
-            gid: cred.gid,
+            perm: owner.2,
+            uid: owner.0,
+            gid: owner.1,
             nlink: 1,
             size: 0,
             blocks: 0,

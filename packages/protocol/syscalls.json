@@ -1143,7 +1143,7 @@
     {
       "name": "eventfd2",
       "nr": 19,
-      "status": "enosys",
+      "status": "implemented",
       "args": [
         {
           "name": "initval",
@@ -1155,24 +1155,26 @@
           "type": "eventfd_flags",
           "dir": "in"
         }
-      ]
+      ],
+      "ret": "count"
     },
     {
       "name": "epoll_create1",
       "nr": 20,
-      "status": "enosys",
+      "status": "implemented",
       "args": [
         {
           "name": "flags",
           "type": "epoll_create_flags",
           "dir": "in"
         }
-      ]
+      ],
+      "ret": "count"
     },
     {
       "name": "epoll_ctl",
       "nr": 21,
-      "status": "enosys",
+      "status": "implemented",
       "args": [
         {
           "name": "epfd",
@@ -1199,12 +1201,13 @@
           },
           "nullable": true
         }
-      ]
+      ],
+      "ret": "count"
     },
     {
       "name": "epoll_pwait",
       "nr": 22,
-      "status": "enosys",
+      "status": "implemented",
       "args": [
         {
           "name": "epfd",
@@ -1246,7 +1249,8 @@
           "dir": "in",
           "sizeOf": "sigmask"
         }
-      ]
+      ],
+      "ret": "count"
     },
     {
       "name": "dup",
@@ -2164,7 +2168,7 @@
     {
       "name": "ppoll",
       "nr": 73,
-      "status": "enosys",
+      "status": "implemented",
       "args": [
         {
           "name": "fds",
@@ -2206,7 +2210,8 @@
           "dir": "in",
           "sizeOf": "sigmask"
         }
-      ]
+      ],
+      "ret": "count"
     },
     {
       "name": "signalfd4",
@@ -3849,7 +3854,7 @@
     {
       "name": "epoll_pwait2",
       "nr": 441,
-      "status": "enosys",
+      "status": "implemented",
       "args": [
         {
           "name": "epfd",
@@ -3896,7 +3901,8 @@
           "dir": "in",
           "sizeOf": "sigmask"
         }
-      ]
+      ],
+      "ret": "count"
     },
     {
       "name": "mount_setattr",

@@ -51,7 +51,6 @@ pub(crate) fn remaining(end: Timespec, start: Timespec) -> Timespec {
     Timespec { tv_sec, tv_nsec }
 }
 
-#[expect(dead_code, reason = "epoll uses it in a later commit")]
 /// A millisecond timeout as a `timespec`.
 pub(crate) fn from_millis(millis: i32) -> Timespec {
     let millis = i64::from(millis);

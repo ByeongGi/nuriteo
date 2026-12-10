@@ -8,7 +8,7 @@ mod seed;
 
 use std::collections::BTreeMap;
 
-pub(crate) use anon::AnonNode;
+pub(crate) use anon::{AnonClass, AnonNode};
 pub(crate) use memfs::{DevNumber, Dir, Inode, InodeId, Inodes, Node};
 pub(crate) use procfs::{ProcNode, SystemInfo};
 

@@ -4,7 +4,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use super::{CallResult, Cx, Stop, SysResult, count};
-use crate::abi::{Errno, Fd, OpenFlags, PipeFlags, open};
+use crate::abi::{Errno, Fd, OpenFlags, PipeFlags, epoll, open};
 use crate::file::pipe::Pipe;
 use crate::file::{FileKind, OpenFile};
 use crate::wait::{Resume, WaitKey};
@@ -43,17 +43,21 @@ impl Cx<'_> {
     /// `read` and `readv`: pipes may block; every other kind finishes at once.
     pub(super) fn read_blocking(&mut self, fd: Fd, bufs: &mut [&mut [u8]]) -> CallResult {
         let file = self.file(fd)?;
-        let FileKind::PipeRead(pipe) = &file.kind else {
-            return Ok(self.readv(fd, bufs, None)?);
+        let pipe = match &file.kind {
+            FileKind::PipeRead(pipe) => pipe,
+            FileKind::EventFd(_) if bufs.is_empty() => return Ok(self.readv(fd, bufs, None)?),
+            FileKind::EventFd(eventfd) => return self.eventfd_read(fd, &file, eventfd, bufs),
+            _ => return Ok(self.readv(fd, bufs, None)?),
         };
         let want: usize = bufs.iter().map(|buf| buf.len()).sum();
         if want == 0 {
             return Ok(0);
         }
+        let ready = file.kind.poll();
         let mut pipe = pipe.borrow_mut();
-        let was_full = pipe.is_full();
-        let data = pipe.read(want);
-        if !data.is_empty() {
+        if ready & epoll::EPOLLIN != 0 {
+            let was_full = pipe.is_full();
+            let data = pipe.read(want);
             scatter(&data, bufs);
             if was_full {
                 pipe.queues.wake_writers(self.woken);
@@ -65,7 +69,7 @@ impl Cx<'_> {
             self.vfs.pipe_inode_mut(pipe.ino).atime = now;
             return Ok(count(data.len()));
         }
-        if pipe.writers == 0 {
+        if ready & epoll::EPOLLHUP != 0 {
             return Ok(0);
         }
         if file.flags.get().has(open::O_NONBLOCK) {
@@ -81,8 +85,10 @@ impl Cx<'_> {
     /// with the full count once everything is written.
     pub(super) fn write_blocking(&mut self, fd: Fd, bufs: &[&[u8]]) -> CallResult {
         let file = self.file(fd)?;
-        let FileKind::PipeWrite(pipe) = &file.kind else {
-            return Ok(self.writev(fd, bufs, None)?);
+        let pipe = match &file.kind {
+            FileKind::PipeWrite(pipe) => pipe,
+            FileKind::EventFd(eventfd) => return self.eventfd_write(fd, &file, eventfd, bufs),
+            _ => return Ok(self.writev(fd, bufs, None)?),
         };
         let data = bufs.concat();
         if data.is_empty() {
@@ -169,7 +175,7 @@ impl Cx<'_> {
 }
 
 /// Copies `data` across `bufs` in order.
-fn scatter(mut data: &[u8], bufs: &mut [&mut [u8]]) {
+pub(super) fn scatter(mut data: &[u8], bufs: &mut [&mut [u8]]) {
     for buf in bufs {
         let n = buf.len().min(data.len());
         buf[..n].copy_from_slice(&data[..n]);

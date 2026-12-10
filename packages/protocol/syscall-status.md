@@ -6,8 +6,8 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 
 | Status | Count |
 |---|---|
-| implemented | 63 |
-| enosys | 230 |
+| implemented | 69 |
+| enosys | 224 |
 | not_planned | 15 |
 
 ## Extension calls
@@ -40,10 +40,10 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 16 | `fremovexattr` | enosys |
 | 17 | `getcwd` | implemented |
 | 18 | `lookup_dcookie` | enosys |
-| 19 | `eventfd2` | enosys |
-| 20 | `epoll_create1` | enosys |
-| 21 | `epoll_ctl` | enosys |
-| 22 | `epoll_pwait` | enosys |
+| 19 | `eventfd2` | implemented |
+| 20 | `epoll_create1` | implemented |
+| 21 | `epoll_ctl` | implemented |
+| 22 | `epoll_pwait` | implemented |
 | 23 | `dup` | implemented |
 | 24 | `dup3` | implemented |
 | 25 | `fcntl` | implemented |
@@ -94,7 +94,7 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 70 | `pwritev` | implemented |
 | 71 | `sendfile` | enosys |
 | 72 | `pselect6` | enosys |
-| 73 | `ppoll` | enosys |
+| 73 | `ppoll` | implemented |
 | 74 | `signalfd4` | enosys |
 | 75 | `vmsplice` | enosys |
 | 76 | `splice` | enosys |
@@ -316,7 +316,7 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 438 | `pidfd_getfd` | enosys |
 | 439 | `faccessat2` | implemented |
 | 440 | `process_madvise` | enosys |
-| 441 | `epoll_pwait2` | enosys |
+| 441 | `epoll_pwait2` | implemented |
 | 442 | `mount_setattr` | enosys |
 | 443 | `quotactl_fd` | enosys |
 | 444 | `landlock_create_ruleset` | enosys |
