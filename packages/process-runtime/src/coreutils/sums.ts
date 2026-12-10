@@ -1,12 +1,12 @@
+import { ERRNO } from "../../../protocol/src/syscall-abi.ts";
+import type { Program } from "../runner.ts";
 import { binText, utf8Bin } from "./lib/bytes.ts";
 import { MD5, SHA1, SHA256, hex } from "./lib/digest.ts";
 import type { Algorithm } from "./lib/digest.ts";
-import { strerror, errnoOf } from "./lib/errors.ts";
-import { ERRNO } from "../../../protocol/src/syscall-abi.ts";
+import { errnoOf, strerror } from "./lib/errors.ts";
 import { chunks, closeInput, lines, openInput } from "./lib/io.ts";
 import { utility } from "./lib/util.ts";
 import type { Run } from "./lib/util.ts";
-import type { Program } from "../runner.ts";
 
 /** One parsed line of a `--check` list: the expected digest and the file it names. */
 type Entry = { readonly digest: string; readonly file: string };
@@ -92,6 +92,8 @@ function checkList(run: Run, algorithm: Algorithm, list: string): boolean {
   const status = options.has("status");
   const quiet = options.has("quiet");
   const label = list === "-" ? "standard input" : list;
+  /** A diagnostic that leaves the exit status to the verdict this function returns. */
+  const warn = (message: string) => run.error(message, run.status);
   let fd: number;
   try {
     fd = openInput(run.sys, list);
@@ -112,7 +114,7 @@ function checkList(run: Run, algorithm: Algorithm, list: string): boolean {
       const entry = parseLine(algorithm, line);
       if (entry === undefined) {
         improper += 1;
-        if (options.has("warn")) run.error(`${binText(label)}: ${number}: improperly formatted ${algorithm.tag} checksum line`, run.status);
+        if (options.has("warn")) warn(`${binText(label)}: ${number}: improperly formatted ${algorithm.tag} checksum line`);
         continue;
       }
       proper += 1;
@@ -127,7 +129,7 @@ function checkList(run: Run, algorithm: Algorithm, list: string): boolean {
       } catch (error) {
         if (options.has("ignore-missing") && errnoOf(error) === ERRNO.ENOENT) continue;
         unreadable += 1;
-        run.error(`${path}: ${strerror(error)}`, run.status);
+        warn(`${path}: ${strerror(error)}`);
         if (!status) run.out.bin(`${name}: FAILED open or read\n`);
         continue;
       } finally {
@@ -152,9 +154,9 @@ function checkList(run: Run, algorithm: Algorithm, list: string): boolean {
     return false;
   }
   if (!status) {
-    if (improper > 0) run.error(`WARNING: ${plural(improper, "line is", "lines are")} improperly formatted`, run.status);
-    if (unreadable > 0) run.error(`WARNING: ${plural(unreadable, "listed file", "listed files")} could not be read`, run.status);
-    if (mismatched > 0) run.error(`WARNING: ${plural(mismatched, "computed checksum", "computed checksums")} did NOT match`, run.status);
+    if (improper > 0) warn(`WARNING: ${plural(improper, "line is", "lines are")} improperly formatted`);
+    if (unreadable > 0) warn(`WARNING: ${plural(unreadable, "listed file", "listed files")} could not be read`);
+    if (mismatched > 0) warn(`WARNING: ${plural(mismatched, "computed checksum", "computed checksums")} did NOT match`);
   }
   if (options.has("ignore-missing") && verified === 0) {
     run.error(`${label}: no file was verified`);
