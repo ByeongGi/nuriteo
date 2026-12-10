@@ -30,6 +30,7 @@ import type { ResourceProbe } from "./process.ts";
 import { constantsBinding, osBinding, processMethodsBinding, signalWrapBinding, uvBinding } from "./process.ts";
 import { streamBindings } from "./stream.ts";
 import { urlBinding } from "./url.ts";
+import { wasiBinding } from "./wasi.ts";
 import { zlibBinding } from "./zlib.ts";
 
 export type BindingHooks = {
@@ -175,7 +176,7 @@ export function bindingSpecs(rt: Runtime, hooks: BindingHooks): ReadonlyMap<stri
     ["icu", stub(LATER.unsupported)],
     ["sea", stub(LATER.unsupported, () => ({ isSea: () => false, isExperimentalSeaWarningNeeded: () => false }))],
     ["webstorage", stub(LATER.unsupported)],
-    ["wasi", stub(LATER.unsupported)],
+    ["wasi", implemented(() => wasiBinding(rt))],
     ["sqlite", stub(LATER.unsupported)]
   ]);
 }
