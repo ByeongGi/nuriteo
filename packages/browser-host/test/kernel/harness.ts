@@ -49,6 +49,7 @@ export type GuestScript =
   | "files"
   | "overclaim"
   | "readText"
+  | "tails"
   | "writeText"
   | "pipeCreate"
   | "pipeRead"

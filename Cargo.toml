@@ -4,6 +4,8 @@ members = [
   "crates/nuriteo-server",
   "crates/system-conformance",
   "crates/system-core",
+  "crates/system-storage",
+  "crates/system-storage-wasm",
   "crates/system-wasm"
 ]
 resolver = "3"

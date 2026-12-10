@@ -234,6 +234,9 @@ impl super::MfaService {
             .map_err(map_session_error)?;
         if require_recent {
             require_recent_reauthentication(tx, &session).await?;
+            if !second_factor_satisfied(tx, &session).await? {
+                return Err(MfaServiceError::Unauthorized);
+            }
         }
         Ok(session)
     }

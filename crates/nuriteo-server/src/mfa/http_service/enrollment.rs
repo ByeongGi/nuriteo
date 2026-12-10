@@ -152,7 +152,13 @@ impl MfaHttpService {
         request: BrowserRequestHeaders<'_>,
     ) -> Result<MfaStatusView, MfaHttpServiceError> {
         let runtime = self.runtime()?;
-        let (_, user_id) = runtime.authenticate(request).await?;
+        let token = runtime.validate_browser(request)?;
+        let session = runtime
+            .sessions
+            .authenticate(&token)
+            .await
+            .map_err(map_http_session_error)?;
+        let user_id = session.user_id();
         ensure_user_requirement(&runtime.pool, user_id).await?;
         let mut connection = runtime
             .pool
@@ -165,21 +171,25 @@ impl MfaHttpService {
              EXISTS(SELECT 1 FROM mfa_totp_credentials WHERE user_id=$1::uuid AND state='pending') AS pending, \
              (SELECT COUNT(*) FROM mfa_recovery_codes WHERE user_id=$1::uuid) AS recovery_count, \
              mode.value #>> '{}' AS mode, (grace.value #>> '{}')::smallint AS grace_days, \
-             requirement.deadline_at, transaction_timestamp() AS now \
+             requirement.deadline_at, transaction_timestamp() AS now, \
+             EXISTS(SELECT 1 FROM sessions WHERE id=$2::uuid AND second_factor_verified_at IS NOT NULL) AS second_factor_verified \
              FROM instance_settings mode CROSS JOIN instance_settings grace \
              LEFT JOIN mfa_enrollment_requirements requirement ON requirement.user_id=$1::uuid \
              WHERE mode.key='security.mfa_enforcement' AND grace.key='security.mfa_grace_period_days'",
         )
         .bind(user_id.to_string())
+        .bind(session.id().to_string())
         .fetch_one(&mut *connection)
         .await
         .map_err(|_| MfaHttpServiceError::Unavailable)?;
         let enrolled: bool = row.get("enrolled");
+        let second_factor_pending = enrolled && !row.get::<bool, _>("second_factor_verified");
         let deadline: Option<OffsetDateTime> = row.get("deadline_at");
         let now: OffsetDateTime = row.get("now");
         let required = deadline.is_some() && !enrolled;
-        let restricted = required && deadline.is_some_and(|value| value <= now);
-        let notification_state = if restricted {
+        let enrollment_overdue = required && deadline.is_some_and(|value| value <= now);
+        let restricted = enrollment_overdue || second_factor_pending;
+        let notification_state = if enrollment_overdue {
             "overdue"
         } else if required {
             "grace_period"

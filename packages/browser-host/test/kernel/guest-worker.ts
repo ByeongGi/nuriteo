@@ -2,10 +2,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { parentPort, workerData } from "node:worker_threads";
 
-import { attachChannel, ERRNO, ParkClient, SyncClient, SyscallError } from "../../../protocol/src/kernel-channel/index.ts";
+import { attachChannel, ERRNO, FRAME, output, ParkClient, SyncClient, SyscallError } from "../../../protocol/src/kernel-channel/index.ts";
 import { SYSCALL_FLAGS } from "../../../protocol/src/syscall-abi.ts";
 import { encodeRequest, FRAME_FIELD } from "../../../protocol/src/kernel-channel/frame.ts";
-import { ringDoorbell, SLOT_STATE } from "../../../protocol/src/kernel-channel/layout.ts";
+import { announceRequest, SLOT_STATE } from "../../../protocol/src/kernel-channel/layout.ts";
 import { parkSys, SYSCALLS, syncSys } from "../../../protocol/src/sys/index.ts";
 import { endpoint, message, num, str } from "../../../protocol/test/kernel-channel/harness.ts";
 import type { Message } from "../../../protocol/test/kernel-channel/harness.ts";
@@ -17,7 +17,8 @@ const { open: O, at: AT, epoll: EPOLL } = SYSCALL_FLAGS;
 const data = message(workerData);
 const params = message(data["params"]);
 const channel = attachChannel(endpoint(data["endpoint"]));
-const sys = syncSys(new SyncClient(channel));
+const client = new SyncClient(channel);
+const sys = syncSys(client);
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
@@ -145,14 +146,36 @@ function readText(): Message {
   return { text: decoder.decode(read.buf), size: read.statbuf.st_size };
 }
 
+/**
+ * Reads a short file into a large `read` buffer, once laid out as the encoder lays it out and
+ * once with a second output after the buffer, and reports whether `marker` reached this slot.
+ */
+function tails(): Message {
+  const marker = num(params, "marker");
+  const frame = channel.slots.sync.frame.bytes;
+  const fd = sys.openat(AT.AT_FDCWD, str(params, "path"), O.O_RDONLY, 0);
+  const probe = (args: Parameters<typeof client.call>[1]) => {
+    frame.fill(0, FRAME.headerLength);
+    sys.lseek(fd, 0, 0);
+    const result = client.call(SYSCALLS.read.nr, args);
+    const first = result.outputs[0] ?? new Uint8Array();
+    return { text: decoder.decode(first.subarray(0, result.value)), leaked: frame.includes(marker, FRAME.headerLength) };
+  };
+  const size = num(params, "size");
+  const honest = probe([fd, output(size), size]);
+  const shifted = probe([fd, output(size / 2), size / 2, output(size / 2)]);
+  sys.close(fd);
+  return { honest, shifted };
+}
+
 /** Sends a getpid frame whose header claims a longer output region than the slot holds. */
 function overclaim(): Message {
-  const { words, bell } = channel;
+  const { words } = channel;
   const slot = channel.slots.sync;
   slot.frame.bytes.set(encodeRequest({ nr: SYSCALLS.getpid.nr, tid: channel.task, args: [] }));
   slot.frame.view.setUint32(FRAME_FIELD.outLen, slot.frame.bytes.byteLength, true);
   Atomics.store(words, slot.stateIndex, SLOT_STATE.request);
-  ringDoorbell(bell);
+  announceRequest(channel);
   while (Atomics.load(words, slot.stateIndex) === SLOT_STATE.request) Atomics.wait(words, slot.stateIndex, SLOT_STATE.request, 50);
   const ret = slot.frame.view.getInt32(FRAME_FIELD.ret, true);
   Atomics.store(words, slot.stateIndex, SLOT_STATE.idle);
@@ -396,6 +419,14 @@ async function bench(): Promise<Message> {
   const op = str(params, "op");
   const file = str(params, "file");
   const size = num(params, "size");
+  const smallFile = str(params, "smallFile");
+  const smallSize = num(params, "smallSize");
+  const readSmall = (request: number) => {
+    const fd = sys.openat(AT.AT_FDCWD, smallFile, O.O_RDONLY, 0);
+    const ok = sys.read(fd, request).byteLength === smallSize;
+    sys.close(fd);
+    return ok;
+  };
   const operations: Readonly<Record<string, () => boolean>> = {
     getpid: () => sys.getpid() === channel.task,
     newfstatat: () => sys.newfstatat(AT.AT_FDCWD, file, 0).st_size === size,
@@ -405,7 +436,9 @@ async function bench(): Promise<Message> {
       sys.close(fd);
       return ok;
     },
-    readfile: () => sys.nuriteo_readfile(AT.AT_FDCWD, file, 0, size).buf.byteLength === size
+    readfile: () => sys.nuriteo_readfile(AT.AT_FDCWD, file, 0, size).buf.byteLength === size,
+    small4k: () => readSmall(4096),
+    small1m: () => readSmall(1 << 20)
   };
   const run = operations[op];
   if (run === undefined) throw new Error(`unknown bench op ${op}`);
@@ -457,6 +490,7 @@ const scripts: Readonly<Record<string, () => Message | Promise<Message>>> = {
   files,
   overclaim,
   readText,
+  tails,
   writeText,
   pipeRead,
   pipeWrite,

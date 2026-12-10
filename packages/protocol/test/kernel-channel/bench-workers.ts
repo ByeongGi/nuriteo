@@ -20,7 +20,7 @@ function runKernel(port: NonNullable<typeof parentPort>): void {
   const scratch = new Uint8Array(FRAME.maxDataLength);
   const scratchWords = new Int32Array(scratch.buffer);
   const handler: KernelHandler<never> = {
-    handle(_task, _slot, frame) {
+    handle(_task, _slot, { bytes: frame }) {
       const inLen = (frame[FRAME_FIELD.inLen] ?? 0) | ((frame[FRAME_FIELD.inLen + 1] ?? 0) << 8) | ((frame[FRAME_FIELD.inLen + 2] ?? 0) << 16);
       scratch.set(frame.subarray(FRAME.headerLength, FRAME.headerLength + inLen));
       return done(payloadSum(scratchWords, inLen >> 2) >>> 0);

@@ -50,6 +50,13 @@ fn length_field(frame: &[u8], at: usize) -> usize {
         })
 }
 
+/// The byte length a frame's header claims, or `usize::MAX` when the header is cut short.
+fn claimed_length(frame: &[u8]) -> usize {
+    FRAME_HEADER_LENGTH
+        .saturating_add(length_field(frame, FRAME_IN_LEN))
+        .saturating_add(length_field(frame, FRAME_OUT_LEN))
+}
+
 /// The output region the header names, or nothing when the header claims more than the frame
 /// holds: the kernel rejected such a frame, and its reply carries no output.
 fn output_region(frame: &[u8]) -> &[u8] {
@@ -101,6 +108,8 @@ pub struct ReplyView<'a> {
     pub ret: i64,
     /// The output region of the request frame, written by the handler.
     pub output: &'a [u8],
+    /// The whole request frame the output region belongs to; empty for a rejected call.
+    pub frame: &'a [u8],
 }
 
 /// One kernel and the request and reply buffers.
@@ -132,7 +141,11 @@ impl Driver {
         }
     }
 
-    /// The request buffer resized to `len` bytes, or `None` above [`MAX_FRAME_LENGTH`].
+    /// A request buffer of `len` bytes, or `None` above [`MAX_FRAME_LENGTH`].
+    ///
+    /// The bytes are whatever earlier frames left there: the host writes every byte the kernel
+    /// reads and may skip an output tail the kernel only writes. The buffer keeps its longest
+    /// length, so a short request between long ones costs no refill.
     ///
     /// Its address can change after every [`Driver::submit`], so the host asks again before
     /// each request. The last reply's output stays readable until this call, which reuses that
@@ -142,15 +155,17 @@ impl Driver {
             return None;
         }
         if self.request.capacity() == 0
-            && let Some(reply) = self
+            && let Some(frame) = self
                 .current
                 .as_mut()
                 .and_then(|current| current.frame.take())
         {
-            self.request = reply;
+            self.request = frame;
         }
-        self.request.resize(len, 0);
-        Some(&mut self.request)
+        if self.request.len() < len {
+            self.request.resize(len, 0);
+        }
+        Some(&mut self.request[..len])
     }
 
     /// Runs the first `len` bytes of the request buffer for `task` through `slot`.
@@ -166,7 +181,10 @@ impl Driver {
             self.current = Some(Finished::rejected(task, slot, errno));
             return Outcome::Done;
         };
-        self.request.truncate(len);
+        // The kernel reads as far as the header claims; past `len` lie bytes of older frames.
+        if claimed_length(&self.request) > len {
+            self.request.truncate(len);
+        }
         let frame = std::mem::take(&mut self.request);
         let outcome = self.kernel.submit(id, slot_id, frame);
         self.collect();
@@ -185,11 +203,13 @@ impl Driver {
     #[must_use]
     pub fn reply(&self) -> Option<ReplyView<'_>> {
         let finished = self.current.as_ref()?;
+        let frame = finished.frame.as_deref().unwrap_or_default();
         Some(ReplyView {
             task: finished.task,
             slot: finished.slot,
             ret: finished.ret,
-            output: finished.frame.as_deref().map_or(&[], output_region),
+            output: output_region(frame),
+            frame,
         })
     }
 

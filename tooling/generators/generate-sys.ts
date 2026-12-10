@@ -321,7 +321,7 @@ function planArgs(call: Call): Planned {
       case "ioctl_request":
         return { param: "...request: IoctlRequest", frame: "IOCTL[request[0]].request" };
       case "ioctl_arg":
-        outputs.push({ name, type: "Uint8Array", decode: () => ({ value: "result.outputs[0] ?? new Uint8Array()" }) });
+        outputs.push({ name, type: "Uint8Array", decode: () => ({ value: "result.outputs[0]?.slice() ?? new Uint8Array()" }) });
         return { frame: "ioctlArg(request)" };
       default:
         return { param: `${name}: number`, frame: name };
@@ -374,7 +374,7 @@ function fixedRecords(call: Call, arg: Arg, length: number): { readonly type: st
   const name = arg.name;
   switch (arg.records) {
     case undefined:
-      return { type: "Uint8Array", decode: (bytes) => ({ value: bytes }) };
+      return { type: "Uint8Array", decode: (bytes) => ({ value: `${bytes}.slice()` }) };
     case "u64":
       return { type: "bigint", decode: (bytes) => ({ value: `u64(fields(${bytes}), 0)` }) };
     case "i32": {

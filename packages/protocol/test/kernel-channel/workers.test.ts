@@ -176,6 +176,7 @@ for (const clients of [1, 2, 8]) {
       if (now - since >= LOST_WAKEUP_MS) {
         lostWakeups += 1;
         stuckSince.delete(key);
+        Atomics.or(bell, channel.pendingWord, channel.pendingMask);
         Atomics.add(bell, DOORBELL_WORD.bell, 1);
         Atomics.notify(bell, DOORBELL_WORD.bell);
       }

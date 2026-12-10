@@ -1,5 +1,5 @@
-import { publish, settle, takeResponse, waitAsyncWhilePending } from "./client-slot.ts";
-import type { CallResult } from "./client-slot.ts";
+import { copyResult, publish, takeResponse, waitAsyncWhilePending } from "./client-slot.ts";
+import type { CallResult, Decode } from "./client-slot.ts";
 import type { FrameArg } from "./frame.ts";
 import type { Channel } from "./layout.ts";
 import { ParkClient } from "./park-client.ts";
@@ -20,7 +20,12 @@ export class AsyncClient {
   }
 
   call(nr: number, args: readonly FrameArg[]): Promise<CallResult> {
-    const result = this.#tail.then(() => this.#run(nr, args));
+    return this.invoke(nr, args, copyResult);
+  }
+
+  /** Like `call`, but reads the reply in place with `decode` before the next queued call runs. */
+  invoke<T>(nr: number, args: readonly FrameArg[], decode: Decode<T>): Promise<T> {
+    const result = this.#tail.then(() => this.#run(nr, args, decode));
     this.#tail = result.catch(() => undefined);
     return result;
   }
@@ -29,9 +34,13 @@ export class AsyncClient {
     return this.parkClient.park(nr, args);
   }
 
-  async #run(nr: number, args: readonly FrameArg[]): Promise<CallResult> {
+  parkInvoke<T>(nr: number, args: readonly FrameArg[], decode: Decode<T>): Promise<T> {
+    return this.parkClient.invoke(nr, args, decode);
+  }
+
+  async #run<T>(nr: number, args: readonly FrameArg[], decode: Decode<T>): Promise<T> {
     const call = publish(this.channel, this.channel.slots.sync, nr, args);
     await waitAsyncWhilePending(this.channel, call);
-    return settle(takeResponse(this.channel, call));
+    return takeResponse(this.channel, call, decode);
   }
 }

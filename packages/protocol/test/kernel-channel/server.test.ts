@@ -114,8 +114,7 @@ function pending(promise: Promise<unknown>, ms = 20): Promise<boolean> {
   const forged = publish(liar.client.channel, liarSync, NR.getpid, []);
   liarSync.frame.view.setUint32(FRAME_FIELD.inLen, FRAME.maxDataLength, true);
   await withTimeout(waitAsyncWhilePending(liar.client.channel, forged), 2000, "forged frame answered");
-  const forgedReply = takeResponse(liar.client.channel, forged);
-  assert.ok(forgedReply.kind === "error" && forgedReply.error.errno === ERRNO.EINVAL, "forged in_len is rejected by the decoder");
+  assert.throws(() => takeResponse(liar.client.channel, forged, (result) => result), isErrno(ERRNO.EINVAL), "forged in_len is rejected by the decoder");
   assert.ok(liarPark.frame.bytes.every((byte) => byte === 0xab), "neighbor park frame untouched");
 
   const doomed = client();

@@ -1,5 +1,6 @@
 import { attachChannel, ParkClient, SyncClient, SyscallError } from "../../protocol/src/kernel-channel/index.ts";
-import type { CallResult, FrameArg } from "../../protocol/src/kernel-channel/index.ts";
+import type { FrameArg } from "../../protocol/src/kernel-channel/index.ts";
+import type { Decode } from "../../protocol/src/kernel-channel/client-slot.ts";
 import { SYSCALL_FLAGS } from "../../protocol/src/syscall-abi.ts";
 import { parkSys, syncSys } from "../../protocol/src/sys/index.ts";
 import type { AsyncSys, Sys } from "../../protocol/src/sys/index.ts";
@@ -75,11 +76,11 @@ export class Process {
     this.signals = signals;
     this.sys = syncSys({
       channel,
-      call(nr: number, args: readonly FrameArg[]): CallResult {
+      invoke<T>(nr: number, args: readonly FrameArg[], decode: Decode<T>): T {
         for (;;) {
           signals.deliver();
           try {
-            const result = client.call(nr, args);
+            const result = client.invoke(nr, args, decode);
             signals.deliver();
             return result;
           } catch (error) {
@@ -91,11 +92,11 @@ export class Process {
     });
     this.park = parkSys({
       channel,
-      async park(nr: number, args: readonly FrameArg[]): Promise<CallResult> {
+      async invoke<T>(nr: number, args: readonly FrameArg[], decode: Decode<T>): Promise<T> {
         for (;;) {
           signals.deliver();
           try {
-            const result = await parkClient.park(nr, args);
+            const result = await parkClient.invoke(nr, args, decode);
             signals.deliver();
             return result;
           } catch (error) {

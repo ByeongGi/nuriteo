@@ -1,4 +1,5 @@
 import type { CallResult } from "../kernel-channel/client-slot.ts";
+import { sliceShared } from "../kernel-channel/frame.ts";
 import type { FrameArg } from "../kernel-channel/frame.ts";
 
 /** A path argument: a string is sent as UTF-8; either form gets a terminating NUL. */
@@ -33,7 +34,20 @@ const utf8 = new TextEncoder();
 const text = new TextDecoder();
 const I64_BYTES = 8;
 
+/** Copies an ASCII string byte by byte: a quarter of `TextEncoder.encode` for short paths (measured). */
+function asciiCstring(path: string): Uint8Array | undefined {
+  const terminated = new Uint8Array(path.length + 1);
+  for (let at = 0; at < path.length; at += 1) {
+    const code = path.charCodeAt(at);
+    if (code > 0x7f) return undefined;
+    terminated[at] = code;
+  }
+  return terminated;
+}
+
 export function cstring(path: Path): Uint8Array {
+  const ascii = typeof path === "string" ? asciiCstring(path) : undefined;
+  if (ascii !== undefined) return ascii;
   const bytes = typeof path === "string" ? utf8.encode(path) : path;
   const terminated = new Uint8Array(bytes.byteLength + 1);
   terminated.set(bytes);
@@ -43,7 +57,8 @@ export function cstring(path: Path): Uint8Array {
 /** Decodes UTF-8 up to the first NUL, or the whole slice when it has none. */
 export function cstr(bytes: Uint8Array): string {
   const end = bytes.indexOf(0);
-  return text.decode(end < 0 ? bytes : bytes.subarray(0, end));
+  // `slice` copies: replies are decoded in the shared slot, and browsers refuse to decode a shared view.
+  return text.decode(end < 0 ? bytes.slice() : bytes.slice(0, end));
 }
 
 export function fields(bytes: Uint8Array): DataView {
@@ -126,9 +141,9 @@ export function outputAt(result: CallResult, index: number): Uint8Array {
   return bytes;
 }
 
-/** The first `ret` bytes of an output the kernel fills up to its return value. */
+/** A copy of the first `ret` bytes of an output the kernel fills up to its return value. */
 export function written(result: CallResult, index: number): Uint8Array {
-  return outputAt(result, index).subarray(0, result.value);
+  return sliceShared(outputAt(result, index), 0, result.value);
 }
 
 export function structs<T>(bytes: Uint8Array, count: number, codec: StructDecoder<T>): T[] {
@@ -152,11 +167,11 @@ export function records<T>(bytes: Uint8Array, codec: StructDecoder<T>, lengthAt:
   return found;
 }
 
-/** Splits `count` bytes the kernel scattered over `buffers` in order, as `readv` fills them. */
+/** Copies out the `count` bytes the kernel scattered over `buffers` in order, as `readv` fills them. */
 export function spread(buffers: readonly Uint8Array[], count: number): Uint8Array[] {
   let left = count;
   return buffers.map((buffer) => {
-    const kept = buffer.subarray(0, Math.min(buffer.byteLength, left));
+    const kept = sliceShared(buffer, 0, Math.min(buffer.byteLength, left));
     left -= kept.byteLength;
     return kept;
   });

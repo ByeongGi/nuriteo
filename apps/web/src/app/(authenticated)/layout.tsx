@@ -7,7 +7,7 @@ import type {
 } from "@nuriteo/api-client";
 
 import { cookies, headers } from "next/headers";
-import { redirect } from "next/navigation";
+import { redirect, unstable_rethrow } from "next/navigation";
 import { Suspense } from "react";
 import type { ReactNode } from "react";
 
@@ -41,25 +41,26 @@ async function AuthenticatedSessionBoundary({ children }: Readonly<{ children: R
   let maintenance: { readonly readOnly: boolean; readonly phase: string } | undefined;
   try {
     const client = await createServerApiClient();
-    current = await getCurrentUser(client);
-    const mfaRequest = getMfaStatus(client);
     const workspaceRequest = getCurrentWorkspaces(client);
+    workspaceRequest.catch(() => undefined);
     const notificationRequest = listNotifications(client, { limit: 1 }).catch(() => undefined);
     const maintenanceRequest = client
       .get<{ readonly readOnly: boolean; readonly phase: string }>("/maintenance")
       .then((response) => response.data)
       .catch(() => undefined);
-    const [mfaResult, workspaceResult, notificationResult, maintenanceResult] = await Promise.all([
-      mfaRequest,
+    [current, mfa] = await Promise.all([getCurrentUser(client), getMfaStatus(client)]);
+    // A restricted Session is refused by every other endpoint, so leave before awaiting them.
+    if (mfa.data.restricted) redirect("/mfa");
+    const [workspaceResult, notificationResult, maintenanceResult] = await Promise.all([
       workspaceRequest,
       notificationRequest,
       maintenanceRequest
     ]);
-    mfa = mfaResult;
     workspaces = workspaceResult.data.workspaces;
     notifications = notificationResult;
     maintenance = maintenanceResult;
   } catch (error) {
+    unstable_rethrow(error);
     if (isExplicitlySignedOut(error)) {
       redirect(signInHref(requestPath));
     }
@@ -74,7 +75,6 @@ async function AuthenticatedSessionBoundary({ children }: Readonly<{ children: R
     );
   }
 
-  if (mfa.data.restricted) redirect("/mfa");
   const cookieStore = await cookies();
   const themeMode = parseThemeMode(cookieStore.get(THEME_COOKIE_NAME)?.value);
   const unreadCount = notifications?.data.unreadCount ?? 0;

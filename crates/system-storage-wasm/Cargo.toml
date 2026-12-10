@@ -1,0 +1,17 @@
+[package]
+name = "system-storage-wasm"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+path = "src/lib.rs"
+
+[dependencies]
+system-storage = { path = "../system-storage" }
+
+[lints]
+workspace = true
