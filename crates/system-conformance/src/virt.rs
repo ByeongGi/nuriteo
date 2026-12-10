@@ -257,6 +257,7 @@ impl Session {
         self.tasks
             .insert(spawn.child, TaskId::main(Pid::from_raw(raw)));
         self.ids.insert(spawn.child, pid, pid);
+        self.dead.remove(&spawn.child);
     }
 
     /// Submits `frame`, running handlers and resubmitting while the call asks to restart.

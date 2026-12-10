@@ -835,6 +835,9 @@ fn open_control(path: &Path, flags: i32) -> OwnedFd {
 }
 
 /// Entry point of a child process: runs jobs from the coordinator until its FIFO closes.
+///
+/// The child is not dumpable: a piped `core_pattern` dumps cores even with `RLIMIT_CORE` 0,
+/// which would set the core bit in wait statuses where the virtual kernel never dumps.
 fn child_main(args: &[String]) {
     let [control, label] = args else {
         panic!("usage: linux-runner child <control-dir> <label>; got {args:?}");
@@ -845,6 +848,9 @@ fn child_main(args: &[String]) {
         let _ = std::fs::write(&report, info.to_string());
     }));
     install_interrupt();
+    // SAFETY: prctl with integer arguments only.
+    let undumpable = unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) };
+    assert_eq!(undumpable, 0, "make the child undumpable");
     let jobs = open_control(&control.join(format!("{label}.in")), libc::O_RDONLY);
     let replies = open_control(&control.join(format!("{label}.out")), libc::O_WRONLY);
     write_all(replies.as_raw_fd(), b"!");
