@@ -1,0 +1,179 @@
+{
+ "reference": "coreutils 9.1-1, dash 0.5.12-2, diffutils 1:3.8-4, findutils 4.9.0-4, grep 3.8-5, sed 4.9-1+deb12u1",
+ "cases": {
+  "file": {
+   "hash": "edcb23c9a53d912c",
+   "stdout": "status 2\n",
+   "stderr": "ls: cannot access 'a.txt': No such file or directory\n",
+   "status": 0
+  },
+  "many": {
+   "hash": "417e8551a99a453d",
+   "stdout": "bin.dat\nbroken\ncrlf.txt\ncsv.txt\ndir\ndirlink\nempty\nlines.txt\nlink\nnew.txt\nnoeol.txt\nold.txt\nro\nscript.sh\ntabs.txt\nutf8.txt\nwords.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "missing": {
+   "hash": "3eca7cdfc9feebb2",
+   "stdout": "status 1\n",
+   "stderr": "rm: cannot remove 'nope': No such file or directory\n",
+   "status": 0
+  },
+  "missing-mixed": {
+   "hash": "4b21f5aa47309be0",
+   "stdout": "status 1\n",
+   "stderr": "rm: cannot remove 'nope': No such file or directory\nls: cannot access 'a.txt': No such file or directory\nls: cannot access 'b.txt': No such file or directory\n",
+   "status": 2
+  },
+  "force-missing": {
+   "hash": "11955288e73ac75c",
+   "stdout": "status 0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "force-no-operand": {
+   "hash": "a4c56727db2dfc57",
+   "stdout": "status 0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "no-operand": {
+   "hash": "17b7dc3648b4188b",
+   "stdout": "status 1\n",
+   "stderr": "rm: missing operand\nTry 'rm --help' for more information.\n",
+   "status": 0
+  },
+  "dir": {
+   "hash": "33734286f6baa068",
+   "stdout": "status 1\n",
+   "stderr": "rm: cannot remove 'dir': Is a directory\n",
+   "status": 0
+  },
+  "dir-d-empty": {
+   "hash": "396a7d7a2c59efc9",
+   "stdout": "sub\nx.js\ny.json\n",
+   "stderr": "",
+   "status": 0
+  },
+  "dir-d-nonempty": {
+   "hash": "63bcddc1689ef761",
+   "stdout": "status 1\n",
+   "stderr": "rm: cannot remove 'dir': Directory not empty\n",
+   "status": 0
+  },
+  "recursive": {
+   "hash": "baa4a85f99aabc23",
+   "stdout": "a.txt\nb.txt\nbin.dat\nbroken\ncrlf.txt\ncsv.txt\ndirlink\nempty\nlines.txt\nlink\nnew.txt\nnoeol.txt\nold.txt\nro\nscript.sh\nspace name.txt\ntabs.txt\nutf8.txt\nwords.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "recursive-R": {
+   "hash": "05ff7ce9b8e22cb9",
+   "stdout": ".dot\nx.js\ny.json\n",
+   "stderr": "",
+   "status": 0
+  },
+  "recursive-force-missing": {
+   "hash": "962b17e80d712409",
+   "stdout": "status 0\na.txt\nb.txt\nbin.dat\nbroken\ncrlf.txt\ncsv.txt\ndirlink\nempty\nlines.txt\nlink\nnew.txt\nnoeol.txt\nold.txt\nro\nscript.sh\nspace name.txt\ntabs.txt\nutf8.txt\nwords.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "verbose": {
+   "hash": "8ecf95c3ccced3d3",
+   "stdout": "removed 'a.txt'\nremoved 'b.txt'\n",
+   "stderr": "",
+   "status": 0
+  },
+  "verbose-recursive-chain": {
+   "hash": "465ce3af91b9b744",
+   "stdout": "removed directory 't/u/v'\nremoved directory 't/u'\nremoved directory 't'\n",
+   "stderr": "",
+   "status": 0
+  },
+  "verbose-dir-d": {
+   "hash": "cfa95a541b607461",
+   "stdout": "removed directory 'dir/empty'\n",
+   "stderr": "",
+   "status": 0
+  },
+  "symlink": {
+   "hash": "4528d6c657e91b33",
+   "stdout": ".hidden\na.txt\nb.txt\nbin.dat\ncrlf.txt\ncsv.txt\ndir\nempty\nlines.txt\nnew.txt\nnoeol.txt\nold.txt\nro\nscript.sh\nspace name.txt\ntabs.txt\nutf8.txt\nwords.txt\nalpha\nbeta\ngamma\n",
+   "stderr": "",
+   "status": 0
+  },
+  "symlink-dir-trailing-slash": {
+   "hash": "3a2b86d9b5575251",
+   "stdout": "status 1\n",
+   "stderr": "rm: cannot remove 'dirlink/': Not a directory\n",
+   "status": 0
+  },
+  "readonly-file": {
+   "hash": "115ca608989608f7",
+   "stdout": "status 0\n",
+   "stderr": "ls: cannot access 'a.txt': No such file or directory\n",
+   "status": 2
+  },
+  "readonly-dir-entry": {
+   "hash": "735739419c4ef56d",
+   "stdout": "status 1\n",
+   "stderr": "rm: cannot remove 'ro/locked.txt': Permission denied\n",
+   "status": 0
+  },
+  "readonly-dir-recursive": {
+   "hash": "1dcc6763cda31a36",
+   "stdout": "status 1\nlocked.txt\n",
+   "stderr": "rm: cannot remove 'ro/locked.txt': Permission denied\n",
+   "status": 0
+  },
+  "root": {
+   "hash": "015a7f677b45e0e2",
+   "stdout": "status 1\n",
+   "stderr": "rm: it is dangerous to operate recursively on '/'\nrm: use --no-preserve-root to override this failsafe\n",
+   "status": 0
+  },
+  "dot": {
+   "hash": "db30f79da5bca5e8",
+   "stdout": "status 1\na.txt\n",
+   "stderr": "rm: refusing to remove '.' or '..' directory: skipping '.'\n",
+   "status": 0
+  },
+  "dot-dot": {
+   "hash": "9ce015b1b1fe4eb0",
+   "stdout": "status 1\n",
+   "stderr": "rm: refusing to remove '.' or '..' directory: skipping '..'\n",
+   "status": 0
+  },
+  "dot-slash-dot": {
+   "hash": "d276bf20ef082291",
+   "stdout": "status 1\n",
+   "stderr": "rm: refusing to remove '.' or '..' directory: skipping 'dir/.'\n",
+   "status": 0
+  },
+  "dir-dot-trailing": {
+   "hash": "b281db68e1599c91",
+   "stdout": "status 1\n",
+   "stderr": "rm: refusing to remove '.' or '..' directory: skipping 'dir/sub/..'\n",
+   "status": 0
+  },
+  "end-of-options": {
+   "hash": "d6dbe272fffb6c76",
+   "stdout": "",
+   "stderr": "",
+   "status": 0
+  },
+  "dash-file": {
+   "hash": "9a8c75f956d1bc02",
+   "stdout": "status 1\n",
+   "stderr": "rm: invalid option -- 'x'\nTry 'rm ./-x' to remove the file '-x'.\nTry 'rm --help' for more information.\n",
+   "status": 0
+  },
+  "bad-option": {
+   "hash": "43d5e3cdc993e3b2",
+   "stdout": "status 1\n",
+   "stderr": "rm: invalid option -- 'z'\nTry 'rm --help' for more information.\n",
+   "status": 0
+  }
+ }
+}
