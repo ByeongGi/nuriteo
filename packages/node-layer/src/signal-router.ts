@@ -12,13 +12,16 @@ export type SignalListener = (signal: number) => void;
 
 /**
  * libuv's signal multiplexing: one kernel handler per signal number, however many handles listen.
- * The kernel handler only queues a loop task, so listeners run between callbacks as uv_signal_t's
- * do, never inside the syscall the signal interrupted.
+ * The kernel handler only records the signal and queues a loop task, so listeners run between
+ * callbacks as uv_signal_t's do, never inside the syscall the signal interrupted. Signals that
+ * arrive together are dispatched lowest number first, the order Linux delivers them in and libuv
+ * reads them from its signal pipe; the runtime runs the handlers of one burst in reverse.
  */
 export class SignalRouter {
   readonly #signals: Signals;
   readonly #loop: Loop;
   readonly #listeners = new Map<number, Set<SignalListener>>();
+  readonly #arrived = new Set<number>();
 
   constructor(signals: Signals, loop: Loop) {
     this.#signals = signals;
@@ -39,7 +42,7 @@ export class SignalRouter {
       existing.add(listener);
       return;
     }
-    this.#signals.handle(signal, () => this.#loop.post(() => this.#dispatch(signal)), { restart: true });
+    this.#signals.handle(signal, () => this.#arrive(signal), { restart: true });
     this.#listeners.set(signal, new Set([listener]));
   }
 
@@ -50,8 +53,17 @@ export class SignalRouter {
     this.#restore(signal);
   }
 
-  #dispatch(signal: number): void {
-    for (const listener of [...(this.#listeners.get(signal) ?? [])]) listener(signal);
+  #arrive(signal: number): void {
+    if (this.#arrived.size === 0) this.#loop.post(() => this.#dispatch());
+    this.#arrived.add(signal);
+  }
+
+  #dispatch(): void {
+    const arrived = [...this.#arrived].sort((a, b) => a - b);
+    this.#arrived.clear();
+    for (const signal of arrived) {
+      for (const listener of [...(this.#listeners.get(signal) ?? [])]) listener(signal);
+    }
   }
 
   #restore(signal: number): void {

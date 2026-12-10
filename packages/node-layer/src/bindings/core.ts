@@ -235,8 +235,14 @@ export function utilBinding(rt: Runtime): BindingObject {
 /** lib/internal/util.js `handleTypes`: the binding answers with an index into it. */
 const HANDLE_TYPE = { TCP: 0, TTY: 1, UDP: 2, FILE: 3, PIPE: 4, UNKNOWN: 5 } as const;
 
-/** libuv's uv_guess_handle over `fstat`. There is no tty in the kernel yet. */
+/** libuv's uv_guess_handle: a terminal first (isatty), then by `fstat`'s file type. */
 export function guessHandleType(rt: Runtime, fd: number): number {
+  try {
+    rt.kernel.sys.ioctl(fd, "TCGETS");
+    return HANDLE_TYPE.TTY;
+  } catch {
+    // Not a terminal; fall through to the file type.
+  }
   let mode: number;
   try {
     mode = rt.kernel.sys.fstat(fd).st_mode & 0o170000;

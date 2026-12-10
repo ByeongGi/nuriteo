@@ -124,6 +124,7 @@
     "test:node-layer-packages": "node packages/node-layer/test/packages.test.ts",
     "test:node-layer-suite": "node packages/node-layer/test/node-suite.ts",
     "test:node-layer-chrome": "node tests/system/browser/node-layer.test.ts",
+    "test:node-layer-processes": "node packages/node-layer/scripts/build-lib.ts && node packages/node-layer/test/processes.test.ts && node packages/node-layer/test/terminal.test.ts",
     "bench:node-layer": "node packages/node-layer/test/bench.ts",
     "check:node-layer-vendor": "node packages/node-layer/scripts/vendor-node.ts --check",
     "test:node-runtime": "node packages/node-runtime/test/run.ts",

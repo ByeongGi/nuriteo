@@ -354,7 +354,14 @@ export function childBindings(rt: Runtime): { process_wrap: BindingObject; spawn
       if (remaining <= 0) kill(-ERRNO.ETIMEDOUT);
       const fds: Pollfd[] = [...open.values()].map((end) => ({ fd: end.fd, events: end.direction === "to-child" ? POLL.POLLOUT : POLL.POLLIN, revents: 0 }));
       const wait = killed || remaining === Infinity ? null : { tv_sec: Math.floor(remaining / 1000), tv_nsec: Math.round((remaining % 1000) * 1e6) };
-      const { fds: ready } = sys.ppoll(fds, wait, null);
+      let ready: Pollfd[];
+      try {
+        ready = sys.ppoll(fds, wait, null).fds;
+      } catch (failure) {
+        // ppoll is never restarted; a signal whose handler ran (SIGCHLD from another child) just ends this wait.
+        if (failure instanceof SyscallError && failure.errno === ERRNO.EINTR) continue;
+        throw failure;
+      }
       for (const entry of ready) {
         const end = open.get(entry.fd);
         if (entry.revents === 0 || end === undefined) continue;

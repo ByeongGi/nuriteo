@@ -9,7 +9,7 @@ import { asyncSys, waitStatus } from "../../protocol/src/sys/index.ts";
 import type { AsyncSys, WaitStatus } from "../../protocol/src/sys/index.ts";
 import { message } from "../../protocol/test/kernel-channel/harness.ts";
 import type { Message } from "../../protocol/test/kernel-channel/harness.ts";
-import { NODE_PATH } from "../../process-runtime/src/index.ts";
+import { BIN, NODE_PATH } from "../../process-runtime/src/index.ts";
 import { REPORT_ENV } from "../src/program.ts";
 import type { NodeLayerReport } from "../src/program.ts";
 import { PROGRAM_PATHS } from "./programs.ts";
@@ -116,7 +116,8 @@ export type GuestOptions = {
   readonly timeoutMs?: number;
 };
 
-export const DEFAULT_ENV: Readonly<Record<string, string>> = { HOME: "/home/user", PATH: "/usr/local/bin:/usr/bin:/bin", USER: "user", TMPDIR: "/tmp" };
+/** The built-ins' directory leads PATH, as /usr/bin would once the kernel seeds it. */
+export const DEFAULT_ENV: Readonly<Record<string, string>> = { HOME: "/home/user", PATH: `${BIN}:/usr/local/bin:/usr/bin:/bin`, USER: "user", TMPDIR: "/tmp" };
 
 export type Session = {
   readonly kernel: Kernel;

@@ -11,6 +11,8 @@ export type Scenario = {
   readonly expectCode?: number;
   /** When stdout is checked for content rather than compared with host Node. */
   readonly compare?: "stdout" | "code-only";
+  /** Files written with mode 0755, such as `#!` scripts. */
+  readonly executables?: readonly string[];
   readonly divergence?: string;
 };
 
