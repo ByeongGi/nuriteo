@@ -1,0 +1,215 @@
+{
+ "reference": "coreutils 9.1-1, dash 0.5.12-2, diffutils 1:3.8-4, findutils 4.9.0-4, grep 3.8-5, sed 4.9-1+deb12u1",
+ "cases": {
+  "dbracket-string": {
+   "hash": "b5993b66962da0bd",
+   "stdout": "eq\nne\n",
+   "stderr": "",
+   "status": 0
+  },
+  "dbracket-pattern": {
+   "hash": "7aa3db9a7b864627",
+   "stdout": "js\nquoted-literal\n",
+   "stderr": "",
+   "status": 0
+  },
+  "dbracket-regex": {
+   "hash": "cbf4ce07d58ea15b",
+   "stdout": "semver\nno\n",
+   "stderr": "",
+   "status": 0
+  },
+  "dbracket-no-split": {
+   "hash": "cfc5976907d96386",
+   "stdout": "nosplit\nempty\n",
+   "stderr": "",
+   "status": 0
+  },
+  "dbracket-logic": {
+   "hash": "21b18e8f05c27a8b",
+   "stdout": "file\ndir\nlt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "dbracket-compare": {
+   "hash": "3d3c1f63440e0049",
+   "stdout": "num\nless\n",
+   "stderr": "",
+   "status": 0
+  },
+  "dbracket-empty-var": {
+   "hash": "50dc1d2d6d264663",
+   "stdout": "empty\nset\n",
+   "stderr": "",
+   "status": 0
+  },
+  "source": {
+   "hash": "2b4b14af83cf8ea3",
+   "stdout": "sourced\n",
+   "stderr": "",
+   "status": 0
+  },
+  "source-args": {
+   "hash": "32bfbb73915ceb65",
+   "stdout": "args one 2\n",
+   "stderr": "",
+   "status": 0
+  },
+  "ansi-c": {
+   "hash": "af62902363642fab",
+   "stdout": "a\tb x\ny AA\n",
+   "stderr": "",
+   "status": 0
+  },
+  "subst-replace": {
+   "hash": "8cbce080485ed326",
+   "stdout": "a_b-c a_b_c A-b-c a-b-C\n",
+   "stderr": "",
+   "status": 0
+  },
+  "subst-substring": {
+   "hash": "d202f39cd63213f2",
+   "stdout": "cdef bcd ef abcde\n",
+   "stderr": "",
+   "status": 0
+  },
+  "subst-case": {
+   "hash": "2618d9f912cf1064",
+   "stdout": "HELLO Hello\nworld wORLD\n",
+   "stderr": "",
+   "status": 0
+  },
+  "here-string": {
+   "hash": "cde124a7294e520d",
+   "stdout": "here string\ntwo\n",
+   "stderr": "",
+   "status": 0
+  },
+  "amp-redirect": {
+   "hash": "9338a61e39d4092c",
+   "stdout": "out\nerr\n",
+   "stderr": "",
+   "status": 0
+  },
+  "pipe-amp": {
+   "hash": "dcfc9693b74b6e1d",
+   "stdout": "out\nerr\n",
+   "stderr": "",
+   "status": 0
+  },
+  "brace-expansion": {
+   "hash": "dd3db18db04738b5",
+   "stdout": "a b c x1y x2y 1 2 3 4 c b a\n",
+   "stderr": "",
+   "status": 0
+  },
+  "brace-nested": {
+   "hash": "d8a5ec01a9248f5c",
+   "stdout": "a b1 b2\n",
+   "stderr": "",
+   "status": 0
+  },
+  "brace-quoted": {
+   "hash": "65959f39720c9c59",
+   "stdout": "{a,b} {a,b}\n",
+   "stderr": "",
+   "status": 0
+  },
+  "arith-command": {
+   "hash": "603e4d004697c4dd",
+   "stdout": "yes\nzero\n2\n",
+   "stderr": "",
+   "status": 0
+  },
+  "arith-increment": {
+   "hash": "8d7b68f708157f69",
+   "stdout": "5 6 7 7 6\n",
+   "stderr": "",
+   "status": 0
+  },
+  "arith-power": {
+   "hash": "5db897c6efce6965",
+   "stdout": "1024\n",
+   "stderr": "",
+   "status": 0
+  },
+  "let": {
+   "hash": "9b0d10ea0f302fc7",
+   "stdout": "6 7\n",
+   "stderr": "",
+   "status": 0
+  },
+  "function-keyword": {
+   "hash": "44a367e48454449d",
+   "stdout": "hi you\n",
+   "stderr": "",
+   "status": 0
+  },
+  "function-keyword-parens": {
+   "hash": "4dd6adf66d6707c9",
+   "stdout": "parens\n",
+   "stderr": "",
+   "status": 0
+  },
+  "local": {
+   "hash": "38eef54320db65ec",
+   "stdout": "l\ng\n",
+   "stderr": "",
+   "status": 0
+  },
+  "pipefail": {
+   "hash": "d70e28e655cbad2d",
+   "stdout": "1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "double-equals-test": {
+   "hash": "bf4cea38d1e54cd5",
+   "stdout": "eq\n",
+   "stderr": "",
+   "status": 0
+  },
+  "random-is-number": {
+   "hash": "bed97f679cd82673",
+   "stdout": "number\n",
+   "stderr": "",
+   "status": 0
+  },
+  "lineno": {
+   "hash": "6dc818b98b9edb8b",
+   "stdout": "1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "echo-flags": {
+   "hash": "1230779f7e45d22c",
+   "stdout": "a\tb\nx\nno\\tescape\n",
+   "stderr": "",
+   "status": 0
+  },
+  "plus-assign": {
+   "hash": "6e0cb8396d8d53ff",
+   "stdout": "ab\n",
+   "stderr": "",
+   "status": 0
+  },
+  "dash-function-name": {
+   "hash": "f01b51b23311bc13",
+   "stdout": "dashed\n",
+   "stderr": "",
+   "status": 0
+  },
+  "double-bang": {
+   "hash": "f38b0a609ad4bf48",
+   "stdout": "1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "set-o-pipefail-list": {
+   "hash": "eaed76fc72c2e350",
+   "stdout": "pipefail       \ton\n",
+   "stderr": "",
+   "status": 0
+  }
+ }
+}

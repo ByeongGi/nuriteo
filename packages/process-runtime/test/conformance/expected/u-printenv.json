@@ -1,0 +1,77 @@
+{
+ "reference": "coreutils 9.1-1, dash 0.5.12-2, diffutils 1:3.8-4, findutils 4.9.0-4, grep 3.8-5, sed 4.9-1+deb12u1",
+ "cases": {
+  "one": {
+   "hash": "48a91e520bc523f0",
+   "stdout": "/tmp/home\n",
+   "stderr": "",
+   "status": 0
+  },
+  "several": {
+   "hash": "501fbbfae74d837b",
+   "stdout": "/tmp/home\nUTC\nC\n",
+   "stderr": "",
+   "status": 0
+  },
+  "unset": {
+   "hash": "9790f57422417f6f",
+   "stdout": "1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "some-unset": {
+   "hash": "1938304c3b1f2856",
+   "stdout": "/tmp/home\nUTC\n1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "all": {
+   "hash": "bcb92c9c9d135786",
+   "stdout": "A=1\nB=two words\n",
+   "stderr": "",
+   "status": 0
+  },
+  "all-null": {
+   "hash": "f48fac83bb9855e0",
+   "stdout": "A=1\u0000B=2\u0000",
+   "stderr": "",
+   "status": 0
+  },
+  "named-null": {
+   "hash": "fda2e5704be6277c",
+   "stdout": "/tmp/home\u0000UTC\u0000",
+   "stderr": "",
+   "status": 0
+  },
+  "null-long": {
+   "hash": "b1c389325088d289",
+   "stdout": "UTC\u0000",
+   "stderr": "",
+   "status": 0
+  },
+  "empty-value": {
+   "hash": "60dd16644c7c0578",
+   "stdout": "\n0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "name-with-equals": {
+   "hash": "eb2f8889050d5f3b",
+   "stdout": "1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "empty-env": {
+   "hash": "34141a1d8231b5e0",
+   "stdout": "0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "bad-option": {
+   "hash": "75dc3829794762e5",
+   "stdout": "2\n",
+   "stderr": "printenv: invalid option -- 'x'\nTry 'printenv --help' for more information.\n",
+   "status": 0
+  }
+ }
+}

@@ -1,0 +1,77 @@
+{
+ "reference": "coreutils 9.1-1, dash 0.5.12-2, diffutils 1:3.8-4, findutils 4.9.0-4, grep 3.8-5, sed 4.9-1+deb12u1",
+ "cases": {
+  "files": {
+   "hash": "0f7dcbd51e7b4ccf",
+   "stdout": "alpha\nbeta\ngamma\none two three\nfour five\n  indented line\n",
+   "stderr": "",
+   "status": 0
+  },
+  "stdin-dash": {
+   "hash": "a2e81cb72e39cd17",
+   "stdout": "alpha\nbeta\ngamma\nfrom stdin\nfirst\nno newline at end",
+   "stderr": "",
+   "status": 0
+  },
+  "binary": {
+   "hash": "a4541954223e1d09",
+   "stdoutBase64": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0+P0BBQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZWltcXV5fYGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn+AgYKDhIWGh4iJiouMjY6PkJGSk5SVlpeYmZqbnJ2en6ChoqOkpaanqKmqq6ytrq+wsbKztLW2t7i5uru8vb6/wMHCw8TFxsfIycrLzM3Oz9DR0tPU1dbX2Nna29zd3t/g4eLj5OXm5+jp6uvs7e7v8PHy8/T19vf4+fr7/P3+/w==",
+   "stderr": "",
+   "status": 0
+  },
+  "missing": {
+   "hash": "af19084377ceb854",
+   "stdout": "alpha\nbeta\ngamma\none two three\nfour five\n  indented line\nstatus 1\n",
+   "stderr": "cat: nope: No such file or directory\n",
+   "status": 0
+  },
+  "directory": {
+   "hash": "830082c1a7c76c88",
+   "stdout": "1\n",
+   "stderr": "cat: dir: Is a directory\n",
+   "status": 0
+  },
+  "number": {
+   "hash": "55babb25fa64e6e9",
+   "stdout": "     1\talpha\n     2\tbeta\n     3\tgamma\n     4\tfirst\n     5\tno newline at end",
+   "stderr": "",
+   "status": 0
+  },
+  "number-nonblank-squeeze": {
+   "hash": "ab9ad9fb1a3f01fe",
+   "stdout": "     1\ta\n\n     2\tb\n\n     3\tc\n",
+   "stderr": "",
+   "status": 0
+  },
+  "show-all": {
+   "hash": "10ddd9ea5280965e",
+   "stdout": "a^Ib^Ic$\n1^I2^I3$\nx^I^Iz$\ndos^M$\nline^M$\n",
+   "stderr": "",
+   "status": 0
+  },
+  "show-nonprinting": {
+   "hash": "dc66d60057f093f0",
+   "stdout": "^@^A^B^C^D^E^F^G^H\t\n^K^L^M^N^O^P^Q^R^S^T^U^V^W^X^Y^Z^[^\\^]^^^_ !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~^?M-^@M-^AM-^BM-^CM-^DM-^EM-^FM-^GM-^HM-^IM-^JM-^KM-^LM-^MM-^NM-^OM-^PM-^QM-^RM-^SM-^TM-^UM-^VM-^WM-^XM-^YM-^ZM-^[M-^\\M-^]M-^^M-^_M- M-!M-\"M-#M-$M-%M-&M-'M-(M-)M-*M-+M-,M--M-.M-/M-0M-1M-2M-3M-4M-5M-6M-7M-8M-9M-:M-;M-<M-=M->M-?M-@M-AM-BM-CM-DM-EM-FM-GM-HM-IM-JM-KM-LM-MM-NM-OM-PM-QM-RM-SM-TM-UM-VM-WM-XM-YM-ZM-[M-\\M-]M-^M-_M-`M-aM-bM-cM-dM-eM-fM-gM-hM-iM-jM-kM-lM-mM-nM-oM-pM-qM-rM-sM-tM-uM-vM-wM-xM-yM-zM-{M-|M-}M-~M-^?",
+   "stderr": "",
+   "status": 0
+  },
+  "show-ends-tabs": {
+   "hash": "eb62c5b6d3bb08c9",
+   "stdout": "a^Ib^Ic$\n1^I2^I3$\nx^I^Iz$\n",
+   "stderr": "",
+   "status": 0
+  },
+  "bad-option": {
+   "hash": "19c15f49bdb508ce",
+   "stdout": "1\n",
+   "stderr": "cat: invalid option -- 'z'\nTry 'cat --help' for more information.\n",
+   "status": 0
+  },
+  "bad-long-option": {
+   "hash": "ccebe107b9aa53e0",
+   "stdout": "1\n",
+   "stderr": "cat: unrecognized option '--zzz'\nTry 'cat --help' for more information.\n",
+   "status": 0
+  }
+ }
+}

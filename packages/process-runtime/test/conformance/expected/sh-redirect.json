@@ -1,0 +1,335 @@
+{
+ "reference": "coreutils 9.1-1, dash 0.5.12-2, diffutils 1:3.8-4, findutils 4.9.0-4, grep 3.8-5, sed 4.9-1+deb12u1",
+ "cases": {
+  "out": {
+   "hash": "31677cece5d8bd7b",
+   "stdout": "one\n",
+   "stderr": "",
+   "status": 0
+  },
+  "append": {
+   "hash": "faec9e1ee5fb4e2b",
+   "stdout": "one\ntwo\n",
+   "stderr": "",
+   "status": 0
+  },
+  "in": {
+   "hash": "64dfb843938f65a7",
+   "stdout": "alpha\nbeta\ngamma\n",
+   "stderr": "",
+   "status": 0
+  },
+  "in-missing": {
+   "hash": "704eb059e0e44bda",
+   "stdout": "2\n",
+   "stderr": "sh: 1: cannot open nope: No such file\n",
+   "status": 0
+  },
+  "out-dir-missing": {
+   "hash": "4f8dc7791a85ca4f",
+   "stdout": "2\n",
+   "stderr": "sh: 1: cannot create nodir/f: Directory nonexistent\n",
+   "status": 0
+  },
+  "out-readonly-dir": {
+   "hash": "d71162a909ea2025",
+   "stdout": "2\n",
+   "stderr": "sh: 1: cannot create ro/new: Permission denied\n",
+   "status": 0
+  },
+  "out-is-dir": {
+   "hash": "d1f84a173b90f625",
+   "stdout": "2\n",
+   "stderr": "sh: 1: cannot create dir: Is a directory\n",
+   "status": 0
+  },
+  "fd-number": {
+   "hash": "a4604c8abda45d9d",
+   "stdout": "three\n",
+   "stderr": "",
+   "status": 0
+  },
+  "stderr-to-stdout": {
+   "hash": "16a7dee5453bdc4f",
+   "stdout": "out\nerr\n",
+   "stderr": "",
+   "status": 0
+  },
+  "stdout-to-stderr": {
+   "hash": "aa2b7fe8fc3ff68c",
+   "stdout": "",
+   "stderr": "to-err\n",
+   "status": 0
+  },
+  "order-matters-1": {
+   "hash": "fb10d0c7c79d1cda",
+   "stdout": "out\nerr\n",
+   "stderr": "",
+   "status": 0
+  },
+  "order-matters-2": {
+   "hash": "f4a73ac46badda81",
+   "stdout": "err\n---\nout\n",
+   "stderr": "",
+   "status": 0
+  },
+  "dup-input": {
+   "hash": "ef4118ea764584d6",
+   "stdout": "alpha\nbeta\ngamma\n",
+   "stderr": "",
+   "status": 0
+  },
+  "close-fd": {
+   "hash": "f989843e1e3a44f2",
+   "stdout": "1\n",
+   "stderr": "sh: 1: echo: echo: I/O error\n",
+   "status": 0
+  },
+  "close-stdin": {
+   "hash": "b1a74f57cdff8cc3",
+   "stdout": "1\n",
+   "stderr": "cat: -: Bad file descriptor\ncat: closing standard input: Bad file descriptor\n",
+   "status": 0
+  },
+  "bad-fd": {
+   "hash": "a343b59fd233db43",
+   "stdout": "2\n",
+   "stderr": "sh: 1: 7: Bad file descriptor\n",
+   "status": 0
+  },
+  "bad-fd-word": {
+   "hash": "491e235022c63a22",
+   "stdout": "",
+   "stderr": "sh: 1: Syntax error: Bad fd number\n",
+   "status": 2
+  },
+  "rw": {
+   "hash": "00a72fa97c704aec",
+   "stdout": "data\n",
+   "stderr": "",
+   "status": 0
+  },
+  "noclobber": {
+   "hash": "3ceb1a264d1254c1",
+   "stdout": "2\nc\n",
+   "stderr": "sh: 1: cannot create nc.txt: File exists\n",
+   "status": 0
+  },
+  "noclobber-devnull": {
+   "hash": "56f7930f4310d215",
+   "stdout": "ok\n",
+   "stderr": "",
+   "status": 0
+  },
+  "redirect-only": {
+   "hash": "7751f54afc80e1c0",
+   "stdout": "0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "redirect-before-command": {
+   "hash": "5d771c98d4441665",
+   "stdout": "prefix\n",
+   "stderr": "",
+   "status": 0
+  },
+  "redirect-middle": {
+   "hash": "ab77b635ff3ac2fc",
+   "stdout": "a b\n",
+   "stderr": "",
+   "status": 0
+  },
+  "redirect-var-target": {
+   "hash": "68ce865140e6d3aa",
+   "stdout": "v\n",
+   "stderr": "",
+   "status": 0
+  },
+  "redirect-quoted-space": {
+   "hash": "3075bcf23f225c67",
+   "stdout": "s\n",
+   "stderr": "",
+   "status": 0
+  },
+  "redirect-glob-target": {
+   "hash": "9495e82342bcfe9e",
+   "stdout": "g\n",
+   "stderr": "",
+   "status": 0
+  },
+  "redirect-builtin-restored": {
+   "hash": "0d71656b1ac0468a",
+   "stdout": "b\na\n",
+   "stderr": "",
+   "status": 0
+  },
+  "redirect-loop-input": {
+   "hash": "060a26ca49359210",
+   "stdout": "<one two three>\n<four five>\n<indented line>\n",
+   "stderr": "",
+   "status": 0
+  },
+  "redirect-compound-stdin": {
+   "hash": "a8cb1e7140ac8298",
+   "stdout": "beta alpha\n",
+   "stderr": "",
+   "status": 0
+  },
+  "exec-redirect-persist": {
+   "hash": "f207cb05652bf56b",
+   "stdout": "",
+   "stderr": "sh: 1: cannot create /dev/tty: No such device or address\n",
+   "status": 2
+  },
+  "exec-stdout-file": {
+   "hash": "21e7919a1b53cd03",
+   "stdout": "via3\n",
+   "stderr": "",
+   "status": 0
+  },
+  "exec-in-subshell": {
+   "hash": "0eee88b4897cc8d8",
+   "stdout": "after\nin-sub\n",
+   "stderr": "",
+   "status": 0
+  },
+  "devnull": {
+   "hash": "21dc937cec63f5d5",
+   "stdout": "ok\n",
+   "stderr": "",
+   "status": 0
+  },
+  "stdin-passthrough": {
+   "hash": "e47bb748173c565d",
+   "stdout": "piped stdin\n",
+   "stderr": "",
+   "status": 0
+  },
+  "heredoc": {
+   "hash": "b1a25f2119ebb1c9",
+   "stdout": "line one\nline two\n",
+   "stderr": "",
+   "status": 0
+  },
+  "heredoc-expand": {
+   "hash": "7f01ce3432b9d99c",
+   "stdout": "x is val\nsum 3 cmd sub\n",
+   "stderr": "",
+   "status": 0
+  },
+  "heredoc-quoted-delim": {
+   "hash": "5d7c34cd4ab28de4",
+   "stdout": "x is $x\n$(echo no)\n",
+   "stderr": "",
+   "status": 0
+  },
+  "heredoc-dquoted-delim": {
+   "hash": "bd1b41545afc2d71",
+   "stdout": "$x\n",
+   "stderr": "",
+   "status": 0
+  },
+  "heredoc-backslash-delim": {
+   "hash": "51a3c9da06944047",
+   "stdout": "$x\n",
+   "stderr": "",
+   "status": 0
+  },
+  "heredoc-tabs": {
+   "hash": "6d94518ba65e52f1",
+   "stdout": "indented\ndouble\n",
+   "stderr": "",
+   "status": 0
+  },
+  "heredoc-tabs-not-spaces": {
+   "hash": "cd0e7adb4fb6171f",
+   "stdout": "  spaces stay\n",
+   "stderr": "",
+   "status": 0
+  },
+  "heredoc-backslashes": {
+   "hash": "73a501dce7518b0c",
+   "stdout": "a$b \\ \\x `\n",
+   "stderr": "",
+   "status": 0
+  },
+  "heredoc-line-continuation": {
+   "hash": "406a9234c332adf8",
+   "stdout": "joined line\n",
+   "stderr": "",
+   "status": 0
+  },
+  "heredoc-quotes-literal": {
+   "hash": "f0ce3057b6dcf67f",
+   "stdout": "'single' \"double\"\n",
+   "stderr": "",
+   "status": 0
+  },
+  "heredoc-two": {
+   "hash": "ddd439de49df738a",
+   "stdout": "first\nsecond\n",
+   "stderr": "",
+   "status": 0
+  },
+  "heredoc-pipe": {
+   "hash": "9cd75c81bda33fc8",
+   "stdout": "piped\n",
+   "stderr": "",
+   "status": 0
+  },
+  "heredoc-loop": {
+   "hash": "79c0d023231844bc",
+   "stdout": "got 1\ngot 2\n",
+   "stderr": "",
+   "status": 0
+  },
+  "heredoc-function": {
+   "hash": "8831487f65149cdc",
+   "stdout": "to function\n",
+   "stderr": "",
+   "status": 0
+  },
+  "heredoc-empty": {
+   "hash": "cb01644823e10eef",
+   "stdout": "after\n",
+   "stderr": "",
+   "status": 0
+  },
+  "heredoc-eof-unterminated": {
+   "hash": "8f2168ad466692fe",
+   "stdout": "no end",
+   "stderr": "",
+   "status": 0
+  },
+  "heredoc-large": {
+   "hash": "1211f7b72b73a1d3",
+   "stdout": "6600\n",
+   "stderr": "",
+   "status": 0
+  },
+  "heredoc-fd": {
+   "hash": "37f712f558279077",
+   "stdout": "fd three\n",
+   "stderr": "",
+   "status": 0
+  },
+  "heredoc-in-if": {
+   "hash": "6f8279c31066799d",
+   "stdout": "inside if\n",
+   "stderr": "",
+   "status": 0
+  },
+  "heredoc-at": {
+   "hash": "07aee677afffa0c8",
+   "stdout": "a b 2 a b\n",
+   "stderr": "",
+   "status": 0
+  },
+  "heredoc-cmdsub-multiline": {
+   "hash": "453703555fc4e46a",
+   "stdout": "one\ntwo\n",
+   "stderr": "",
+   "status": 0
+  }
+ }
+}

@@ -1,0 +1,119 @@
+{
+ "reference": "coreutils 9.1-1, dash 0.5.12-2, diffutils 1:3.8-4, findutils 4.9.0-4, grep 3.8-5, sed 4.9-1+deb12u1",
+ "cases": {
+  "simple": {
+   "hash": "bc05b9b97d61740e",
+   "stdout": "libc.so\n",
+   "stderr": "",
+   "status": 0
+  },
+  "trailing-slashes": {
+   "hash": "e95eff0eda84127f",
+   "stdout": "b\n",
+   "stderr": "",
+   "status": 0
+  },
+  "root": {
+   "hash": "08609b8042e63ebf",
+   "stdout": "/\n/\n/\n",
+   "stderr": "",
+   "status": 0
+  },
+  "empty": {
+   "hash": "21e6c9f0813c5f6b",
+   "stdout": "\nstatus 0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "no-slash": {
+   "hash": "926fb466bbee1b5e",
+   "stdout": "file.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "suffix": {
+   "hash": "07505c093eca96d6",
+   "stdout": "file\n",
+   "stderr": "",
+   "status": 0
+  },
+  "suffix-whole-name": {
+   "hash": "4f121e9df6ffc34c",
+   "stdout": ".txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "suffix-not-matching": {
+   "hash": "d20577e011555b0e",
+   "stdout": "file.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "suffix-after-slash-strip": {
+   "hash": "6347eecf7e720e15",
+   "stdout": "file\n",
+   "stderr": "",
+   "status": 0
+  },
+  "multiple": {
+   "hash": "2dabd7afcb2a67a3",
+   "stdout": "y\nw\n/\n",
+   "stderr": "",
+   "status": 0
+  },
+  "suffix-option": {
+   "hash": "7f140d6e54977c6c",
+   "stdout": "a\nb\nc.js\n",
+   "stderr": "",
+   "status": 0
+  },
+  "suffix-long": {
+   "hash": "eb045e9f85f06fc4",
+   "stdout": "x\n",
+   "stderr": "",
+   "status": 0
+  },
+  "zero": {
+   "hash": "689a23ada1816492",
+   "stdout": "b\u0000",
+   "stderr": "",
+   "status": 0
+  },
+  "zero-multiple": {
+   "hash": "55fd61d457041e5f",
+   "stdout": "b\u0000d\u0000",
+   "stderr": "",
+   "status": 0
+  },
+  "spaces": {
+   "hash": "eacd462227673e1a",
+   "stdout": "space\n",
+   "stderr": "",
+   "status": 0
+  },
+  "missing-operand": {
+   "hash": "c8495eda1369438a",
+   "stdout": "status 1\n",
+   "stderr": "basename: missing operand\nTry 'basename --help' for more information.\n",
+   "status": 0
+  },
+  "extra-operand": {
+   "hash": "0380ffd13cf694aa",
+   "stdout": "status 1\n",
+   "stderr": "basename: extra operand 'c'\nTry 'basename --help' for more information.\n",
+   "status": 0
+  },
+  "dash-operand": {
+   "hash": "e2accd86d7152f47",
+   "stdout": "-x\n",
+   "stderr": "",
+   "status": 0
+  },
+  "bad-option": {
+   "hash": "6f6fa4758b33958b",
+   "stdout": "status 1\n",
+   "stderr": "basename: invalid option -- 'q'\nTry 'basename --help' for more information.\n",
+   "status": 0
+  }
+ }
+}

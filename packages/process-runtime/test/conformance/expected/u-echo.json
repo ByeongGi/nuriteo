@@ -1,0 +1,95 @@
+{
+ "reference": "coreutils 9.1-1, dash 0.5.12-2, diffutils 1:3.8-4, findutils 4.9.0-4, grep 3.8-5, sed 4.9-1+deb12u1",
+ "cases": {
+  "words": {
+   "hash": "9f6a0d46abd1f600",
+   "stdout": "a b c  d\n",
+   "stderr": "",
+   "status": 0
+  },
+  "empty": {
+   "hash": "8576ed4c4c34adeb",
+   "stdout": "\n\n \n",
+   "stderr": "",
+   "status": 0
+  },
+  "no-newline": {
+   "hash": "cec7e493b91dde9c",
+   "stdout": "a bx\n",
+   "stderr": "",
+   "status": 0
+  },
+  "escapes-off-by-default": {
+   "hash": "0e4918669797985c",
+   "stdout": "a\\tb\\n\\c\n",
+   "stderr": "",
+   "status": 0
+  },
+  "escapes": {
+   "hash": "20be83a4c62f1c89",
+   "stdout": "a\tbAAA\\x\\xg",
+   "stderr": "",
+   "status": 0
+  },
+  "escapes-all": {
+   "hash": "3612e1011d16d6a4",
+   "stdout": "\\|\u0007|\b|\u001b|\f|\n|\r|\t|\u000b|\\q|S4|A42|\\X41|\\\n",
+   "stderr": "",
+   "status": 0
+  },
+  "escape-nul": {
+   "hash": "12b0c1a6966aaae9",
+   "stdout": "\u0000\u0000\u0000\u00000|\u0001|\n",
+   "stderr": "",
+   "status": 0
+  },
+  "stop": {
+   "hash": "04ef0f340c8a1abf",
+   "stdout": "adone\n",
+   "stderr": "",
+   "status": 0
+  },
+  "combined-flags": {
+   "hash": "c7d2f3dabaeeb1c4",
+   "stdout": "x\\tyb\na\n",
+   "stderr": "",
+   "status": 0
+  },
+  "last-flag-wins": {
+   "hash": "118d661ca04e9cd1",
+   "stdout": "\\t\n\t\n",
+   "stderr": "",
+   "status": 0
+  },
+  "not-options": {
+   "hash": "ba9f898e3528eb59",
+   "stdout": "-nx a\n-- a\n- a\na -n\n-e- x\n",
+   "stderr": "",
+   "status": 0
+  },
+  "help-with-more": {
+   "hash": "ebbd09f3259e522d",
+   "stdout": "--help x\n--version x\n",
+   "stderr": "",
+   "status": 0
+  },
+  "help-status": {
+   "hash": "2fa4f412eee3e111",
+   "stdout": "0\n0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "posix-correct": {
+   "hash": "20ceff179a7c4a5c",
+   "stdout": "a\tb-e a\tb\n-ne x\n--help\na",
+   "stderr": "",
+   "status": 0
+  },
+  "utf8": {
+   "hash": "c8b195b8605c41b5",
+   "stdout": "café ☃\n",
+   "stderr": "",
+   "status": 0
+  }
+ }
+}
