@@ -6,6 +6,7 @@ import { Inbox, message, withTimeout } from "../../../protocol/test/kernel-chann
 import type { Message } from "../../../protocol/test/kernel-channel/harness.ts";
 import type { ChannelEndpoint, OpenedChannel, TaskId } from "../../../protocol/src/kernel-channel/index.ts";
 import { KernelWorkerClient } from "../../src/kernel/kernel-worker-client.ts";
+import type { RunnerConfig } from "../../src/kernel/kernel-worker-protocol.ts";
 
 export { message, withTimeout };
 export type { Message };
@@ -26,6 +27,8 @@ export type BootOptions = {
   readonly entry?: URL;
   readonly workerData?: unknown;
   readonly transferList?: readonly Transferable[];
+  /** The worker entry and programs the kernel's process host runs children with. */
+  readonly runner?: RunnerConfig;
 };
 
 export async function bootKernel(options: BootOptions = {}): Promise<Kernel> {
@@ -34,7 +37,7 @@ export async function bootKernel(options: BootOptions = {}): Promise<Kernel> {
     transferList: [...(options.transferList ?? [])]
   });
   const client = new KernelWorkerClient({ postMessage: (command) => worker.postMessage(command), onMessage: (listener) => worker.on("message", listener) });
-  await client.boot(kernelWasmBytes());
+  await client.boot(kernelWasmBytes(), options.runner === undefined ? {} : { runner: options.runner });
   return { client, worker };
 }
 

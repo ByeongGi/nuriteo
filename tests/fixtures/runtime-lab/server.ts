@@ -22,6 +22,10 @@ const csp = [
   "style-src 'self'"
 ].join("; ");
 
+/** A process worker evaluates guest JavaScript (Node's lib/, user code), so it may eval; the page may not. */
+const processWorkerCsp = csp.replace("script-src 'self'", "script-src 'self' 'unsafe-eval'");
+const PROCESS_WORKER = /\/process-worker[^/]*\.(?:ts|js|mjs)$/;
+
 const mime: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
@@ -98,7 +102,7 @@ const server = http.createServer((req, res) => {
     const body = toBrowserJavaScript(bytes, file);
     res.writeHead(200, {
       ...(isolated ? isolationHeaders : {}),
-      "Content-Security-Policy": csp,
+      "Content-Security-Policy": PROCESS_WORKER.test(file) ? processWorkerCsp : csp,
       "Content-Type": mime[path.extname(file)] || "application/octet-stream"
     });
     res.end(body);

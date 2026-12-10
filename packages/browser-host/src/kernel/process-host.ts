@@ -11,6 +11,8 @@ export type Launch = {
   readonly task: TaskId;
   readonly endpoint: ChannelEndpoint;
   readonly image: ProcessImage;
+  /** The runner configuration's shared value, the same for every process. */
+  readonly shared?: unknown;
 };
 
 /** How a runner ended without the kernel stopping it: before its program started, or after. */

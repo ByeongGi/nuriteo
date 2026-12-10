@@ -1,4 +1,5 @@
-import { SYSCALL_FLAGS } from "../../protocol/src/syscall-abi.ts";
+import { SyscallError } from "../../protocol/src/kernel-channel/index.ts";
+import { ERRNO, SYSCALL_FLAGS } from "../../protocol/src/syscall-abi.ts";
 import type { EpollEvent } from "../../protocol/src/sys/index.ts";
 
 import type { Host, HostTimer } from "./host.ts";
@@ -195,6 +196,7 @@ export class Loop {
       this.#schedule();
       return;
     }
+    this.#takeDueTimer();
     const task = this.#queue.shift();
     if (task !== undefined) {
       this.dispatched += 1;
@@ -211,6 +213,19 @@ export class Loop {
     if (this.#queueImmediates()) this.#schedule();
   }
 
+  /**
+   * uv_run runs due timers before it polls and checks: a timer already due when the loop gets here
+   * runs now, before immediates queued after it, whichever host task would have fired it first. A
+   * loop that is not alive does not iterate, so an unref'd timer alone never runs this way.
+   */
+  #takeDueTimer(): void {
+    if (this.#timer.kind !== "armed" || this.#timer.due > this.#now || !this.alive()) return;
+    this.#timer.handle.cancel();
+    this.#timer = { kind: "idle" };
+    const at = this.#now;
+    this.#queue.push(() => this.#runTimers(at));
+  }
+
   #queueImmediates(): boolean {
     if (this.#immediateQueued || (this.immediateInfo[IMMEDIATE.count] ?? 0) === 0) return false;
     this.#immediateQueued = true;
@@ -222,14 +237,17 @@ export class Loop {
     return true;
   }
 
-  /** As Environment::RunTimers: a timer that throws is reported, then the rest still run. */
-  #runTimers(): void {
+  /**
+   * As Environment::RunTimers: a timer that throws is reported, then the rest still run. `at` is the
+   * loop time the timers were found due at, as uv__run_timers uses the iteration's cached time.
+   */
+  #runTimers(at?: number): void {
     const processTimers = this.callbacks.processTimers;
     if (processTimers === undefined) return;
     let next = 0;
     for (let done = false; !done && !this.#stopped; ) {
       try {
-        next = processTimers(this.updateTime());
+        next = processTimers(at ?? this.updateTime());
         done = true;
       } catch (error) {
         this.#onUncaught(error);
@@ -277,7 +295,9 @@ export class Loop {
       (events) => this.#onReadiness(events),
       (error: unknown) => {
         this.#parked = false;
-        this.#onUncaught(error);
+        // A signal ended the wait; its handler has run (and queued its callback), so wait again.
+        if (error instanceof SyscallError && error.errno === ERRNO.EINTR) this.#park();
+        else this.#onUncaught(error);
       }
     );
   }
