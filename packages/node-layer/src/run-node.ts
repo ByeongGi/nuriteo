@@ -16,10 +16,15 @@ import { defaultSubstitutionTable } from "../../module-loader/src/resolver/resol
 import { substitutionEnvironment } from "../../module-loader/src/substitution/table.ts";
 import { BindingRegistry } from "./registry.ts";
 import { SignalRouter } from "./signal-router.ts";
+import { PortHub } from "./bindings/messaging.ts";
+import { LocalEnv, ProcessEnv, SharedEnv } from "./env.ts";
+import { mainThreadShared, parseThreadPayload, ThreadClient } from "./threads.ts";
+import type { ThreadRole, Threads } from "./threads.ts";
 import type { BindingUse } from "./registry.ts";
 import type { Runtime, SymbolTable } from "./runtime.ts";
 
 const SIG = SYSCALL_FLAGS.signal;
+const ALL_SIGNALS = (1n << 64n) - 1n;
 const encoder = new TextEncoder();
 
 export type RunNodeOptions = {
@@ -47,32 +52,10 @@ function symbolTable(entries: readonly (readonly [string, string])[], key: "name
   return Object.fromEntries(entries.map(([name, description]) => [key === "name" ? name : description, Symbol(description)]));
 }
 
-/** `process.env`: string values only, as node_env_var.cc's interceptors enforce. */
-function environment(initial: Readonly<Record<string, string>>): Record<string, string> {
-  const values = new Map(Object.entries(initial));
-  return new Proxy(Object.create(null) as Record<string, string>, {
-    get: (_target, key) => (typeof key === "string" ? values.get(key) : undefined),
-    set(_target, key, value: unknown) {
-      if (typeof key === "symbol") throw new TypeError("Cannot convert a Symbol value to a string");
-      values.set(key, String(value));
-      return true;
-    },
-    has: (_target, key) => typeof key === "string" && values.has(key),
-    deleteProperty: (_target, key) => typeof key === "string" && (values.delete(key), true),
-    ownKeys: () => [...values.keys()],
-    getOwnPropertyDescriptor: (_target, key) =>
-      typeof key === "string" && values.has(key) ? { value: values.get(key), writable: true, enumerable: true, configurable: true } : undefined,
-    defineProperty(_target, key, descriptor) {
-      if (typeof key === "symbol" || !("value" in descriptor)) return false;
-      values.set(key, String(descriptor.value));
-      return true;
-    }
-  });
-}
-
 /** The object CreateProcessObject builds in C++: its prototype is the one Node rebases onto EventEmitter. */
 function processObject(
   config: Runtime["config"],
+  env: Record<string, string>,
   exitInfo: Int32Array,
   privateSymbols: SymbolTable,
   writeStderr: (text: string) => void
@@ -86,7 +69,7 @@ function processObject(
     platform: "linux",
     release: { ...NODE_RELEASE },
     _rawDebug: (...args: unknown[]) => writeStderr(`${args.map(String).join(" ")}\n`),
-    env: environment(config.env),
+    env,
     argv: [...config.argv],
     execArgv: [...config.execArgv]
   });
@@ -114,9 +97,12 @@ export function runNode(options: RunNodeOptions): void {
     }
   };
 
+  const role: ThreadRole = context.thread === undefined ? { kind: "main" } : { kind: "worker", payload: parseThreadPayload(context.thread) };
+  const worker = role.kind === "worker" ? role.payload : undefined;
   let command;
   try {
-    command = parseNodeCommand(context.argv);
+    // A worker thread runs what its parent's Worker sends it; its command line is only the options.
+    command = parseNodeCommand(worker === undefined ? context.argv : [context.argv[0] ?? "node", ...worker.execArgv, "-e", ""]);
   } catch (error) {
     if (!(error instanceof NodeCliError)) throw error;
     writeStderr(`${error.message}\n`);
@@ -138,6 +124,7 @@ export function runNode(options: RunNodeOptions): void {
       loop.stop();
       for (const hook of onExitHooks) hook();
       options.onExit?.(code, { bindingUse: () => registry.use(), compiledBuiltins: () => builtins.compiled() });
+      threads.ports?.finAll(worker?.envPort, code);
     }
     return context.exit(code);
   };
@@ -176,24 +163,38 @@ export function runNode(options: RunNodeOptions): void {
 
   const loop = new Loop({ host, kernel, onUncaught: (error) => onFatal(error, false), onIdle: () => onIdle() });
   const signals = new SignalRouter(context.signals, loop);
-  signals.resetAll();
-  sys.rt_sigprocmask(SIG.SIG_SETMASK, 0n);
+  if (worker === undefined) {
+    signals.resetAll();
+    sys.rt_sigprocmask(SIG.SIG_SETMASK, 0n);
+  } else {
+    // Worker threads take no signals (is_not_main_thread.js); handlers are process-wide and stay the main thread's.
+    sys.rt_sigprocmask(SIG.SIG_SETMASK, ALL_SIGNALS);
+  }
 
   const config: Runtime["config"] = {
-    argv: command.argv,
-    execArgv: command.execArgv,
+    argv: worker === undefined ? command.argv : [command.argv[0] ?? "node"],
+    execArgv: worker?.execArgv ?? command.execArgv,
     execPath: context.image.path,
     // The substitution table's variables are defaults the process's own environment overrides.
-    env: { ...substitutionEnvironment(defaultSubstitutionTable()), ...context.env },
+    env: worker === undefined ? { ...substitutionEnvironment(defaultSubstitutionTable()), ...context.env } : worker.env instanceof SharedArrayBuffer ? {} : worker.env,
     options: command.options
   };
-  const process = processObject(config, exitInfo, privateSymbols, writeStderr);
+  const env = new ProcessEnv(worker?.env instanceof SharedArrayBuffer ? new SharedEnv(worker.env) : new LocalEnv(config.env));
+  const process = processObject(config, env.proxy, exitInfo, privateSymbols, writeStderr);
+  const threads: Threads = {
+    role,
+    shared: worker?.shared ?? mainThreadShared(sys.getpid(), Math.random().toString(36).slice(2)),
+    ports: host.ports === undefined ? undefined : new PortHub({ host, loop, perIsolateSymbols, perContextExports, privateSymbols }, host.ports),
+    client: new ThreadClient(context.host),
+    shareEnv: () => env.share()
+  };
   const runtime: Runtime = {
     host,
     kernel,
     signals,
     loop,
     config,
+    threads,
     privateSymbols,
     perIsolateSymbols,
     builtinIds: builtins.ids,
@@ -270,15 +271,15 @@ export function runNode(options: RunNodeOptions): void {
     "internal/bootstrap/node",
     "internal/bootstrap/web/exposed-wildcard",
     "internal/bootstrap/web/exposed-window-or-worker",
-    "internal/bootstrap/switches/is_main_thread",
-    "internal/bootstrap/switches/does_own_process_state"
+    worker === undefined ? "internal/bootstrap/switches/is_main_thread" : "internal/bootstrap/switches/is_not_main_thread",
+    worker === undefined ? "internal/bootstrap/switches/does_own_process_state" : "internal/bootstrap/switches/does_not_own_process_state"
   ]) {
     builtins.compile(id)(process, requireBuiltin, internalBinding, primordials);
   }
   options.onBootstrapped?.();
   loop.callback(() => {
     runtime.esm = installEsm(runtime);
-    builtins.compile(`internal/main/${command.main}`)(process, requireBuiltin, internalBinding, primordials);
+    builtins.compile(worker === undefined ? `internal/main/${command.main}` : "internal/main/worker_thread")(process, requireBuiltin, internalBinding, primordials);
   });
   loop.start();
 }

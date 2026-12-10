@@ -11,8 +11,30 @@ export type HostClock = {
 
 export type HostTimer = { readonly cancel: () => void };
 
+/**
+ * The engine's message ports, which the layer hands to Node as its own: a port the engine created
+ * keeps working when Node's prototype replaces the engine's, and it still transfers.
+ */
+export type HostPorts = {
+  /** Two entangled ports. */
+  readonly channel: () => readonly [object, object];
+  /** An endpoint of the engine's broadcast channel `name`, reaching every thread of the origin that joined it. */
+  readonly broadcast: (name: string) => object;
+  readonly isPort: (value: unknown) => boolean;
+  /** @throws the engine's `DOMException` when `data` cannot be cloned or `transfer` holds what cannot move. */
+  readonly post: (endpoint: object, data: unknown, transfer: readonly object[]) => void;
+  /** Starts delivery; messages wait in the engine until then and travel with a transferred port. */
+  readonly start: (endpoint: object) => void;
+  readonly close: (endpoint: object) => void;
+  readonly listen: (endpoint: object, onMessage: (data: unknown, ports: readonly object[]) => void, onError: () => void) => void;
+  /** The engine's structured clone with transfer, for a message between two ends in this thread. */
+  readonly clone: (value: unknown, transfer: readonly object[]) => unknown;
+};
+
 export type Host = {
   readonly clock: HostClock;
+  /** Undefined in a Node worker, whose ports are Node's own and not the engine's. */
+  readonly ports: HostPorts | undefined;
   readonly setTimer: (callback: () => void, ms: number) => HostTimer;
   /** Runs `callback` as its own macrotask, after the microtask queue has drained. */
   readonly macrotask: (callback: () => void) => void;
@@ -36,6 +58,7 @@ export function captureHost(): Host {
   };
   return {
     clock,
+    ports: typeof process === "object" && typeof process.versions?.node === "string" ? undefined : enginePorts(),
     setTimer(callback, ms) {
       const id = setTimeout(callback, ms);
       return { cancel: () => clearTimeout(id) };
@@ -50,5 +73,51 @@ export function captureHost(): Host {
     URL,
     atob: (data) => atob(data),
     btoa: (data) => btoa(data)
+  };
+}
+
+/** The browser's ports, called through methods taken before any guest code can replace them. */
+function enginePorts(): HostPorts {
+  const { MessageChannel, MessagePort, BroadcastChannel, EventTarget } = globalThis;
+  const portPost = MessagePort.prototype.postMessage;
+  const portStart = MessagePort.prototype.start;
+  const portClose = MessagePort.prototype.close;
+  const broadcastPost = BroadcastChannel.prototype.postMessage;
+  const broadcastClose = BroadcastChannel.prototype.close;
+  const addListener = EventTarget.prototype.addEventListener;
+  const { structuredClone } = globalThis;
+  // A brand check: the layer replaces a port's prototype, so its tag no longer says what it is.
+  const onmessage = Object.getOwnPropertyDescriptor(MessagePort.prototype, "onmessage")?.get;
+  const isPort = (value: unknown): boolean => {
+    if (typeof value !== "object" || value === null || onmessage === undefined) return false;
+    try {
+      Reflect.apply(onmessage, value, []);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  return {
+    channel() {
+      const { port1, port2 } = new MessageChannel();
+      return [port1, port2];
+    },
+    broadcast: (name) => new BroadcastChannel(name),
+    isPort,
+    post(endpoint, data, transfer) {
+      if (isPort(endpoint)) Reflect.apply(portPost, endpoint, [data, transfer]);
+      else Reflect.apply(broadcastPost, endpoint, [data]);
+    },
+    start(endpoint) {
+      if (isPort(endpoint)) Reflect.apply(portStart, endpoint, []);
+    },
+    close(endpoint) {
+      Reflect.apply(isPort(endpoint) ? portClose : broadcastClose, endpoint, []);
+    },
+    listen(endpoint, onMessage, onError) {
+      Reflect.apply(addListener, endpoint, ["message", (event: MessageEvent) => onMessage(event.data, event.ports)]);
+      Reflect.apply(addListener, endpoint, ["messageerror", () => onError()]);
+    },
+    clone: (value, transfer) => structuredClone(value, { transfer: transfer as Transferable[] })
   };
 }

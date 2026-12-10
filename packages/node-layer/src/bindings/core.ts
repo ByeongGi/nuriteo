@@ -498,23 +498,6 @@ export function performanceBinding(rt: Runtime, startNow: number): BindingObject
   };
 }
 
-export function workerBinding(): BindingObject {
-  return {
-    isMainThread: true,
-    isInternalThread: false,
-    ownsProcessState: true,
-    threadId: 0,
-    threadName: "main",
-    resourceLimits: new Float64Array(4),
-    kMaxYoungGenerationSizeMb: 0,
-    kMaxOldGenerationSizeMb: 1,
-    kCodeRangeSizeMb: 2,
-    kStackSizeMb: 3,
-    kTotalResourceLimitCount: 4,
-    getEnvMessagePort: () => undefined
-  };
-}
-
 export function asyncContextFrameBinding(): BindingObject {
   // V8 keeps this per continuation; a JS variable follows only synchronous code (design 8.5).
   let frame: unknown;
@@ -528,26 +511,6 @@ export function asyncContextFrameBinding(): BindingObject {
 
 export function diagnosticsChannelBinding(): BindingObject {
   return { subscribers: new Uint32Array(1024), getOrCreateChannelIndex: () => 0, linkNativeChannel() {} };
-}
-
-export function messagingBinding(rt: Runtime): BindingObject {
-  const domException = (): unknown => Reflect.get(rt.perContextExports, "DOMException");
-  const binding: BindingObject = {
-    MessagePort: class MessagePort {},
-    JSTransferable: class JSTransferable {},
-    setDeserializerCreateObjectFunction() {},
-    structuredClone: (value: unknown, options?: StructuredSerializeOptions) => rt.host.structuredClone(value, options),
-    exposeLazyDOMExceptionProperty(target: object) {
-      Object.defineProperty(target, "DOMException", { configurable: true, writable: true, enumerable: false, value: domException() });
-    },
-    stopMessagePort() {},
-    checkMessagePort: () => false,
-    drainMessagePort() {},
-    moveMessagePortToContext() {},
-    receiveMessageOnPort() {}
-  };
-  Object.defineProperty(binding, "DOMException", { get: domException, enumerable: true });
-  return binding;
 }
 
 export function credentialsBinding(rt: Runtime): BindingObject {

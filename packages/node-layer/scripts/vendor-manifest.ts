@@ -16,6 +16,9 @@ export const VENDORED_FILES = [
   "deps/acorn/acorn-walk/LICENSE",
   "deps/minimatch/index.js",
   "deps/minimatch/LICENSE.md",
+  // MessageEvent for worker ports (lib/internal/worker/io.js), and fetch's implementation.
+  "deps/undici/undici.js",
+  "deps/undici/LICENSE",
   // Generator inputs: symbol names, option defaults, versions, and which constants Node exposes.
   "src/env_properties.h",
   "src/async_wrap.h",

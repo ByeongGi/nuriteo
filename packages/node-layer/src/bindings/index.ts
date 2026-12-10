@@ -10,7 +10,6 @@ import {
   credentialsBinding,
   diagnosticsChannelBinding,
   errorsBinding,
-  messagingBinding,
   mksnapshotBinding,
   optionsBinding,
   performanceBinding,
@@ -19,17 +18,18 @@ import {
   timersBinding,
   traceEventsBinding,
   typesBinding,
-  utilBinding,
-  workerBinding
+  utilBinding
 } from "./core.ts";
 import { childBindings } from "./child.ts";
 import { cryptoBinding } from "./crypto.ts";
 import { fsBinding, fsDirBinding } from "./fs.ts";
+import { messagingBinding } from "./messaging.ts";
 import { contextifyBinding, moduleWrapBinding, modulesBinding } from "./modules.ts";
 import type { ResourceProbe } from "./process.ts";
 import { constantsBinding, osBinding, processMethodsBinding, signalWrapBinding, uvBinding } from "./process.ts";
 import { streamBindings } from "./stream.ts";
 import { urlBinding } from "./url.ts";
+import { workerBinding } from "./worker.ts";
 import { zlibBinding } from "./zlib.ts";
 
 export type BindingHooks = {
@@ -86,7 +86,7 @@ export function bindingSpecs(rt: Runtime, hooks: BindingHooks): ReadonlyMap<stri
     ["options", implemented(() => optionsBinding(rt))],
     ["mksnapshot", implemented(mksnapshotBinding)],
     ["performance", implemented(() => performanceBinding(rt, hooks.startNow))],
-    ["worker", implemented(workerBinding)],
+    ["worker", implemented(() => workerBinding(rt))],
     ["async_context_frame", implemented(asyncContextFrameBinding)],
     ["diagnostics_channel", implemented(diagnosticsChannelBinding)],
     ["messaging", implemented(() => messagingBinding(rt))],

@@ -4,7 +4,7 @@ import { IMAGE_KINDS } from "../../browser-host/src/kernel/process-image.ts";
 import type { ImageKind } from "../../browser-host/src/kernel/process-image.ts";
 import { RUNNER_RUNNING, RUNNER_WAITING } from "../../browser-host/src/kernel/worker-runner.ts";
 import { runProcess } from "./runner.ts";
-import type { Faults, Process, Programs } from "./runner.ts";
+import type { Faults, HostLink, Process, Programs } from "./runner.ts";
 
 function strings(value: unknown, what: string): string[] {
   if (!Array.isArray(value) || !value.every((entry) => typeof entry === "string")) throw new TypeError(`launch ${what} must be strings`);
@@ -20,7 +20,7 @@ function imageKind(value: unknown): ImageKind {
 /** Checks the launch a host posted; it crossed a thread boundary as plain data. */
 export function parseLaunch(value: unknown): Launch {
   if (typeof value !== "object" || value === null) throw new TypeError("launch must be an object");
-  const { pid, task, endpoint, image, shared } = value as Record<string, unknown>;
+  const { pid, task, endpoint, image, shared, thread } = value as Record<string, unknown>;
   if (typeof pid !== "number" || typeof task !== "number" || !isTaskId(task)) throw new TypeError("launch needs a pid and a task id");
   if (typeof endpoint !== "object" || endpoint === null || typeof image !== "object" || image === null) throw new TypeError("launch needs an endpoint and an image");
   const { channel, doorbell } = endpoint as Record<string, unknown>;
@@ -32,7 +32,8 @@ export function parseLaunch(value: unknown): Launch {
     task,
     endpoint: { channel, doorbell },
     image: { path: fields["path"], argv: strings(fields["argv"], "argv"), envp: strings(fields["envp"], "envp"), kind: imageKind(fields["kind"]) },
-    shared
+    shared,
+    ...(thread === undefined ? {} : { thread })
   };
 }
 
@@ -56,8 +57,13 @@ export async function runWorker(programs: Programs): Promise<never> {
     process.on("uncaughtException", (error) => faults.error(error));
     process.on("unhandledRejection", (reason, promise) => faults.unhandledRejection(promise, reason));
     process.on("rejectionHandled", (promise: Promise<unknown>) => faults.rejectionHandled(promise));
+    const host: HostLink = {
+      post: (message, transfer = []) => parentPort.postMessage(message, [...transfer] as never[]),
+      listen: (listener) => parentPort.on("message", (data: unknown) => listener(data))
+    };
     return runProcess(
       parseLaunch(workerData),
+      host,
       programs,
       (running) => {
         attached = running;
@@ -79,8 +85,15 @@ export async function runWorker(programs: Programs): Promise<never> {
     addEventListener("message", (event: MessageEvent<unknown>) => resolve(parseLaunch(event.data)), { once: true });
     postMessage({ kind: RUNNER_WAITING });
   });
+  const post = globalThis.postMessage.bind(globalThis);
+  const listen = globalThis.addEventListener.bind(globalThis);
+  const host: HostLink = {
+    post: (message, transfer = []) => post(message, { transfer: [...transfer] }),
+    listen: (listener) => listen("message", (event: MessageEvent<unknown>) => listener(event.data))
+  };
   return runProcess(
     launch,
+    host,
     programs,
     (running) => {
       attached = running;
