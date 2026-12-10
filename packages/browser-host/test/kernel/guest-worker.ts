@@ -72,16 +72,12 @@ function writeFile(file: string, bytes: Uint8Array): void {
   sys.close(fd);
 }
 
-function readAll(fd: number, chunk: number): Uint8Array {
-  const parts: Uint8Array[] = [];
-  let total = 0;
-  for (let part = sys.read(fd, chunk); part.byteLength > 0; part = sys.read(fd, chunk)) {
-    parts.push(part);
-    total += part.byteLength;
-  }
-  const out = new Uint8Array(total);
-  let at = 0;
-  for (const part of parts) {
+/** As Node's readFileSync reads a regular file: exactly its size, because each call costs its requested length. */
+function readSized(fd: number, size: number): Uint8Array {
+  const out = new Uint8Array(size);
+  for (let at = 0; at < size; ) {
+    const part = sys.read(fd, size - at);
+    if (part.byteLength === 0) break;
     out.set(part, at);
     at += part.byteLength;
   }
@@ -316,6 +312,14 @@ function load(): Message {
   return { ms: performance.now() - started, dirs: tree.dirs.length, files: tree.files.length, bytes };
 }
 
+/** Checksums outside the timed region: a byte-at-a-time JS hash was slower than the reads it checked. */
+function digest(contents: readonly Uint8Array[]): Message {
+  return {
+    readBytes: contents.reduce((total, bytes) => total + bytes.byteLength, 0),
+    checksum: contents.reduce((total, bytes) => (total + fnv1a(bytes)) >>> 0, 0)
+  };
+}
+
 /** Lists the guest tree with getdents64, then stats and reads every file in this worker's share. */
 function walk(): Message {
   const guest = str(params, "guest");
@@ -343,16 +347,14 @@ function walk(): Message {
   for (const file of mine) statBytes += sys.newfstatat(AT.AT_FDCWD, file, 0).st_size;
   const statMs = performance.now() - started;
   started = performance.now();
-  let readBytes = 0;
-  let checksum = 0;
-  for (const file of mine) {
+  const contents = mine.map((file) => {
     const fd = sys.openat(AT.AT_FDCWD, file, O.O_RDONLY, 0);
-    const bytes = readAll(fd, 1 << 20);
+    const bytes = readSized(fd, sys.fstat(fd).st_size);
     sys.close(fd);
-    readBytes += bytes.byteLength;
-    checksum = (checksum + fnv1a(bytes)) >>> 0;
-  }
-  return { listMs, statMs, readMs: performance.now() - started, files: mine.length, statBytes, readBytes, checksum };
+    return bytes;
+  });
+  const readMs = performance.now() - started;
+  return { listMs, statMs, readMs, files: mine.length, statBytes, ...digest(contents) };
 }
 
 const BUCKET_NS = 10;
@@ -428,14 +430,9 @@ function hostWalk(): Message {
   for (const file of mine) statBytes += fs.statSync(file).size;
   const statMs = performance.now() - started;
   started = performance.now();
-  let readBytes = 0;
-  let checksum = 0;
-  for (const file of mine) {
-    const bytes = fs.readFileSync(file);
-    readBytes += bytes.byteLength;
-    checksum = (checksum + fnv1a(bytes)) >>> 0;
-  }
-  return { listMs, statMs, readMs: performance.now() - started, files: mine.length, statBytes, readBytes, checksum };
+  const contents = mine.map((file) => fs.readFileSync(file));
+  const readMs = performance.now() - started;
+  return { listMs, statMs, readMs, files: mine.length, statBytes, ...digest(contents) };
 }
 
 const scripts: Readonly<Record<string, () => Message | Promise<Message>>> = {
