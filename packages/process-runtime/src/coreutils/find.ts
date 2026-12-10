@@ -337,7 +337,7 @@ class Find {
   }
 
   /** The predicate for primary `name` with its arguments taken from `take`. */
-  primary(name: string, take: () => string, tokens: () => string[]): Predicate {
+  primary(name: string, take: () => string, command: () => { readonly argv: string[]; readonly plus: boolean }): Predicate {
     const { run, settings } = this;
     const global = (apply: () => void): Predicate => {
       apply();
@@ -371,8 +371,8 @@ class Find {
     };
     const exec = (inDir: boolean, ok: boolean): Predicate => {
       settings.hasAction = true;
-      const argv = tokens();
-      const plus = !ok && argv.at(-1) === "{}" && this.lastTerminator === "+";
+      const { argv, plus } = command();
+      if (plus && ok) throw new FindError(`missing argument to \`${name}'`);
       if (argv.length === 0) throw new FindError(`missing argument to \`${name}'`);
       const entry: Exec = { argv: plus ? argv.slice(0, -1) : argv, plus, inDir, batch: [], batchDir: "", size: 0 };
       if (plus) {
@@ -537,8 +537,6 @@ class Find {
     if (build === undefined) throw new FindError(`unknown predicate \`${name}'`);
     return build();
   }
-
-  lastTerminator = ";";
 
   /** `-ok`'s question on stderr, with no newline, as GNU asks it. */
   prompt(text: string): void {
@@ -746,24 +744,19 @@ class ExpressionParser {
       this.at += 1;
       return value;
     };
-    const commandTokens = (): string[] => {
+    /** A command up to `;`, or up to `{} +`, which batches paths. */
+    const command = (): { readonly argv: string[]; readonly plus: boolean } => {
       const argv: string[] = [];
       for (;;) {
         const value = this.tokens[this.at];
         if (value === undefined) throw new FindError(`missing argument to \`${token}'`);
         this.at += 1;
-        if (value === ";") {
-          this.find.lastTerminator = ";";
-          return argv;
-        }
-        if (value === "+" && argv.at(-1) === "{}") {
-          this.find.lastTerminator = "+";
-          return argv;
-        }
+        if (value === ";") return { argv, plus: false };
+        if (value === "+" && argv.at(-1) === "{}") return { argv, plus: true };
         argv.push(value);
       }
     };
-    return { kind: "primary", test: this.find.primary(token, take, commandTokens) };
+    return { kind: "primary", test: this.find.primary(token, take, command) };
   }
 }
 
