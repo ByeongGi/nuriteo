@@ -759,6 +759,35 @@ impl Vfs {
         })
     }
 
+    /// Makes an unnamed regular file on `dir`'s filesystem for `O_TMPFILE`, held once; the caller
+    /// drops that hold with [`Vfs::release`].
+    ///
+    /// # Errors
+    /// The errno the store failed with.
+    pub(crate) fn tmpfile(
+        &mut self,
+        dir: InodeId,
+        perm: u32,
+        cred: Cred,
+        linkable: bool,
+        now: Timespec,
+    ) -> Result<InodeId, Errno> {
+        let node = NewInode {
+            kind: NodeKind::Regular,
+            perm,
+            uid: cred.uid,
+            gid: cred.gid,
+        };
+        let ino = self
+            .store_mut(dir.mount)
+            .tmpfile(dir.ino, node, linkable, stored_time(now))
+            .map_err(store_errno)?;
+        Ok(InodeId {
+            mount: dir.mount,
+            ino,
+        })
+    }
+
     /// Adds a hard link to an existing non-directory inode.
     ///
     /// # Errors

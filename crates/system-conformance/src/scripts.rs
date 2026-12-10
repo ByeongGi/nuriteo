@@ -52,6 +52,7 @@ const SCRIPTS: &[(&str, Builder)] = &[
     ("path_dots_and_slashes", path_dots_and_slashes),
     ("open_flag_bits", special::open_flag_bits),
     ("open_path", special::open_path),
+    ("o_tmpfile", special::o_tmpfile),
     ("dev_files", special::dev_files),
     ("proc_links", special::proc_links),
     ("mount_boundaries", special::mount_boundaries),

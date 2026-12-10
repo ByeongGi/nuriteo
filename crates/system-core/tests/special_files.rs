@@ -416,21 +416,51 @@ fn proc_refuses_changes_and_writes() {
     assert_eq!(session.ret(&unlink), errno(Errno::EPERM));
 }
 
+fn used_inodes(session: &mut Session, path: &str) -> u64 {
+    let mut builder = FrameBuilder::new(nr::STATFS, 1);
+    builder.input(0, &cstr(path)).output(1, Statfs::SIZE);
+    let (ret, out) = session.run(&builder);
+    assert_eq!(ret, 0, "statfs {path}");
+    let fs = Statfs::decode(&out);
+    fs.f_files - fs.f_ffree
+}
+
 #[test]
-fn o_tmpfile_is_refused_after_the_directory_checks() {
+fn o_tmpfile_holds_an_unnamed_inode_until_the_last_close() {
     let mut session = Session::new();
-    assert_eq!(
-        session.open("/tmp", open::O_TMPFILE | open::O_RDWR),
-        errno(Errno::EOPNOTSUPP)
+    let before = used_inodes(&mut session, "/tmp");
+    let fd = session.open("/tmp", open::O_TMPFILE | open::O_RDWR);
+    assert!(fd >= 0, "O_TMPFILE on /tmp: {fd}");
+    assert_eq!(used_inodes(&mut session, "/tmp"), before + 1);
+    assert!(
+        session
+            .list("/tmp")
+            .iter()
+            .all(|(name, _)| name == "." || name == "..")
     );
+    session.close(fd);
     assert_eq!(
-        session.open("/missing", open::O_TMPFILE | open::O_RDWR),
-        errno(Errno::ENOENT)
+        used_inodes(&mut session, "/tmp"),
+        before,
+        "the last close frees it"
     );
-    assert_eq!(
-        session.open("/etc", open::O_TMPFILE | open::O_RDWR),
-        errno(Errno::EACCES)
-    );
+}
+
+#[test]
+fn o_tmpfile_checks_the_directory_first() {
+    let mut session = Session::new();
+    for (path, err) in [
+        ("/missing", Errno::ENOENT),
+        ("/etc/hostname", Errno::ENOTDIR),
+        ("/etc", Errno::EACCES),
+        ("/proc", Errno::EACCES),
+    ] {
+        assert_eq!(
+            session.open(path, open::O_TMPFILE | open::O_RDWR),
+            errno(err),
+            "{path}"
+        );
+    }
 }
 
 /// The state field of `/proc/<pid>/stat`, read by `session`.

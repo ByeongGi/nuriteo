@@ -27,7 +27,14 @@ impl Cx<'_> {
                 return Err(Errno::ENOTDIR);
             }
             walker.require_dir_writable(dir)?;
-            return Err(Errno::EOPNOTSUPP);
+            let dir = dir.inode().ok_or(Errno::EOPNOTSUPP)?;
+            let perm = a.mode.bits() & !self.proc().umask.bits();
+            let linkable = !flags.has(open::O_EXCL);
+            let now = self.now();
+            let id = Vnode::Inode(self.vfs.tmpfile(dir, perm, cred, linkable, now)?);
+            let opened = self.open_node(id, flags, true);
+            self.vfs.release(id);
+            return opened;
         }
         let (node, created) = loop {
             let walker = self.walker();
@@ -82,7 +89,7 @@ impl Cx<'_> {
     /// Opens a resolved node with `flags`, as Linux `do_open` and `may_open` do.
     fn open_node(&mut self, node: Vnode, flags: OpenFlags, created: bool) -> SysResult {
         let attr = self.walker().attr(node);
-        if flags.has(open::O_DIRECTORY) && !attr.is_dir() {
+        if flags.has(open::O_DIRECTORY) && !attr.is_dir() && !flags.tmpfile() {
             return Err(Errno::ENOTDIR);
         }
         let cloexec = if flags.has(open::O_CLOEXEC) {
@@ -426,9 +433,6 @@ impl Cx<'_> {
         let attr = walker.attr(source);
         if attr.is_dir() {
             return Err(Errno::EPERM);
-        }
-        if attr.nlink == 0 {
-            return Err(Errno::ENOENT);
         }
         let dir = Vfs::stored(parent.dir)?;
         let source = source.inode().ok_or(Errno::EPERM)?;
