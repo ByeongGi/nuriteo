@@ -1,14 +1,15 @@
 import { outputRegion, writeRet } from "./frame.ts";
 import {
+  CHANNEL_WORD,
   createChannel,
   createDoorbell,
   DEFAULT_CAPACITY,
+  DEFAULT_PENDING_BITS,
   DOORBELL_WORD,
   isTaskId,
   markChannelDead,
-  SLOT_NAMES,
-  SLOT_STATE,
-  CHANNEL_WORD
+  pendingWords,
+  SLOT_STATE
 } from "./layout.ts";
 import type { Channel, ChannelEndpoint, Slot, SlotName, TaskId } from "./layout.ts";
 
@@ -43,6 +44,8 @@ export const KERNEL_BUSY_SLICE_MS = 8;
 export type KernelServerOptions = {
   readonly spinBudget?: number;
   readonly now?: () => number;
+  /** Most channels open at once. */
+  readonly maxChannels?: number;
 };
 
 export type KernelServerStats = {
@@ -58,23 +61,32 @@ type SlotEntry = { readonly slot: Slot; blocked: boolean };
 
 type Entry = {
   readonly channel: Channel;
-  readonly slots: Readonly<Record<SlotName, SlotEntry>>;
+  readonly bit: number;
+  readonly sync: SlotEntry;
+  readonly park: SlotEntry;
   open: boolean;
 };
 
 type RunState = "ready" | "running" | "stopped" | "dead";
 
+/**
+ * Serves every channel on one doorbell. A client publishes a request, then sets its channel's
+ * pending bit; the kernel claims a bitmap word with one exchange and serves the channels whose
+ * bits it took, so a pass costs the pending channels, not the open ones.
+ */
 export class KernelServer<HostEvent> {
-  readonly doorbell: SharedArrayBuffer = createDoorbell();
+  readonly doorbell: SharedArrayBuffer;
   readonly stats: KernelServerStats = { calls: 0, parks: 0, spinHits: 0, yields: 0 };
-  readonly #bell = new Int32Array(this.doorbell);
+  readonly #bell: Int32Array;
   readonly #spinBudget: number;
   readonly #now: () => number;
-  #entries: Entry[] = [];
+  /** Open channels by pending bit. */
+  readonly #byBit: (Entry | undefined)[];
+  readonly #freeBits: number[] = [];
+  /** Bitmap words that any channel opened so far can set. */
+  #usedWords = 0;
   readonly #byTask = new Map<TaskId, Entry>();
   #nextTask = 1;
-  #cursor = 0;
-  #scanning = false;
   #hostEvents: HostEvent[] = [];
   #wakeAt = Number.POSITIVE_INFINITY;
   #state: RunState = "ready";
@@ -82,6 +94,11 @@ export class KernelServer<HostEvent> {
   constructor(options: KernelServerOptions = {}) {
     this.#spinBudget = options.spinBudget ?? KERNEL_SPIN_BUDGET;
     this.#now = options.now ?? (() => performance.now());
+    const bits = options.maxChannels ?? DEFAULT_PENDING_BITS;
+    this.doorbell = createDoorbell(bits);
+    this.#bell = new Int32Array(this.doorbell);
+    this.#byBit = Array.from({ length: pendingWords(bits) * 32 }, () => undefined);
+    for (let bit = this.#byBit.length - 1; bit >= 0; bit -= 1) this.#freeBits.push(bit);
   }
 
   get channelCount(): number {
@@ -94,11 +111,15 @@ export class KernelServer<HostEvent> {
    */
   openChannel(capacity: Readonly<Record<SlotName, number>> = DEFAULT_CAPACITY, task: TaskId = this.#allocateTask()): OpenedChannel {
     if (this.#byTask.has(task)) throw new Error(`task ${task} already has an open channel`);
-    const channel = createChannel(task, this.doorbell, capacity);
+    const bit = this.#freeBits.at(-1);
+    if (bit === undefined) throw new RangeError(`all ${this.#byBit.length} channels are open`);
+    const channel = createChannel(task, this.doorbell, capacity, bit);
+    this.#freeBits.pop();
     if (this.#state === "dead") markChannelDead(channel);
     const slot = (name: SlotName): SlotEntry => ({ slot: channel.slots[name], blocked: false });
-    const entry: Entry = { channel, slots: { sync: slot("sync"), park: slot("park") }, open: true };
-    this.#entries.push(entry);
+    const entry: Entry = { channel, bit, sync: slot("sync"), park: slot("park"), open: true };
+    this.#byBit[bit] = entry;
+    this.#usedWords = Math.max(this.#usedWords, (bit >>> 5) + 1);
     this.#byTask.set(task, entry);
     return { task, endpoint: channel.endpoint };
   }
@@ -125,7 +146,7 @@ export class KernelServer<HostEvent> {
   /** Answers a request that `handle` left blocked. `out` fills the output region from its start. */
   complete(task: TaskId, slot: SlotName, ret: number, out?: Uint8Array): boolean {
     const entry = this.#byTask.get(task);
-    const slotEntry = entry?.slots[slot];
+    const slotEntry = entry?.[slot];
     if (entry === undefined || slotEntry === undefined || !slotEntry.blocked) return false;
     if (out !== undefined && out.byteLength > 0) {
       const frame = slotEntry.slot.frame.bytes;
@@ -141,7 +162,7 @@ export class KernelServer<HostEvent> {
   }
 
   isBlocked(task: TaskId, slot: SlotName): boolean {
-    return this.#byTask.get(task)?.slots[slot].blocked ?? false;
+    return this.#byTask.get(task)?.[slot].blocked ?? false;
   }
 
   setSignal(task: TaskId, signal: number): void {
@@ -170,7 +191,7 @@ export class KernelServer<HostEvent> {
   /** Kernel death: every channel turns fatal and every waiter wakes with `EIO`. */
   fail(): void {
     this.#state = "dead";
-    for (const entry of this.#entries) markChannelDead(entry.channel);
+    for (const entry of this.#byTask.values()) markChannelDead(entry.channel);
     this.#wakeSelf();
   }
 
@@ -196,9 +217,10 @@ export class KernelServer<HostEvent> {
           continue;
         }
         Atomics.store(bell, DOORBELL_WORD.parked, 1);
-        // A client publishes its request and then reads `parked`; the kernel sets `parked` and
-        // then reads the slots. Atomics are sequentially consistent, so either the client sees
-        // `parked` and rings, or this rescan sees the request. Without it a wakeup can be lost.
+        // A client publishes its request, sets its pending bit, and then reads `parked`; the
+        // kernel sets `parked` and then reads the bitmap. Atomics are sequentially consistent, so
+        // either the client sees `parked` and rings, or this check sees the bit. Without it a
+        // wakeup can be lost.
         if (this.#anyRequest() || this.#hostEvents.length > 0) {
           Atomics.store(bell, DOORBELL_WORD.parked, 0);
           continue;
@@ -220,32 +242,35 @@ export class KernelServer<HostEvent> {
     return this.#state === "running";
   }
 
+  /** Serves every channel whose pending bit is set, each slot once. */
   #scan(handler: KernelHandler<HostEvent>): number {
-    const entries = this.#entries;
-    const count = entries.length;
-    if (count === 0) return 0;
-    const start = this.#cursor % count;
-    this.#cursor = start + 1;
+    const bell = this.#bell;
     let handled = 0;
-    this.#scanning = true;
-    try {
-      for (let step = 0; step < count && this.#isRunning(); step += 1) {
-        const entry = entries[(start + step) % count];
-        if (entry === undefined) continue;
-        for (const name of SLOT_NAMES) {
-          const slotEntry = entry.slots[name];
-          if (!entry.open || slotEntry.blocked) continue;
-          if (Atomics.load(entry.channel.words, slotEntry.slot.stateIndex) !== SLOT_STATE.request) continue;
-          handled += 1;
-          this.#dispatch(handler, entry, slotEntry);
+    for (let word = 0; word < this.#usedWords; word += 1) {
+      const index = DOORBELL_WORD.pending + word;
+      if (Atomics.load(bell, index) === 0) continue;
+      let bits = Atomics.exchange(bell, index, 0);
+      while (bits !== 0) {
+        if (!this.#isRunning()) {
+          Atomics.or(bell, index, bits);
+          break;
         }
+        const low = bits & -bits;
+        bits ^= low;
+        const entry = this.#byBit[word * 32 + 31 - Math.clz32(low)];
+        if (entry === undefined) continue;
+        handled += this.#serve(handler, entry, entry.sync) + this.#serve(handler, entry, entry.park);
       }
-    } finally {
-      this.#scanning = false;
-      if (entries.some((entry) => !entry.open)) this.#entries = entries.filter((entry) => entry.open);
     }
     this.stats.calls += handled;
     return handled;
+  }
+
+  #serve(handler: KernelHandler<HostEvent>, entry: Entry, slotEntry: SlotEntry): number {
+    if (!entry.open || slotEntry.blocked) return 0;
+    if (Atomics.load(entry.channel.words, slotEntry.slot.stateIndex) !== SLOT_STATE.request) return 0;
+    this.#dispatch(handler, entry, slotEntry);
+    return 1;
   }
 
   #dispatch(handler: KernelHandler<HostEvent>, entry: Entry, slotEntry: SlotEntry): void {
@@ -272,7 +297,8 @@ export class KernelServer<HostEvent> {
     if (!entry.open) return;
     entry.open = false;
     this.#byTask.delete(entry.channel.task);
-    if (!this.#scanning) this.#entries = this.#entries.filter((candidate) => candidate.open);
+    this.#byBit[entry.bit] = undefined;
+    this.#freeBits.push(entry.bit);
   }
 
   #deliverHostEvents(handler: KernelHandler<HostEvent>): number {
@@ -293,34 +319,22 @@ export class KernelServer<HostEvent> {
   }
 
   #spinForRequest(): boolean {
-    const entries = this.#entries;
-    const count = entries.length;
-    if (count === 0) return false;
-    for (let spin = 0, index = 0; spin < this.#spinBudget; spin += 1) {
-      const entry = entries[index];
-      if (entry !== undefined && hasUnclaimedRequest(entry)) return true;
-      index = index + 1 === count ? 0 : index + 1;
-    }
+    for (let spin = 0; spin < this.#spinBudget; spin += 1) if (this.#anyRequest()) return true;
     return false;
   }
 
   #anyRequest(): boolean {
-    return this.#entries.some(hasUnclaimedRequest);
+    const bell = this.#bell;
+    for (let word = 0; word < this.#usedWords; word += 1) {
+      if (Atomics.load(bell, DOORBELL_WORD.pending + word) !== 0) return true;
+    }
+    return false;
   }
 
   #wakeSelf(): void {
     Atomics.add(this.#bell, DOORBELL_WORD.bell, 1);
     Atomics.notify(this.#bell, DOORBELL_WORD.bell);
   }
-}
-
-function hasUnclaimedRequest(entry: Entry): boolean {
-  if (!entry.open) return false;
-  for (const name of SLOT_NAMES) {
-    const slotEntry = entry.slots[name];
-    if (!slotEntry.blocked && Atomics.load(entry.channel.words, slotEntry.slot.stateIndex) === SLOT_STATE.request) return true;
-  }
-  return false;
 }
 
 function respond(channel: Channel, slot: Slot, ret: number): void {

@@ -29,6 +29,7 @@ export {
   CHANNEL_LAYOUT_VERSION,
   ChannelLayoutError,
   DEFAULT_CAPACITY,
+  DEFAULT_PENDING_BITS,
   DOORBELL_WORD,
   isTaskId,
   markEndpointDead,

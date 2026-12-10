@@ -1,7 +1,7 @@
 import { FrameError,KernelDiedError, SyscallError } from "./errors.ts";
 import { encodeRequestInto, outputViews, readRet } from "./frame.ts";
 import type { EncodedFrame, FrameArg } from "./frame.ts";
-import { CHANNEL_WORD, ringDoorbell, SLOT_STATE } from "./layout.ts";
+import { announceRequest, CHANNEL_WORD, SLOT_STATE } from "./layout.ts";
 import type { Channel, Slot } from "./layout.ts";
 
 export type CallResult = {
@@ -44,7 +44,7 @@ export function publish(channel: Channel, slot: Slot, nr: number, args: readonly
   if (Atomics.compareExchange(channel.words, slot.stateIndex, SLOT_STATE.idle, SLOT_STATE.request) !== SLOT_STATE.idle) {
     throw new KernelDiedError(nr);
   }
-  ringDoorbell(channel.bell);
+  announceRequest(channel);
   return { nr, slot, encoded };
 }
 

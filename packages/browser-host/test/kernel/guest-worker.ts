@@ -5,7 +5,7 @@ import { parentPort, workerData } from "node:worker_threads";
 import { attachChannel, ERRNO, FRAME, output, ParkClient, SyncClient, SyscallError } from "../../../protocol/src/kernel-channel/index.ts";
 import { SYSCALL_FLAGS } from "../../../protocol/src/syscall-abi.ts";
 import { encodeRequest, FRAME_FIELD } from "../../../protocol/src/kernel-channel/frame.ts";
-import { ringDoorbell, SLOT_STATE } from "../../../protocol/src/kernel-channel/layout.ts";
+import { announceRequest, SLOT_STATE } from "../../../protocol/src/kernel-channel/layout.ts";
 import { parkSys, SYSCALLS, syncSys } from "../../../protocol/src/sys/index.ts";
 import { endpoint, message, num, str } from "../../../protocol/test/kernel-channel/harness.ts";
 import type { Message } from "../../../protocol/test/kernel-channel/harness.ts";
@@ -170,12 +170,12 @@ function tails(): Message {
 
 /** Sends a getpid frame whose header claims a longer output region than the slot holds. */
 function overclaim(): Message {
-  const { words, bell } = channel;
+  const { words } = channel;
   const slot = channel.slots.sync;
   slot.frame.bytes.set(encodeRequest({ nr: SYSCALLS.getpid.nr, tid: channel.task, args: [] }));
   slot.frame.view.setUint32(FRAME_FIELD.outLen, slot.frame.bytes.byteLength, true);
   Atomics.store(words, slot.stateIndex, SLOT_STATE.request);
-  ringDoorbell(bell);
+  announceRequest(channel);
   while (Atomics.load(words, slot.stateIndex) === SLOT_STATE.request) Atomics.wait(words, slot.stateIndex, SLOT_STATE.request, 50);
   const ret = slot.frame.view.getInt32(FRAME_FIELD.ret, true);
   Atomics.store(words, slot.stateIndex, SLOT_STATE.idle);

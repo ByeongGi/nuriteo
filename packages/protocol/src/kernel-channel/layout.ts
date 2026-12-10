@@ -1,13 +1,14 @@
 import { FRAME, frameView } from "./frame.ts";
 import type { FrameView } from "./frame.ts";
 
-export const CHANNEL_LAYOUT_VERSION = 1;
+export const CHANNEL_LAYOUT_VERSION = 2;
 
 export const CHANNEL_WORD = Object.freeze({
   signal: 0,
   fatal: 1,
   version: 2,
-  task: 3
+  task: 3,
+  pendingBit: 8
 });
 
 export type SlotName = "sync" | "park";
@@ -18,7 +19,7 @@ const SLOT_WORD: Readonly<Record<SlotName, { readonly state: number; readonly ca
   park: { state: 5, capacity: 7 }
 });
 
-const CONTROL_WORDS = 8;
+const CONTROL_WORDS = 16;
 const CONTROL_BYTES = CONTROL_WORDS * Int32Array.BYTES_PER_ELEMENT;
 const FRAME_ALIGN = 8;
 
@@ -30,11 +31,18 @@ export const SLOT_STATE = Object.freeze({
   dead: 3
 });
 
+/**
+ * After `bell` and `parked`, the doorbell holds a pending bitmap: one bit per channel, which a
+ * client sets after it publishes a request and the kernel clears when it claims the word.
+ */
 export const DOORBELL_WORD = Object.freeze({
   bell: 0,
-  parked: 1
+  parked: 1,
+  pending: 2
 });
-const DOORBELL_WORDS = 2;
+
+/** Channels one doorbell's pending bitmap can name. */
+export const DEFAULT_PENDING_BITS = 1024;
 
 export const DEFAULT_CAPACITY: Readonly<Record<SlotName, number>> = Object.freeze({
   sync: FRAME.headerLength + FRAME.maxDataLength,
@@ -61,6 +69,9 @@ export type Slot = {
 export type Channel = {
   readonly endpoint: ChannelEndpoint;
   readonly task: TaskId;
+  /** Word of the doorbell that holds this channel's pending bit, and the bit's mask. */
+  readonly pendingWord: number;
+  readonly pendingMask: number;
   readonly words: Int32Array;
   readonly bell: Int32Array;
   readonly slots: Readonly<Record<SlotName, Slot>>;
@@ -82,14 +93,19 @@ function frameOffsets(capacity: Readonly<Record<SlotName, number>>): Record<Slot
   return { sync, park: sync + alignUp(capacity.sync) };
 }
 
-export function createDoorbell(): SharedArrayBuffer {
-  return new SharedArrayBuffer(DOORBELL_WORDS * Int32Array.BYTES_PER_ELEMENT);
+export function pendingWords(bits: number): number {
+  return Math.ceil(bits / 32);
+}
+
+export function createDoorbell(bits: number = DEFAULT_PENDING_BITS): SharedArrayBuffer {
+  return new SharedArrayBuffer((DOORBELL_WORD.pending + pendingWords(bits)) * Int32Array.BYTES_PER_ELEMENT);
 }
 
 export function createChannel(
   task: TaskId,
   doorbell: SharedArrayBuffer,
-  capacity: Readonly<Record<SlotName, number>> = DEFAULT_CAPACITY
+  capacity: Readonly<Record<SlotName, number>> = DEFAULT_CAPACITY,
+  pendingBit = 0
 ): Channel {
   for (const name of SLOT_NAMES) {
     if (capacity[name] < FRAME.headerLength || capacity[name] > FRAME.headerLength + FRAME.maxDataLength) {
@@ -101,6 +117,7 @@ export function createChannel(
   const words = new Int32Array(channel, 0, CONTROL_WORDS);
   words[CHANNEL_WORD.version] = CHANNEL_LAYOUT_VERSION;
   words[CHANNEL_WORD.task] = task;
+  words[CHANNEL_WORD.pendingBit] = pendingBit;
   for (const name of SLOT_NAMES) words[SLOT_WORD[name].capacity] = capacity[name];
   return attachChannel({ channel, doorbell });
 }
@@ -110,7 +127,7 @@ export function attachChannel(endpoint: ChannelEndpoint): Channel {
   if (!(channel instanceof SharedArrayBuffer) || !(doorbell instanceof SharedArrayBuffer)) {
     throw new ChannelLayoutError("a channel endpoint needs two SharedArrayBuffers");
   }
-  if (channel.byteLength < CONTROL_BYTES || doorbell.byteLength !== DOORBELL_WORDS * Int32Array.BYTES_PER_ELEMENT) {
+  if (channel.byteLength < CONTROL_BYTES || doorbell.byteLength < (DOORBELL_WORD.pending + 1) * Int32Array.BYTES_PER_ELEMENT) {
     throw new ChannelLayoutError("channel or doorbell buffer has the wrong size");
   }
   const words = new Int32Array(channel, 0, CONTROL_WORDS);
@@ -120,6 +137,11 @@ export function attachChannel(endpoint: ChannelEndpoint): Channel {
   }
   const task = Atomics.load(words, CHANNEL_WORD.task);
   if (!isTaskId(task)) throw new ChannelLayoutError(`channel carries invalid task id ${task}`);
+  const pendingBit = Atomics.load(words, CHANNEL_WORD.pendingBit);
+  const pendingWord = DOORBELL_WORD.pending + (pendingBit >>> 5);
+  if (pendingBit < 0 || pendingWord >= doorbell.byteLength / Int32Array.BYTES_PER_ELEMENT) {
+    throw new ChannelLayoutError(`pending bit ${pendingBit} is outside the doorbell`);
+  }
   const capacity = {
     sync: Atomics.load(words, SLOT_WORD.sync.capacity),
     park: Atomics.load(words, SLOT_WORD.park.capacity)
@@ -136,14 +158,22 @@ export function attachChannel(endpoint: ChannelEndpoint): Channel {
   return {
     endpoint,
     task,
+    pendingWord,
+    pendingMask: 1 << (pendingBit & 31),
     words,
     bell: new Int32Array(doorbell),
     slots: { sync: slot("sync"), park: slot("park") }
   };
 }
 
-/** A client rings only while the kernel has announced it is parked; see `KernelServer`. */
-export function ringDoorbell(bell: Int32Array): void {
+/**
+ * Tells the kernel a request is in a slot of `channel`: call after the slot state is `request`.
+ * Sets the channel's pending bit, then rings only while the kernel has announced it is parked;
+ * see `KernelServer`.
+ */
+export function announceRequest(channel: Channel): void {
+  const { bell } = channel;
+  Atomics.or(bell, channel.pendingWord, channel.pendingMask);
   if (Atomics.load(bell, DOORBELL_WORD.parked) !== 0) {
     Atomics.add(bell, DOORBELL_WORD.bell, 1);
     Atomics.notify(bell, DOORBELL_WORD.bell, 1);
