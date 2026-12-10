@@ -13,6 +13,7 @@ use system_core::abi::{
     Errno, FrameBuilder, Rlimit, Sysinfo, Timespec, Utsname, clock, nr, open, random, rlimit,
 };
 use system_core::host::TestHost;
+use system_core::storage::MemDevice;
 use system_core::{Pid, ProcessImage};
 
 fn c_field(field: &[u8]) -> &str {
@@ -246,7 +247,7 @@ fn process_ids_reflect_parent_and_task() {
 
 #[test]
 fn fsync_and_sync_make_root_files_survive_a_reboot() {
-    let device = SharedDevice::default();
+    let device = SharedDevice::new(MemDevice::new());
     let mut session = Session::on_device(&device);
     let reboot = || Session::on_device(&device.copy());
     let fsync = |number, fd| {
