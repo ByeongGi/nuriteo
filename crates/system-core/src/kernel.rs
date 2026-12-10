@@ -6,13 +6,17 @@ use std::rc::Rc;
 
 use crate::abi::{Errno, Fd, Request, Syscall, decode_request, inotify, set_frame_ret, signal};
 use crate::file::{FdTable, OpenFile};
-use crate::host::{Host, HostEvent};
+use crate::host::{ConnId, Host, HostEvent, Outbound, PortEvent};
+use crate::socket::net::Net;
+use crate::socket::queue::Record;
+use crate::socket::{Link, Pending, SHUTDOWN_MASK, Socket, conn};
 use crate::syscall::{self, Stop};
 use crate::task::control::{Started, Sys};
 use crate::task::signal::{Actions, SigSet};
 use crate::task::{Child, ExitStatus, Life, Pid, ProcessImage, TaskId, Tasks};
 use crate::vfs::watch::{Owner, WatchEvent, WatchId};
 use crate::vfs::{Follow, Update, Vfs, Walker};
+use crate::wait::WaitKey;
 use crate::wait::{CallState, Reply, Resume, Slot, SysOutcome, WaitQueues};
 
 /// A virtual Linux kernel driven by request frames, one call at a time.
@@ -26,6 +30,7 @@ pub struct Kernel {
     pub(crate) next_id: u64,
     pub(crate) waits: WaitQueues,
     pub(crate) futexes: syscall::futex::Futexes,
+    pub(crate) net: Net,
     enosys: BTreeMap<u32, u64>,
     /// The last host watch id handed out.
     last_watch: u32,
@@ -56,6 +61,7 @@ impl Kernel {
             next_id: 1,
             waits: WaitQueues::default(),
             futexes: syscall::futex::Futexes::default(),
+            net: Net::default(),
             enosys: BTreeMap::new(),
             last_watch: 0,
         }
@@ -115,8 +121,123 @@ impl Kernel {
                 self.sys()
                     .exit_with(pid, ExitStatus::Exited(START_FAILED), Started::No);
             }
+            HostEvent::NetConnected(conn) => self.relay_event(conn, |sock, _| {
+                if matches!(sock.link, Link::Pending(Pending::Relay(id)) if id == conn) {
+                    sock.link = Link::Remote(conn);
+                }
+            }),
+            HostEvent::NetFailed(conn, errno) => {
+                self.relay_event(conn, |sock, _| {
+                    if matches!(sock.link, Link::Pending(Pending::Relay(id)) if id == conn) {
+                        sock.link = Link::Closed;
+                        sock.error = Some(errno);
+                        sock.shutdown = SHUTDOWN_MASK;
+                    }
+                });
+                self.net.relays.remove(&conn);
+            }
+            HostEvent::NetClosed(conn) => {
+                self.relay_event(conn, conn::end_of_file);
+            }
+            HostEvent::NetReset(conn) => {
+                self.relay_event(conn, |sock, woken| {
+                    if matches!(sock.link, Link::Remote(id) if id == conn) {
+                        conn::reset(sock, woken);
+                    }
+                });
+                self.net.relays.remove(&conn);
+            }
         }
         self.settle();
+    }
+
+    /// Applies a host answer to the socket of a relayed connection and wakes its waiters.
+    fn relay_event(&mut self, conn: ConnId, apply: impl FnOnce(&mut Socket, &mut Vec<WaitKey>)) {
+        let Some(sock) = self
+            .net
+            .relays
+            .get(&conn)
+            .and_then(|relay| relay.sock.upgrade())
+        else {
+            return;
+        };
+        let mut woken = Vec::new();
+        let mut s = sock.borrow_mut();
+        apply(&mut s, &mut woken);
+        s.queues.wake_all(&mut woken);
+        drop(s);
+        for key in woken {
+            self.waits.fire(key);
+        }
+    }
+
+    /// Takes up to `max` bytes the guest sent on a relayed connection; `fin` is set once the
+    /// guest shut down writing and every byte before it was taken. `None` for an unknown
+    /// connection.
+    pub fn net_take(&mut self, conn: ConnId, max: usize) -> Option<Outbound> {
+        let relay = self.net.relays.get_mut(&conn)?;
+        let n = max.min(relay.out.len());
+        let data: Vec<u8> = relay.out.drain(..n).collect();
+        let fin = relay.fin && relay.out.is_empty();
+        let sock = relay.sock.upgrade();
+        if fin && sock.is_none() {
+            self.net.relays.remove(&conn);
+        }
+        if n > 0
+            && let Some(sock) = sock
+        {
+            let mut woken = Vec::new();
+            sock.borrow_mut().queues.wake_writers(&mut woken);
+            for key in woken {
+                self.waits.fire(key);
+            }
+            self.settle();
+        }
+        Some(Outbound { data, fin })
+    }
+
+    /// Offers bytes the remote end sent on a relayed connection; returns how many the guest's
+    /// receive buffer took. Fewer than offered means the host waits for
+    /// [`Host::net_recv_ready`] before offering the rest.
+    pub fn net_give(&mut self, conn: ConnId, data: &[u8]) -> usize {
+        let Some(sock) = self
+            .net
+            .relays
+            .get(&conn)
+            .and_then(|relay| relay.sock.upgrade())
+        else {
+            return data.len();
+        };
+        let mut s = sock.borrow_mut();
+        let room = (s.opts.rcvbuf as usize).saturating_sub(s.rx.bytes());
+        let n = room.min(data.len());
+        if n < data.len() {
+            s.relay_blocked = true;
+        }
+        let mut woken = Vec::new();
+        if n > 0 {
+            s.rx.push(Record::new(data[..n].to_vec(), None, Vec::new()));
+            s.queues.wake_readers(&mut woken);
+        }
+        drop(s);
+        for key in woken {
+            self.waits.fire(key);
+        }
+        self.settle();
+        n
+    }
+
+    /// Every TCP socket listening now, as the port events reported them.
+    pub fn listeners(&self) -> Vec<PortEvent> {
+        self.net
+            .listeners()
+            .into_iter()
+            .map(|(addr, sock)| PortEvent {
+                addr,
+                pid: Pid::from_raw(sock.borrow().cred.pid),
+                listening: true,
+            })
+            .collect()
     }
 
     /// Creates a child of `parent` running `image`, with the parent's cwd, umask, user,
@@ -212,6 +333,7 @@ impl Kernel {
             vfs: &mut self.vfs,
             host: self.host.as_mut(),
             waits: &mut self.waits,
+            net: &mut self.net,
         }
     }
 

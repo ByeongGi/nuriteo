@@ -4556,77 +4556,443 @@
     {
       "name": "socket",
       "nr": 198,
-      "status": "enosys"
+      "status": "implemented",
+      "args": [
+        {
+          "name": "domain",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "type",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "protocol",
+          "type": "int",
+          "dir": "in"
+        }
+      ],
+      "ret": "fd"
     },
     {
       "name": "socketpair",
       "nr": 199,
-      "status": "enosys"
+      "status": "implemented",
+      "args": [
+        {
+          "name": "domain",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "type",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "protocol",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "sv",
+          "type": "bytes",
+          "dir": "out",
+          "size": {
+            "fixed": 8
+          },
+          "written": "all"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "bind",
       "nr": 200,
-      "status": "enosys"
+      "status": "implemented",
+      "args": [
+        {
+          "name": "fd",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "addr",
+          "type": "sockaddr",
+          "dir": "in",
+          "size": {
+            "arg": "addrlen"
+          }
+        },
+        {
+          "name": "addrlen",
+          "type": "socklen",
+          "dir": "in",
+          "sizeOf": "addr"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "listen",
       "nr": 201,
-      "status": "enosys"
+      "status": "implemented",
+      "args": [
+        {
+          "name": "fd",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "backlog",
+          "type": "int",
+          "dir": "in"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "accept",
       "nr": 202,
-      "status": "enosys"
+      "status": "implemented",
+      "args": [
+        {
+          "name": "fd",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "addr",
+          "type": "sockaddr_out",
+          "dir": "out",
+          "lenArg": "addrlen",
+          "nullable": true,
+          "written": "min(*addrlen, address length) bytes; *addrlen becomes the address length"
+        },
+        {
+          "name": "addrlen",
+          "type": "socklen",
+          "dir": "inout",
+          "written": "all"
+        }
+      ],
+      "ret": "fd"
     },
     {
       "name": "connect",
       "nr": 203,
-      "status": "enosys"
+      "status": "implemented",
+      "args": [
+        {
+          "name": "fd",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "addr",
+          "type": "sockaddr",
+          "dir": "in",
+          "size": {
+            "arg": "addrlen"
+          }
+        },
+        {
+          "name": "addrlen",
+          "type": "socklen",
+          "dir": "in",
+          "sizeOf": "addr"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "getsockname",
       "nr": 204,
-      "status": "enosys"
+      "status": "implemented",
+      "args": [
+        {
+          "name": "fd",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "addr",
+          "type": "sockaddr_out",
+          "dir": "out",
+          "lenArg": "addrlen",
+          "written": "min(*addrlen, address length) bytes; *addrlen becomes the address length"
+        },
+        {
+          "name": "addrlen",
+          "type": "socklen",
+          "dir": "inout",
+          "written": "all"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "getpeername",
       "nr": 205,
-      "status": "enosys"
+      "status": "implemented",
+      "args": [
+        {
+          "name": "fd",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "addr",
+          "type": "sockaddr_out",
+          "dir": "out",
+          "lenArg": "addrlen",
+          "written": "min(*addrlen, address length) bytes; *addrlen becomes the address length"
+        },
+        {
+          "name": "addrlen",
+          "type": "socklen",
+          "dir": "inout",
+          "written": "all"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "sendto",
       "nr": 206,
-      "status": "enosys"
+      "status": "implemented",
+      "args": [
+        {
+          "name": "fd",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "buf",
+          "type": "bytes",
+          "dir": "in",
+          "size": {
+            "arg": "len"
+          }
+        },
+        {
+          "name": "len",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "buf"
+        },
+        {
+          "name": "flags",
+          "type": "uint",
+          "dir": "in"
+        },
+        {
+          "name": "dest_addr",
+          "type": "sockaddr",
+          "dir": "in",
+          "size": {
+            "arg": "addrlen"
+          },
+          "nullable": true
+        },
+        {
+          "name": "addrlen",
+          "type": "socklen",
+          "dir": "in",
+          "sizeOf": "dest_addr"
+        }
+      ],
+      "ret": "count"
     },
     {
       "name": "recvfrom",
       "nr": 207,
-      "status": "enosys"
+      "status": "implemented",
+      "args": [
+        {
+          "name": "fd",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "buf",
+          "type": "bytes",
+          "dir": "out",
+          "size": {
+            "arg": "len"
+          },
+          "written": "ret"
+        },
+        {
+          "name": "len",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "buf"
+        },
+        {
+          "name": "flags",
+          "type": "uint",
+          "dir": "in"
+        },
+        {
+          "name": "src_addr",
+          "type": "sockaddr_out",
+          "dir": "out",
+          "lenArg": "addrlen",
+          "nullable": true,
+          "written": "min(*addrlen, address length) bytes; *addrlen becomes the address length"
+        },
+        {
+          "name": "addrlen",
+          "type": "socklen",
+          "dir": "inout",
+          "written": "all"
+        }
+      ],
+      "ret": "count"
     },
     {
       "name": "setsockopt",
       "nr": 208,
-      "status": "enosys"
+      "status": "implemented",
+      "args": [
+        {
+          "name": "fd",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "level",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "optname",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "optval",
+          "type": "sockopt_in",
+          "dir": "in",
+          "size": {
+            "arg": "optlen"
+          }
+        },
+        {
+          "name": "optlen",
+          "type": "socklen",
+          "dir": "in",
+          "sizeOf": "optval"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "getsockopt",
       "nr": 209,
-      "status": "enosys"
+      "status": "implemented",
+      "args": [
+        {
+          "name": "fd",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "level",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "optname",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "optval",
+          "type": "sockaddr_out",
+          "dir": "out",
+          "lenArg": "optlen",
+          "nullable": true,
+          "written": "min(*optlen, option length) bytes; *optlen becomes the bytes written"
+        },
+        {
+          "name": "optlen",
+          "type": "socklen",
+          "dir": "inout",
+          "written": "all"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "shutdown",
       "nr": 210,
-      "status": "enosys"
+      "status": "implemented",
+      "args": [
+        {
+          "name": "fd",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "how",
+          "type": "int",
+          "dir": "in"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "sendmsg",
       "nr": 211,
-      "status": "enosys"
+      "status": "implemented",
+      "args": [
+        {
+          "name": "fd",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "msg",
+          "type": "msghdr_in",
+          "dir": "in",
+          "struct": "msghdr"
+        },
+        {
+          "name": "flags",
+          "type": "uint",
+          "dir": "in"
+        }
+      ],
+      "ret": "count"
     },
     {
       "name": "recvmsg",
       "nr": 212,
-      "status": "enosys"
+      "status": "implemented",
+      "args": [
+        {
+          "name": "fd",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "msg",
+          "type": "msghdr_out",
+          "dir": "inout",
+          "struct": "msghdr",
+          "written": "msg_namelen, msg_controllen, and msg_flags in the header; the name, iovec buffers up to ret, and control buffer it points at"
+        },
+        {
+          "name": "flags",
+          "type": "uint",
+          "dir": "in"
+        }
+      ],
+      "ret": "count"
     },
     {
       "name": "readahead",
@@ -4776,7 +5142,34 @@
     {
       "name": "accept4",
       "nr": 242,
-      "status": "enosys"
+      "status": "implemented",
+      "args": [
+        {
+          "name": "fd",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "addr",
+          "type": "sockaddr_out",
+          "dir": "out",
+          "lenArg": "addrlen",
+          "nullable": true,
+          "written": "min(*addrlen, address length) bytes; *addrlen becomes the address length"
+        },
+        {
+          "name": "addrlen",
+          "type": "socklen",
+          "dir": "inout",
+          "written": "all"
+        },
+        {
+          "name": "flags",
+          "type": "int",
+          "dir": "in"
+        }
+      ],
+      "ret": "fd"
     },
     {
       "name": "recvmmsg",

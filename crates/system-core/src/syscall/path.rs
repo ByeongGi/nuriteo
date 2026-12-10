@@ -111,6 +111,7 @@ impl Cx<'_> {
             | FileType::Regular
             | FileType::CharDev
             | FileType::Fifo
+            | FileType::Socket
             | FileType::Anon => {}
         }
         let cred = self.cred();
@@ -146,7 +147,7 @@ impl Cx<'_> {
                     Access::ReadWrite | Access::None => return Err(Errno::ENXIO),
                 }
             }
-            (FileType::Anon, _) => return Err(Errno::ENXIO),
+            (FileType::Anon | FileType::Socket, _) => return Err(Errno::ENXIO),
             (FileType::CharDev, Vnode::Proc(_))
             | (FileType::Regular | FileType::CharDev, Vnode::Anon(_))
             | (FileType::Symlink | FileType::Fifo, _) => {

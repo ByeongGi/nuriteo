@@ -3,6 +3,10 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+use std::net::SocketAddr;
+
+pub use crate::socket::net::ConnId;
+
 use crate::abi::{Errno, Timespec};
 use crate::task::{Pid, ProcessImage, TaskId};
 
@@ -39,6 +43,35 @@ pub trait Host {
     /// Events for the host's watch subscriptions arrived in an empty queue; the host takes
     /// them with `Kernel::watch_events`.
     fn watch_ready(&mut self) {}
+    /// Opens an outbound TCP connection to a non-loopback `addr` for `conn`; the host answers
+    /// later with [`HostEvent::NetConnected`] or [`HostEvent::NetFailed`].
+    ///
+    /// # Errors
+    ///
+    /// The errno `connect` returns at once; without a relay that is `ENETUNREACH`.
+    fn net_connect(&mut self, conn: ConnId, addr: SocketAddr) -> Result<(), Errno> {
+        let _ = (conn, addr);
+        Err(Errno::ENETUNREACH)
+    }
+    /// Bytes or the end of the guest's stream wait in `Kernel::net_take` for `conn`; called
+    /// when they arrive in an empty buffer.
+    fn net_send_ready(&mut self, conn: ConnId) {
+        let _ = conn;
+    }
+    /// The guest read from `conn` after `Kernel::net_give` took less than offered; the host
+    /// may offer the rest.
+    fn net_recv_ready(&mut self, conn: ConnId) {
+        let _ = conn;
+    }
+    /// The guest aborted `conn` (it closed with unread data or a zero linger); the host resets
+    /// the remote connection and forgets it.
+    fn net_reset(&mut self, conn: ConnId) {
+        let _ = conn;
+    }
+    /// A TCP listener started or stopped, for the preview.
+    fn port_event(&mut self, event: PortEvent) {
+        let _ = event;
+    }
 }
 
 /// An event a host reports after asynchronous work finishes.
@@ -46,6 +79,35 @@ pub trait Host {
 pub enum HostEvent {
     /// The runner of `pid` could not start; the process exits with status 127.
     StartFailed(Pid),
+    /// The remote end of a relayed connection accepted it.
+    NetConnected(ConnId),
+    /// A relayed connection could not be made: `ECONNREFUSED`, `ENETUNREACH`,
+    /// `EHOSTUNREACH`, or `ETIMEDOUT`.
+    NetFailed(ConnId, Errno),
+    /// The remote end sent its last byte; the guest reads end of file after what it has.
+    NetClosed(ConnId),
+    /// The remote end reset the connection.
+    NetReset(ConnId),
+}
+
+/// A listening TCP socket appeared or went away, for the preview to connect to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PortEvent {
+    /// The address the listener is bound to: a wildcard, a loopback address, or `::`.
+    pub addr: SocketAddr,
+    /// The process that created the socket.
+    pub pid: Pid,
+    /// `true` when it started listening, `false` when it stopped.
+    pub listening: bool,
+}
+
+/// Bytes the guest sent on a relayed connection, as `Kernel::net_take` returns them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Outbound {
+    /// Bytes in order.
+    pub data: Vec<u8>,
+    /// The guest shut down writing and every byte before it is in `data` or was taken.
+    pub fin: bool,
 }
 
 /// Identifies one pack file in a storage backend.
@@ -180,6 +242,27 @@ pub struct TestNotices {
 #[derive(Debug, Default)]
 struct NoticeLog {
     watch_ready: u32,
+    ports: Vec<PortEvent>,
+    relay: bool,
+    remotes: Vec<(SocketAddr, Remote)>,
+    connects: Vec<(ConnId, SocketAddr)>,
+    answered: Vec<ConnId>,
+    echo: Vec<(ConnId, Vec<u8>)>,
+    closed: Vec<ConnId>,
+    resets: Vec<ConnId>,
+}
+
+/// How a remote end the [`TestHost`] relay reaches behaves.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Remote {
+    /// Sends back every byte, and ends its stream after the guest ends its own.
+    Echo,
+    /// Refuses the connection.
+    Refuse,
+    /// Sends these bytes and ends its stream at once.
+    Greet(Vec<u8>),
+    /// Resets the connection once it is up.
+    Reset,
 }
 
 impl TestNotices {
@@ -187,6 +270,117 @@ impl TestNotices {
     #[must_use]
     pub fn watch_ready(&self) -> u32 {
         self.inner.borrow().watch_ready
+    }
+
+    /// Listener changes the kernel reported, in order.
+    #[must_use]
+    pub fn ports(&self) -> Vec<PortEvent> {
+        self.inner.borrow().ports.clone()
+    }
+
+    /// Turns the relay on: connections to `addr` reach `remote`; other addresses refuse.
+    pub fn serve(&self, addr: SocketAddr, remote: Remote) {
+        let mut log = self.inner.borrow_mut();
+        log.relay = true;
+        log.remotes.push((addr, remote));
+    }
+
+    /// Connections the guest reset, in order.
+    #[must_use]
+    pub fn resets(&self) -> Vec<ConnId> {
+        self.inner.borrow().resets.clone()
+    }
+
+    /// Plays every remote end until nothing changes: answers connects, echoes bytes, and ends
+    /// streams, through the kernel's relay entry points.
+    pub fn pump(&self, kernel: &mut crate::Kernel) {
+        loop {
+            let mut progress = false;
+            let pending: Vec<(ConnId, SocketAddr)> = {
+                let log = self.inner.borrow();
+                log.connects
+                    .iter()
+                    .filter(|(conn, _)| !log.answered.contains(conn))
+                    .copied()
+                    .collect()
+            };
+            for (conn, addr) in pending {
+                progress = true;
+                let remote = self.remote(addr);
+                self.inner.borrow_mut().answered.push(conn);
+                match remote {
+                    None | Some(Remote::Refuse) => {
+                        kernel.host_event(HostEvent::NetFailed(conn, Errno::ECONNREFUSED));
+                    }
+                    Some(Remote::Echo) => kernel.host_event(HostEvent::NetConnected(conn)),
+                    Some(Remote::Greet(bytes)) => {
+                        kernel.host_event(HostEvent::NetConnected(conn));
+                        kernel.net_give(conn, &bytes);
+                        kernel.host_event(HostEvent::NetClosed(conn));
+                    }
+                    Some(Remote::Reset) => {
+                        kernel.host_event(HostEvent::NetConnected(conn));
+                        kernel.host_event(HostEvent::NetReset(conn));
+                    }
+                }
+            }
+            let live: Vec<(ConnId, SocketAddr)> = {
+                let log = self.inner.borrow();
+                log.connects
+                    .iter()
+                    .filter(|(conn, _)| !log.closed.contains(conn))
+                    .copied()
+                    .collect()
+            };
+            for (conn, addr) in live {
+                if self.remote(addr) != Some(Remote::Echo) {
+                    continue;
+                }
+                let Some(out) = kernel.net_take(conn, 65_536) else {
+                    continue;
+                };
+                let mut log = self.inner.borrow_mut();
+                let at = log.echo.iter().position(|(id, _)| *id == conn);
+                let buffer = match at {
+                    Some(at) => &mut log.echo[at].1,
+                    None => {
+                        log.echo.push((conn, Vec::new()));
+                        &mut log.echo.last_mut().expect("just pushed").1
+                    }
+                };
+                progress |= !out.data.is_empty();
+                buffer.extend_from_slice(&out.data);
+                let waiting = std::mem::take(buffer);
+                drop(log);
+                let taken = kernel.net_give(conn, &waiting);
+                progress |= taken > 0;
+                let mut log = self.inner.borrow_mut();
+                let at = log
+                    .echo
+                    .iter()
+                    .position(|(id, _)| *id == conn)
+                    .expect("kept");
+                log.echo[at].1 = waiting[taken..].to_vec();
+                if out.fin && log.echo[at].1.is_empty() {
+                    log.closed.push(conn);
+                    drop(log);
+                    kernel.host_event(HostEvent::NetClosed(conn));
+                    progress = true;
+                }
+            }
+            if !progress {
+                return;
+            }
+        }
+    }
+
+    fn remote(&self, addr: SocketAddr) -> Option<Remote> {
+        self.inner
+            .borrow()
+            .remotes
+            .iter()
+            .find(|(known, _)| *known == addr)
+            .map(|(_, remote)| remote.clone())
     }
 }
 
@@ -378,5 +572,22 @@ impl Host for TestHost {
 
     fn watch_ready(&mut self) {
         self.notices.inner.borrow_mut().watch_ready += 1;
+    }
+
+    fn net_connect(&mut self, conn: ConnId, addr: SocketAddr) -> Result<(), Errno> {
+        let mut log = self.notices.inner.borrow_mut();
+        if !log.relay {
+            return Err(Errno::ENETUNREACH);
+        }
+        log.connects.push((conn, addr));
+        Ok(())
+    }
+
+    fn net_reset(&mut self, conn: ConnId) {
+        self.notices.inner.borrow_mut().resets.push(conn);
+    }
+
+    fn port_event(&mut self, event: PortEvent) {
+        self.notices.inner.borrow_mut().ports.push(event);
     }
 }

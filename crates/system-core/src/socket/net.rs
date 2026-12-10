@@ -1,0 +1,330 @@
+//! The address tables: bound IP ports with Linux's conflict rules, Unix names, ephemeral ports,
+//! and the connections the host relays.
+
+use std::collections::BTreeMap;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::rc::{Rc, Weak};
+
+use super::addr::{SockAddr, UnixAddr, canonical};
+use super::{Link, Socket, SocketRef};
+use crate::abi::Errno;
+use crate::vfs::InodeId;
+
+/// `net.ipv4.ip_local_port_range`.
+pub(crate) const EPHEMERAL: std::ops::RangeInclusive<u16> = 32_768..=60_999;
+
+/// Identifies one connection the host relays to a remote address.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ConnId(pub u32);
+
+/// Which port table a binding lives in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Proto {
+    Tcp,
+    Udp,
+}
+
+/// The addresses a bound IP socket answers for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Cover {
+    /// One IPv4 address, or every IPv4 address for `0.0.0.0`.
+    V4(Ipv4Addr),
+    /// One IPv6 address, or every IPv6 address for `::`.
+    V6(Ipv6Addr),
+    /// `::` without `IPV6_V6ONLY`: every address of both families.
+    Dual,
+}
+
+impl Cover {
+    fn new(addr: SocketAddr, v6only: bool) -> Self {
+        match canonical(addr).ip() {
+            IpAddr::V4(ip) => Self::V4(ip),
+            IpAddr::V6(ip) if ip.is_unspecified() && !v6only => Self::Dual,
+            IpAddr::V6(ip) => Self::V6(ip),
+        }
+    }
+
+    fn overlaps(self, other: Self) -> bool {
+        match (self, other) {
+            (Self::Dual, _) | (_, Self::Dual) => true,
+            (Self::V4(a), Self::V4(b)) => a.is_unspecified() || b.is_unspecified() || a == b,
+            (Self::V6(a), Self::V6(b)) => a.is_unspecified() || b.is_unspecified() || a == b,
+            (Self::V4(_), Self::V6(_)) | (Self::V6(_), Self::V4(_)) => false,
+        }
+    }
+
+    /// How well a binding matches a destination: `None` when it does not, higher when it names
+    /// the address rather than a wildcard.
+    fn matches(self, dest: IpAddr) -> Option<u8> {
+        match (self, dest) {
+            (Self::Dual, _) => Some(0),
+            (Self::V4(ip), IpAddr::V4(dest)) if ip == dest => Some(1),
+            (Self::V4(ip), IpAddr::V4(_)) if ip.is_unspecified() => Some(0),
+            (Self::V6(ip), IpAddr::V6(dest)) if ip == dest => Some(1),
+            (Self::V6(ip), IpAddr::V6(_)) if ip.is_unspecified() => Some(0),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug)]
+struct Binding {
+    sock: Weak<std::cell::RefCell<Socket>>,
+    proto: Proto,
+    port: u16,
+    cover: Cover,
+    reuseaddr: bool,
+    reuseport: bool,
+    uid: u32,
+}
+
+/// Bytes the guest sent on a relayed connection that the host has not taken yet.
+#[derive(Debug)]
+pub(crate) struct Relay {
+    pub(crate) sock: Weak<std::cell::RefCell<Socket>>,
+    pub(crate) out: Vec<u8>,
+    /// The guest shut down writing; the host sees end of file after the bytes.
+    pub(crate) fin: bool,
+}
+
+/// Outbound bytes a relayed connection may hold before its writer waits.
+pub(crate) const RELAY_BUFFER: usize = 262_144;
+
+#[derive(Debug, Default)]
+pub(crate) struct Net {
+    bindings: Vec<Binding>,
+    unix_paths: BTreeMap<InodeId, Weak<std::cell::RefCell<Socket>>>,
+    unix_abstract: BTreeMap<Vec<u8>, Weak<std::cell::RefCell<Socket>>>,
+    last_ephemeral: u16,
+    last_autobind: u32,
+    pub(crate) relays: BTreeMap<ConnId, Relay>,
+    last_conn: u32,
+}
+
+/// Whether two bindings on one port answer for a common address.
+pub(crate) fn overlap(a: SocketAddr, a_v6only: bool, b: SocketAddr, b_v6only: bool) -> bool {
+    Cover::new(a, a_v6only).overlaps(Cover::new(b, b_v6only))
+}
+
+/// The binding rules of one socket.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct BindRequest {
+    pub(crate) proto: Proto,
+    pub(crate) addr: SocketAddr,
+    pub(crate) v6only: bool,
+    pub(crate) reuseaddr: bool,
+    pub(crate) reuseport: bool,
+    pub(crate) uid: u32,
+}
+
+impl Net {
+    fn live(&mut self) {
+        self.bindings
+            .retain(|binding| binding.sock.strong_count() > 0);
+    }
+
+    /// Binds `sock` to `request.addr`, picking an ephemeral port for port 0. Returns the port.
+    ///
+    /// # Errors
+    ///
+    /// `EADDRINUSE` when the address conflicts with a binding and the reuse options do not allow
+    /// sharing it, or when no ephemeral port is free.
+    pub(crate) fn bind(&mut self, sock: &SocketRef, request: BindRequest) -> Result<u16, Errno> {
+        self.live();
+        let cover = Cover::new(request.addr, request.v6only);
+        let port = match request.addr.port() {
+            0 => self.ephemeral(request.proto, cover)?,
+            port => {
+                if self.conflicts(request, cover, port) {
+                    return Err(Errno::EADDRINUSE);
+                }
+                port
+            }
+        };
+        self.bindings.push(Binding {
+            sock: Rc::downgrade(sock),
+            proto: request.proto,
+            port,
+            cover,
+            reuseaddr: request.reuseaddr,
+            reuseport: request.reuseport,
+            uid: request.uid,
+        });
+        Ok(port)
+    }
+
+    fn conflicts(&self, request: BindRequest, cover: Cover, port: u16) -> bool {
+        self.bindings
+            .iter()
+            .filter(|binding| binding.proto == request.proto && binding.port == port)
+            .filter(|binding| binding.cover.overlaps(cover))
+            .any(|binding| {
+                let listening = binding
+                    .sock
+                    .upgrade()
+                    .is_some_and(|sock| sock.borrow().listening());
+                let reuse = request.reuseaddr
+                    && binding.reuseaddr
+                    && (request.proto == Proto::Udp || !listening);
+                let reuseport =
+                    request.reuseport && binding.reuseport && binding.uid == request.uid;
+                !reuse && !reuseport
+            })
+    }
+
+    fn ephemeral(&mut self, proto: Proto, cover: Cover) -> Result<u16, Errno> {
+        let span = u32::from(EPHEMERAL.end() - EPHEMERAL.start()) + 1;
+        for _ in 0..span {
+            self.last_ephemeral = match self.last_ephemeral {
+                port if EPHEMERAL.contains(&port) && port < *EPHEMERAL.end() => port + 1,
+                _ => *EPHEMERAL.start(),
+            };
+            let port = self.last_ephemeral;
+            let taken = self.bindings.iter().any(|binding| {
+                binding.proto == proto && binding.port == port && binding.cover.overlaps(cover)
+            });
+            if !taken {
+                return Ok(port);
+            }
+        }
+        Err(Errno::EADDRINUSE)
+    }
+
+    /// Drops every binding of `sock`.
+    pub(crate) fn unbind(&mut self, sock: &SocketRef) {
+        let target = Rc::downgrade(sock);
+        self.bindings.retain(|binding| {
+            !Weak::ptr_eq(&binding.sock, &target) && binding.sock.strong_count() > 0
+        });
+    }
+
+    /// The best socket bound for `dest` on `proto` that `accept` passes, preferring a named
+    /// address over a wildcard, then the earliest binding.
+    pub(crate) fn find(
+        &self,
+        proto: Proto,
+        dest: SocketAddr,
+        accept: impl Fn(&Socket) -> bool,
+    ) -> Option<SocketRef> {
+        let dest = canonical(dest);
+        let mut best: Option<(u8, SocketRef)> = None;
+        for binding in &self.bindings {
+            if binding.proto != proto || binding.port != dest.port() {
+                continue;
+            }
+            let Some(score) = binding.cover.matches(dest.ip()) else {
+                continue;
+            };
+            let Some(sock) = binding.sock.upgrade() else {
+                continue;
+            };
+            if !accept(&sock.borrow()) {
+                continue;
+            }
+            if best.as_ref().is_none_or(|(top, _)| score > *top) {
+                best = Some((score, sock));
+            }
+        }
+        best.map(|(_, sock)| sock)
+    }
+
+    /// Every listening IP socket with its bound address.
+    pub(crate) fn listeners(&self) -> Vec<(SocketAddr, SocketRef)> {
+        self.bindings
+            .iter()
+            .filter(|binding| binding.proto == Proto::Tcp)
+            .filter_map(|binding| binding.sock.upgrade())
+            .filter(|sock| matches!(sock.borrow().link, Link::Listen(_)))
+            .filter_map(|sock| {
+                let addr = sock.borrow().local.as_ref().and_then(SockAddr::inet)?;
+                Some((addr, sock))
+            })
+            .collect()
+    }
+
+    pub(crate) fn bind_unix_path(&mut self, inode: InodeId, sock: &SocketRef) {
+        self.unix_paths.insert(inode, Rc::downgrade(sock));
+    }
+
+    /// Takes an abstract name; `EADDRINUSE` when a live socket holds it.
+    pub(crate) fn bind_abstract(&mut self, name: Vec<u8>, sock: &SocketRef) -> Result<(), Errno> {
+        if self
+            .unix_abstract
+            .get(&name)
+            .is_some_and(|held| held.strong_count() > 0)
+        {
+            return Err(Errno::EADDRINUSE);
+        }
+        self.unix_abstract.insert(name, Rc::downgrade(sock));
+        Ok(())
+    }
+
+    /// A free autobind name: five hex digits, as Linux `unix_autobind` picks.
+    pub(crate) fn autobind(&mut self, sock: &SocketRef) -> UnixAddr {
+        loop {
+            self.last_autobind = (self.last_autobind + 1) & 0xF_FFFF;
+            let name = format!("{:05x}", self.last_autobind).into_bytes();
+            if self.bind_abstract(name.clone(), sock).is_ok() {
+                return UnixAddr::Abstract(name);
+            }
+        }
+    }
+
+    /// The socket bound to a Unix name, if it is still open.
+    pub(crate) fn unix(&self, inode: Option<InodeId>, name: &UnixAddr) -> Option<SocketRef> {
+        match (name, inode) {
+            (UnixAddr::Abstract(name), _) => self.unix_abstract.get(name)?.upgrade(),
+            (UnixAddr::Path(_), Some(inode)) => self.unix_paths.get(&inode)?.upgrade(),
+            (UnixAddr::Path(_) | UnixAddr::Unnamed, _) => None,
+        }
+    }
+
+    /// Releases the Unix names `sock` holds.
+    pub(crate) fn unbind_unix(&mut self, sock: &SocketRef) {
+        let target = Rc::downgrade(sock);
+        self.unix_paths
+            .retain(|_, held| !Weak::ptr_eq(held, &target) && held.strong_count() > 0);
+        self.unix_abstract
+            .retain(|_, held| !Weak::ptr_eq(held, &target) && held.strong_count() > 0);
+    }
+
+    pub(crate) fn new_relay(&mut self, sock: &SocketRef) -> ConnId {
+        self.last_conn += 1;
+        let conn = ConnId(self.last_conn);
+        self.relays.insert(
+            conn,
+            Relay {
+                sock: Rc::downgrade(sock),
+                out: Vec::new(),
+                fin: false,
+            },
+        );
+        conn
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cover(addr: &str, v6only: bool) -> Cover {
+        Cover::new(addr.parse().expect("valid"), v6only)
+    }
+
+    #[test]
+    fn wildcards_and_dual_stack_overlap_as_linux_binds_do() {
+        assert!(cover("0.0.0.0:1", false).overlaps(cover("127.0.0.1:1", false)));
+        assert!(!cover("127.0.0.1:1", false).overlaps(cover("127.0.0.2:1", false)));
+        assert!(cover("[::]:1", false).overlaps(cover("127.0.0.1:1", false)));
+        assert!(!cover("[::]:1", true).overlaps(cover("127.0.0.1:1", false)));
+        assert!(cover("[::ffff:127.0.0.1]:1", false).overlaps(cover("0.0.0.0:1", false)));
+        assert_eq!(
+            cover("[::]:1", false).matches("127.0.0.1".parse().expect("ip")),
+            Some(0)
+        );
+        assert_eq!(
+            cover("[::]:1", true).matches("127.0.0.1".parse().expect("ip")),
+            None
+        );
+    }
+}

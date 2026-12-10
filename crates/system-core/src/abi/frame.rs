@@ -8,9 +8,12 @@
 
 use super::generated::{
     Errno, FRAME_ABI_VERSION, FRAME_ARG_COUNT, FRAME_HEADER_LENGTH, FRAME_MAGIC,
-    FRAME_MAX_DATA_LENGTH, Iovec, NuriteoFutexWord, Syscall, Timespec, decode_args, futex, limits,
+    FRAME_MAX_DATA_LENGTH, Iovec, Msghdr, NuriteoFutexWord, Syscall, Timespec, decode_args, futex,
+    limits,
 };
-use super::types::{FutexTimeout, PathArg, SpawnRequest, sint, timespec_pair, uint};
+use super::types::{
+    FutexTimeout, MsgIn, MsgOut, PathArg, SizedOut, SpawnRequest, sint, timespec_pair, uint,
+};
 
 const MAGIC: usize = 0;
 const ABI: usize = 4;
@@ -108,6 +111,8 @@ pub struct FrameBuilder {
     outputs: Vec<(usize, usize)>,
     prefilled: Vec<(usize, Vec<u8>)>,
     iovec_outputs: Vec<(usize, usize)>,
+    /// Pointer fields in the output region and the output offsets they point at.
+    out_pointers: Vec<(usize, usize)>,
     out_len: usize,
 }
 
@@ -123,6 +128,7 @@ impl FrameBuilder {
             outputs: Vec::new(),
             prefilled: Vec::new(),
             iovec_outputs: Vec::new(),
+            out_pointers: Vec::new(),
             out_len: 0,
         }
     }
@@ -184,6 +190,89 @@ impl FrameBuilder {
         self
     }
 
+    /// Places a `msghdr` for `sendmsg` in the input region with its name, buffers, and control
+    /// bytes, and points argument `index` at it; an empty name or control is a null pointer.
+    pub fn msghdr_in(
+        &mut self,
+        index: usize,
+        name: Option<&[u8]>,
+        iov: &[&[u8]],
+        control: &[u8],
+    ) -> &mut Self {
+        let name_at = name.map(|name| self.append_input(name));
+        let control_at = (!control.is_empty()).then(|| self.append_input(control));
+        let entries: Vec<(i64, usize)> = iov
+            .iter()
+            .map(|buffer| (self.append_input(buffer), buffer.len()))
+            .collect();
+        let iov_at = offset(FRAME_HEADER_LENGTH + self.input.len());
+        for (base, len) in entries {
+            self.push_iovec(base, len);
+        }
+        let header = Msghdr {
+            msg_name: name_at.unwrap_or(0),
+            msg_namelen: name.map_or(0, |name| len_u32(name.len())),
+            msg_iov: iov_at,
+            msg_iovlen: iov.len() as u64,
+            msg_control: control_at.unwrap_or(0),
+            msg_controllen: control.len() as u64,
+            msg_flags: 0,
+        };
+        let mut bytes = vec![0; Msghdr::SIZE];
+        header.encode(&mut bytes);
+        self.args[index] = offset(FRAME_HEADER_LENGTH + self.input.len());
+        self.input.extend_from_slice(&bytes);
+        self
+    }
+
+    /// Reserves a `msghdr` for `recvmsg` in the output region with a name buffer of
+    /// `name_len` bytes, one output buffer per `iov` length, and `control_len` control bytes,
+    /// and points argument `index` at it; a zero length is a null pointer.
+    pub fn msghdr_out(
+        &mut self,
+        index: usize,
+        name_len: usize,
+        iov: &[usize],
+        control_len: usize,
+    ) -> &mut Self {
+        let iov_at = offset(FRAME_HEADER_LENGTH + self.input.len());
+        let header_at = self.out_len;
+        let header = Msghdr {
+            msg_name: 0,
+            msg_namelen: len_u32(name_len),
+            msg_iov: iov_at,
+            msg_iovlen: iov.len() as u64,
+            msg_control: 0,
+            msg_controllen: control_len as u64,
+            msg_flags: 0,
+        };
+        let mut bytes = vec![0; Msghdr::SIZE];
+        header.encode(&mut bytes);
+        self.inout(index, &bytes);
+        if name_len > 0 {
+            self.out_pointers
+                .push((header_at + Msghdr::OFFSET_MSG_NAME, self.out_len));
+            self.out_len += name_len;
+        }
+        for &len in iov {
+            self.iovec_outputs.push((self.input.len(), self.out_len));
+            self.push_iovec(0, len);
+            self.out_len += len;
+        }
+        if control_len > 0 {
+            self.out_pointers
+                .push((header_at + Msghdr::OFFSET_MSG_CONTROL, self.out_len));
+            self.out_len += control_len;
+        }
+        self
+    }
+
+    fn append_input(&mut self, bytes: &[u8]) -> i64 {
+        let at = offset(FRAME_HEADER_LENGTH + self.input.len());
+        self.input.extend_from_slice(bytes);
+        at
+    }
+
     fn push_iovec(&mut self, base: i64, len: usize) {
         let mut entry = [0; Iovec::SIZE];
         Iovec {
@@ -219,6 +308,10 @@ impl FrameBuilder {
         for &(entry, start) in &self.iovec_outputs {
             let at = FRAME_HEADER_LENGTH + entry + Iovec::OFFSET_IOV_BASE;
             frame[at..at + 8].copy_from_slice(&offset(out_start + start).to_le_bytes());
+        }
+        for &(field, target) in &self.out_pointers {
+            let at = out_start + field;
+            frame[at..at + 8].copy_from_slice(&offset(out_start + target).to_le_bytes());
         }
         frame
     }
@@ -318,6 +411,82 @@ impl<'f> Regions<'f> {
         self.output(ptr, count * size as u64)
     }
 
+    /// A socket address of `len` bytes, as Linux `move_addr_to_kernel` checks it: a length
+    /// below zero or above `sockaddr_storage` is `EINVAL`.
+    pub(super) fn sockaddr(&self, ptr: i64, len: i64) -> Result<&'f [u8], Errno> {
+        let len = u64::try_from(sint(len))
+            .ok()
+            .filter(|len| *len <= SOCKADDR_STORAGE)
+            .ok_or(Errno::EINVAL)?;
+        if len > 0 && ptr == 0 {
+            return Err(Errno::EFAULT);
+        }
+        self.input(ptr, len)
+    }
+
+    /// A socket address, or `None` for a null pointer, whose length is then ignored.
+    pub(super) fn sockaddr_or_null(&self, ptr: i64, len: i64) -> Result<Option<&'f [u8]>, Errno> {
+        if ptr == 0 {
+            return Ok(None);
+        }
+        self.sockaddr(ptr, len).map(Some)
+    }
+
+    /// An option value for `setsockopt`; a negative length is `EINVAL`.
+    pub(super) fn option_in(&self, ptr: i64, len: i64) -> Result<&'f [u8], Errno> {
+        let len = u64::try_from(sint(len)).map_err(|_| Errno::EINVAL)?;
+        self.input(ptr, len)
+    }
+
+    /// An output buffer sized by the `socklen_t` at `len_ptr`, which the call rewrites; `None`
+    /// for a null buffer. A negative length is `EINVAL`.
+    pub(super) fn sized_out(
+        &mut self,
+        ptr: i64,
+        len_ptr: i64,
+    ) -> Result<Option<SizedOut<'f>>, Errno> {
+        if ptr == 0 {
+            return Ok(None);
+        }
+        let len = self.output(len_ptr, 4)?;
+        let capacity = i32::from_le_bytes(len[..4].try_into().expect("4 bytes"));
+        let capacity = u64::try_from(capacity).map_err(|_| Errno::EINVAL)?;
+        let buf = self.output(ptr, capacity)?;
+        Ok(Some(SizedOut::new(buf, len)))
+    }
+
+    /// A `msghdr` for `sendmsg`: its name, iovec buffers, and control bytes in the input region.
+    pub(super) fn msghdr_in(&self, ptr: i64) -> Result<MsgIn<'f>, Errno> {
+        let header = Msghdr::decode(self.input(ptr, Msghdr::SIZE as u64)?);
+        let name = if header.msg_name == 0 {
+            None
+        } else {
+            Some(self.sockaddr(header.msg_name, i64::from(header.msg_namelen))?)
+        };
+        let iov = self.iovec_in(header.msg_iov, iovlen(header.msg_iovlen)?)?;
+        let control = self.input(header.msg_control, header.msg_controllen)?;
+        Ok(MsgIn { name, iov, control })
+    }
+
+    /// A `msghdr` for `recvmsg`: the header in the output region, its iovec array in the input
+    /// region, and the name, data, and control buffers in the output region.
+    pub(super) fn msghdr_out(&mut self, ptr: i64) -> Result<MsgOut<'f>, Errno> {
+        let header_bytes = self.output(ptr, Msghdr::SIZE as u64)?;
+        let header = Msghdr::decode(header_bytes);
+        let name = if header.msg_name == 0 {
+            None
+        } else {
+            Some(self.output(header.msg_name, u64::from(header.msg_namelen))?)
+        };
+        let iov = self.iovec_out(header.msg_iov, iovlen(header.msg_iovlen)?)?;
+        let control = if header.msg_control == 0 {
+            None
+        } else {
+            Some(self.output(header.msg_control, header.msg_controllen)?)
+        };
+        Ok(MsgOut::new(header_bytes, name, iov, control))
+    }
+
     /// A `nuriteo_futex_word` record; a null pointer is `EFAULT`, as Linux faults reading it.
     pub(super) fn futex_word(&self, ptr: i64) -> Result<NuriteoFutexWord, Errno> {
         Ok(NuriteoFutexWord::decode(
@@ -396,6 +565,14 @@ impl<'f> Regions<'f> {
             .map(|entry| self.output(entry.iov_base, entry.iov_len))
             .collect()
     }
+}
+
+/// Bytes of `struct sockaddr_storage`, the longest address a call takes.
+const SOCKADDR_STORAGE: u64 = 128;
+
+/// `msg_iovlen` as the count the iovec reader takes; Linux rejects counts above `UIO_MAXIOV`.
+fn iovlen(raw: u64) -> Result<i64, Errno> {
+    i64::try_from(raw).map_err(|_| Errno::EMSGSIZE)
 }
 
 fn region_start(ptr: i64, base: usize) -> Result<usize, Errno> {

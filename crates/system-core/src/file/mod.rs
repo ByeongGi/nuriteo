@@ -11,6 +11,7 @@ use std::rc::Rc;
 
 use crate::abi::inotify::{IN_CLOSE_NOWRITE, IN_CLOSE_WRITE};
 use crate::abi::{Access, Cloexec, Errno, Fd, OpenFlags, epoll as bits, open};
+use crate::socket::SocketRef;
 use crate::vfs::{AnonClass, AnonNode, DevNumber, InodeId, ProcNode, Vfs, Vnode, watch};
 use crate::wait::{Queues, WaitKey};
 use epoll::Epoll;
@@ -60,6 +61,7 @@ pub(crate) enum FileKind {
     Epoll(Rc<RefCell<Epoll>>),
     EventFd(Rc<RefCell<EventFd>>),
     Inotify(Rc<RefCell<inotify::Inotify>>),
+    Socket(SocketRef),
     /// A pty master, opened through the `/dev/ptmx` inode.
     PtyMaster(Rc<RefCell<Pty>>, InodeId),
     /// A pty slave, opened through `/dev/pts/N` or `/dev/tty`.
@@ -81,6 +83,7 @@ impl FileKind {
             Self::Epoll(_) => Vnode::Anon(AnonNode::Inode(AnonClass::Eventpoll)),
             Self::EventFd(_) => Vnode::Anon(AnonNode::Inode(AnonClass::Eventfd)),
             Self::Inotify(_) => Vnode::Anon(AnonNode::Inode(AnonClass::Inotify)),
+            Self::Socket(sock) => Vnode::Anon(AnonNode::Socket(sock.borrow().ino)),
         }
     }
 
@@ -91,6 +94,7 @@ impl FileKind {
             Self::PipeWrite(pipe) => pipe.borrow().poll(End::Write),
             Self::EventFd(eventfd) => eventfd.borrow().poll(),
             Self::Inotify(inotify) => inotify.borrow().poll(),
+            Self::Socket(sock) => sock.borrow().poll(),
             Self::PtyMaster(pty, _) => pty.borrow().master_poll(),
             Self::PtySlave(pty, _) => pty.borrow().slave_poll(),
             Self::Epoll(epoll) if epoll.borrow().ready() => bits::EPOLLIN | bits::EPOLLRDNORM,
@@ -131,6 +135,7 @@ impl FileKind {
             Self::PipeRead(pipe) | Self::PipeWrite(pipe) => Some(pipe.borrow().queues),
             Self::EventFd(eventfd) => Some(eventfd.borrow().queues),
             Self::Inotify(inotify) => Some(inotify.borrow().queues),
+            Self::Socket(sock) => Some(sock.borrow().queues),
             Self::Epoll(epoll) => Some(epoll.borrow().queues),
             Self::PtyMaster(pty, _) => Some(pty.borrow().master_queues),
             Self::PtySlave(pty, _) => Some(pty.borrow().slave_queues),
@@ -152,6 +157,7 @@ impl FileKind {
                 | Self::Epoll(_)
                 | Self::EventFd(_)
                 | Self::Inotify(_)
+                | Self::Socket(_)
                 | Self::PtyMaster(..)
                 | Self::PtySlave(..)
         )
@@ -177,16 +183,20 @@ impl OpenFile {
     }
 }
 
+/// What closing the last reference to an open file leaves for the caller to finish.
+#[derive(Debug)]
+pub(crate) enum Closed {
+    Nothing,
+    /// A pty whose last master closed: its session must be hung up.
+    Pty(Rc<RefCell<Pty>>),
+    /// A socket whose last file closed: its connection and names must go.
+    Socket(SocketRef),
+}
+
 /// Drops one reference to an open file description, closing it when it was the last.
-///
-/// Returns the pty whose last master closed: its session must be hung up.
-pub(crate) fn release(
-    file: Rc<OpenFile>,
-    vfs: &mut Vfs,
-    woken: &mut Vec<WaitKey>,
-) -> Option<Rc<RefCell<Pty>>> {
+pub(crate) fn release(file: Rc<OpenFile>, vfs: &mut Vfs, woken: &mut Vec<WaitKey>) -> Closed {
     let Ok(file) = Rc::try_unwrap(file) else {
-        return None;
+        return Closed::Nothing;
     };
     if !matches!(file.kind, FileKind::Path(_)) {
         let mask = if file.access().writable() {
@@ -196,7 +206,7 @@ pub(crate) fn release(
         };
         vfs.notify_path(file.kind.vnode(), mask);
     }
-    let mut hangup = None;
+    let mut closed = Closed::Nothing;
     match &file.kind {
         FileKind::PipeRead(pipe) => {
             let mut pipe = pipe.borrow_mut();
@@ -215,7 +225,7 @@ pub(crate) fn release(
                 inner.hung_up = true;
                 inner.slave_queues.wake_all(woken);
                 vfs.remove_pty(inner.index);
-                hangup = Some(Rc::clone(pty));
+                closed = Closed::Pty(Rc::clone(pty));
             }
         }
         FileKind::PtySlave(pty, _) => {
@@ -227,6 +237,7 @@ pub(crate) fn release(
             }
         }
         FileKind::Inotify(inotify) => vfs.watches.forget(&watch::inotify_owner(inotify)),
+        FileKind::Socket(sock) => closed = Closed::Socket(Rc::clone(sock)),
         FileKind::Regular(_)
         | FileKind::Directory(_)
         | FileKind::Device(..)
@@ -236,7 +247,7 @@ pub(crate) fn release(
         | FileKind::EventFd(_) => {}
     }
     vfs.release(file.kind.vnode());
-    hangup
+    closed
 }
 
 #[derive(Debug, Clone)]

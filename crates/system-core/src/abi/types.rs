@@ -1,8 +1,8 @@
 //! Typed syscall arguments, parsed once from raw frame values.
 
 use super::generated::{
-    Errno, NuriteoSpawnAction, NuriteoSpawnAttr, Timespec, at, clock, close_range, epoll, eventfd,
-    fcntl, limits, open, random, rename, seek, spawn, statx,
+    Errno, Msghdr, NuriteoSpawnAction, NuriteoSpawnAttr, Timespec, at, clock, close_range, epoll,
+    eventfd, fcntl, limits, open, random, rename, seek, spawn, statx,
 };
 
 fn low_u32(raw: i64) -> u32 {
@@ -924,4 +924,100 @@ pub enum FutexTimeout {
     Value(u32),
     /// An operation that ignores the argument.
     Unused,
+}
+
+/// An output buffer whose capacity comes from a `socklen_t` the caller passes by pointer, as
+/// `accept`, `getsockname`, `recvfrom`, and `getsockopt` take it; the call stores the full
+/// length back in that word.
+#[derive(Debug)]
+pub struct SizedOut<'f> {
+    buf: &'f mut [u8],
+    len: &'f mut [u8],
+}
+
+impl SizedOut<'_> {
+    /// Bytes the caller made room for.
+    #[must_use]
+    pub fn capacity(&self) -> usize {
+        self.buf.len()
+    }
+
+    /// Copies as much of `value` as fits and stores `value.len()` as the length.
+    pub fn put(&mut self, value: &[u8]) {
+        let n = value.len().min(self.buf.len());
+        self.buf[..n].copy_from_slice(&value[..n]);
+        self.set_len(value.len());
+    }
+
+    /// Copies as much of `value` as fits and stores the bytes copied as the length, as
+    /// `getsockopt` reports.
+    pub fn put_min(&mut self, value: &[u8]) {
+        let n = value.len().min(self.buf.len());
+        self.buf[..n].copy_from_slice(&value[..n]);
+        self.set_len(n);
+    }
+
+    /// Stores `len` in the caller's length word.
+    pub fn set_len(&mut self, len: usize) {
+        let len = u32::try_from(len).expect("socket values are small");
+        self.len.copy_from_slice(&len.to_le_bytes());
+    }
+}
+
+/// The parts of a `msghdr` that `sendmsg` reads.
+#[derive(Debug)]
+pub struct MsgIn<'f> {
+    /// `msg_name`, or `None` for a null pointer.
+    pub name: Option<&'f [u8]>,
+    /// The `msg_iov` buffers.
+    pub iov: Vec<&'f [u8]>,
+    /// The `msg_control` bytes.
+    pub control: &'f [u8],
+}
+
+/// A `msghdr` that `recvmsg` fills: the header and the buffers it points at.
+#[derive(Debug)]
+pub struct MsgOut<'f> {
+    header: &'f mut [u8],
+    /// `msg_name`, or `None` for a null pointer.
+    pub name: Option<&'f mut [u8]>,
+    /// The `msg_iov` buffers.
+    pub iov: Vec<&'f mut [u8]>,
+    /// `msg_control`, or `None` for a null pointer.
+    pub control: Option<&'f mut [u8]>,
+}
+
+impl MsgOut<'_> {
+    /// Stores `msg_namelen`, `msg_controllen`, and `msg_flags` in the header.
+    pub fn finish(&mut self, namelen: usize, controllen: usize, flags: u32) {
+        let namelen = u32::try_from(namelen).expect("addresses are small");
+        let at = Msghdr::OFFSET_MSG_NAMELEN;
+        self.header[at..at + 4].copy_from_slice(&namelen.to_le_bytes());
+        let at = Msghdr::OFFSET_MSG_CONTROLLEN;
+        self.header[at..at + 8].copy_from_slice(&(controllen as u64).to_le_bytes());
+        let at = Msghdr::OFFSET_MSG_FLAGS;
+        self.header[at..at + 4].copy_from_slice(&flags.to_le_bytes());
+    }
+}
+
+impl<'f> SizedOut<'f> {
+    pub(super) fn new(buf: &'f mut [u8], len: &'f mut [u8]) -> Self {
+        Self { buf, len }
+    }
+}
+
+impl<'f> MsgOut<'f> {
+    pub(super) fn new(
+        header: &'f mut [u8],
+        name: Option<&'f mut [u8]>,
+        iov: Vec<&'f mut [u8]>,
+        control: Option<&'f mut [u8]>,
+    ) -> Self {
+        Self {
+            header,
+            name,
+            iov,
+            control,
+        }
+    }
 }

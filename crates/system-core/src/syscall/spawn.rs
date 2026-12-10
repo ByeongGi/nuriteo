@@ -206,7 +206,7 @@ impl Cx<'_> {
         };
         match &self.vfs.inode(id).node {
             Node::File(data) => Ok(data[..data.len().min(HEAD)].to_vec()),
-            Node::Dir(_) | Node::Symlink(_) | Node::CharDev(_) => Err(Errno::EACCES),
+            Node::Dir(_) | Node::Symlink(_) | Node::CharDev(_) | Node::Socket => Err(Errno::EACCES),
         }
     }
 

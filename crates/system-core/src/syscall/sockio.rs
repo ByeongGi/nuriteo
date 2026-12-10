@@ -1,0 +1,746 @@
+//! Moving bytes through sockets: `sendto`, `sendmsg`, `recvfrom`, `recvmsg`, and `read` and
+//! `write` on a socket, with `SCM_RIGHTS` descriptor passing on Unix sockets.
+
+use std::rc::Rc;
+
+use super::{CallResult, Cx, Stop, count};
+use crate::abi::{Cloexec, Cmsghdr, Errno, Fd, MsgIn, MsgOut, SizedOut, open, socket as so};
+use crate::file::{FdEntry, OpenFile};
+use crate::socket::addr::{SockAddr, canonical, family_of, is_loopback, parse_v4, parse_v6};
+use crate::socket::conn::{self, v6};
+use crate::socket::net::{Proto, RELAY_BUFFER};
+use crate::socket::queue::Record;
+use crate::socket::{
+    Domain, Kind, Link, MAX_DGRAM_QLEN, RCV_SHUTDOWN, SEND_SHUTDOWN, Socket, SocketRef,
+};
+use crate::wait::{Resume, WaitKey};
+
+/// `SCM_MAX_FD`: descriptors one message may carry.
+const SCM_MAX_FD: usize = 253;
+/// The largest UDP payload over IPv4 and over IPv6.
+const UDP_MAX_V4: usize = 65_507;
+const UDP_MAX_V6: usize = 65_527;
+
+/// What a receive produced besides the bytes it copied.
+#[derive(Debug, Default)]
+pub(super) struct Received {
+    pub(super) ret: i64,
+    pub(super) from: Option<SockAddr>,
+    pub(super) flags: u32,
+    pub(super) fds: Vec<Rc<OpenFile>>,
+}
+
+impl Cx<'_> {
+    /// `write`, `writev`, `sendto`, and `sendmsg` on a socket.
+    pub(super) fn sock_send(
+        &mut self,
+        fd: Fd,
+        bufs: &[&[u8]],
+        flags: u32,
+        dest: Option<&[u8]>,
+        control: &[u8],
+    ) -> CallResult {
+        let (file, sock) = self.socket_of(fd)?;
+        let nonblock = file.flags.get().has(open::O_NONBLOCK) || flags & so::MSG_DONTWAIT != 0;
+        let tcp = sock.borrow().tcp();
+        let fds = if tcp {
+            Vec::new()
+        } else {
+            self.rights(&sock.borrow(), control)?
+        };
+        let data = bufs.concat();
+        let kind = sock.borrow().kind;
+        let result = match kind {
+            Kind::Stream if tcp && !control.is_empty() => {
+                self.stream_send(&sock, &data, fds, flags, dest, nonblock, Some(control))
+            }
+            Kind::Stream => self.stream_send(&sock, &data, fds, flags, dest, nonblock, None),
+            Kind::Seqpacket => self.seqpacket_send(&sock, &data, fds, flags, nonblock),
+            Kind::Dgram => self.dgram_send(&sock, &data, fds, dest, nonblock),
+        };
+        if matches!(result, Err(Stop::Block(_))) {
+            self.pin(fd, &file);
+        }
+        result
+    }
+
+    fn epipe(&mut self, flags: u32) -> Stop {
+        if flags & so::MSG_NOSIGNAL == 0 {
+            self.raise_sigpipe();
+        }
+        Errno::EPIPE.into()
+    }
+
+    fn written(&self) -> usize {
+        match self.state.resume {
+            Resume::Written { done } => done,
+            Resume::Fresh | Resume::Connecting => 0,
+        }
+    }
+
+    /// A stream send; a TCP socket checks its control messages, `control`, only once the
+    /// connection is up, as Linux `tcp_sendmsg_locked` does.
+    #[allow(clippy::too_many_arguments)]
+    fn stream_send(
+        &mut self,
+        sock: &SocketRef,
+        data: &[u8],
+        mut fds: Vec<Rc<OpenFile>>,
+        flags: u32,
+        dest: Option<&[u8]>,
+        nonblock: bool,
+        control: Option<&[u8]>,
+    ) -> CallResult {
+        let tcp = sock.borrow().tcp();
+        let mut done = self.written();
+        if done == 0 {
+            if !tcp && dest.is_some() {
+                let connected = matches!(sock.borrow().link, Link::Peer(_));
+                return Err(if connected {
+                    Errno::EISCONN
+                } else {
+                    Errno::EOPNOTSUPP
+                }
+                .into());
+            }
+            if tcp && let Some(errno) = sock.borrow_mut().take_error() {
+                return Err(errno.into());
+            }
+            if sock.borrow().shutdown & SEND_SHUTDOWN != 0 {
+                return Err(self.epipe(flags));
+            }
+        } else {
+            fds.clear();
+        }
+        let link = match &sock.borrow().link {
+            Link::Closed | Link::Listen(_) => None,
+            Link::Pending(_) => Some(Err(())),
+            Link::Peer(peer) => Some(Ok(peer.upgrade().map(Ok).unwrap_or(Err(None)))),
+            Link::Remote(conn) => Some(Ok(Err(Some(*conn)))),
+        };
+        let target = match link {
+            None if tcp => return Err(self.epipe(flags)),
+            None => return Err(Errno::ENOTCONN.into()),
+            Some(Err(())) if nonblock => return Err(Errno::EAGAIN.into()),
+            Some(Err(())) => {
+                return Err(Stop::Block(vec![WaitKey::Writable(
+                    sock.borrow().queues.id,
+                )]));
+            }
+            Some(Ok(target)) => target,
+        };
+        if let Some(control) = control {
+            self.rights(&sock.borrow(), control)?;
+        }
+        if data.is_empty() {
+            return Ok(0);
+        }
+        match target {
+            Ok(peer) => {
+                let mut p = peer.borrow_mut();
+                let room = sock.borrow().room(&p);
+                let n = room.min(data.len() - done);
+                if n > 0 {
+                    let from = if tcp {
+                        None
+                    } else {
+                        sock.borrow().local.clone()
+                    };
+                    p.rx.push(Record::new(
+                        data[done..done + n].to_vec(),
+                        from,
+                        std::mem::take(&mut fds),
+                    ));
+                    p.queues.wake_readers(self.woken);
+                    done += n;
+                }
+            }
+            Err(Some(conn)) => {
+                let Some(relay) = self.net.relays.get_mut(&conn) else {
+                    return Err(self.epipe(flags));
+                };
+                let was_empty = relay.out.is_empty();
+                let n = RELAY_BUFFER
+                    .saturating_sub(relay.out.len())
+                    .min(data.len() - done);
+                relay.out.extend_from_slice(&data[done..done + n]);
+                done += n;
+                if was_empty && n > 0 {
+                    self.host.net_send_ready(conn);
+                }
+            }
+            Err(None) => {
+                conn::reset(&mut sock.borrow_mut(), self.woken);
+                return Ok(count(data.len()));
+            }
+        }
+        if done < data.len() {
+            if nonblock {
+                return if done > 0 {
+                    Ok(count(done))
+                } else {
+                    Err(Errno::EAGAIN.into())
+                };
+            }
+            self.state.resume = Resume::Written { done };
+            return Err(Stop::Block(vec![WaitKey::Writable(
+                sock.borrow().queues.id,
+            )]));
+        }
+        Ok(count(done))
+    }
+
+    /// A seqpacket send: one record that must fit whole; Linux ignores a destination.
+    fn seqpacket_send(
+        &mut self,
+        sock: &SocketRef,
+        data: &[u8],
+        fds: Vec<Rc<OpenFile>>,
+        flags: u32,
+        nonblock: bool,
+    ) -> CallResult {
+        if sock.borrow().shutdown & SEND_SHUTDOWN != 0 {
+            return Err(self.epipe(flags));
+        }
+        let peer = match &sock.borrow().link {
+            Link::Peer(peer) => peer.upgrade(),
+            _ => return Err(Errno::ENOTCONN.into()),
+        };
+        let Some(peer) = peer else {
+            return Err(self.epipe(flags));
+        };
+        if data.len() + 32 > sock.borrow().opts.sndbuf as usize {
+            return Err(Errno::EMSGSIZE.into());
+        }
+        let mut p = peer.borrow_mut();
+        if sock.borrow().room(&p) < data.len() {
+            if nonblock {
+                return Err(Errno::EAGAIN.into());
+            }
+            drop(p);
+            return Err(Stop::Block(vec![WaitKey::Writable(
+                sock.borrow().queues.id,
+            )]));
+        }
+        p.rx.push(Record::new(data.to_vec(), sock.borrow().local.clone(), fds));
+        p.queues.wake_readers(self.woken);
+        Ok(count(data.len()))
+    }
+
+    fn dgram_send(
+        &mut self,
+        sock: &SocketRef,
+        data: &[u8],
+        fds: Vec<Rc<OpenFile>>,
+        dest: Option<&[u8]>,
+        nonblock: bool,
+    ) -> CallResult {
+        if sock.borrow().domain == Domain::Unix {
+            return self.unix_dgram_send(sock, data, fds, dest, nonblock);
+        }
+        let (domain, v6only) = {
+            let s = sock.borrow();
+            (s.domain, s.opts.v6only)
+        };
+        let dest = match dest {
+            Some(bytes) => udp_dest(domain, bytes, v6only)?,
+            None => sock
+                .borrow()
+                .remote
+                .as_ref()
+                .and_then(SockAddr::inet)
+                .ok_or(Errno::EDESTADDRREQ)?,
+        };
+        let limit = if domain == Domain::Inet6 {
+            UDP_MAX_V6
+        } else {
+            UDP_MAX_V4
+        };
+        if data.len() > limit {
+            return Err(Errno::EMSGSIZE.into());
+        }
+        if !is_loopback(dest.ip()) {
+            return Err(Errno::ENETUNREACH.into());
+        }
+        if !sock.borrow().bound {
+            let source = match (canonical(dest).ip(), domain) {
+                (std::net::IpAddr::V4(_), Domain::Inet6) => {
+                    std::net::IpAddr::V6(std::net::Ipv4Addr::LOCALHOST.to_ipv6_mapped())
+                }
+                (std::net::IpAddr::V4(_), _) => std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+                (std::net::IpAddr::V6(_), _) => std::net::IpAddr::V6(std::net::Ipv6Addr::LOCALHOST),
+            };
+            let request = crate::socket::net::BindRequest {
+                proto: Proto::Udp,
+                addr: std::net::SocketAddr::new(source, 0),
+                v6only,
+                reuseaddr: false,
+                reuseport: false,
+                uid: sock.borrow().cred.uid,
+            };
+            let port = self.net.bind(sock, request)?;
+            let any = match domain {
+                Domain::Inet6 => std::net::IpAddr::V6(std::net::Ipv6Addr::UNSPECIFIED),
+                Domain::Inet | Domain::Unix => {
+                    std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED)
+                }
+            };
+            let mut s = sock.borrow_mut();
+            s.local = Some(SockAddr::Inet(std::net::SocketAddr::new(any, port)));
+            s.bound = true;
+        }
+        let from = {
+            let s = sock.borrow();
+            let local = s
+                .local
+                .as_ref()
+                .and_then(SockAddr::inet)
+                .expect("bound above");
+            let ip = if local.ip().is_unspecified() {
+                match canonical(dest).ip() {
+                    std::net::IpAddr::V4(_) => std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+                    std::net::IpAddr::V6(_) => std::net::IpAddr::V6(std::net::Ipv6Addr::LOCALHOST),
+                }
+            } else {
+                local.ip()
+            };
+            std::net::SocketAddr::new(ip, local.port())
+        };
+        let receiver = self.net.find(Proto::Udp, dest, |other| {
+            other
+                .remote
+                .as_ref()
+                .and_then(SockAddr::inet)
+                .is_none_or(|peer| canonical(peer) == canonical(from))
+        });
+        match receiver {
+            Some(receiver) => {
+                let same = Rc::ptr_eq(&receiver, sock);
+                let push = |r: &mut Socket, woken: &mut Vec<WaitKey>| {
+                    if r.rx.bytes() + data.len() <= r.opts.rcvbuf as usize {
+                        r.rx.push(Record::new(
+                            data.to_vec(),
+                            Some(SockAddr::Inet(from)),
+                            Vec::new(),
+                        ));
+                        r.queues.wake_readers(woken);
+                    }
+                };
+                if same {
+                    push(&mut sock.borrow_mut(), self.woken);
+                } else {
+                    push(&mut receiver.borrow_mut(), self.woken);
+                }
+            }
+            None => {
+                let mut s = sock.borrow_mut();
+                if s.remote.is_some() {
+                    s.error = Some(Errno::ECONNREFUSED);
+                    s.queues.wake_all(self.woken);
+                }
+            }
+        }
+        Ok(count(data.len()))
+    }
+
+    fn unix_dgram_send(
+        &mut self,
+        sock: &SocketRef,
+        data: &[u8],
+        fds: Vec<Rc<OpenFile>>,
+        dest: Option<&[u8]>,
+        nonblock: bool,
+    ) -> CallResult {
+        let target = match dest {
+            Some(bytes) => self.unix_dgram_target(bytes)?,
+            None => match &sock.borrow().link {
+                Link::Peer(peer) => peer.upgrade().ok_or(Errno::ECONNREFUSED)?,
+                _ => return Err(Errno::ENOTCONN.into()),
+            },
+        };
+        if data.len() + 32 > sock.borrow().opts.sndbuf as usize {
+            return Err(Errno::EMSGSIZE.into());
+        }
+        let same = Rc::ptr_eq(&target, sock);
+        let from = sock.borrow().local.clone();
+        let mut t = if same {
+            sock.borrow_mut()
+        } else {
+            target.borrow_mut()
+        };
+        if t.kind != Kind::Dgram {
+            return Err(Errno::EPROTOTYPE.into());
+        }
+        if let Link::Peer(peer) = &t.link
+            && !std::ptr::eq(peer.as_ptr(), Rc::as_ptr(sock))
+            && peer.strong_count() > 0
+        {
+            return Err(Errno::EPERM.into());
+        }
+        if t.shutdown & RCV_SHUTDOWN != 0 {
+            return Err(Errno::EPIPE.into());
+        }
+        if t.rx.messages() > MAX_DGRAM_QLEN {
+            if nonblock {
+                return Err(Errno::EAGAIN.into());
+            }
+            return Err(Stop::Block(vec![WaitKey::Writable(t.queues.id)]));
+        }
+        t.rx.push(Record::new(data.to_vec(), from, fds));
+        t.queues.wake_readers(self.woken);
+        Ok(count(data.len()))
+    }
+
+    fn unix_dgram_target(&self, bytes: &[u8]) -> Result<SocketRef, Errno> {
+        if family_of(bytes) != Some(so::AF_UNIX) {
+            return Err(Errno::EINVAL);
+        }
+        let (target, _) = self.unix_target(bytes)?;
+        Ok(target)
+    }
+
+    /// The descriptors a send's control messages pass, as Linux `__scm_send` and
+    /// `__sock_cmsg_send` check them.
+    fn rights(&self, sock: &Socket, mut control: &[u8]) -> Result<Vec<Rc<OpenFile>>, Errno> {
+        let mut fds = Vec::new();
+        while control.len() >= Cmsghdr::SIZE {
+            let header = Cmsghdr::decode(control);
+            let len = usize::try_from(header.cmsg_len).map_err(|_| Errno::EINVAL)?;
+            if len < Cmsghdr::SIZE || len > control.len() {
+                return Err(Errno::EINVAL);
+            }
+            if header.cmsg_level == so::SOL_SOCKET.cast_signed() {
+                if sock.domain != Domain::Unix {
+                    return Err(Errno::EINVAL);
+                }
+                let body = &control[Cmsghdr::SIZE..len];
+                match header.cmsg_type.cast_unsigned() {
+                    so::SCM_RIGHTS => {
+                        let words = body.chunks_exact(4);
+                        if fds.len() + words.len() > SCM_MAX_FD {
+                            return Err(Errno::EINVAL);
+                        }
+                        for word in words {
+                            let raw = i32::from_le_bytes(word.try_into().expect("4 bytes"));
+                            let fd = u32::try_from(raw).map_err(|_| Errno::EBADF)?;
+                            fds.push(self.file_raw(Fd::new(fd))?);
+                        }
+                    }
+                    so::SCM_CREDENTIALS => self.check_credentials(body)?,
+                    _ => return Err(Errno::EINVAL),
+                }
+            }
+            control = &control[len.next_multiple_of(8).min(control.len())..];
+        }
+        Ok(fds)
+    }
+
+    /// `SCM_CREDENTIALS` may only claim the sender's own pid, user, and group.
+    fn check_credentials(&self, body: &[u8]) -> Result<(), Errno> {
+        if body.len() != crate::abi::Ucred::SIZE {
+            return Err(Errno::EINVAL);
+        }
+        let claimed = crate::abi::Ucred::decode(body);
+        let own = self.ucred();
+        if claimed.pid.cast_unsigned() != own.pid
+            || claimed.uid != own.uid
+            || claimed.gid != own.gid
+        {
+            return Err(Errno::EPERM);
+        }
+        Ok(())
+    }
+
+    /// `read`, `readv`, `recvfrom`, and `recvmsg` on a socket.
+    pub(super) fn sock_recv(
+        &mut self,
+        fd: Fd,
+        bufs: &mut [&mut [u8]],
+        flags: u32,
+    ) -> Result<Received, Stop> {
+        let (file, sock) = self.socket_of(fd)?;
+        let nonblock = file.flags.get().has(open::O_NONBLOCK) || flags & so::MSG_DONTWAIT != 0;
+        let kind = sock.borrow().kind;
+        let result = match kind {
+            Kind::Stream => self.stream_recv(&sock, bufs, flags, nonblock),
+            Kind::Dgram | Kind::Seqpacket => self.message_recv(&sock, bufs, flags, nonblock),
+        };
+        if matches!(result, Err(Stop::Block(_))) {
+            self.pin(fd, &file);
+        }
+        result
+    }
+
+    fn stream_recv(
+        &mut self,
+        sock: &SocketRef,
+        bufs: &mut [&mut [u8]],
+        flags: u32,
+        nonblock: bool,
+    ) -> Result<Received, Stop> {
+        let (tcp, listening, connected) = {
+            let s = sock.borrow();
+            (
+                s.tcp(),
+                s.listening(),
+                !matches!(s.link, Link::Closed | Link::Listen(_)),
+            )
+        };
+        if tcp && listening {
+            return Err(Errno::ENOTCONN.into());
+        }
+        if !tcp && !connected && sock.borrow().shutdown == 0 {
+            return Err(Errno::EINVAL.into());
+        }
+        let want: usize = bufs.iter().map(|buf| buf.len()).sum();
+        let mut done = self.written();
+        if want == 0 {
+            return Ok(Received::default());
+        }
+        let peek = flags & so::MSG_PEEK != 0;
+        let mut s = sock.borrow_mut();
+        if !s.rx.is_empty() {
+            let discard = tcp && flags & so::MSG_TRUNC != 0;
+            let taken = s.rx.read_stream(bufs, done, peek, discard);
+            done += taken.bytes;
+            let carried = !taken.fds.is_empty();
+            if !peek {
+                self.made_room(&mut s);
+            }
+            let from = taken.from;
+            let waitall = flags & so::MSG_WAITALL != 0 && !nonblock && !peek;
+            if waitall
+                && done < want
+                && !carried
+                && s.shutdown & RCV_SHUTDOWN == 0
+                && s.error.is_none()
+            {
+                self.state.resume = Resume::Written { done };
+                return Err(Stop::Block(vec![WaitKey::Readable(s.queues.id)]));
+            }
+            return Ok(Received {
+                ret: count(done),
+                from,
+                flags: 0,
+                fds: taken.fds,
+            });
+        }
+        if done > 0 {
+            return Ok(Received {
+                ret: count(done),
+                ..Received::default()
+            });
+        }
+        if let Some(errno) = s.take_error() {
+            return Err(errno.into());
+        }
+        if s.shutdown & RCV_SHUTDOWN != 0 {
+            return Ok(Received::default());
+        }
+        if tcp && matches!(s.link, Link::Closed) {
+            return Err(Errno::ENOTCONN.into());
+        }
+        if nonblock {
+            return Err(Errno::EAGAIN.into());
+        }
+        Err(Stop::Block(vec![WaitKey::Readable(s.queues.id)]))
+    }
+
+    /// After a read took bytes: the stream writer may send more and a relay may offer more.
+    fn made_room(&mut self, s: &mut Socket) {
+        match &s.link {
+            Link::Peer(peer) => {
+                if let Some(peer) = peer.upgrade()
+                    && let Ok(mut p) = peer.try_borrow_mut()
+                {
+                    p.queues.wake_writers(self.woken);
+                }
+            }
+            Link::Remote(conn) if s.relay_blocked => {
+                s.relay_blocked = false;
+                self.host.net_recv_ready(*conn);
+            }
+            Link::Remote(_) | Link::Closed | Link::Listen(_) | Link::Pending(_) => {}
+        }
+        s.queues.wake_writers(self.woken);
+    }
+
+    fn message_recv(
+        &mut self,
+        sock: &SocketRef,
+        bufs: &mut [&mut [u8]],
+        flags: u32,
+        nonblock: bool,
+    ) -> Result<Received, Stop> {
+        let peek = flags & so::MSG_PEEK != 0;
+        let mut s = sock.borrow_mut();
+        if s.kind == Kind::Seqpacket && !matches!(s.link, Link::Peer(_)) && s.shutdown == 0 {
+            return Err(Errno::ENOTCONN.into());
+        }
+        if let Some(taken) = s.rx.read_message(bufs, peek) {
+            if !peek {
+                self.made_room(&mut s);
+            }
+            let truncated = taken.message > taken.bytes;
+            let ret = if flags & so::MSG_TRUNC != 0 {
+                taken.message
+            } else {
+                taken.bytes
+            };
+            let from = taken.from;
+            return Ok(Received {
+                ret: count(ret),
+                from,
+                flags: if truncated { so::MSG_TRUNC } else { 0 },
+                fds: taken.fds,
+            });
+        }
+        if let Some(errno) = s.take_error() {
+            return Err(errno.into());
+        }
+        if s.shutdown & RCV_SHUTDOWN != 0 {
+            return Ok(Received::default());
+        }
+        if nonblock {
+            return Err(Errno::EAGAIN.into());
+        }
+        Err(Stop::Block(vec![WaitKey::Readable(s.queues.id)]))
+    }
+
+    pub(super) fn recvfrom(
+        &mut self,
+        fd: Fd,
+        buf: &mut [u8],
+        flags: u32,
+        addr: Option<SizedOut<'_>>,
+    ) -> CallResult {
+        let received = self.sock_recv(fd, &mut [buf], flags)?;
+        let v6 = self.socket_of(fd).map(|(_, sock)| v6(&sock.borrow()))?;
+        if let Some(mut out) = addr {
+            match &received.from {
+                Some(from) => out.put(&from.encode(v6)),
+                None => out.set_len(0),
+            }
+        }
+        self.drop_files(received.fds);
+        Ok(received.ret)
+    }
+
+    pub(super) fn recvmsg(&mut self, fd: Fd, mut msg: MsgOut<'_>, flags: u32) -> CallResult {
+        let received = self.sock_recv(fd, &mut msg.iov, flags)?;
+        let v6 = self.socket_of(fd).map(|(_, sock)| v6(&sock.borrow()))?;
+        let namelen = match (&received.from, msg.name.as_deref_mut()) {
+            (Some(from), Some(name)) => {
+                let bytes = from.encode(v6);
+                let n = bytes.len().min(name.len());
+                name[..n].copy_from_slice(&bytes[..n]);
+                bytes.len()
+            }
+            (Some(_) | None, _) => 0,
+        };
+        let cloexec = flags & so::MSG_CMSG_CLOEXEC != 0;
+        let (controllen, truncated) =
+            self.put_rights(msg.control.as_deref_mut(), received.fds, cloexec);
+        let mut out_flags = received.flags | (flags & so::MSG_CMSG_CLOEXEC);
+        if truncated {
+            out_flags |= so::MSG_CTRUNC;
+        }
+        msg.finish(namelen, controllen, out_flags);
+        Ok(received.ret)
+    }
+
+    /// Installs received descriptors and writes their `SCM_RIGHTS` message into `control`.
+    /// Returns the control bytes used and whether descriptors were dropped for lack of room.
+    fn put_rights(
+        &mut self,
+        control: Option<&mut [u8]>,
+        fds: Vec<Rc<OpenFile>>,
+        cloexec: bool,
+    ) -> (usize, bool) {
+        if fds.is_empty() {
+            return (0, false);
+        }
+        let Some(control) = control.filter(|control| control.len() >= Cmsghdr::SIZE) else {
+            self.drop_files(fds);
+            return (0, true);
+        };
+        let fit = (control.len() - Cmsghdr::SIZE) / 4;
+        let mut fds = fds.into_iter();
+        let mut installed = Vec::new();
+        let limit = self.proc().limits.nofile();
+        let cloexec = if cloexec {
+            Cloexec::Close
+        } else {
+            Cloexec::Keep
+        };
+        for file in fds.by_ref().take(fit) {
+            let entry = FdEntry { file, cloexec };
+            match self.proc_mut().fds.insert_lowest(entry.clone(), 0, limit) {
+                Ok(fd) => installed.push(fd.as_u32()),
+                Err(_) => {
+                    self.sys().release(entry.file);
+                    break;
+                }
+            }
+        }
+        let rest: Vec<Rc<OpenFile>> = fds.collect();
+        let truncated = !rest.is_empty();
+        self.drop_files(rest);
+        if installed.is_empty() {
+            return (0, true);
+        }
+        let data = installed.len() * 4;
+        Cmsghdr {
+            cmsg_len: (Cmsghdr::SIZE + data) as u64,
+            cmsg_level: so::SOL_SOCKET.cast_signed(),
+            cmsg_type: so::SCM_RIGHTS.cast_signed(),
+        }
+        .encode(control);
+        for (slot, fd) in control[Cmsghdr::SIZE..].chunks_exact_mut(4).zip(&installed) {
+            slot.copy_from_slice(&fd.to_le_bytes());
+        }
+        let space = (Cmsghdr::SIZE + data.next_multiple_of(8)).min(control.len());
+        (space, truncated)
+    }
+
+    /// Releases files a receive could not hand to the caller.
+    fn drop_files(&mut self, files: Vec<Rc<OpenFile>>) {
+        for file in files {
+            self.sys().release(file);
+        }
+    }
+
+    pub(super) fn sendmsg(&mut self, fd: Fd, msg: &MsgIn<'_>, flags: u32) -> CallResult {
+        self.sock_send(fd, &msg.iov, flags, msg.name, msg.control)
+    }
+}
+
+/// The destination of a UDP `sendto`; IPv4-mapped destinations reach IPv4 from dual-stack
+/// sockets.
+fn udp_dest(domain: Domain, bytes: &[u8], v6only: bool) -> Result<std::net::SocketAddr, Errno> {
+    let addr = match domain {
+        Domain::Inet => {
+            let addr = parse_v4(bytes)?;
+            match family_of(bytes) {
+                Some(so::AF_INET | so::AF_UNSPEC) => {}
+                _ => return Err(Errno::EAFNOSUPPORT),
+            }
+            std::net::SocketAddr::V4(addr)
+        }
+        Domain::Inet6 => {
+            if family_of(bytes) == Some(so::AF_INET) {
+                return Err(Errno::EAFNOSUPPORT);
+            }
+            let addr = parse_v6(bytes)?;
+            if addr.ip().to_ipv4_mapped().is_some() && v6only {
+                return Err(Errno::ENETUNREACH);
+            }
+            std::net::SocketAddr::V6(addr)
+        }
+        Domain::Unix => unreachable!("Unix sockets send by name"),
+    };
+    if addr.port() == 0 {
+        return Err(Errno::EINVAL);
+    }
+    Ok(addr)
+}

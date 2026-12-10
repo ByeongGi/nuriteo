@@ -1,4 +1,5 @@
-//! Inodes outside the namespace: one per pipe on pipefs, and the single anon inode that epoll,
+//! Inodes outside the namespace: one per pipe on pipefs, one per socket on sockfs, and the single
+//! anon inode that epoll,
 //! eventfd, and inotify files share.
 
 use std::cell::RefCell;
@@ -15,6 +16,8 @@ use crate::task::Cred;
 pub(crate) enum AnonNode {
     /// A pipe's inode, by inode number.
     Pipe(u64),
+    /// A socket's inode on sockfs, by inode number.
+    Socket(u64),
     /// The shared anon inode, seen through a file of this class.
     Inode(AnonClass),
     /// The root of a pseudo filesystem; no file refers to it.
@@ -34,6 +37,7 @@ impl AnonNode {
     pub(crate) fn name(self) -> Vec<u8> {
         match self {
             Self::Pipe(ino) => format!("pipe:[{ino}]").into_bytes(),
+            Self::Socket(ino) => format!("socket:[{ino}]").into_bytes(),
             Self::Inode(AnonClass::Eventpoll) => b"anon_inode:[eventpoll]".to_vec(),
             Self::Inode(AnonClass::Eventfd) => b"anon_inode:[eventfd]".to_vec(),
             Self::Inode(AnonClass::Inotify) => b"anon_inode:inotify".to_vec(),
@@ -56,10 +60,23 @@ pub(crate) struct PipeInode {
     refs: u32,
 }
 
-/// Pipe inodes by number.
+/// Owner and times of one socket inode; it lives while any file refers to the socket.
+#[derive(Debug, Clone)]
+pub(crate) struct SocketInode {
+    pub(crate) uid: u32,
+    pub(crate) gid: u32,
+    pub(crate) perm: u32,
+    pub(crate) atime: Timespec,
+    pub(crate) mtime: Timespec,
+    pub(crate) ctime: Timespec,
+    refs: u32,
+}
+
+/// Pipe and socket inodes by number.
 #[derive(Debug, Default)]
 pub(crate) struct AnonInodes {
     pipes: BTreeMap<u64, PipeInode>,
+    sockets: BTreeMap<u64, SocketInode>,
     next_ino: u64,
 }
 
@@ -87,6 +104,32 @@ impl Vfs {
         ino
     }
 
+    /// Allocates the sockfs inode of a new socket, owned by `cred`, with mode 0777.
+    pub(crate) fn new_socket_inode(&mut self, cred: Cred, now: Timespec) -> u64 {
+        self.anon.next_ino += 1;
+        let ino = self.anon.next_ino;
+        self.anon.sockets.insert(
+            ino,
+            SocketInode {
+                uid: cred.uid,
+                gid: cred.gid,
+                perm: 0o777,
+                atime: now,
+                mtime: now,
+                ctime: now,
+                refs: 0,
+            },
+        );
+        ino
+    }
+
+    pub(crate) fn socket_inode_mut(&mut self, ino: u64) -> &mut SocketInode {
+        self.anon
+            .sockets
+            .get_mut(&ino)
+            .expect("open sockets have inodes")
+    }
+
     pub(crate) fn pipe_inode_mut(&mut self, ino: u64) -> &mut PipeInode {
         self.anon
             .pipes
@@ -103,18 +146,30 @@ impl Vfs {
     }
 
     pub(super) fn acquire_anon(&mut self, node: AnonNode) {
-        if let AnonNode::Pipe(ino) = node {
-            self.pipe_inode_mut(ino).refs += 1;
+        match node {
+            AnonNode::Pipe(ino) => self.pipe_inode_mut(ino).refs += 1,
+            AnonNode::Socket(ino) => self.socket_inode_mut(ino).refs += 1,
+            AnonNode::Inode(_) | AnonNode::Root => {}
         }
     }
 
     pub(super) fn release_anon(&mut self, node: AnonNode) {
-        if let AnonNode::Pipe(ino) = node {
-            let inode = self.pipe_inode_mut(ino);
-            inode.refs -= 1;
-            if inode.refs == 0 {
-                self.anon.pipes.remove(&ino);
+        match node {
+            AnonNode::Pipe(ino) => {
+                let inode = self.pipe_inode_mut(ino);
+                inode.refs -= 1;
+                if inode.refs == 0 {
+                    self.anon.pipes.remove(&ino);
+                }
             }
+            AnonNode::Socket(ino) => {
+                let inode = self.socket_inode_mut(ino);
+                inode.refs -= 1;
+                if inode.refs == 0 {
+                    self.anon.sockets.remove(&ino);
+                }
+            }
+            AnonNode::Inode(_) | AnonNode::Root => {}
         }
     }
 
@@ -125,6 +180,12 @@ impl Vfs {
                 let times = (inode.atime, inode.mtime, inode.ctime);
                 let owner = (inode.uid, inode.gid, inode.perm);
                 (FileType::Fifo, ino, owner, times, self.pipefs)
+            }
+            AnonNode::Socket(ino) => {
+                let inode = &self.anon.sockets[&ino];
+                let times = (inode.atime, inode.mtime, inode.ctime);
+                let owner = (inode.uid, inode.gid, inode.perm);
+                (FileType::Socket, ino, owner, times, self.sockfs)
             }
             AnonNode::Inode(_) | AnonNode::Root => {
                 let boot = (self.boot, self.boot, self.boot);

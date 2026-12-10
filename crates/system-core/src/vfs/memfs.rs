@@ -26,6 +26,8 @@ pub(crate) enum Node {
     Dir(Dir),
     Symlink(Vec<u8>),
     CharDev(DevNumber),
+    /// A Unix socket's name; the socket is found by this inode.
+    Socket,
 }
 
 /// A device number split into Linux major and minor parts.
@@ -75,14 +77,14 @@ impl Inode {
     pub(crate) fn dir(&self) -> Option<&Dir> {
         match &self.node {
             Node::Dir(dir) => Some(dir),
-            Node::File(_) | Node::Symlink(_) | Node::CharDev(_) => None,
+            Node::File(_) | Node::Symlink(_) | Node::CharDev(_) | Node::Socket => None,
         }
     }
 
     pub(crate) fn dir_mut(&mut self) -> Option<&mut Dir> {
         match &mut self.node {
             Node::Dir(dir) => Some(dir),
-            Node::File(_) | Node::Symlink(_) | Node::CharDev(_) => None,
+            Node::File(_) | Node::Symlink(_) | Node::CharDev(_) | Node::Socket => None,
         }
     }
 
@@ -94,7 +96,7 @@ impl Inode {
         let len = match &self.node {
             Node::File(bytes) | Node::Symlink(bytes) => bytes.len(),
             Node::Dir(dir) => (dir.entries.len() + 2) * DIR_ENTRY_SIZE,
-            Node::CharDev(_) => 0,
+            Node::CharDev(_) | Node::Socket => 0,
         };
         len as u64
     }

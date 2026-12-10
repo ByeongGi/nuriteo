@@ -55,6 +55,8 @@ pub(crate) enum Fs {
     Pipefs,
     /// anon_inodefs: the inode epoll and eventfd files share; never mounted on a path.
     AnonInodefs,
+    /// sockfs: the inodes of sockets; never mounted on a path.
+    Sockfs,
 }
 
 /// One mounted filesystem; every filesystem is mounted exactly once.
@@ -110,6 +112,7 @@ pub(crate) enum FileType {
     Symlink,
     CharDev,
     Fifo,
+    Socket,
     /// The anon inode, whose mode has no file type bits.
     Anon,
 }
@@ -122,6 +125,7 @@ impl FileType {
             Self::Symlink => mode::S_IFLNK,
             Self::CharDev => mode::S_IFCHR,
             Self::Fifo => mode::S_IFIFO,
+            Self::Socket => mode::S_IFSOCK,
             Self::Anon => 0,
         }
     }
@@ -133,6 +137,7 @@ impl FileType {
             Self::Symlink => dirent::DT_LNK,
             Self::CharDev => dirent::DT_CHR,
             Self::Fifo => dirent::DT_FIFO,
+            Self::Socket => dirent::DT_SOCK,
             Self::Anon => dirent::DT_UNKNOWN,
         }
     }
@@ -254,6 +259,7 @@ pub(crate) enum Kind {
     Dir,
     Symlink(Vec<u8>),
     CharDev(DevNumber),
+    Socket,
 }
 
 #[derive(Debug)]
@@ -267,6 +273,7 @@ pub(crate) struct Vfs {
     anon: anon::AnonInodes,
     pipefs: MountId,
     anonfs: MountId,
+    sockfs: MountId,
     /// Open ptys by index, for `/dev/pts/N`.
     ptys: BTreeMap<u32, Weak<RefCell<Pty>>>,
     /// inotify watches and host subscriptions, and the events waiting for the kernel.
@@ -292,6 +299,7 @@ impl Vfs {
             anon: anon::AnonInodes::default(),
             pipefs: Self::ROOT_MOUNT,
             anonfs: Self::ROOT_MOUNT,
+            sockfs: Self::ROOT_MOUNT,
             ptys: BTreeMap::new(),
             watches: Watches::default(),
         };
@@ -300,6 +308,7 @@ impl Vfs {
         seed::populate(&mut vfs, now);
         vfs.pipefs = vfs.push_mount(Fs::Pipefs, Vnode::Anon(AnonNode::Root));
         vfs.anonfs = vfs.push_mount(Fs::AnonInodefs, Vnode::Anon(AnonNode::Root));
+        vfs.sockfs = vfs.push_mount(Fs::Sockfs, Vnode::Anon(AnonNode::Root));
         vfs
     }
 
@@ -341,7 +350,9 @@ impl Vfs {
                 self.inodes.get(root).mount
             }
             Fs::Proc => self.push_mount(fs, Vnode::Proc(ProcNode::Root)),
-            Fs::Pipefs | Fs::AnonInodefs => unreachable!("pseudo filesystems have no mountpoint"),
+            Fs::Pipefs | Fs::AnonInodefs | Fs::Sockfs => {
+                unreachable!("pseudo filesystems have no mountpoint")
+            }
         };
         self.inodes.acquire(at);
         self.mounts[index(root)].mountpoint = Some(at);
@@ -427,6 +438,7 @@ impl Vfs {
             Vnode::Inode(id) => self.inode(id).mount,
             Vnode::Proc(_) => self.proc_mount(),
             Vnode::Anon(AnonNode::Pipe(_)) => self.pipefs,
+            Vnode::Anon(AnonNode::Socket(_)) => self.sockfs,
             Vnode::Anon(AnonNode::Inode(_) | AnonNode::Root) => self.anonfs,
         }
     }
@@ -472,10 +484,15 @@ impl Vfs {
             Node::Dir(_) => (FileType::Directory, DevNumber::NONE),
             Node::Symlink(_) => (FileType::Symlink, DevNumber::NONE),
             Node::CharDev(number) => (FileType::CharDev, *number),
+            Node::Socket => (FileType::Socket, DevNumber::NONE),
         };
         let blocks = match kind {
             FileType::Regular | FileType::Symlink => size.div_ceil(4096) * 8,
-            FileType::Directory | FileType::CharDev | FileType::Fifo | FileType::Anon => 0,
+            FileType::Directory
+            | FileType::CharDev
+            | FileType::Fifo
+            | FileType::Socket
+            | FileType::Anon => 0,
         };
         Attr {
             kind,
@@ -569,6 +586,7 @@ impl Vfs {
             Kind::File(bytes) => leaf(Node::File(bytes), mount, perm, cred, now),
             Kind::Symlink(target) => leaf(Node::Symlink(target), mount, perm, cred, now),
             Kind::CharDev(number) => leaf(Node::CharDev(number), mount, perm, cred, now),
+            Kind::Socket => leaf(Node::Socket, mount, perm, cred, now),
         };
         let id = self.inodes.alloc(inode);
         self.insert_entry(parent, name.clone(), id, now);
@@ -752,7 +770,7 @@ impl Vfs {
             .filter(|inode| inode.mount == mount)
             .map(|inode| match &inode.node {
                 Node::File(bytes) | Node::Symlink(bytes) => bytes.len() as u64,
-                Node::Dir(_) | Node::CharDev(_) => 0,
+                Node::Dir(_) | Node::CharDev(_) | Node::Socket => 0,
             })
             .sum()
     }
@@ -891,7 +909,7 @@ impl Walker<'_> {
         match node {
             Vnode::Inode(id) => match &self.vfs.inode(id).node {
                 Node::Symlink(target) => Some(Ok(Link::Path(target.clone()))),
-                Node::File(_) | Node::Dir(_) | Node::CharDev(_) => None,
+                Node::File(_) | Node::Dir(_) | Node::CharDev(_) | Node::Socket => None,
             },
             Vnode::Proc(node) => self.proc_link(node),
             Vnode::Anon(_) => None,

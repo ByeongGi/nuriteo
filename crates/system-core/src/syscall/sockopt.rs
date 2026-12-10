@@ -1,0 +1,260 @@
+//! `setsockopt` and `getsockopt`: the options libuv and Node set, stored and read back with
+//! Linux's sizes and limits.
+
+use super::{Cx, SysResult};
+use crate::abi::{Errno, Fd, Linger, SizedOut, Ucred, socket as so};
+use crate::socket::{Domain, Kind, Link, MAX_BUF, Socket};
+
+/// Linux `SOCK_MIN_RCVBUF` and `SOCK_MIN_SNDBUF` on arm64.
+const MIN_RCVBUF: u32 = 2304;
+const MIN_SNDBUF: u32 = 4608;
+/// The maximum segment size a TCP socket reports before and after connecting on loopback.
+const MSS_UNCONNECTED: i32 = 536;
+const MSS_LOOPBACK: i32 = 65_483;
+/// The uid and gid `SO_PEERCRED` reports for a socket without a peer.
+const NO_ID: u32 = u32::MAX;
+
+/// Option levels as `setsockopt` and `getsockopt` route them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Level {
+    Socket,
+    Tcp,
+    Ip,
+    Ipv6,
+    Other,
+}
+
+fn level(raw: i32) -> Level {
+    match raw.cast_unsigned() {
+        so::SOL_SOCKET => Level::Socket,
+        so::IPPROTO_TCP => Level::Tcp,
+        so::IPPROTO_IP => Level::Ip,
+        so::IPPROTO_IPV6 => Level::Ipv6,
+        _ => Level::Other,
+    }
+}
+
+/// Whether a protocol-level option applies: Unix sockets have no protocol options, and each
+/// level belongs to its family and type. A level that does not fit falls through to the IP
+/// layer, whose `setsockopt` says `ENOPROTOOPT` and whose IPv4 `getsockopt` says
+/// `EOPNOTSUPP`.
+fn protocol_level(sock: &Socket, level: Level, get: bool) -> Result<(), Errno> {
+    if sock.domain == Domain::Unix {
+        return Err(Errno::EOPNOTSUPP);
+    }
+    let fits = match level {
+        Level::Tcp => sock.kind == Kind::Stream,
+        Level::Ip => true,
+        Level::Ipv6 => sock.domain == Domain::Inet6,
+        Level::Socket | Level::Other => false,
+    };
+    match (fits, get && sock.domain == Domain::Inet) {
+        (true, _) => Ok(()),
+        (false, true) => Err(Errno::EOPNOTSUPP),
+        (false, false) => Err(Errno::ENOPROTOOPT),
+    }
+}
+
+fn int(value: &[u8]) -> Result<i32, Errno> {
+    value
+        .get(..4)
+        .map(|bytes| i32::from_le_bytes(bytes.try_into().expect("4 bytes")))
+        .ok_or(Errno::EINVAL)
+}
+
+impl Cx<'_> {
+    pub(super) fn setsockopt(
+        &mut self,
+        fd: Fd,
+        level_raw: i32,
+        name: i32,
+        value: &[u8],
+    ) -> SysResult {
+        let (_, sock) = self.socket_of(fd)?;
+        let mut s = sock.borrow_mut();
+        let name = name.cast_unsigned();
+        match level(level_raw) {
+            Level::Socket => {
+                let unix = s.domain == Domain::Unix;
+                let opts = &mut s.opts;
+                match name {
+                    so::SO_LINGER => {
+                        if value.len() < Linger::SIZE {
+                            return Err(Errno::EINVAL);
+                        }
+                        let linger = Linger::decode(value);
+                        opts.linger = (linger.l_onoff != 0, linger.l_linger.max(0).cast_unsigned());
+                        return Ok(0);
+                    }
+                    so::SO_RCVTIMEO | so::SO_SNDTIMEO => {
+                        if value.len() < 16 {
+                            return Err(Errno::EINVAL);
+                        }
+                        let sec = i64::from_le_bytes(value[..8].try_into().expect("8 bytes"));
+                        let usec = i64::from_le_bytes(value[8..16].try_into().expect("8 bytes"));
+                        if !(0..1_000_000).contains(&usec) {
+                            return Err(Errno::EDOM);
+                        }
+                        let slot = if name == so::SO_RCVTIMEO {
+                            &mut opts.rcvtimeo
+                        } else {
+                            &mut opts.sndtimeo
+                        };
+                        *slot = if sec < 0 { [0, 0] } else { [sec, usec] };
+                        return Ok(0);
+                    }
+                    _ => {}
+                }
+                let value = int(value)?;
+                let on = value != 0;
+                match name {
+                    so::SO_REUSEADDR => opts.reuseaddr = on,
+                    so::SO_REUSEPORT if on && unix => return Err(Errno::EOPNOTSUPP),
+                    so::SO_REUSEPORT => opts.reuseport = on,
+                    so::SO_KEEPALIVE => opts.keepalive = on,
+                    so::SO_BROADCAST => opts.broadcast = on,
+                    so::SO_OOBINLINE => opts.oobinline = on,
+                    so::SO_PASSCRED => opts.passcred = on,
+                    so::SO_DEBUG | so::SO_DONTROUTE => {}
+                    so::SO_RCVBUF => {
+                        let value = value.cast_unsigned().min(MAX_BUF);
+                        opts.rcvbuf = value.saturating_mul(2).max(MIN_RCVBUF);
+                    }
+                    so::SO_SNDBUF => {
+                        let value = value.cast_unsigned().min(MAX_BUF);
+                        opts.sndbuf = value.saturating_mul(2).max(MIN_SNDBUF);
+                    }
+                    so::SO_RCVBUFFORCE | so::SO_SNDBUFFORCE => return Err(Errno::EPERM),
+                    so::SO_RCVLOWAT => {
+                        opts.rcvlowat = u32::try_from(value)
+                            .unwrap_or(i32::MAX.cast_unsigned())
+                            .max(1);
+                    }
+                    so::SO_PRIORITY if !(0..=6).contains(&value) => return Err(Errno::EPERM),
+                    so::SO_PRIORITY => opts.priority = value.cast_unsigned(),
+                    _ => return Err(Errno::ENOPROTOOPT),
+                }
+                Ok(0)
+            }
+            protocol => {
+                protocol_level(&s, protocol, false)?;
+                let value = int(value)?;
+                let bound = s.bound;
+                let opts = &mut s.opts;
+                match (protocol, name) {
+                    (Level::Tcp, so::TCP_NODELAY) => opts.nodelay = value != 0,
+                    (Level::Tcp, so::TCP_CORK) => opts.cork = value != 0,
+                    (Level::Tcp, so::TCP_KEEPIDLE) => opts.keepidle = ranged(value, 32_767)?,
+                    (Level::Tcp, so::TCP_KEEPINTVL) => opts.keepintvl = ranged(value, 32_767)?,
+                    (Level::Tcp, so::TCP_KEEPCNT) => opts.keepcnt = ranged(value, 127)?,
+                    (Level::Ip, so::IP_TOS) => opts.tos = value.cast_unsigned() & 0xff,
+                    (Level::Ip, so::IP_TTL) if value == -1 => opts.ttl = 64,
+                    (Level::Ip, so::IP_TTL) => opts.ttl = ranged(value, 255)?,
+                    (Level::Ipv6, so::IPV6_V6ONLY) if bound => return Err(Errno::EINVAL),
+                    (Level::Ipv6, so::IPV6_V6ONLY) => opts.v6only = value != 0,
+                    _ => return Err(Errno::ENOPROTOOPT),
+                }
+                Ok(0)
+            }
+        }
+    }
+
+    pub(super) fn getsockopt(
+        &mut self,
+        fd: Fd,
+        level_raw: i32,
+        name: i32,
+        out: Option<SizedOut<'_>>,
+    ) -> SysResult {
+        let (_, sock) = self.socket_of(fd)?;
+        let mut s = sock.borrow_mut();
+        let name = name.cast_unsigned();
+        let bytes: Vec<u8> = match level(level_raw) {
+            Level::Socket => match name {
+                so::SO_LINGER => {
+                    let mut bytes = vec![0; Linger::SIZE];
+                    Linger {
+                        l_onoff: i32::from(s.opts.linger.0),
+                        l_linger: s.opts.linger.1.cast_signed(),
+                    }
+                    .encode(&mut bytes);
+                    bytes
+                }
+                so::SO_RCVTIMEO | so::SO_SNDTIMEO => {
+                    let [sec, usec] = if name == so::SO_RCVTIMEO {
+                        s.opts.rcvtimeo
+                    } else {
+                        s.opts.sndtimeo
+                    };
+                    [sec.to_le_bytes(), usec.to_le_bytes()].concat()
+                }
+                so::SO_PEERCRED => {
+                    let cred = s.peer_cred;
+                    let mut bytes = vec![0; Ucred::SIZE];
+                    Ucred {
+                        pid: cred.map_or(0, |cred| cred.pid.cast_signed()),
+                        uid: cred.map_or(NO_ID, |cred| cred.uid),
+                        gid: cred.map_or(NO_ID, |cred| cred.gid),
+                    }
+                    .encode(&mut bytes);
+                    bytes
+                }
+                _ => {
+                    let value: u32 = match name {
+                        so::SO_TYPE => s.kind.raw(),
+                        so::SO_ERROR => s
+                            .take_error()
+                            .map_or(0, |errno| errno.as_raw().cast_unsigned()),
+                        so::SO_ACCEPTCONN => u32::from(s.listening()),
+                        so::SO_DOMAIN => s.domain.raw(),
+                        so::SO_PROTOCOL => s.protocol,
+                        so::SO_REUSEADDR => u32::from(s.opts.reuseaddr),
+                        so::SO_REUSEPORT => u32::from(s.opts.reuseport),
+                        so::SO_KEEPALIVE => u32::from(s.opts.keepalive),
+                        so::SO_BROADCAST => u32::from(s.opts.broadcast),
+                        so::SO_OOBINLINE => u32::from(s.opts.oobinline),
+                        so::SO_PASSCRED => u32::from(s.opts.passcred),
+                        so::SO_DEBUG | so::SO_DONTROUTE => 0,
+                        so::SO_RCVBUF => s.opts.rcvbuf,
+                        so::SO_SNDBUF => s.opts.sndbuf,
+                        so::SO_RCVLOWAT => s.opts.rcvlowat,
+                        so::SO_SNDLOWAT => 1,
+                        so::SO_PRIORITY => s.opts.priority,
+                        _ => return Err(Errno::ENOPROTOOPT),
+                    };
+                    value.to_le_bytes().to_vec()
+                }
+            },
+            protocol => {
+                protocol_level(&s, protocol, true)?;
+                let connected = matches!(s.link, Link::Peer(_) | Link::Remote(_));
+                let value: i32 = match (protocol, name) {
+                    (Level::Tcp, so::TCP_NODELAY) => i32::from(s.opts.nodelay),
+                    (Level::Tcp, so::TCP_CORK) => i32::from(s.opts.cork),
+                    (Level::Tcp, so::TCP_KEEPIDLE) => s.opts.keepidle.cast_signed(),
+                    (Level::Tcp, so::TCP_KEEPINTVL) => s.opts.keepintvl.cast_signed(),
+                    (Level::Tcp, so::TCP_KEEPCNT) => s.opts.keepcnt.cast_signed(),
+                    (Level::Tcp, so::TCP_MAXSEG) if connected => MSS_LOOPBACK,
+                    (Level::Tcp, so::TCP_MAXSEG) => MSS_UNCONNECTED,
+                    (Level::Ip, so::IP_TOS) => s.opts.tos.cast_signed(),
+                    (Level::Ip, so::IP_TTL) => s.opts.ttl.cast_signed(),
+                    (Level::Ipv6, so::IPV6_V6ONLY) => i32::from(s.opts.v6only),
+                    _ => return Err(Errno::ENOPROTOOPT),
+                };
+                value.to_le_bytes().to_vec()
+            }
+        };
+        drop(s);
+        let mut out = out.ok_or(Errno::EFAULT)?;
+        out.put_min(&bytes);
+        Ok(0)
+    }
+}
+
+/// An option value Linux accepts from 1 to `max`.
+fn ranged(value: i32, max: u32) -> Result<u32, Errno> {
+    u32::try_from(value)
+        .ok()
+        .filter(|value| (1..=max).contains(value))
+        .ok_or(Errno::EINVAL)
+}

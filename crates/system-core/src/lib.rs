@@ -19,6 +19,8 @@ mod identity;
 #[cfg(feature = "kernel")]
 mod kernel;
 #[cfg(feature = "kernel")]
+mod socket;
+#[cfg(feature = "kernel")]
 mod syscall;
 #[cfg(feature = "kernel")]
 mod task;

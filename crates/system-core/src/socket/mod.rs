@@ -1,0 +1,409 @@
+//! Sockets: `AF_UNIX`, and `AF_INET` and `AF_INET6` on loopback, entirely inside the kernel, with
+//! outbound TCP through the host relay.
+//!
+//! A socket is shared by the files that refer to it. A connected socket holds its peer weakly
+//! and delivers into the peer's receive queue; closing either side updates the other
+//! explicitly, so no reference cycle keeps a pair alive. Readiness follows Linux `tcp_poll`,
+//! `datagram_poll`, `unix_poll`, and `unix_dgram_poll` over the same state: the TCP-like
+//! connection state, `sk_shutdown`, `sk_err`, and the queues.
+
+pub(crate) mod addr;
+pub(crate) mod conn;
+pub(crate) mod net;
+pub(crate) mod queue;
+
+use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::rc::{Rc, Weak};
+
+use crate::abi::{Errno, epoll, socket};
+use crate::wait::{FileId, Queues};
+use addr::SockAddr;
+use net::ConnId;
+use queue::RecvQueue;
+
+/// `sk_shutdown` bits.
+pub(crate) const RCV_SHUTDOWN: u8 = 1;
+pub(crate) const SEND_SHUTDOWN: u8 = 2;
+pub(crate) const SHUTDOWN_MASK: u8 = 3;
+
+/// `net.core.wmem_default` and `rmem_default`: buffer sizes of new Unix and UDP sockets.
+pub(crate) const DEFAULT_BUF: u32 = 212_992;
+/// `net.core.rmem_max` and `wmem_max`: the largest buffer `SO_RCVBUF` and `SO_SNDBUF` set.
+pub(crate) const MAX_BUF: u32 = 212_992;
+/// The middle of `net.ipv4.tcp_rmem`: the receive buffer of a new TCP socket.
+pub(crate) const TCP_RCVBUF: u32 = 131_072;
+/// The middle of `net.ipv4.tcp_wmem`: the send buffer of a new TCP socket.
+pub(crate) const TCP_SNDBUF: u32 = 16_384;
+/// `net.unix.max_dgram_qlen`: datagrams a Unix socket queues before senders wait.
+pub(crate) const MAX_DGRAM_QLEN: usize = 10;
+
+pub(crate) type SocketRef = Rc<RefCell<Socket>>;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Domain {
+    Unix,
+    Inet,
+    Inet6,
+}
+
+impl Domain {
+    pub(crate) fn raw(self) -> u32 {
+        match self {
+            Self::Unix => socket::AF_UNIX,
+            Self::Inet => socket::AF_INET,
+            Self::Inet6 => socket::AF_INET6,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Kind {
+    Stream,
+    Dgram,
+    Seqpacket,
+}
+
+impl Kind {
+    pub(crate) fn raw(self) -> u32 {
+        match self {
+            Self::Stream => socket::SOCK_STREAM,
+            Self::Dgram => socket::SOCK_DGRAM,
+            Self::Seqpacket => socket::SOCK_SEQPACKET,
+        }
+    }
+
+    /// Connection-oriented: stream and seqpacket.
+    pub(crate) fn connected(self) -> bool {
+        self != Self::Dgram
+    }
+}
+
+/// Linux `socket->state`, which `connect` consults apart from the connection itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Phase {
+    Unconnected,
+    Connecting,
+    Connected,
+}
+
+/// The connection underneath, as Linux `sk_state` tracks it.
+#[derive(Debug)]
+pub(crate) enum Link {
+    /// `TCP_CLOSE`: never connected, or the connection ended.
+    Closed,
+    Listen(Listener),
+    /// `TCP_SYN_SENT`: waiting for room in a listener's backlog or for the host relay.
+    Pending(Pending),
+    /// Established with a kernel socket, or for a datagram socket its default peer.
+    Peer(Weak<RefCell<Socket>>),
+    /// Established through the host relay.
+    Remote(ConnId),
+}
+
+#[derive(Debug)]
+pub(crate) enum Pending {
+    Listener(Weak<RefCell<Socket>>),
+    Relay(ConnId),
+}
+
+/// A listening socket's queues.
+#[derive(Debug, Default)]
+pub(crate) struct Listener {
+    pub(crate) backlog: usize,
+    /// Established connections `accept` takes, oldest first.
+    pub(crate) ready: VecDeque<SocketRef>,
+    /// TCP clients that found the backlog full, completed as `accept` makes room.
+    pub(crate) waiting: VecDeque<Weak<RefCell<Socket>>>,
+}
+
+impl Listener {
+    /// Linux `sk_acceptq_is_full`: the queue holds one more than the backlog.
+    pub(crate) fn full(&self) -> bool {
+        self.ready.len() > self.backlog
+    }
+}
+
+/// The identity a Unix socket reports to its peer with `SO_PEERCRED`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Ucred {
+    pub(crate) pid: u32,
+    pub(crate) uid: u32,
+    pub(crate) gid: u32,
+}
+
+/// Option values `setsockopt` stores and `getsockopt` reads back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Options {
+    pub(crate) reuseaddr: bool,
+    pub(crate) reuseport: bool,
+    pub(crate) keepalive: bool,
+    pub(crate) broadcast: bool,
+    pub(crate) oobinline: bool,
+    pub(crate) passcred: bool,
+    pub(crate) rcvbuf: u32,
+    pub(crate) sndbuf: u32,
+    pub(crate) rcvlowat: u32,
+    /// `SO_LINGER`: on, and seconds.
+    pub(crate) linger: (bool, u32),
+    pub(crate) rcvtimeo: [i64; 2],
+    pub(crate) sndtimeo: [i64; 2],
+    pub(crate) priority: u32,
+    pub(crate) nodelay: bool,
+    pub(crate) cork: bool,
+    pub(crate) keepidle: u32,
+    pub(crate) keepintvl: u32,
+    pub(crate) keepcnt: u32,
+    pub(crate) v6only: bool,
+    pub(crate) tos: u32,
+    pub(crate) ttl: u32,
+}
+
+impl Options {
+    fn new(domain: Domain, kind: Kind) -> Self {
+        let tcp = domain != Domain::Unix && kind == Kind::Stream;
+        Self {
+            reuseaddr: false,
+            reuseport: false,
+            keepalive: false,
+            broadcast: false,
+            oobinline: false,
+            passcred: false,
+            rcvbuf: if tcp { TCP_RCVBUF } else { DEFAULT_BUF },
+            sndbuf: if tcp { TCP_SNDBUF } else { DEFAULT_BUF },
+            rcvlowat: 1,
+            linger: (false, 0),
+            rcvtimeo: [0; 2],
+            sndtimeo: [0; 2],
+            priority: 0,
+            nodelay: false,
+            cork: false,
+            keepidle: 7200,
+            keepintvl: 75,
+            keepcnt: 9,
+            v6only: false,
+            tos: 0,
+            ttl: 64,
+        }
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct Socket {
+    pub(crate) queues: Queues,
+    /// Inode number on sockfs.
+    pub(crate) ino: u64,
+    pub(crate) domain: Domain,
+    pub(crate) kind: Kind,
+    pub(crate) protocol: u32,
+    pub(crate) phase: Phase,
+    pub(crate) link: Link,
+    /// The bound address; an unbound socket reports the wildcard.
+    pub(crate) local: Option<SockAddr>,
+    /// The peer, or a datagram socket's default destination.
+    pub(crate) remote: Option<SockAddr>,
+    pub(crate) rx: RecvQueue,
+    pub(crate) shutdown: u8,
+    /// `sk_err`: reported once by the next call or `SO_ERROR`.
+    pub(crate) error: Option<Errno>,
+    pub(crate) opts: Options,
+    pub(crate) cred: Ucred,
+    pub(crate) peer_cred: Option<Ucred>,
+    /// A path-bound Unix socket's inode, which keeps the binding findable.
+    pub(crate) path_inode: Option<crate::vfs::InodeId>,
+    /// The host relay refused inbound bytes since the guest last made room.
+    pub(crate) relay_blocked: bool,
+    /// Holds a port in the port tables.
+    pub(crate) bound: bool,
+    /// The port came from `bind`, so a failed connect keeps it (`SOCK_BINDPORT_LOCK`).
+    pub(crate) port_locked: bool,
+}
+
+impl Socket {
+    pub(crate) fn new(
+        id: FileId,
+        ino: u64,
+        domain: Domain,
+        kind: Kind,
+        protocol: u32,
+        cred: Ucred,
+    ) -> Self {
+        Self {
+            queues: Queues::new(id),
+            ino,
+            domain,
+            kind,
+            protocol,
+            phase: Phase::Unconnected,
+            link: Link::Closed,
+            local: None,
+            remote: None,
+            rx: RecvQueue::default(),
+            shutdown: 0,
+            error: None,
+            opts: Options::new(domain, kind),
+            cred,
+            peer_cred: None,
+            path_inode: None,
+            relay_blocked: false,
+            bound: false,
+            port_locked: false,
+        }
+    }
+
+    pub(crate) fn tcp(&self) -> bool {
+        self.domain != Domain::Unix && self.kind == Kind::Stream
+    }
+
+    pub(crate) fn listening(&self) -> bool {
+        matches!(self.link, Link::Listen(_))
+    }
+
+    pub(crate) fn peer(&self) -> Option<SocketRef> {
+        match &self.link {
+            Link::Peer(peer) => peer.upgrade(),
+            Link::Closed | Link::Listen(_) | Link::Pending(_) | Link::Remote(_) => None,
+        }
+    }
+
+    /// Takes `sk_err`, as `sock_error` and `SO_ERROR` do.
+    pub(crate) fn take_error(&mut self) -> Option<Errno> {
+        self.error.take()
+    }
+
+    /// Bytes a stream sender may still put in `peer`'s queue: a TCP peer's receive buffer, or
+    /// for Unix the sender's own send buffer, which Linux charges for bytes in flight.
+    pub(crate) fn room(&self, peer: &Self) -> usize {
+        let limit = if self.domain == Domain::Unix {
+            self.opts.sndbuf
+        } else {
+            peer.opts.rcvbuf
+        } as usize;
+        limit.saturating_sub(peer.rx.bytes())
+    }
+
+    /// Readiness as epoll bits.
+    pub(crate) fn poll(&self) -> u32 {
+        match (self.domain, self.kind) {
+            (Domain::Unix, Kind::Dgram) => self.unix_dgram_poll(),
+            (Domain::Unix, _) => self.unix_poll(),
+            (_, Kind::Stream) => self.tcp_poll(),
+            (_, Kind::Dgram | Kind::Seqpacket) => self.datagram_poll(),
+        }
+    }
+
+    fn readable(&self) -> u32 {
+        if self.rx.is_empty() {
+            0
+        } else {
+            epoll::EPOLLIN | epoll::EPOLLRDNORM
+        }
+    }
+
+    fn error_bits(&self) -> u32 {
+        if self.error.is_some() {
+            epoll::EPOLLERR
+        } else {
+            0
+        }
+    }
+
+    /// Linux `tcp_poll`.
+    fn tcp_poll(&self) -> u32 {
+        if let Link::Listen(listener) = &self.link {
+            return if listener.ready.is_empty() {
+                0
+            } else {
+                epoll::EPOLLIN | epoll::EPOLLRDNORM
+            };
+        }
+        let closed = matches!(self.link, Link::Closed);
+        let mut mask = 0;
+        if self.shutdown == SHUTDOWN_MASK || closed {
+            mask |= epoll::EPOLLHUP;
+        }
+        if self.shutdown & RCV_SHUTDOWN != 0 {
+            mask |= epoll::EPOLLIN | epoll::EPOLLRDNORM | epoll::EPOLLRDHUP;
+        }
+        if !matches!(self.link, Link::Pending(_)) {
+            mask |= self.readable();
+            if self.shutdown & SEND_SHUTDOWN != 0 || self.stream_writable() {
+                mask |= epoll::EPOLLOUT | epoll::EPOLLWRNORM;
+            }
+        }
+        mask | self.error_bits()
+    }
+
+    /// Whether a stream send would find room now.
+    fn stream_writable(&self) -> bool {
+        match &self.link {
+            Link::Peer(peer) => peer
+                .upgrade()
+                .is_none_or(|peer| self.room(&peer.borrow()) > 0),
+            Link::Remote(_) | Link::Closed => true,
+            Link::Listen(_) | Link::Pending(_) => false,
+        }
+    }
+
+    /// Linux `datagram_poll`, for UDP.
+    fn datagram_poll(&self) -> u32 {
+        let mut mask = self.error_bits();
+        if self.shutdown & RCV_SHUTDOWN != 0 {
+            mask |= epoll::EPOLLRDHUP | epoll::EPOLLIN | epoll::EPOLLRDNORM;
+        }
+        if self.shutdown == SHUTDOWN_MASK {
+            mask |= epoll::EPOLLHUP;
+        }
+        mask | self.readable() | epoll::EPOLLOUT | epoll::EPOLLWRNORM | epoll::EPOLLWRBAND
+    }
+
+    /// Linux `unix_poll`, for Unix stream and seqpacket sockets.
+    fn unix_poll(&self) -> u32 {
+        let mut mask = self.error_bits();
+        if self.shutdown == SHUTDOWN_MASK {
+            mask |= epoll::EPOLLHUP;
+        }
+        if self.shutdown & RCV_SHUTDOWN != 0 {
+            mask |= epoll::EPOLLRDHUP | epoll::EPOLLIN | epoll::EPOLLRDNORM;
+        }
+        if let Link::Listen(listener) = &self.link {
+            if !listener.ready.is_empty() {
+                mask |= epoll::EPOLLIN | epoll::EPOLLRDNORM;
+            }
+            return mask;
+        }
+        mask |= self.readable();
+        if matches!(self.link, Link::Closed) {
+            mask |= epoll::EPOLLHUP;
+        }
+        if self.unix_writable() {
+            mask |= epoll::EPOLLOUT | epoll::EPOLLWRNORM | epoll::EPOLLWRBAND;
+        }
+        mask
+    }
+
+    /// Linux `unix_writable`: bytes in flight stay within a quarter of the send buffer.
+    fn unix_writable(&self) -> bool {
+        let inflight = self.peer().map_or(0, |peer| peer.borrow().rx.bytes());
+        inflight * 4 <= self.opts.sndbuf as usize
+    }
+
+    /// Linux `unix_dgram_poll`: writable unless the connected peer's queue is full.
+    fn unix_dgram_poll(&self) -> u32 {
+        let mut mask = self.error_bits();
+        if self.shutdown & RCV_SHUTDOWN != 0 {
+            mask |= epoll::EPOLLRDHUP | epoll::EPOLLIN | epoll::EPOLLRDNORM;
+        }
+        if self.shutdown == SHUTDOWN_MASK {
+            mask |= epoll::EPOLLHUP;
+        }
+        mask |= self.readable();
+        let peer_full = self
+            .peer()
+            .is_some_and(|peer| peer.borrow().rx.messages() > MAX_DGRAM_QLEN);
+        if !peer_full {
+            mask |= epoll::EPOLLOUT | epoll::EPOLLWRNORM | epoll::EPOLLWRBAND;
+        }
+        mask
+    }
+}
