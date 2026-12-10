@@ -24,6 +24,16 @@ const OPTIONS = new Map<string, CliOption>(CLI_OPTIONS.map((option) => [option.n
 const ALIASES = new Map<string, readonly string[]>(CLI_ALIASES);
 const TAKES_VALUE = new Set(["integer", "uinteger", "string", "stringList", "hostPort"]);
 
+/**
+ * Boolean V8 flags. Node hands a word it does not know to V8, which takes `--flag`, `--no-flag`, and
+ * `_` for `-`; there is no V8 here, so the ones known to be passed are accepted and ignored.
+ */
+const V8_FLAGS = new Set(["turbo-fast-api-calls"]);
+const isV8Flag = (word: string): boolean => {
+  const name = word.slice(2).replaceAll("_", "-");
+  return word.startsWith("--") && (V8_FLAGS.has(name) || (name.startsWith("no-") && V8_FLAGS.has(name.slice(3))));
+};
+
 function setValue(options: Map<string, CliOptionValue>, option: CliOption, value: string): void {
   switch (option.type) {
     case "stringList": {
@@ -61,6 +71,7 @@ export function parseNodeCommand(argv: readonly string[]): NodeCommand {
     const name = equals === -1 ? word : word.slice(0, equals);
     let inline = equals === -1 ? undefined : word.slice(equals + 1);
     execArgv.push(word);
+    if (inline === undefined && isV8Flag(word)) continue;
     let names = ALIASES.get(name) ?? [name];
     // `-p <code>` is `-pe <code>` (the "--print <arg>" alias) when no --eval came first.
     if ((name === "-p" || name === "--print") && inline === undefined && !options.has("--eval") && at + 1 < argv.length && !(argv[at + 1] ?? "-").startsWith("-")) {
