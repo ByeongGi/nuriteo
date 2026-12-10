@@ -34,7 +34,7 @@ try {
     const { AsyncClient, attachChannel } = await import("/packages/protocol/src/kernel-channel/index.ts");
     const { asyncSys, waitStatus } = await import("/packages/protocol/src/sys/index.ts");
     const { SYSCALL_FLAGS } = await import("/packages/protocol/src/syscall-abi.ts");
-    const { NODE_PATH } = await import("/packages/process-runtime/src/exec.ts");
+    const { BIN, NODE_PATH } = await import("/packages/process-runtime/src/exec.ts");
     const { PROGRAM_PATHS } = await import("/packages/node-layer/test/programs.ts");
     const { open: O, at: AT } = SYSCALL_FLAGS;
     const encoder = new TextEncoder();
@@ -54,14 +54,14 @@ try {
     for (let fd = 0; fd < 3; fd += 1) await main.openat(AT.AT_FDCWD, "/dev/null", O.O_RDWR, 0);
     await installPrograms(main, PROGRAM_PATHS);
 
-    const write = async (path, text) => {
+    const write = async (path, text, mode = 0o644) => {
       const parts = path.split("/").filter(Boolean);
       for (let i = 1; i < parts.length; i += 1) {
         try {
           await main.mkdirat(AT.AT_FDCWD, `/${parts.slice(0, i).join("/")}`, 0o755);
         } catch {}
       }
-      const fd = await main.openat(AT.AT_FDCWD, path, O.O_CREAT | O.O_WRONLY | O.O_TRUNC, 0o644);
+      const fd = await main.openat(AT.AT_FDCWD, path, O.O_CREAT | O.O_WRONLY | O.O_TRUNC, mode);
       await main.write(fd, encoder.encode(text));
       await main.close(fd);
     };
@@ -92,7 +92,7 @@ try {
       const spawned = performance.timeOrigin + performance.now();
       const pid = await main.nuriteo_spawn(AT.AT_FDCWD, NODE_PATH, {
         argv: ["node", ...argv],
-        envp: ["HOME=/home/user", "PATH=/usr/local/bin:/usr/bin:/bin", `NURITEO_NODE_LAYER_REPORT=${report}`],
+        envp: ["HOME=/home/user", `PATH=${BIN}:/usr/local/bin:/usr/bin:/bin`, `NURITEO_NODE_LAYER_REPORT=${report}`],
         actions: [
           { kind: "dup2", from: outWrite, to: 1 },
           { kind: "dup2", from: errWrite, to: 2 },
@@ -131,6 +131,17 @@ try {
     }
     const work = await runGuest(["/workspace/chrome/work.js"]);
     const fail = await runGuest(["/workspace/chrome/fail.js"]);
+    await write(
+      "/workspace/chrome/parent.js",
+      `const { spawn, execSync } = require('child_process');
+       const child = spawn(process.execPath, ['-e', 'process.stdin.pipe(process.stdout)']);
+       let out = '';
+       child.stdout.on('data', (d) => (out += d));
+       child.on('close', (code, signal) => console.log(JSON.stringify(out), code, signal, String(execSync('echo via sh | cat && ./tool.js')).trim()));
+       child.stdin.end('through a pipe');`
+    );
+    await write("/workspace/chrome/tool.js", "#!/usr/bin/env node\nconsole.log('and a #! script');\n", 0o755);
+    const parent = await runGuest(["/workspace/chrome/parent.js"]);
     const processes = await kernel.processes();
     kernelWorker.terminate();
     return {
@@ -138,6 +149,7 @@ try {
       hello: hello.map(({ status, stdout, stderr, firstLineMs, libLoadMs, bootMs }) => ({ status, stdout: stdout.split(" ").slice(1).join(" "), stderr, firstLineMs, libLoadMs, bootMs })),
       work: { status: work.status, stdout: work.stdout, stderr: work.stderr },
       fail: { status: fail.status, stdout: fail.stdout, stderr: fail.stderr },
+      parent: { status: parent.status, stdout: parent.stdout, stderr: parent.stderr },
       processes
     };
   }, runs);
@@ -153,6 +165,8 @@ try {
   assert.deepEqual(result.fail.status, { kind: "exited", code: 1 }, "uncaught exception exits 1");
   assert.equal(result.fail.stdout, "exit 1\n");
   assert.match(result.fail.stderr, /Error: boom in chrome[\s\S]*Node\.js v24\.17\.0/);
+  assert.deepEqual(result.parent.status, { kind: "exited", code: 0 }, `parent exits 0: ${result.parent.stderr}`);
+  assert.equal(result.parent.stdout, '"through a pipe" 0 null via sh\nand a #! script\n', "parent Node spawned child Node through a pipe, then sh | cat and a #!/usr/bin/env node script");
   assert.deepEqual(result.processes.processes.map((process) => process.runner), [false], "only the page's own process is left");
   assert.equal(result.processes.runners, 0, "every process worker was terminated");
   const sorted = (values: number[]): number[] => [...values].sort((a, b) => a - b);

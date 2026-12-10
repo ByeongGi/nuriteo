@@ -143,6 +143,8 @@ function prepare(rt: Runtime, options: SpawnOptions): Prepared {
           return;
         }
         case "fd": {
+          // uv__process_child_init clears O_NONBLOCK on an inherited stdio descriptor; the description is shared, so do it here.
+          if (index <= 2) sys.fcntl(slot.fd, F.F_SETFL, sys.fcntl(slot.fd, F.F_GETFL, 0) & ~O.O_NONBLOCK);
           let from = slot.fd;
           if (from !== index && from < count) {
             from = sys.fcntl(from, F.F_DUPFD_CLOEXEC, PARKED_FD_FLOOR);
