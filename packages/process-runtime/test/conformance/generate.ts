@@ -18,6 +18,8 @@ import { CASE_ROOT, ENV, HOME, MTIME, TREE } from "./tree.ts";
 
 const IMAGE = "docker.io/library/debian:bookworm-slim";
 const HOSTNAME = "nuriteo";
+/** The reference VM labels every file for SELinux, so GNU `ls -l` marks each mode with `.`; the kernel has no security contexts. */
+const SELINUX_MARK = /(^|\s)([-bcdlps][-r][-w][-xsS][-r][-w][-xsS][-r][-w][-xtT])\.(?= )/gm;
 
 const work = process.env["CONFORMANCE_WORK"] ?? fs.mkdtempSync(path.join(os.tmpdir(), "conformance-"));
 /** Removes a previous run's tree, whose read-only directory must be writable again first. */
@@ -117,7 +119,7 @@ for (let at = 0; at + 2 < lines.length; at += 3) {
   const stderr = Buffer.from(lines[at + 2] ?? "", "base64").toString("utf8");
   const text = stdout.toString("utf8");
   const valid = Buffer.from(text, "utf8").equals(stdout);
-  const expected: Expected = { hash: known.hash, ...(valid ? { stdout: text } : { stdoutBase64: stdout.toString("base64") }), stderr, status: Number(status) };
+  const expected: Expected = { hash: known.hash, ...(valid ? { stdout: text.replace(SELINUX_MARK, "$1$2") } :{ stdoutBase64: stdout.toString("base64") }), stderr, status: Number(status) };
   const group = answers.get(known.group) ?? new Map<string, Expected>();
   group.set(known.name, expected);
   answers.set(known.group, group);

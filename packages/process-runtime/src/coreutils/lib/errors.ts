@@ -44,11 +44,16 @@ export function errnoOf(error: unknown): number | undefined {
   return error instanceof SyscallError ? error.errno : undefined;
 }
 
+/** glibc's text for `errno`. */
+export function errnoText(errno: number): string {
+  return STRERROR[errno] ?? `Unknown error ${errno}`;
+}
+
 /** The errno's text; anything that is not a failed syscall is a bug and is rethrown. */
 export function strerror(error: unknown): string {
   const errno = errnoOf(error);
   if (errno === undefined) throw error;
-  return STRERROR[errno] ?? `Unknown error ${errno}`;
+  return errnoText(errno);
 }
 
 /** Calls `run`; a failed syscall with errno in `expected` yields that errno instead of throwing. */
