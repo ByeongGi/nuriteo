@@ -1,0 +1,162 @@
+import type { CallResult } from "../kernel-channel/client-slot.ts";
+import type { FrameArg } from "../kernel-channel/frame.ts";
+
+/** A path argument: a string is sent as UTF-8; either form gets a terminating NUL. */
+export type Path = string | Uint8Array;
+
+export type StructDecoder<T> = {
+  readonly size: number;
+  decode(bytes: Uint8Array): T;
+};
+
+export type StructCodec<T> = StructDecoder<T> & {
+  encode(value: T): Uint8Array;
+};
+
+/** One syscall: how to lay out its frame within `room` data bytes and how to read its result. */
+export type CallSpec = {
+  readonly nr: number;
+  // Method syntax keeps the parameters bivariant, so a spec with typed arguments fits here.
+  encode(room: number, args: readonly unknown[]): readonly FrameArg[];
+  decode(result: CallResult): unknown;
+};
+
+export function spec<F extends (...args: never[]) => unknown>(
+  nr: number,
+  encode: (room: number, args: Parameters<F>) => readonly FrameArg[],
+  decode: (result: CallResult) => ReturnType<F>
+): CallSpec {
+  return { nr, encode, decode };
+}
+
+const utf8 = new TextEncoder();
+const text = new TextDecoder();
+const I64_BYTES = 8;
+
+export function cstring(path: Path): Uint8Array {
+  const bytes = typeof path === "string" ? utf8.encode(path) : path;
+  const terminated = new Uint8Array(bytes.byteLength + 1);
+  terminated.set(bytes);
+  return terminated;
+}
+
+/** Decodes UTF-8 up to the first NUL, or the whole slice when it has none. */
+export function cstr(bytes: Uint8Array): string {
+  const end = bytes.indexOf(0);
+  return text.decode(end < 0 ? bytes : bytes.subarray(0, end));
+}
+
+export function fields(bytes: Uint8Array): DataView {
+  return new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+}
+
+export function u64(view: DataView, at: number): bigint {
+  return view.getBigUint64(at, true);
+}
+
+export function i64(view: DataView, at: number): number {
+  const value = view.getBigInt64(at, true);
+  if (value < BigInt(Number.MIN_SAFE_INTEGER) || value > BigInt(Number.MAX_SAFE_INTEGER)) {
+    throw new RangeError(`i64 field at ${at} holds ${value}, outside the safe integer range`);
+  }
+  return Number(value);
+}
+
+export function setU64(view: DataView, at: number, value: bigint): void {
+  view.setBigUint64(at, value, true);
+}
+
+export function setI64(view: DataView, at: number, value: number): void {
+  if (!Number.isSafeInteger(value)) throw new RangeError(`${value} is not a safe integer`);
+  view.setBigInt64(at, BigInt(value), true);
+}
+
+export function u64Bytes(value: bigint): Uint8Array {
+  const bytes = new Uint8Array(I64_BYTES);
+  setU64(fields(bytes), 0, value);
+  return bytes;
+}
+
+export function concat(parts: readonly Uint8Array[]): Uint8Array {
+  const joined = new Uint8Array(parts.reduce((sum, part) => sum + part.byteLength, 0));
+  let at = 0;
+  for (const part of parts) {
+    joined.set(part, at);
+    at += part.byteLength;
+  }
+  return joined;
+}
+
+export function encodeArray<T>(values: readonly T[], codec: StructCodec<T>): Uint8Array {
+  return concat(values.map((value) => codec.encode(value)));
+}
+
+/** Clamps a requested count to `room`; a negative request passes through for the kernel to reject. */
+export function fit(requested: number, room: number): number {
+  return Math.min(requested, Math.max(Math.floor(room), 0));
+}
+
+export function fitBytes(bytes: Uint8Array, room: number): Uint8Array {
+  return bytes.subarray(0, fit(bytes.byteLength, room));
+}
+
+/** Truncates buffers in order so their total fits `room`, keeping one entry per buffer. */
+export function fitBuffers(buffers: readonly Uint8Array[], room: number): Uint8Array[] {
+  let left = Math.max(room, 0);
+  return buffers.map((buffer) => {
+    const kept = fitBytes(buffer, left);
+    left -= kept.byteLength;
+    return kept;
+  });
+}
+
+export function fitLengths(lengths: readonly number[], room: number): number[] {
+  let left = Math.max(room, 0);
+  return lengths.map((length) => {
+    const kept = fit(length, left);
+    left -= Math.max(kept, 0);
+    return kept;
+  });
+}
+
+export function outputAt(result: CallResult, index: number): Uint8Array {
+  const bytes = result.outputs[index];
+  if (bytes === undefined) throw new Error(`syscall result has no output ${index}`);
+  return bytes;
+}
+
+/** The first `ret` bytes of an output the kernel fills up to its return value. */
+export function written(result: CallResult, index: number): Uint8Array {
+  return outputAt(result, index).subarray(0, result.value);
+}
+
+export function structs<T>(bytes: Uint8Array, count: number, codec: StructDecoder<T>): T[] {
+  return Array.from({ length: count }, (_value, index) =>
+    codec.decode(bytes.subarray(index * codec.size, (index + 1) * codec.size))
+  );
+}
+
+/** Variable-length records such as `linux_dirent64`, each carrying its own length at `lengthAt`. */
+export function records<T>(bytes: Uint8Array, codec: StructDecoder<T>, lengthAt: number): T[] {
+  const view = fields(bytes);
+  const found: T[] = [];
+  for (let at = 0; at < bytes.byteLength; ) {
+    const length = at + lengthAt + 2 <= bytes.byteLength ? view.getUint16(at + lengthAt, true) : 0;
+    if (length < codec.size || at + length > bytes.byteLength) {
+      throw new RangeError(`record at ${at} has length ${length}, outside the ${bytes.byteLength}-byte buffer`);
+    }
+    found.push(codec.decode(bytes.subarray(at, at + length)));
+    at += length;
+  }
+  return found;
+}
+
+/** Splits `count` bytes the kernel scattered over `buffers` in order, as `readv` fills them. */
+export function spread(buffers: readonly Uint8Array[], count: number): Uint8Array[] {
+  let left = count;
+  return buffers.map((buffer) => {
+    const kept = buffer.subarray(0, Math.min(buffer.byteLength, left));
+    left -= kept.byteLength;
+    return kept;
+  });
+}

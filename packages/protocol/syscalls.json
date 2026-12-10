@@ -1167,7 +1167,7 @@
           "dir": "in"
         }
       ],
-      "ret": "count"
+      "ret": "fd"
     },
     {
       "name": "epoll_create1",
@@ -1180,7 +1180,7 @@
           "dir": "in"
         }
       ],
-      "ret": "count"
+      "ret": "fd"
     },
     {
       "name": "epoll_ctl",
@@ -1213,7 +1213,7 @@
           "nullable": true
         }
       ],
-      "ret": "count"
+      "ret": "zero"
     },
     {
       "name": "epoll_pwait",
@@ -1845,7 +1845,8 @@
           "size": {
             "fixed": 8
           },
-          "written": "all"
+          "written": "all",
+          "records": "i32"
         },
         {
           "name": "flags",
@@ -1853,7 +1854,7 @@
           "dir": "in"
         }
       ],
-      "ret": "count"
+      "ret": "zero"
     },
     {
       "name": "quotactl",
@@ -2222,7 +2223,8 @@
           "sizeOf": "sigmask"
         }
       ],
-      "ret": "count"
+      "ret": "count",
+      "retName": "ready"
     },
     {
       "name": "signalfd4",
@@ -2515,7 +2517,7 @@
           "written": "on EINTR"
         }
       ],
-      "ret": "count"
+      "ret": "zero"
     },
     {
       "name": "getitimer",
@@ -2655,7 +2657,7 @@
           "written": "on EINTR"
         }
       ],
-      "ret": "count"
+      "ret": "zero"
     },
     {
       "name": "syslog",
