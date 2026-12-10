@@ -54,7 +54,8 @@ export const OPTION_LETTERS: Readonly<Record<string, string>> = {
   v: "verbose",
   x: "xtrace"
 };
-export const OPTION_NAMES = ["allexport", "notify", "noclobber", "errexit", "noglob", "hashall", "ignoreeof", "interactive", "monitor", "noexec", "nounset", "verbose", "vi", "emacs", "xtrace", "pipefail", "nolog"] as const;
+/** In dash's order, which `set -o` lists; `pipefail` and `hashall` are this shell's additions. */
+export const OPTION_NAMES = ["errexit", "noglob", "ignoreeof", "interactive", "monitor", "noexec", "xtrace", "verbose", "vi", "emacs", "noclobber", "allexport", "notify", "nounset", "nolog", "pipefail", "hashall"] as const;
 export type OptionName = (typeof OPTION_NAMES)[number];
 
 /** Everything a subshell copies and a child shell receives. */
@@ -741,7 +742,7 @@ export class Shell implements ExpandHost {
   }
 
   /** `execvp`'s lookup with dash's remembered locations. Undefined when not found; `EACCES` as a string. */
-  resolve(name: string, path = this.getVar("PATH")): string | undefined {
+  resolve(name: string, path = this.getVar("PATH"), remember = true): string | undefined {
     if (name.includes("/")) return name;
     const cached = path === this.getVar("PATH") ? this.#pathCache.get(name) : undefined;
     if (cached !== undefined) return cached;
@@ -760,7 +761,7 @@ export class Shell implements ExpandHost {
         denied ??= candidate;
         continue;
       }
-      if (path === this.getVar("PATH")) this.#pathCache.set(name, candidate);
+      if (remember && path === this.getVar("PATH")) this.#pathCache.set(name, candidate);
       return candidate;
     }
     return denied;
@@ -908,7 +909,8 @@ export class Shell implements ExpandHost {
     if (command.kind !== "simple" || command.words.length === 0) return false;
     const name = literalText(command.words[0]);
     if (name === undefined || this.builtins.special.has(name) || this.builtins.regular.has(name) || this.state.functions.has(name) || this.state.aliases.has(name)) return false;
-    return this.resolve(name) !== undefined;
+    // A forked stage would look the name up in the child, leaving this shell's table as it was.
+    return this.resolve(name, this.getVar("PATH"), false) !== undefined;
   }
 
   async #pipeline(commands: readonly Command[]): Promise<number> {
@@ -964,7 +966,7 @@ export class Shell implements ExpandHost {
         for (const assignment of command.assignments) assignments.set(assignment.name, await this.#assignmentValue(assignment.name, assignment.value, assignment.append === true));
         this.#trace([...[...assignments].map(([key, value]) => `${key}=${value}`), ...argv]);
         const name = argv[0];
-        const path = name === undefined ? undefined : this.resolve(name, assignments.get("PATH"));
+        const path = name === undefined ? undefined : this.resolve(name, assignments.get("PATH") ?? this.getVar("PATH"), false);
         if (name === undefined || path === undefined) {
           if (name !== undefined) this.error(`${name}: not found`);
           return -1;

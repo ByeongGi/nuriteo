@@ -12,11 +12,12 @@ import { signalName, signalNames, signalNumber } from "./signals.ts";
 
 const { at: AT, seek: SEEK, rlimit: RLIMIT } = SYSCALL_FLAGS;
 const decoder = new TextDecoder();
+const encoder = new TextEncoder();
 const KEYWORDS = new Set(["if", "then", "else", "elif", "fi", "do", "done", "case", "esac", "while", "until", "for", "{", "}", "!", "in"]);
 
 /** dash's quoting for `set`, `export -p`, `alias`: always single quotes. */
 export function shellQuote(value: string): string {
-  return `'${value.replaceAll("'", "'\\''")}'`;
+  return `'${value.replaceAll("'", `'"'"'`)}'`;
 }
 
 function usageError(message: string): never {
@@ -353,30 +354,34 @@ const echo: Builtin = (shell, args) => {
     newline = false;
     rest = rest.slice(1);
   }
-  let out = rest.join(" ");
-  if (escapes) {
-    let stopped = false;
-    out = out.replace(/\\(0[0-7]{0,3}|[abcefnrtv\\])|[\s\S]/g, (whole, code: string | undefined) => {
-      if (stopped) return "";
-      if (code === undefined) return whole;
+  const text = rest.join(" ");
+  // Text is written as UTF-8; an octal escape names one byte, whatever its value.
+  const bytes: number[] = [];
+  const literal = (part: string): void => {
+    bytes.push(...encoder.encode(part));
+  };
+  if (!escapes) literal(text);
+  else {
+    const pattern = /\\(0[0-7]{0,3}|[abcefnrtv\\])/g;
+    let from = 0;
+    for (let match = pattern.exec(text); match !== null; match = pattern.exec(text)) {
+      literal(text.slice(from, match.index));
+      from = match.index + match[0].length;
+      const code = match[1] as string;
       if (code === "c") {
-        stopped = true;
-        return "";
+        newline = false;
+        from = text.length;
+        break;
       }
-      if (code.startsWith("0")) return String.fromCharCode(parseInt(code.slice(1) || "0", 8) & 0xff);
-      return ({ a: "\x07", b: "\b", e: "\x1b", f: "\f", n: "\n", r: "\r", t: "\t", v: "\v", "\\": "\\" } as Record<string, string>)[code] ?? code;
-    });
-    if (stopped) newline = false;
+      if (code.startsWith("0")) bytes.push(parseInt(code.slice(1) || "0", 8) & 0xff);
+      else literal(({ a: "\x07", b: "\b", e: "\x1b", f: "\f", n: "\n", r: "\r", t: "\t", v: "\v", "\\": "\\" } as Record<string, string>)[code] ?? code);
+    }
+    literal(text.slice(from));
   }
-  shell.write(1, latin1OrText(out + (newline ? "\n" : "")));
+  if (newline) bytes.push(10);
+  shell.write(1, Uint8Array.from(bytes));
   return 0;
 };
-
-/** Text with octal escapes above 0x7f written as those bytes, the rest as UTF-8. */
-function latin1OrText(text: string): Uint8Array {
-  if (!/[\x80-\xff]/.test(text) || /[^\x00-\xff]/.test(text)) return new TextEncoder().encode(text);
-  return Uint8Array.from(text, (char) => char.charCodeAt(0));
-}
 
 const getopts: Builtin = (shell, args) => {
   const [spec, name, ...given] = args;
