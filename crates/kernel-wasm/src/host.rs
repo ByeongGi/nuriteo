@@ -3,9 +3,7 @@
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV6};
 
 use system_core::abi::{Errno, SockaddrIn, SockaddrIn6, Timespec, socket};
-use system_core::host::{
-    BlobId, ConnId, Extent, Host, MemoryStorage, PortEvent, Storage, StorageError, StorageImage,
-};
+use system_core::host::{ConnId, Host, PortEvent};
 use system_core::{ImageKind, Pid, ProcessImage, TaskId};
 
 const NANOS_PER_SEC: i64 = 1_000_000_000;
@@ -21,7 +19,6 @@ mod imports {
         pub(super) fn wake_at_ns(deadline: i64);
         pub(super) fn cpu_count() -> u32;
         pub(super) fn memory_bytes() -> u64;
-        pub(super) fn storage_commit(ptr: *const u8, len: usize) -> u32;
         pub(super) fn panic(ptr: *const u8, len: usize);
         pub(super) fn start_process(pid: u32, image: *const u8, len: usize) -> u32;
         pub(super) fn stop_process(pid: u32);
@@ -74,10 +71,6 @@ mod imports {
         1 << 30
     }
 
-    pub(super) unsafe fn storage_commit(_ptr: *const u8, _len: usize) -> u32 {
-        0
-    }
-
     pub(super) unsafe fn panic(_ptr: *const u8, _len: usize) {}
 
     pub(super) unsafe fn start_process(_pid: u32, _image: *const u8, _len: usize) -> u32 {
@@ -110,12 +103,8 @@ pub fn report_panic(message: &str) {
 }
 
 /// The host the browser or Node kernel worker provides through imports.
-///
-/// File bytes stay in wasm memory; `commit` reaches the worker, which keeps no journal yet.
 #[derive(Debug, Default)]
-pub struct WasmHost {
-    storage: CommitToHost,
-}
+pub struct WasmHost;
 
 impl Host for WasmHost {
     fn now(&self) -> Timespec {
@@ -140,10 +129,6 @@ impl Host for WasmHost {
             .saturating_add(deadline.tv_nsec);
         // SAFETY: the import takes a plain integer.
         unsafe { imports::wake_at_ns(nanos) }
-    }
-
-    fn storage(&mut self) -> &mut dyn Storage {
-        &mut self.storage
     }
 
     fn cpu_count(&self) -> u32 {
@@ -314,34 +299,6 @@ fn timespec(nanos: i64) -> Timespec {
     Timespec {
         tv_sec: nanos.div_euclid(NANOS_PER_SEC),
         tv_nsec: nanos.rem_euclid(NANOS_PER_SEC),
-    }
-}
-
-/// In-memory packs whose journal commits are also handed to the host.
-#[derive(Debug, Default)]
-struct CommitToHost {
-    memory: MemoryStorage,
-}
-
-impl Storage for CommitToHost {
-    fn read(&mut self, blob: BlobId, off: u64, buf: &mut [u8]) -> Result<usize, StorageError> {
-        self.memory.read(blob, off, buf)
-    }
-
-    fn append(&mut self, bytes: &[u8]) -> Result<Extent, StorageError> {
-        self.memory.append(bytes)
-    }
-
-    fn commit(&mut self, journal: &[u8]) -> Result<(), StorageError> {
-        // SAFETY: the import only reads `journal.len()` bytes at the pointer.
-        if unsafe { imports::storage_commit(journal.as_ptr(), journal.len()) } != 0 {
-            return Err(StorageError::Io);
-        }
-        self.memory.commit(journal)
-    }
-
-    fn load(&mut self) -> Result<StorageImage, StorageError> {
-        self.memory.load()
     }
 }
 

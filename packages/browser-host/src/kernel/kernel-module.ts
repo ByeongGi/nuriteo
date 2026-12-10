@@ -4,6 +4,9 @@ import { replyOutputLength } from "../../../protocol/src/kernel-channel/index.ts
 import type { FrameView } from "../../../protocol/src/kernel-channel/frame.ts";
 import { decodeSockaddr, encodeSockaddr, inotifyEvents } from "../../../protocol/src/sys/socket.ts";
 import type { InotifyEvent, SockAddr } from "../../../protocol/src/sys/socket.ts";
+import { DEVICE_ERRNO, DeviceError } from "../storage-opfs/device.ts";
+import type { StorageDevice } from "../storage-opfs/device.ts";
+import { deviceImports } from "../storage-opfs/storage-module.ts";
 import { decodeProcessImage } from "./process-image.ts";
 import type { ProcessServices } from "./process-image.ts";
 
@@ -47,7 +50,39 @@ export type KernelServices = {
   readonly processes?: ProcessServices;
   /** Without it outbound connects fail with `ENETUNREACH` and notices are dropped. */
   readonly network?: NetworkServices;
+  /** The device `/` persists on; without it `/` lives in kernel memory. */
+  readonly storage?: StorageDevice;
 };
+
+/** Why a kernel could not boot: another tab holds the project, or what `kernel_boot` reported about its store. */
+export type BootFailure = "held-elsewhere" | "corrupt" | "version" | "device" | "seed";
+
+/** `kernel_boot`'s return values, in crates/kernel-wasm/src/lib.rs. */
+const BOOT_STATUS: Readonly<Record<number, BootFailure>> = Object.freeze({ 1: "corrupt", 2: "version", 3: "device", 4: "seed" });
+
+export class KernelBootError extends Error {
+  readonly failure: BootFailure;
+
+  constructor(failure: BootFailure, message: string) {
+    super(message);
+    this.name = "KernelBootError";
+    this.failure = failure;
+  }
+}
+
+const NO_DEVICE: StorageDevice = {
+  list: () => refuse(),
+  len: () => refuse(),
+  read: () => refuse(),
+  write: () => refuse(),
+  truncate: () => refuse(),
+  flush: () => refuse(),
+  remove: () => refuse()
+};
+
+function refuse(): never {
+  throw new DeviceError(DEVICE_ERRNO.EIO, "the kernel booted without a storage device");
+}
 
 /**
  * A reply as the module left it: `output` is a view into wasm memory, valid until the next call,
@@ -69,7 +104,10 @@ export class KernelModuleError extends Error {
 
 type Exports = {
   readonly memory: WebAssembly.Memory;
-  readonly kernel_boot: () => void;
+  readonly kernel_boot: (persistent: number) => number;
+  readonly kernel_sync: () => number;
+  readonly kernel_heap_bytes: () => number;
+  readonly kernel_scratch_len: () => number;
   readonly kernel_reply: () => number;
   readonly kernel_request: (len: number) => number;
   readonly kernel_submit: (task: number, slot: number, len: number) => number;
@@ -98,6 +136,9 @@ type Exports = {
 
 const EXPORTED_FUNCTIONS = [
   "kernel_boot",
+  "kernel_sync",
+  "kernel_heap_bytes",
+  "kernel_scratch_len",
   "kernel_reply",
   "kernel_request",
   "kernel_submit",
@@ -164,12 +205,16 @@ export class KernelModule {
     this.#bytes = new Uint8Array(this.#buffer);
     this.#words = new Int32Array(this.#buffer);
     this.#view = new DataView(this.#buffer);
-    exports.kernel_boot();
     this.#replyAddress = exports.kernel_reply();
     this.#panic = panic;
   }
 
-  /** Compiles or instantiates the module and boots its kernel. */
+  /**
+   * Compiles or instantiates the module and boots its kernel; with `services.storage`, `/` is
+   * the store on that device, opened and recovered here.
+   *
+   * @throws `KernelBootError` when the store cannot be opened or seeded.
+   */
   static async instantiate(source: WebAssembly.Module | BufferSource, services: KernelServices): Promise<KernelModule> {
     const module = source instanceof WebAssembly.Module ? source : await WebAssembly.compile(source);
     let memory: WebAssembly.Memory | undefined;
@@ -179,6 +224,7 @@ export class KernelModule {
       return new Uint8Array(buffer, ptr, len);
     };
     const panic: PanicCell = { message: undefined };
+    let deviceError: unknown;
     const imports = {
       nuriteo_kernel_host: {
         now_ns: wallClockNs,
@@ -189,7 +235,6 @@ export class KernelModule {
         wake_at_ns: services.wakeAt,
         cpu_count: () => services.cpuCount,
         memory_bytes: () => BigInt.asIntN(64, services.memoryBytes),
-        storage_commit: () => 0,
         panic: (ptr: number, len: number) => {
           panic.message = new TextDecoder().decode(bytes(ptr, len).slice());
         },
@@ -205,13 +250,41 @@ export class KernelModule {
         net_reset: (conn: number) => services.network?.netReset(conn),
         port_event: (pid: number, listening: number, ptr: number, len: number) =>
           services.network?.portEvent({ addr: decodeSockaddr(bytes(ptr, len).slice()), pid, listening: listening !== 0 })
-      }
+      },
+      storage_device: deviceImports(
+        services.storage ?? NO_DEVICE,
+        () => {
+          if (memory === undefined) throw new KernelModuleError("the kernel called the device before instantiation finished");
+          return memory;
+        },
+        (error) => {
+          deviceError = error;
+        }
+      )
     };
     const instance = await WebAssembly.instantiate(module, imports);
     const exports = instance.exports;
     if (!hasExports(exports)) throw new KernelModuleError("module does not export the kernel ABI");
     memory = exports.memory;
+    const status = exports.kernel_boot(services.storage === undefined ? 0 : 1);
+    const failure = BOOT_STATUS[status];
+    if (failure !== undefined) {
+      const text = new TextDecoder().decode(bytes(exports.kernel_scratch(), exports.kernel_scratch_len()).slice());
+      const cause = deviceError instanceof Error ? `; ${deviceError.message}` : "";
+      throw new KernelBootError(failure, `${text}${cause}`);
+    }
+    if (status !== 0) throw new KernelModuleError(`kernel_boot returned unknown status ${status}`);
     return new KernelModule(exports, panic);
+  }
+
+  /** Commits `/` now; returns 0 or `-errno`. */
+  sync(): number {
+    return this.#exports.kernel_sync();
+  }
+
+  /** Live heap bytes of the module. */
+  get heapBytes(): number {
+    return this.#exports.kernel_heap_bytes();
   }
 
   /** The panic message the kernel reported before it trapped, if it did. */

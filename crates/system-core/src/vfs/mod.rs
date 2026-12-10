@@ -2,7 +2,7 @@
 //! semantics, and the mutations stored filesystems support.
 
 mod anon;
-mod memfs;
+mod inode;
 mod procfs;
 mod seed;
 pub(crate) mod watch;
@@ -11,11 +11,14 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::{Rc, Weak};
 
+use system_storage::{FileStore, Ino, MemStore, NewInode, NodeKind, RenameMode, SetAttr};
+
 use crate::file::pty::Pty;
 
 pub(crate) use anon::{AnonClass, AnonNode};
-pub(crate) use memfs::{DevNumber, Dir, Inode, InodeId, Inodes, Node};
+pub(crate) use inode::{DevNumber, InodeId};
 pub(crate) use procfs::{ProcNode, SystemInfo};
+pub use seed::SeedError;
 pub(crate) use watch::{Update, Watches};
 
 use crate::abi::{Errno, Stat, Timespec, dirent, inotify, limits, mode};
@@ -36,7 +39,7 @@ pub(crate) struct MountId(u32);
 /// What backs a stored filesystem's bytes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Backing {
-    /// The host's storage backend; `fsync` commits its journal.
+    /// The root filesystem, on the store the host supplied; `fsync` commits it.
     Storage,
     /// Kernel memory only.
     Memory,
@@ -45,7 +48,7 @@ pub(crate) enum Backing {
 /// The filesystem a mount shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Fs {
-    /// A tmpfs-like filesystem of inodes in the shared table.
+    /// A tmpfs-like filesystem on a [`FileStore`].
     Memfs(Backing),
     /// `/dev`: stored like memfs, seeded with device nodes.
     Devtmpfs,
@@ -59,6 +62,17 @@ pub(crate) enum Fs {
     Sockfs,
 }
 
+/// The inodes of a stored filesystem.
+struct Store(Box<dyn FileStore>);
+
+impl std::fmt::Debug for Store {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Store")
+            .field("usage", &self.0.usage())
+            .finish_non_exhaustive()
+    }
+}
+
 /// One mounted filesystem; every filesystem is mounted exactly once.
 #[derive(Debug)]
 pub(crate) struct Mount {
@@ -67,6 +81,8 @@ pub(crate) struct Mount {
     /// The directory the mount covers; `None` for `/`.
     pub(crate) mountpoint: Option<InodeId>,
     pub(crate) dev: DevNumber,
+    /// The inodes of a stored filesystem; `None` for `/proc` and the pseudo filesystems.
+    store: Option<Store>,
 }
 
 /// A node of the namespace: a stored inode or a synthesized `/proc` entry.
@@ -139,6 +155,19 @@ impl FileType {
             Self::Fifo => dirent::DT_FIFO,
             Self::Socket => dirent::DT_SOCK,
             Self::Anon => dirent::DT_UNKNOWN,
+        }
+    }
+
+    fn stored(kind: system_storage::FileKind) -> Self {
+        use system_storage::FileKind as Stored;
+        match kind {
+            Stored::Regular => Self::Regular,
+            Stored::Directory => Self::Directory,
+            Stored::Symlink => Self::Symlink,
+            Stored::CharDev => Self::CharDev,
+            Stored::Fifo => Self::Fifo,
+            Stored::Socket => Self::Socket,
+            Stored::BlockDev => unreachable!("the kernel never creates block devices"),
         }
     }
 }
@@ -255,16 +284,60 @@ pub(crate) struct DirEntry {
 /// What [`Vfs::create`] makes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Kind {
-    File(Vec<u8>),
+    File,
     Dir,
     Symlink(Vec<u8>),
     CharDev(DevNumber),
     Socket,
 }
 
+impl Kind {
+    fn node(self) -> NodeKind {
+        match self {
+            Self::File => NodeKind::Regular,
+            Self::Dir => NodeKind::Directory,
+            Self::Symlink(target) => NodeKind::Symlink(target),
+            Self::CharDev(number) => NodeKind::CharDev(number.encode()),
+            Self::Socket => NodeKind::Socket,
+        }
+    }
+}
+
+/// The errno a store failure reports; the kernel checks names, kinds, and emptiness first, so
+/// only device trouble and a full device reach a caller in practice.
+pub(crate) fn store_errno(err: system_storage::Error) -> Errno {
+    use system_storage::Error;
+    match err {
+        Error::NotFound => Errno::ENOENT,
+        Error::Exists => Errno::EEXIST,
+        Error::NotDir => Errno::ENOTDIR,
+        Error::IsDir => Errno::EISDIR,
+        Error::NotEmpty => Errno::ENOTEMPTY,
+        Error::Invalid => Errno::EINVAL,
+        Error::NameTooLong => Errno::ENAMETOOLONG,
+        Error::NotPermitted => Errno::EPERM,
+        Error::NoSpace => Errno::ENOSPC,
+        Error::Device(device) if device.code == -Errno::ENOSPC.as_raw() => Errno::ENOSPC,
+        Error::Device(_) | Error::Corrupt(_) | Error::Version { .. } => Errno::EIO,
+    }
+}
+
+fn stored_time(time: Timespec) -> system_storage::Timespec {
+    system_storage::Timespec {
+        sec: time.tv_sec,
+        nsec: u32::try_from(time.tv_nsec).expect("normalized nanoseconds"),
+    }
+}
+
+fn kernel_time(time: system_storage::Timespec) -> Timespec {
+    Timespec {
+        tv_sec: time.sec,
+        tv_nsec: i64::from(time.nsec),
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct Vfs {
-    pub(crate) inodes: Inodes,
     mounts: Vec<Mount>,
     /// Mountpoint directories and the mount covering each.
     covered: BTreeMap<InodeId, MountId>,
@@ -278,6 +351,9 @@ pub(crate) struct Vfs {
     ptys: BTreeMap<u32, Weak<RefCell<Pty>>>,
     /// inotify watches and host subscriptions, and the events waiting for the kernel.
     pub(crate) watches: Watches,
+    /// The entry each inode that lost its last name while held had last; events on it still
+    /// name that entry, as a Linux dentry keeps its parent after unlink.
+    last_link: BTreeMap<InodeId, (InodeId, Vec<u8>)>,
 }
 
 /// Major number of pty slaves (`UNIX98_PTY_SLAVE_MAJOR`).
@@ -289,10 +365,14 @@ impl Vfs {
     /// The mount every path starts from.
     pub(crate) const ROOT_MOUNT: MountId = MountId(0);
 
-    /// Builds the boot namespace: `/`, `/tmp`, `/dev`, and `/proc`, seeded as [`seed`] lists.
-    pub(crate) fn new(now: Timespec) -> Self {
+    /// Builds the boot namespace on `root`: `/tmp` on `tmp`, `/dev` and `/proc` mounted over it,
+    /// and the entries [`seed`] lists that `root` lacks, so a persistent root keeps what it holds.
+    pub(crate) fn new(
+        now: Timespec,
+        root: Box<dyn FileStore>,
+        tmp: Box<dyn FileStore>,
+    ) -> Result<Self, SeedError> {
         let mut vfs = Self {
-            inodes: Inodes::default(),
             mounts: Vec::new(),
             covered: BTreeMap::new(),
             boot: now,
@@ -302,32 +382,29 @@ impl Vfs {
             sockfs: Self::ROOT_MOUNT,
             ptys: BTreeMap::new(),
             watches: Watches::default(),
+            last_link: BTreeMap::new(),
         };
-        let root = vfs.new_root(Fs::Memfs(Backing::Storage), 0o755, now);
-        vfs.inodes.acquire(root);
-        seed::populate(&mut vfs, now);
-        vfs.pipefs = vfs.push_mount(Fs::Pipefs, Vnode::Anon(AnonNode::Root));
-        vfs.anonfs = vfs.push_mount(Fs::AnonInodefs, Vnode::Anon(AnonNode::Root));
-        vfs.sockfs = vfs.push_mount(Fs::Sockfs, Vnode::Anon(AnonNode::Root));
-        vfs
+        let root = vfs.push_stored(Fs::Memfs(Backing::Storage), root);
+        vfs.acquire(Vnode::Inode(root));
+        seed::populate(&mut vfs, now, tmp)?;
+        vfs.pipefs = vfs.push_mount(Fs::Pipefs, Vnode::Anon(AnonNode::Root), None);
+        vfs.anonfs = vfs.push_mount(Fs::AnonInodefs, Vnode::Anon(AnonNode::Root), None);
+        vfs.sockfs = vfs.push_mount(Fs::Sockfs, Vnode::Anon(AnonNode::Root), None);
+        Ok(vfs)
     }
 
-    /// Allocates the root directory of a new stored filesystem and its mount entry.
-    fn new_root(&mut self, fs: Fs, perm: u32, now: Timespec) -> InodeId {
+    /// Adds a mount entry for a stored filesystem and returns its root.
+    fn push_stored(&mut self, fs: Fs, store: Box<dyn FileStore>) -> InodeId {
         let mount = MountId(u32::try_from(self.mounts.len()).expect("few mounts"));
-        let root = self
-            .inodes
-            .alloc(dir_inode(InodeId::UNSET, mount, perm, Cred::ROOT, now));
-        self.inodes
-            .get_mut(root)
-            .dir_mut()
-            .expect("roots are directories")
-            .parent = root;
-        self.push_mount(fs, Vnode::Inode(root));
+        let root = InodeId {
+            mount,
+            ino: Ino::ROOT,
+        };
+        self.push_mount(fs, Vnode::Inode(root), Some(Store(store)));
         root
     }
 
-    fn push_mount(&mut self, fs: Fs, root: Vnode) -> MountId {
+    fn push_mount(&mut self, fs: Fs, root: Vnode, store: Option<Store>) -> MountId {
         let id = MountId(u32::try_from(self.mounts.len()).expect("few mounts"));
         self.mounts.push(Mount {
             fs,
@@ -337,24 +414,45 @@ impl Vfs {
                 major: 0,
                 minor: id.0 + 1,
             },
+            store,
         });
         id
     }
 
-    /// Mounts a new filesystem on the directory `at`; stored filesystems get a root with `perm`.
-    pub(crate) fn mount(&mut self, at: InodeId, fs: Fs, perm: u32, now: Timespec) -> MountId {
+    /// Mounts a new filesystem on the directory `at`; a stored filesystem gets `store`, or an
+    /// empty memory store, with its root's mode set to `perm`.
+    pub(crate) fn mount(
+        &mut self,
+        at: InodeId,
+        fs: Fs,
+        perm: u32,
+        now: Timespec,
+        store: Option<Box<dyn FileStore>>,
+    ) -> MountId {
         let root = match fs {
             Fs::Memfs(_) | Fs::Devtmpfs => {
-                let root = self.new_root(fs, perm, now);
-                self.inodes.acquire(root);
-                self.inodes.get(root).mount
+                let store =
+                    store.unwrap_or_else(|| Box::new(MemStore::with_root(perm, stored_time(now))));
+                let root = self.push_stored(fs, store);
+                if self.inode_attr(root).perm != perm {
+                    let stamp = Some(stored_time(now));
+                    let set = SetAttr {
+                        perm: Some(perm),
+                        atime: stamp,
+                        mtime: stamp,
+                        ..SetAttr::default()
+                    };
+                    self.set_attr(root, set, now);
+                }
+                self.acquire(Vnode::Inode(root));
+                root.mount
             }
-            Fs::Proc => self.push_mount(fs, Vnode::Proc(ProcNode::Root)),
+            Fs::Proc => self.push_mount(fs, Vnode::Proc(ProcNode::Root), None),
             Fs::Pipefs | Fs::AnonInodefs | Fs::Sockfs => {
                 unreachable!("pseudo filesystems have no mountpoint")
             }
         };
-        self.inodes.acquire(at);
+        self.acquire(Vnode::Inode(at));
         self.mounts[index(root)].mountpoint = Some(at);
         self.covered.insert(at, root);
         root
@@ -362,16 +460,19 @@ impl Vfs {
 
     /// Creates a pty with the lowest free index and its `/dev/pts/N` node, owned by `cred`'s
     /// user and the `tty` group with mode 0620, as devpts mounted with `gid=5,mode=620` does.
+    ///
+    /// # Errors
+    /// The errno creating the node failed with.
     pub(crate) fn new_pty(
         &mut self,
         cred: Cred,
         now: Timespec,
         build: impl FnOnce(u32, InodeId) -> Pty,
-    ) -> Rc<RefCell<Pty>> {
+    ) -> Result<Rc<RefCell<Pty>>, Errno> {
         let index = (0..)
             .find(|index| !self.ptys.contains_key(index))
             .expect("a free pty index");
-        let (dir, _) = seed::parent(self, "/dev/pts/x");
+        let (dir, _) = seed::parent(self, "/dev/pts/x")?;
         let owner = Cred {
             uid: cred.uid,
             gid: TTY_GROUP,
@@ -387,10 +488,10 @@ impl Vfs {
             0o620,
             owner,
             now,
-        );
+        )?;
         let pty = Rc::new(RefCell::new(build(index, node)));
         self.ptys.insert(index, Rc::downgrade(&pty));
-        pty
+        Ok(pty)
     }
 
     /// The open pty `index`.
@@ -401,10 +502,13 @@ impl Vfs {
     /// Forgets pty `index` and removes `/dev/pts/N`, as devpts does when the master closes.
     pub(crate) fn remove_pty(&mut self, index: u32) {
         if self.ptys.remove(&index).is_some() {
-            let (dir, _) = seed::parent(self, "/dev/pts/x");
+            let Ok((dir, _)) = seed::parent(self, "/dev/pts/x") else {
+                return;
+            };
             let name = index.to_string().into_bytes();
             if self.entry(dir, &name).is_some() {
-                self.remove_entry(dir, &name, self.boot);
+                self.remove_entry(dir, &name, self.boot)
+                    .expect("devtmpfs removes in memory");
             }
         }
     }
@@ -435,7 +539,7 @@ impl Vfs {
 
     pub(crate) fn mount_of(&self, node: Vnode) -> MountId {
         match node {
-            Vnode::Inode(id) => self.inode(id).mount,
+            Vnode::Inode(id) => id.mount,
             Vnode::Proc(_) => self.proc_mount(),
             Vnode::Anon(AnonNode::Pipe(_)) => self.pipefs,
             Vnode::Anon(AnonNode::Socket(_)) => self.sockfs,
@@ -468,26 +572,35 @@ impl Vfs {
         }
     }
 
-    pub(crate) fn inode(&self, id: InodeId) -> &Inode {
-        self.inodes.get(id)
+    fn store(&self, mount: MountId) -> &dyn FileStore {
+        self.mounts[index(mount)]
+            .store
+            .as_ref()
+            .map(|store| store.0.as_ref())
+            .expect("stored inodes live on stored mounts")
     }
 
-    pub(crate) fn inode_mut(&mut self, id: InodeId) -> &mut Inode {
-        self.inodes.get_mut(id)
+    fn store_mut(&mut self, mount: MountId) -> &mut dyn FileStore {
+        self.mounts[index(mount)]
+            .store
+            .as_mut()
+            .map(|store| store.0.as_mut())
+            .expect("stored inodes live on stored mounts")
+    }
+
+    /// Whether the inode still exists: named by an entry or held.
+    pub(crate) fn exists(&self, id: InodeId) -> bool {
+        self.store(id.mount).attr(id.ino).is_ok()
     }
 
     pub(crate) fn inode_attr(&self, id: InodeId) -> Attr {
-        let inode = self.inode(id);
-        let size = inode.size();
-        let (kind, rdev) = match &inode.node {
-            Node::File(_) => (FileType::Regular, DevNumber::NONE),
-            Node::Dir(_) => (FileType::Directory, DevNumber::NONE),
-            Node::Symlink(_) => (FileType::Symlink, DevNumber::NONE),
-            Node::CharDev(number) => (FileType::CharDev, *number),
-            Node::Socket => (FileType::Socket, DevNumber::NONE),
-        };
+        let stored = self
+            .store(id.mount)
+            .attr(id.ino)
+            .unwrap_or_else(|_| panic!("inode {id:?} is referenced but missing"));
+        let kind = FileType::stored(stored.kind);
         let blocks = match kind {
-            FileType::Regular | FileType::Symlink => size.div_ceil(4096) * 8,
+            FileType::Regular | FileType::Symlink => stored.size.div_ceil(4096) * 8,
             FileType::Directory
             | FileType::CharDev
             | FileType::Fifo
@@ -496,27 +609,34 @@ impl Vfs {
         };
         Attr {
             kind,
-            perm: inode.perm,
-            uid: inode.uid,
-            gid: inode.gid,
-            nlink: inode.nlink,
-            size,
+            perm: stored.perm,
+            uid: stored.uid,
+            gid: stored.gid,
+            nlink: stored.nlink,
+            size: stored.size,
             blocks,
             blksize: 4096,
-            rdev,
+            rdev: DevNumber::decode(stored.rdev),
             ino: id.as_u64(),
-            mount: inode.mount,
-            atime: inode.atime,
-            mtime: inode.mtime,
-            ctime: inode.ctime,
-            btime: inode.btime,
+            mount: id.mount,
+            atime: kernel_time(stored.atime),
+            mtime: kernel_time(stored.mtime),
+            ctime: kernel_time(stored.ctime),
+            btime: kernel_time(stored.btime),
         }
+    }
+
+    pub(crate) fn is_dir(&self, id: InodeId) -> bool {
+        self.inode_attr(id).is_dir()
     }
 
     /// Keeps a node alive for an open file or a working directory.
     pub(crate) fn acquire(&mut self, node: Vnode) {
         match node {
-            Vnode::Inode(id) => self.inodes.acquire(id),
+            Vnode::Inode(id) => self
+                .store_mut(id.mount)
+                .retain(id.ino)
+                .expect("a held inode exists"),
             Vnode::Anon(anon) => self.acquire_anon(anon),
             Vnode::Proc(_) => {}
         }
@@ -526,8 +646,11 @@ impl Vfs {
     pub(crate) fn release(&mut self, node: Vnode) {
         match node {
             Vnode::Inode(id) => {
-                self.inodes.release(id);
-                self.reap();
+                let freed = self
+                    .store_mut(id.mount)
+                    .release(id.ino)
+                    .expect("a released inode was held");
+                self.reap(id.mount, freed);
             }
             Vnode::Anon(anon) => self.release_anon(anon),
             Vnode::Proc(_) => {}
@@ -540,16 +663,51 @@ impl Vfs {
     }
 
     pub(crate) fn mem_parent(&self, dir: InodeId) -> InodeId {
-        self.inode(dir)
-            .dir()
-            .expect("mem_parent takes a directory")
-            .parent
+        InodeId {
+            mount: dir.mount,
+            ino: self
+                .store(dir.mount)
+                .parent(dir.ino)
+                .expect("mem_parent takes a directory"),
+        }
     }
 
     pub(crate) fn entry(&self, dir: InodeId, name: &[u8]) -> Option<InodeId> {
-        self.inode(dir)
-            .dir()
-            .and_then(|dir| dir.entries.get(name).copied())
+        let ino = self.store(dir.mount).lookup(dir.ino, name).ok()?;
+        Some(InodeId {
+            mount: dir.mount,
+            ino,
+        })
+    }
+
+    /// Whether the directory `dir` has no entries.
+    pub(crate) fn dir_is_empty(&self, dir: InodeId) -> bool {
+        self.store(dir.mount)
+            .read_dir(dir.ino, None, 1)
+            .is_ok_and(|entries| entries.is_empty())
+    }
+
+    /// A symlink's target, or `None` for any other inode.
+    pub(crate) fn symlink_target(&self, id: InodeId) -> Option<Vec<u8>> {
+        self.store(id.mount).readlink(id.ino).ok()
+    }
+
+    /// Every entry naming `id`, as `(directory, name)`.
+    pub(crate) fn links(&self, id: InodeId) -> Vec<(InodeId, Vec<u8>)> {
+        self.store(id.mount)
+            .links(id.ino)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(dir, name)| {
+                (
+                    InodeId {
+                        mount: id.mount,
+                        ino: dir,
+                    },
+                    name,
+                )
+            })
+            .collect()
     }
 
     /// Returns whether `ancestor` is `dir` or one of its parents within one filesystem.
@@ -567,6 +725,9 @@ impl Vfs {
     }
 
     /// Adds a new inode under `parent` and returns it.
+    ///
+    /// # Errors
+    /// The errno the store failed with.
     pub(crate) fn create(
         &mut self,
         parent: InodeId,
@@ -575,114 +736,91 @@ impl Vfs {
         perm: u32,
         cred: Cred,
         now: Timespec,
-    ) -> InodeId {
-        let mount = self.inode(parent).mount;
-        let inode = match kind {
-            Kind::Dir => {
-                self.inodes.acquire(parent);
-                self.inode_mut(parent).nlink += 1;
-                dir_inode(parent, mount, perm, cred, now)
-            }
-            Kind::File(bytes) => leaf(Node::File(bytes), mount, perm, cred, now),
-            Kind::Symlink(target) => leaf(Node::Symlink(target), mount, perm, cred, now),
-            Kind::CharDev(number) => leaf(Node::CharDev(number), mount, perm, cred, now),
-            Kind::Socket => leaf(Node::Socket, mount, perm, cred, now),
+    ) -> Result<InodeId, Errno> {
+        let isdir = if kind == Kind::Dir {
+            inotify::IN_ISDIR
+        } else {
+            0
         };
-        let id = self.inodes.alloc(inode);
-        self.insert_entry(parent, name.clone(), id, now);
-        self.notify_name(parent, &name, inotify::IN_CREATE | self.isdir(id), 0);
-        id
+        let node = NewInode {
+            kind: kind.node(),
+            perm,
+            uid: cred.uid,
+            gid: cred.gid,
+        };
+        let ino = self
+            .store_mut(parent.mount)
+            .create(parent.ino, &name, node, stored_time(now))
+            .map_err(store_errno)?;
+        self.notify_name(parent, &name, inotify::IN_CREATE | isdir, 0);
+        Ok(InodeId {
+            mount: parent.mount,
+            ino,
+        })
     }
 
     /// Adds a hard link to an existing non-directory inode.
-    pub(crate) fn link(&mut self, parent: InodeId, name: Vec<u8>, target: InodeId, now: Timespec) {
-        let inode = self.inode_mut(target);
-        inode.nlink += 1;
-        inode.ctime = now;
-        self.insert_entry(parent, name.clone(), target, now);
+    ///
+    /// # Errors
+    /// The errno the store failed with.
+    pub(crate) fn link(
+        &mut self,
+        parent: InodeId,
+        name: Vec<u8>,
+        target: InodeId,
+        now: Timespec,
+    ) -> Result<(), Errno> {
+        self.store_mut(parent.mount)
+            .link(parent.ino, &name, target.ino, stored_time(now))
+            .map_err(store_errno)?;
         self.notify_inode(
             Vnode::Inode(target),
             inotify::IN_ATTRIB | self.isdir(target),
         );
         self.notify_name(parent, &name, inotify::IN_CREATE, 0);
+        Ok(())
     }
 
-    fn insert_entry(&mut self, parent: InodeId, name: Vec<u8>, id: InodeId, now: Timespec) {
-        let dir = self.inode_mut(parent);
-        dir.mtime = now;
-        dir.ctime = now;
-        dir.dir_mut()
-            .expect("entries live in directories")
-            .entries
-            .insert(name.clone(), id);
-        let inode = self.inode_mut(id);
-        inode.links.push((parent, name));
-        inode.last_link = None;
-    }
-
-    fn take_entry(&mut self, parent: InodeId, name: &[u8], now: Timespec) -> InodeId {
-        let dir = self.inode_mut(parent);
-        dir.mtime = now;
-        dir.ctime = now;
-        let id = dir
-            .dir_mut()
-            .expect("entries live in directories")
-            .entries
-            .remove(name)
-            .expect("entry exists");
-        let inode = self.inode_mut(id);
-        inode.ctime = now;
-        let at = inode
-            .links
-            .iter()
-            .position(|(dir, link)| *dir == parent && link == name)
-            .expect("entries are recorded as links");
-        let link = inode.links.swap_remove(at);
-        if inode.links.is_empty() {
-            inode.last_link = Some(link);
+    /// Notes the entry an inode that is still held just lost as its last.
+    fn remember_last_link(&mut self, id: InodeId, entry: (InodeId, &[u8])) {
+        if self.exists(id) && self.links(id).is_empty() {
+            self.last_link.insert(id, (entry.0, entry.1.to_vec()));
         }
-        id
     }
 
     /// Removes the entry `name` from `parent`, dropping the link it held.
-    pub(crate) fn remove_entry(&mut self, parent: InodeId, name: &[u8], now: Timespec) {
-        let id = self.take_entry(parent, name, now);
+    ///
+    /// # Errors
+    /// The errno the store failed with.
+    pub(crate) fn remove_entry(
+        &mut self,
+        parent: InodeId,
+        name: &[u8],
+        now: Timespec,
+    ) -> Result<(), Errno> {
+        let id = self.entry(parent, name).ok_or(Errno::ENOENT)?;
         let isdir = self.isdir(id);
+        let store = self.store_mut(parent.mount);
+        let freed = if isdir == 0 {
+            store.unlink(parent.ino, name, stored_time(now))
+        } else {
+            store.rmdir(parent.ino, name, stored_time(now))
+        }
+        .map_err(store_errno)?;
+        self.remember_last_link(id, (parent, name));
         if isdir == 0 {
             self.notify_inode(Vnode::Inode(id), inotify::IN_ATTRIB);
         }
-        self.drop_link(parent, id);
-        self.inodes.free_if_unused(id);
-        self.reap();
+        self.reap(parent.mount, freed);
         self.notify_name(parent, name, inotify::IN_DELETE | isdir, 0);
-    }
-
-    /// Drops the link count an entry of `id` in `parent` held.
-    fn drop_link(&mut self, parent: InodeId, id: InodeId) {
-        let inode = self.inode_mut(id);
-        if inode.is_dir() {
-            inode.nlink = 0;
-            self.inode_mut(parent).nlink -= 1;
-        } else {
-            inode.nlink -= 1;
-        }
-    }
-
-    /// Moves a directory's `..` from `from` to `to`, adjusting both link counts.
-    fn reparent(&mut self, id: InodeId, from: InodeId, to: InodeId) {
-        if !self.inode(id).is_dir() || from == to {
-            return;
-        }
-        self.inode_mut(from).nlink -= 1;
-        self.inode_mut(to).nlink += 1;
-        self.inodes.acquire(to);
-        self.inode_mut(id).dir_mut().expect("checked above").parent = to;
-        self.inodes.release(from);
-        self.reap();
+        Ok(())
     }
 
     /// Moves `old_name` in `old_parent` to `new_name` in `new_parent`, replacing any target the
     /// caller already checked.
+    ///
+    /// # Errors
+    /// The errno the store failed with.
     pub(crate) fn rename(
         &mut self,
         old_parent: InodeId,
@@ -690,30 +828,38 @@ impl Vfs {
         new_parent: InodeId,
         new_name: Vec<u8>,
         now: Timespec,
-    ) {
-        let target = self.entry(new_parent, &new_name);
-        if let Some(target) = target {
-            self.take_entry(new_parent, &new_name, now);
-            self.drop_link(new_parent, target);
+    ) -> Result<(), Errno> {
+        let id = self.entry(old_parent, old_name).ok_or(Errno::ENOENT)?;
+        let target = self
+            .entry(new_parent, &new_name)
+            .map(|target| (target, self.isdir(target)));
+        let freed = self
+            .store_mut(old_parent.mount)
+            .rename(
+                old_parent.ino,
+                old_name,
+                new_parent.ino,
+                &new_name,
+                RenameMode::Replace,
+                stored_time(now),
+            )
+            .map_err(store_errno)?;
+        if let Some((target, _)) = target {
+            self.remember_last_link(target, (new_parent, &new_name));
         }
-        let id = self.take_entry(old_parent, old_name, now);
-        self.reparent(id, old_parent, new_parent);
-        self.insert_entry(new_parent, new_name.clone(), id, now);
         self.notify_move(id, (old_parent, old_name), (new_parent, &new_name));
-        if let Some(target) = target {
-            self.notify_inode(
-                Vnode::Inode(target),
-                inotify::IN_ATTRIB | self.isdir(target),
-            );
+        if let Some((target, isdir)) = target {
+            self.notify_inode(Vnode::Inode(target), inotify::IN_ATTRIB | isdir);
         }
         self.notify_inode(Vnode::Inode(id), inotify::IN_MOVE_SELF);
-        if let Some(target) = target {
-            self.inodes.free_if_unused(target);
-            self.reap();
-        }
+        self.reap(old_parent.mount, freed);
+        Ok(())
     }
 
     /// Swaps two existing entries the caller already checked.
+    ///
+    /// # Errors
+    /// The errno the store failed with.
     pub(crate) fn exchange(
         &mut self,
         old_parent: InodeId,
@@ -721,115 +867,107 @@ impl Vfs {
         new_parent: InodeId,
         new_name: &[u8],
         now: Timespec,
-    ) {
-        let old = self.take_entry(old_parent, old_name, now);
-        let new = self.take_entry(new_parent, new_name, now);
-        self.reparent(old, old_parent, new_parent);
-        self.reparent(new, new_parent, old_parent);
-        self.insert_entry(old_parent, old_name.to_vec(), new, now);
-        self.insert_entry(new_parent, new_name.to_vec(), old, now);
+    ) -> Result<(), Errno> {
+        let old = self.entry(old_parent, old_name).ok_or(Errno::ENOENT)?;
+        let new = self.entry(new_parent, new_name).ok_or(Errno::ENOENT)?;
+        self.store_mut(old_parent.mount)
+            .rename(
+                old_parent.ino,
+                old_name,
+                new_parent.ino,
+                new_name,
+                RenameMode::Exchange,
+                stored_time(now),
+            )
+            .map_err(store_errno)?;
         self.notify_move(old, (old_parent, old_name), (new_parent, new_name));
         self.notify_inode(Vnode::Inode(old), inotify::IN_MOVE_SELF);
         self.notify_move(new, (new_parent, new_name), (old_parent, old_name));
         self.notify_inode(Vnode::Inode(new), inotify::IN_MOVE_SELF);
+        Ok(())
     }
 
-    /// Returns the name `id` has in `parent`.
-    fn name_in(&self, parent: InodeId, id: InodeId) -> Option<&[u8]> {
-        self.inode(parent)
-            .dir()?
-            .entries
-            .iter()
-            .find(|(_, child)| **child == id)
-            .map(|(name, _)| name.as_slice())
+    /// Reads file bytes at `off`; zero at or past the end.
+    ///
+    /// # Errors
+    /// `EIO` when the device fails.
+    pub(crate) fn read(&mut self, id: InodeId, off: u64, buf: &mut [u8]) -> Result<usize, Errno> {
+        self.store_mut(id.mount)
+            .read(id.ino, off, buf)
+            .map_err(store_errno)
     }
 
-    /// Finds a directory holding a link to the non-directory `id`, searching its filesystem.
-    fn find_parent(&self, id: InodeId) -> Option<InodeId> {
-        let Vnode::Inode(root) = self.mounts[index(self.inode(id).mount)].root else {
-            return None;
-        };
-        let mut pending = vec![root];
-        while let Some(dir) = pending.pop() {
-            for child in self.inode(dir).dir()?.entries.values() {
-                if *child == id {
-                    return Some(dir);
-                }
-                if self.inode(*child).is_dir() {
-                    pending.push(*child);
-                }
-            }
-        }
-        None
+    /// Writes all of `data` at `off`, growing the file, and stamps `mtime` and `ctime`.
+    ///
+    /// # Errors
+    /// `ENOSPC` when memory or the device is full, `EIO` when the device fails.
+    pub(crate) fn write(
+        &mut self,
+        id: InodeId,
+        off: u64,
+        data: &[u8],
+        now: Timespec,
+    ) -> Result<(), Errno> {
+        self.store_mut(id.mount)
+            .write(id.ino, off, data, stored_time(now))
+            .map_err(store_errno)
+    }
+
+    /// Cuts or zero-extends a file to `len` bytes and stamps `mtime` and `ctime`.
+    ///
+    /// # Errors
+    /// `ENOSPC` when memory cannot hold the bytes.
+    pub(crate) fn truncate(&mut self, id: InodeId, len: u64, now: Timespec) -> Result<(), Errno> {
+        self.store_mut(id.mount)
+            .truncate(id.ino, len, stored_time(now))
+            .map_err(store_errno)
+    }
+
+    /// Changes the attributes `set` names and stamps `ctime`.
+    pub(crate) fn set_attr(&mut self, id: InodeId, set: SetAttr, now: Timespec) {
+        self.store_mut(id.mount)
+            .set_attr(id.ino, set, stored_time(now))
+            .expect("setting attributes of a live inode is in memory");
     }
 
     /// Bytes stored in regular files and symlinks of one mount.
     pub(crate) fn used_bytes(&self, mount: MountId) -> u64 {
-        self.inodes
-            .iter()
-            .filter(|inode| inode.mount == mount)
-            .map(|inode| match &inode.node {
-                Node::File(bytes) | Node::Symlink(bytes) => bytes.len() as u64,
-                Node::Dir(_) | Node::CharDev(_) | Node::Socket => 0,
-            })
-            .sum()
+        self.store(mount).usage().bytes
     }
 
     /// Inodes of one mount.
     pub(crate) fn inode_count(&self, mount: MountId) -> u64 {
-        self.inodes
-            .iter()
-            .filter(|inode| inode.mount == mount)
-            .count() as u64
+        self.store(mount).usage().inodes
     }
-}
 
-impl DevNumber {
-    /// Device number 0:0, carried by every node that is not a device.
-    pub(crate) const NONE: Self = Self { major: 0, minor: 0 };
+    /// Makes every change to the filesystems the host stores durable.
+    ///
+    /// # Errors
+    /// `EIO` when the device fails.
+    pub(crate) fn commit(&mut self) -> Result<(), Errno> {
+        self.persistent().commit().map_err(store_errno)
+    }
+
+    /// Whether the filesystems the host stores hold changes not yet durable.
+    pub(crate) fn uncommitted(&self) -> bool {
+        self.store(Self::ROOT_MOUNT).dirty()
+    }
+
+    /// Commits, then runs one bounded step of the store's upkeep; `true` when more remains.
+    ///
+    /// # Errors
+    /// `EIO` when the device fails.
+    pub(crate) fn maintain(&mut self) -> Result<bool, Errno> {
+        Ok(self.persistent().maintain().map_err(store_errno)?.more)
+    }
+
+    fn persistent(&mut self) -> &mut dyn FileStore {
+        self.store_mut(Self::ROOT_MOUNT)
+    }
 }
 
 fn index(id: MountId) -> usize {
     usize::try_from(id.0).expect("u32 fits in usize")
-}
-
-fn dir_inode(parent: InodeId, mount: MountId, perm: u32, cred: Cred, now: Timespec) -> Inode {
-    Inode {
-        node: Node::Dir(Dir {
-            entries: BTreeMap::new(),
-            parent,
-        }),
-        mount,
-        perm,
-        uid: cred.uid,
-        gid: cred.gid,
-        nlink: 2,
-        atime: now,
-        mtime: now,
-        ctime: now,
-        btime: now,
-        refs: 0,
-        links: Vec::new(),
-        last_link: None,
-    }
-}
-
-fn leaf(node: Node, mount: MountId, perm: u32, cred: Cred, now: Timespec) -> Inode {
-    Inode {
-        node,
-        mount,
-        perm,
-        uid: cred.uid,
-        gid: cred.gid,
-        nlink: 1,
-        atime: now,
-        mtime: now,
-        ctime: now,
-        btime: now,
-        refs: 0,
-        links: Vec::new(),
-        last_link: None,
-    }
 }
 
 /// Read-only view for resolving paths as one process: the namespace plus the process table
@@ -907,10 +1045,10 @@ impl Walker<'_> {
 
     pub(crate) fn link(&self, node: Vnode) -> Option<Result<Link, Errno>> {
         match node {
-            Vnode::Inode(id) => match &self.vfs.inode(id).node {
-                Node::Symlink(target) => Some(Ok(Link::Path(target.clone()))),
-                Node::File(_) | Node::Dir(_) | Node::CharDev(_) | Node::Socket => None,
-            },
+            Vnode::Inode(id) => self
+                .vfs
+                .symlink_target(id)
+                .map(|target| Ok(Link::Path(target))),
             Vnode::Proc(node) => self.proc_link(node),
             Vnode::Anon(_) => None,
         }
@@ -1040,14 +1178,15 @@ impl Walker<'_> {
         let mut entries = vec![dot(b".", dir), dot(b"..", parent)];
         match dir {
             Vnode::Inode(id) => {
-                let stored = self.vfs.inode(id).dir().expect("listing a directory");
-                entries.extend(stored.entries.iter().map(|(name, child)| {
-                    let attr = self.vfs.inode_attr(*child);
-                    DirEntry {
-                        name: name.clone(),
-                        ino: attr.ino,
-                        kind: attr.kind,
-                    }
+                let stored = self
+                    .vfs
+                    .store(id.mount)
+                    .read_dir(id.ino, None, usize::MAX)
+                    .expect("listing a directory");
+                entries.extend(stored.into_iter().map(|entry| DirEntry {
+                    name: entry.name,
+                    ino: entry.ino.0,
+                    kind: FileType::stored(entry.kind),
                 }));
             }
             Vnode::Proc(node) => entries.extend(self.proc_list(node)),
@@ -1070,16 +1209,9 @@ impl Walker<'_> {
             }
             match current {
                 Vnode::Inode(id) => {
-                    let inode = self.vfs.inode(id);
-                    if inode.nlink == 0 {
-                        return Err(Errno::ENOENT);
-                    }
-                    let parent = match inode.dir() {
-                        Some(dir) => dir.parent,
-                        None => self.vfs.find_parent(id).ok_or(Errno::ENOENT)?,
-                    };
-                    let name = self.vfs.name_in(parent, id).ok_or(Errno::ENOENT)?;
-                    parts.push(name.to_vec());
+                    let (parent, name) =
+                        self.vfs.links(id).into_iter().next().ok_or(Errno::ENOENT)?;
+                    parts.push(name);
                     current = Vnode::Inode(parent);
                 }
                 Vnode::Proc(proc) => {
@@ -1111,46 +1243,54 @@ mod tests {
         tv_nsec: 0,
     };
 
+    fn boot() -> Vfs {
+        Vfs::new(NOW, Box::new(MemStore::new()), Box::new(MemStore::new()))
+            .expect("seeding memory succeeds")
+    }
+
     fn root(vfs: &Vfs) -> InodeId {
         vfs.root().inode().expect("stored root")
     }
 
     #[test]
     fn unlinked_inode_is_freed_on_last_release() {
-        let mut vfs = Vfs::new(NOW);
-        let file = vfs.create(
-            root(&vfs),
-            b"f".to_vec(),
-            Kind::File(Vec::new()),
-            0o644,
-            Cred::USER,
-            NOW,
-        );
-        vfs.inodes.acquire(file);
-        vfs.remove_entry(root(&vfs), b"f", NOW);
-        assert!(vfs.inodes.contains(file), "open file survives unlink");
-        vfs.inodes.release(file);
-        assert!(!vfs.inodes.contains(file), "last close frees it");
+        let mut vfs = boot();
+        let file = vfs
+            .create(
+                root(&vfs),
+                b"f".to_vec(),
+                Kind::File,
+                0o644,
+                Cred::USER,
+                NOW,
+            )
+            .unwrap();
+        vfs.acquire(Vnode::Inode(file));
+        vfs.remove_entry(root(&vfs), b"f", NOW).unwrap();
+        assert!(vfs.exists(file), "open file survives unlink");
+        vfs.release(Vnode::Inode(file));
+        assert!(!vfs.exists(file), "last close frees it");
     }
 
     #[test]
     fn removed_directory_keeps_its_parent_until_freed() {
-        let mut vfs = Vfs::new(NOW);
-        let outer = vfs.create(root(&vfs), b"a".to_vec(), Kind::Dir, 0o755, Cred::USER, NOW);
-        let inner = vfs.create(outer, b"b".to_vec(), Kind::Dir, 0o755, Cred::USER, NOW);
-        vfs.inodes.acquire(inner);
-        vfs.remove_entry(outer, b"b", NOW);
-        vfs.remove_entry(root(&vfs), b"a", NOW);
+        let mut vfs = boot();
+        let outer = vfs
+            .create(root(&vfs), b"a".to_vec(), Kind::Dir, 0o755, Cred::USER, NOW)
+            .unwrap();
+        let inner = vfs
+            .create(outer, b"b".to_vec(), Kind::Dir, 0o755, Cred::USER, NOW)
+            .unwrap();
+        vfs.acquire(Vnode::Inode(inner));
+        vfs.remove_entry(outer, b"b", NOW).unwrap();
+        vfs.remove_entry(root(&vfs), b"a", NOW).unwrap();
         assert_eq!(
             vfs.mem_parent(inner),
             outer,
             "a removed cwd still resolves .."
         );
-        assert!(vfs.inodes.contains(outer));
-        vfs.inodes.release(inner);
-        assert!(
-            !vfs.inodes.contains(inner) && !vfs.inodes.contains(outer),
-            "both freed"
-        );
+        assert!(vfs.exists(outer));
+        vfs.release(Vnode::Inode(inner));
+        assert!(!vfs.exists(inner) && !vfs.exists(outer), "both freed");
     }
 }

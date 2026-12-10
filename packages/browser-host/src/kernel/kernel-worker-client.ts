@@ -1,7 +1,8 @@
 import type { KernelServerStats, OpenedChannel, TaskId } from "../../../protocol/src/kernel-channel/index.ts";
-import { parseCounts, parseEvent, parseOpened, parseSnapshot, parseStats } from "./kernel-worker-protocol.ts";
-import type { KernelCommand, KernelWasmSource, RunnerConfig } from "./kernel-worker-protocol.ts";
+import { parseCounts, parseEvent, parseOpened, parseSnapshot, parseStats, parseStorageStats } from "./kernel-worker-protocol.ts";
+import type { KernelCommand, KernelWasmSource, RunnerConfig, StorageConfig, StorageStats } from "./kernel-worker-protocol.ts";
 import type { InotifyEvent } from "../../../protocol/src/sys/socket.ts";
+import { KernelBootError } from "./kernel-module.ts";
 import type { PortEvent } from "./kernel-module.ts";
 import type { ProcessSnapshot } from "./process-host.ts";
 
@@ -55,21 +56,48 @@ export class KernelWorkerClient {
       if (pending === undefined) return;
       this.#pending.delete(event.id);
       if (event.ok) pending.resolve(event.value);
+      else if (event.failure !== undefined) pending.reject(new KernelBootError(event.failure, event.message));
       else pending.reject(new KernelWorkerError(event.message));
     });
   }
 
   /**
    * With `runner`, `nuriteo_spawn` starts each child in a worker running `runner.entry`, and each
-   * of `runner.programs` (paths in `/bin` or `/usr/bin`) gets an executable placeholder.
+   * of `runner.programs` (paths in `/bin` or `/usr/bin`) gets an executable placeholder. With
+   * `storage`, `/` is the project's OPFS store, which the worker holds a Web Lock on.
+   *
+   * @throws `KernelBootError` when another tab holds the project (`held-elsewhere`) or its store
+   * cannot be opened.
    */
-  async boot(wasm: KernelWasmSource, options: { readonly cpuCount?: number; readonly runner?: RunnerConfig } = {}): Promise<void> {
+  async boot(
+    wasm: KernelWasmSource,
+    options: { readonly cpuCount?: number; readonly runner?: RunnerConfig; readonly storage?: StorageConfig } = {}
+  ): Promise<void> {
     await this.#request({
       kind: "boot",
       wasm,
       ...(options.cpuCount === undefined ? {} : { cpuCount: options.cpuCount }),
-      ...(options.runner === undefined ? {} : { runner: options.runner })
+      ...(options.runner === undefined ? {} : { runner: options.runner }),
+      ...(options.storage === undefined ? {} : { storage: options.storage })
     });
+  }
+
+  /** Commits `/` now. */
+  async sync(): Promise<void> {
+    await this.#request({ kind: "sync" });
+  }
+
+  /**
+   * Asks the worker to commit `/` whenever the page is hidden, the last moment a page that is
+   * closing still runs; the worker may be gone before it answers, so the commit timer stays the
+   * guarantee. Returns the function that stops asking.
+   */
+  syncOnPageHide(target: Pick<EventTarget, "addEventListener" | "removeEventListener"> = globalThis): () => void {
+    const hidden = (): void => {
+      this.sync().catch(() => undefined);
+    };
+    target.addEventListener("pagehide", hidden);
+    return () => target.removeEventListener("pagehide", hidden);
   }
 
   /** A new process under `parent` (default: init) with its own channel and no runner: the caller drives it. */
@@ -98,6 +126,11 @@ export class KernelWorkerClient {
 
   async stats(): Promise<KernelServerStats> {
     return parseStats(await this.#request({ kind: "stats" }));
+  }
+
+  /** The kernel's live heap and the device calls `/` made so far. */
+  async storageStats(): Promise<StorageStats> {
+    return parseStorageStats(await this.#request({ kind: "storage" }));
   }
 
   async stop(): Promise<void> {

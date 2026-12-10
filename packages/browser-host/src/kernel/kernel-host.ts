@@ -6,6 +6,7 @@ import type { InotifyEvent, SockAddr } from "../../../protocol/src/sys/socket.ts
 import { KernelModule, SLOT_NUMBER, SUBMIT_OUTCOME } from "./kernel-module.ts";
 import type { NetworkServices, Outbound, PortEvent, Reply } from "./kernel-module.ts";
 import type { ProcessServices } from "./process-image.ts";
+import type { StorageDevice } from "../storage-opfs/device.ts";
 
 export type { Outbound, PortEvent };
 
@@ -86,6 +87,8 @@ export type KernelHostOptions = {
   readonly onPortEvent?: (event: PortEvent) => void;
   /** Makes the relay for this kernel; without one, outbound connects fail with `ENETUNREACH`. */
   readonly relay?: (net: KernelNet) => NetRelay;
+  /** The device `/` persists on; without one `/` lives in kernel memory. */
+  readonly storage?: StorageDevice;
 };
 
 const { inotify: IN } = SYSCALL_FLAGS;
@@ -174,6 +177,7 @@ export class KernelHost implements KernelHandler<HostEvent> {
       cpuCount: options.cpuCount ?? navigator.hardwareConcurrency,
       memoryBytes: options.memoryBytes ?? 4n << 30n,
       ...(options.processes === undefined ? {} : { processes: options.processes }),
+      ...(options.storage === undefined ? {} : { storage: options.storage }),
       network
     });
     host = new KernelHost(module, options.onDeath);
@@ -210,6 +214,22 @@ export class KernelHost implements KernelHandler<HostEvent> {
     subscription.listeners.set(listener, mask);
     this.#subscriptions.set(id, subscription);
     return () => this.#unlisten(id, listener);
+  }
+
+  /**
+   * Commits `/` now, as `sync` does.
+   *
+   * @throws an `Error` with `errno` when the device failed; the changes stay pending.
+   */
+  sync(): void {
+    if (this.#dead) return;
+    const ret = this.#call(() => this.#module.sync());
+    if (ret < 0) throw Object.assign(new Error(`sync failed with errno ${-ret}`), { errno: -ret });
+  }
+
+  /** Live heap bytes of the kernel module. */
+  get heapBytes(): number {
+    return this.#module.heapBytes;
   }
 
   get dead(): boolean {

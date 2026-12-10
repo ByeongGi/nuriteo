@@ -7,6 +7,8 @@ type Mutant = { readonly name: string; readonly edits: readonly Edit[] };
 
 const store = `${import.meta.dirname}/src/store.rs`;
 const record = `${import.meta.dirname}/src/record.rs`;
+const tree = `${import.meta.dirname}/src/tree.rs`;
+const core = `${import.meta.dirname}/../system-core/src`;
 
 const mutants: readonly Mutant[] = [
   {
@@ -41,14 +43,14 @@ const mutants: readonly Mutant[] = [
         }
         self.emit_data();
         let freed = self.image.tree.apply(&op)?;
-        self.forget_inodes(freed);
+        let freed = self.forget_inodes(freed);
         if replaced.is_some() {
             self.log(&Record::Meta(MetaOp::Unlink { parent: to_parent, name: to_name.to_vec(), now }));
         }
         let ino = src.expect("looked up");
         self.log(&Record::Meta(MetaOp::Link { parent: to_parent, name: to_name.to_vec(), ino, now }));
         self.log(&Record::Meta(MetaOp::Unlink { parent: from_parent, name: from_name.to_vec(), now }));
-        Ok(())
+        Ok(freed)
     }`
       }
     ]
@@ -120,29 +122,67 @@ const mutants: readonly Mutant[] = [
       },
       {
         file: store,
-        find: "        self.emit_data();\n        let freed = self.image.tree.apply(&op)?;\n        self.forget_inodes(freed);\n        self.log(",
-        replace: "        let freed = self.image.tree.apply(&op)?;\n        self.forget_inodes(freed);\n        self.log("
+        find: "        self.emit_data();\n        let freed = self.image.tree.apply(&op)?;\n        let freed = self.forget_inodes(freed);\n        self.log(",
+        replace: "        let freed = self.image.tree.apply(&op)?;\n        let freed = self.forget_inodes(freed);\n        self.log("
       }
     ]
+  },
+  {
+    name: "rename leaves a moved file listed under its old directory",
+    edits: [{ file: tree, find: "            inode.parents.remove(from);\n            inode.parents.add(to);\n", replace: "" }]
+  },
+  {
+    name: "a removed directory held open does not keep its parent",
+    edits: [{ file: tree, find: "            if held {\n                p.refs += 1;\n            }\n", replace: "            let _ = held;\n" }]
+  },
+  {
+    name: "maintenance compacts every qualifying pack in one step",
+    edits: [{ file: store, find: "victims.get(..1).unwrap_or_default()", replace: "&victims" }]
+  },
+  {
+    name: "the kernel never arms the commit timer",
+    edits: [
+      {
+        file: `${core}/kernel.rs`,
+        find: "            self.upkeep = Some(crate::time::add(self.host.monotonic(), COMMIT_INTERVAL));\n",
+        replace: ""
+      }
+    ]
+  },
+  {
+    name: "a process exit does not commit",
+    edits: [{ file: `${core}/task/control.rs`, find: "        self.vfs.commit().ok();\n        self.notify_exit(pid, status);", replace: "        self.notify_exit(pid, status);" }]
+  },
+  {
+    name: "syncfs commits nothing",
+    edits: [{ file: `${core}/syscall/io.rs`, find: "        if self.vfs.mount_entry(mount).fs == Fs::Memfs(Backing::Storage) {\n            self.vfs.commit()?;\n        }", replace: "        let _ = mount;" }]
+  },
+  {
+    name: "seeding replaces entries the root already holds",
+    edits: [{ file: `${core}/vfs/seed.rs`, find: "        (_, Some(_)) => {}\n", replace: "        (Seed::File(_, _, contents), Some(file)) => {\n            vfs.truncate(file, 0, now)?;\n            vfs.write(file, 0, contents.as_bytes(), now)?;\n        }\n        (_, Some(_)) => {}\n" }]
   }
+];
+
+const CARGO_RUNS: readonly (readonly string[])[] = [
+  ["test", "--release", "-p", "system-storage"],
+  ["test", "--release", "-p", "system-core", "--features", "kernel", "--test", "reboot", "--test", "system", "--test", "programs"]
 ];
 
 function test(): { readonly ok: boolean; readonly failed: string; readonly why: string; readonly seconds: number } {
   const started = performance.now();
-  const run = spawnSync("cargo", ["test", "--release", "-p", "system-storage", ...process.argv.slice(2)], {
-    encoding: "utf8"
-  });
-  const output = `${run.stdout}\n${run.stderr}`;
+  const runs = CARGO_RUNS.map((args) => spawnSync("cargo", [...args, ...process.argv.slice(2)], { encoding: "utf8" }));
+  const run = { status: runs.every((one) => one.status === 0) ? 0 : 1 };
+  const output = runs.map((one) => `${one.stdout}\n${one.stderr}`).join("\n");
   const failed = [...output.matchAll(/^test (\S+) \.\.\. FAILED$/gm)].map((m) => m[1]).join(", ");
   const why = output.match(/panicked at [^\n]*\n([^\n]*)/)?.[1] ?? output.match(/^error(\[E\d+\])?: [^\n]*/m)?.[0] ?? "";
   return { ok: run.status === 0, failed, why: why.slice(0, 160), seconds: (performance.now() - started) / 1000 };
 }
 
 function clean(): boolean {
-  return spawnSync("git", ["diff", "--quiet", "--", import.meta.dirname]).status === 0;
+  return spawnSync("git", ["diff", "--quiet", "--", import.meta.dirname, core]).status === 0;
 }
 
-assert(clean(), "crates/system-storage has uncommitted changes; commit them before mutating");
+assert(clean(), "crates/system-storage or system-core has uncommitted changes; commit them before mutating");
 const baseline = test();
 assert(baseline.ok, `the suite fails before any mutation: ${baseline.failed} ${baseline.why}`);
 console.log(`baseline: green in ${baseline.seconds.toFixed(1)} s`);
@@ -177,6 +217,6 @@ try {
 } finally {
   restore();
 }
-assert(clean(), "crates/system-storage is back to its committed state");
+assert(clean(), "crates/system-storage and system-core are back to their committed state");
 console.log(`tree clean; ${mutants.length - survived} of ${mutants.length} mutants caught`);
 process.exitCode = survived === 0 ? 0 : 1;
