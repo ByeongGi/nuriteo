@@ -207,6 +207,15 @@ async function sleeping(pid: number): Promise<void> {
 }
 
 {
+  const configured = await bootMachine(undefined, undefined, { native: "compiled once", sizes: [1, 2] });
+  const child = await spawn(configured, ["shared"]);
+  assert.equal(await drain(configured, child.stdoutFd), '{"native":"compiled once","sizes":[1,2]}\n');
+  assert.deepEqual(await wait(configured, child.pid), { kind: "exited", code: 0 });
+  await shutdown(configured);
+  check("every process receives the runner configuration's shared value");
+}
+
+{
   const broken = await bootMachine(BROKEN_WORKER);
   const child = await spawn(broken, ["echo", "never"]);
   assert.deepEqual(await wait(broken, child.pid), { kind: "exited", code: 127 }, "a runner that failed to load counts as a failed start");

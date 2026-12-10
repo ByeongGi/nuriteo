@@ -152,10 +152,10 @@ function bootFailure(value: unknown): BootFailure | undefined {
 
 function runnerConfig(value: unknown): RunnerConfig {
   const record = fields(value);
-  const { entry, programs } = record;
+  const { entry, programs, shared } = record;
   if (typeof entry !== "string") throw new TypeError("runner needs an entry module URL");
   if (!Array.isArray(programs) || !programs.every((path) => typeof path === "string")) throw new TypeError("runner programs must be paths");
-  return { entry, programs };
+  return shared === undefined ? { entry, programs } : { entry, programs, shared };
 }
 
 export function parseSnapshot(value: unknown): ProcessSnapshot {

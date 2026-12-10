@@ -145,6 +145,12 @@ const clock: Program = ({ sys }) => {
 
 const quit: Program = () => 0;
 
+/** What the host's runner configuration shared with every process. */
+const shared: Program = ({ sys, shared: value }) => {
+  writeAll(sys, 1, `${JSON.stringify(value ?? null)}\n`);
+  return 0;
+};
+
 function setRaw(sys: Sys, raw: boolean): void {
   const termios = Termios.decode(sys.ioctl(0, "TCGETS"));
   const lflag = raw ? termios.c_lflag & ~(T.ICANON | T.ECHO) : termios.c_lflag | T.ICANON | T.ECHO;
@@ -195,5 +201,5 @@ const tty: Program = ({ sys, argv, signals }: ProgramContext) => {
 
 /** Built-ins by the path the kernel resolves them to. */
 export const PROGRAMS: ReadonlyMap<string, Program> = systemPrograms(
-  new Map(Object.entries({ echo, cat, yes, sleep, args, fail, vanish, block, survive, interrupted, tree, orphan, clock, quit, tty }).map(([name, program]) => [`${BIN}/${name}`, program]))
+  new Map(Object.entries({ echo, cat, yes, sleep, args, fail, vanish, block, survive, interrupted, tree, orphan, clock, quit, shared, tty }).map(([name, program]) => [`${BIN}/${name}`, program]))
 );
