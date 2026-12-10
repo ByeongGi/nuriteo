@@ -178,7 +178,7 @@ const vk = {
   async replay(): Promise<{ readonly requests: number; readonly cold: Record<string, number>; readonly warm: Record<string, number> }> {
     const { sys: target, host: recorded } = booted();
     const replayed = new ModuleHost({ files: asyncKernelFs(target), resolver: new Resolver() });
-    const pass = async () => {
+    const pass = async (): Promise<Record<string, number>> => {
       Object.assign(replayed.timings, { loads: 0, loadMs: 0, cacheHits: 0, readMs: 0, resolveMs: 0, transformMs: 0, readBytes: 0, servedBytes: 0 });
       const started = performance.now();
       for (const request of recorded.requests) await replayed.load(request);
@@ -212,8 +212,9 @@ const vk = {
     started = performance.now();
     await (await fetch(raw)).arrayBuffer();
     const fetchRawMs = performance.now() - started;
+    const fresh = new ModuleHost({ files: asyncKernelFs(booted().sys), resolver: new Resolver() });
     started = performance.now();
-    await helper.load({ pathname: module.pathname, search: "" });
+    await fresh.load({ pathname: module.pathname, search: "" });
     return { bytes: response.body.byteLength, helperRawMs, helperReadMs, fetchRawMs, helperModuleMs: performance.now() - started };
   },
 

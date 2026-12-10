@@ -135,15 +135,21 @@ try {
       const link = stat("linkMs");
       console.log(
         `SUMMARY ${graph} ${side}: link ${link.median} ms (min ${link.min}, max ${link.max}, n=${picked.length}, failures ${failures}); ` +
-          `medians: helper load sum ${stat("helperLoadMsSum").median}, read ${stat("readMsSum").median}, resolve ${stat("resolveMsSum").median}, transform ${stat("transformOnlyMsSum").median}, ` +
-          `sw respond sum ${stat("swRespondMsSum").median}, sw hop/request ${stat("swHopMsPerRequest").median} ms, requests ${stat("requests").median}, cache ${stat("cacheEntries").median} entries ${stat("cacheKB").median} KB, read ${stat("readKB").median} KB`
+          `requests ${stat("requests").median}, helper cache hits ${stat("cacheHits").median}, cache ${stat("cacheEntries").median} entries ${stat("cacheKB").median} KB for ${stat("readKB").median} KB read`
       );
     }
-    await measure(session, graph, entry, options, true, -3);
-    const replay = await page.evaluate(() => window.vk.replay());
-    const show = (pass: Record<string, number>) =>
-      `wall ${pass["wallMs"]?.toFixed(1)} ms = read ${pass["readMs"]?.toFixed(1)} + resolve ${pass["resolveMs"]?.toFixed(1)} + transform ${pass["transformOnlyMs"]?.toFixed(1)} + other; ${pass["cacheHits"]} cache hits`;
-    console.log(`REPLAY ${graph}: ${replay.requests} requests one at a time on the helper. cold: ${show(replay.cold)}. warm: ${show(replay.warm)}`);
+    const replays: Array<{ readonly requests: number; readonly cold: Record<string, number>; readonly warm: Record<string, number> }> = [];
+    for (let run = 0; run < RUNS; run += 1) {
+      await measure(session, graph, entry, options, true, -3);
+      replays.push(await page.evaluate(() => window.vk.replay()));
+    }
+    const replayStat = (pass: "cold" | "warm", key: string) => {
+      const value = median(replays.map((replay) => replay[pass][key] ?? Number.NaN));
+      return `${value.median.toFixed(1)} (${value.min.toFixed(1)}-${value.max.toFixed(1)})`;
+    };
+    const show = (pass: "cold" | "warm") =>
+      `wall ${replayStat(pass, "wallMs")} ms; read ${replayStat(pass, "readMs")}, resolve ${replayStat(pass, "resolveMs")}, transform ${replayStat(pass, "transformOnlyMs")}`;
+    console.log(`REPLAY ${graph}: ${replays[0]?.requests} requests one at a time on a fresh helper, n=${replays.length}, median (min-max). cold: ${show("cold")}. warm: ${show("warm")}`);
     const probeUrl = graph === "vite-8" ? `/__vfs${MOUNT}/vite/node_modules/vite/dist/node/index.js` : `/__vfs${MOUNT}/wide/m1.js`;
     const hop = await page.evaluate(([url, count]) => window.vk.hopProbe(url, count), [probeUrl, 200] as const);
     console.log(`HOP ${graph}: serial fetch through the service worker ${hop.fetchMs.toFixed(3)} ms per request, of which the helper ${hop.helperMs.toFixed(3)} ms (warm cache hit)`);
