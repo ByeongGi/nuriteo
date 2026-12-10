@@ -11,13 +11,13 @@ import type { BindingObject } from "../registry.ts";
 import { notImplemented } from "../registry.ts";
 import type { Runtime } from "../runtime.ts";
 import { requireBuiltin } from "../runtime.ts";
+import { FIRST_READ, READ_CHUNK, readWholeFile } from "../kernel.ts";
 import { bytesOf } from "./buffer.ts";
 
 const { open: O, at: AT, mode: S, dirent: DT, statx: STATX } = SYSCALL_FLAGS;
 
 export const STAT_FIELDS = 18;
 const STATX_WANTED = STATX.STATX_BASIC_STATS | STATX.STATX_BTIME;
-const READ_CHUNK = 1 << 20;
 const PATH_MAX = 4096;
 
 /** linux_dirent64.d_type to libuv's uv_dirent_type_t. */
@@ -187,11 +187,13 @@ export function fsBinding(rt: Runtime): BindingObject {
     };
   }
 
+  /** Reads to EOF, sizing each request by what fstat says is left (see FIRST_READ). */
   function readAll(fd: number): Uint8Array {
     const chunks: Uint8Array[] = [];
     let total = 0;
+    const size = sys.fstat(fd).st_size;
     for (;;) {
-      const chunk = sys.read(fd, READ_CHUNK);
+      const chunk = sys.read(fd, size > total ? Math.min(size - total, READ_CHUNK) : FIRST_READ);
       if (chunk.byteLength === 0) break;
       chunks.push(chunk);
       total += chunk.byteLength;
@@ -207,10 +209,7 @@ export function fsBinding(rt: Runtime): BindingObject {
 
   function readFileBytes(path: Path | number, flags: number): Uint8Array {
     if (typeof path === "number") return op("read", undefined, () => readAll(path));
-    if ((flags & O.O_ACCMODE) === O.O_RDONLY) {
-      const whole = op("open", path, () => sys.nuriteo_readfile(AT.AT_FDCWD, path, 0, READ_CHUNK));
-      if (whole.buf.byteLength < READ_CHUNK) return whole.buf;
-    }
+    if ((flags & ~O.O_CLOEXEC) === O.O_RDONLY) return op("open", path, () => readWholeFile(sys, path));
     const fd = op("open", path, () => sys.openat(AT.AT_FDCWD, path, flags | O.O_CLOEXEC, 0o666));
     try {
       return op("read", undefined, () => readAll(fd));
@@ -320,7 +319,7 @@ export function fsBinding(rt: Runtime): BindingObject {
       try {
         op("copyfile", source, () => {
           for (;;) {
-            const chunk = sys.read(from, READ_CHUNK);
+            const chunk = sys.read(from, Math.max(FIRST_READ, Math.min(st.st_size, READ_CHUNK)));
             if (chunk.byteLength === 0) break;
             writeAll(to, chunk, null);
           }

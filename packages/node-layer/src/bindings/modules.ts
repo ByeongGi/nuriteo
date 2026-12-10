@@ -1,15 +1,13 @@
 // modules (the package.json reader), contextify (compiling CommonJS and vm scripts in this
 // realm), and module_wrap. ES modules belong to another unit and fail with EsmNotSupportedError.
 import { SyscallError } from "../../../protocol/src/kernel-channel/index.ts";
-import { SYSCALL_FLAGS } from "../../../protocol/src/syscall-abi.ts";
 
 import { compileWrapped, isCallable } from "../builtins.ts";
+import { readWholeFile } from "../kernel.ts";
 import type { BindingObject } from "../registry.ts";
 import { notImplemented } from "../registry.ts";
 import type { Runtime } from "../runtime.ts";
 import { requireBuiltin } from "../runtime.ts";
-
-const { at: AT } = SYSCALL_FLAGS;
 
 /** Thrown for `import()`, `.mjs`, and `require()` of an ES module until the ESM loader lands. */
 export class EsmNotSupportedError extends Error {
@@ -50,7 +48,7 @@ export function modulesBinding(rt: Runtime): BindingObject {
     if (cache.has(path)) return cache.get(path);
     let source: string;
     try {
-      source = text.decode(sys.nuriteo_readfile(AT.AT_FDCWD, path, 0, 1 << 20).buf);
+      source = text.decode(readWholeFile(sys, path));
     } catch (error) {
       if (!(error instanceof SyscallError)) throw error;
       cache.set(path, undefined);
@@ -122,10 +120,6 @@ export function modulesBinding(rt: Runtime): BindingObject {
 }
 
 const CJS_PARAMETERS = ["exports", "require", "module", "__filename", "__dirname"] as const;
-/** Six characters, so replacing `import` with it keeps every column. */
-const IMPORT_STAND_IN = "__nlI_";
-
-type AcornNode = { readonly type: string; readonly start: number; readonly end: number };
 
 export function contextifyBinding(rt: Runtime): BindingObject {
   const acorn = (): { parse: (source: string, options: object) => unknown } => {
@@ -144,47 +138,11 @@ export function contextifyBinding(rt: Runtime): BindingObject {
     }
   };
 
-  /**
-   * Rewrites each `import(...)` call to the stand-in parameter, which rejects with
-   * EsmNotSupportedError. Without this the engine would resolve the specifier against the
-   * worker's own URL, outside the kernel.
-   */
-  function guardDynamicImport(source: string): string {
-    if (!/\bimport\s*\(/.test(source)) return source;
-    const starts: number[] = [];
-    const visit = (node: unknown): void => {
-      if (typeof node !== "object" || node === null) return;
-      if (Array.isArray(node)) {
-        node.forEach(visit);
-        return;
-      }
-      const typed: Partial<AcornNode> = node;
-      if (typed.type === "ImportExpression" && typeof typed.start === "number") starts.push(typed.start);
-      for (const value of Object.values(node)) if (typeof value === "object") visit(value);
-    };
-    try {
-      visit(acorn().parse(source, { ecmaVersion: "latest", sourceType: "script", allowHashBang: true, allowReturnOutsideFunction: true }));
-    } catch {
-      return source;
-    }
-    let rewritten = source;
-    for (const start of starts.sort((a, b) => b - a)) rewritten = `${rewritten.slice(0, start)}${IMPORT_STAND_IN}${rewritten.slice(start + 6)}`;
-    return rewritten;
-  }
-
-  // A non-enumerable global, so the rewritten call resolves without an extra wrapper frame.
-  Object.defineProperty(globalThis, IMPORT_STAND_IN, {
-    value: (specifier: unknown): Promise<never> => Promise.reject(new EsmNotSupportedError(String(specifier), "import()")),
-    enumerable: false,
-    configurable: true,
-    writable: false
-  });
-
   /** A hashbang line is legal only at the start of a script; the wrapper puts it mid-function. */
   const withoutHashbang = (source: string): string => (source.startsWith("#!") ? `//${source.slice(2)}` : source);
 
   function compileCommonJS(content: string, filename: string, shouldDetectModule: boolean): object {
-    const source = guardDynamicImport(withoutHashbang(content));
+    const source = withoutHashbang(content);
     try {
       const fn = compileWrapped(CJS_PARAMETERS, source, filename);
       return { cachedDataRejected: false, sourceMapURL: undefined, sourceURL: undefined, function: fn, canParseAsESM: false };
@@ -207,7 +165,7 @@ export function contextifyBinding(rt: Runtime): BindingObject {
     runInContext(context: unknown): unknown {
       if (context !== null && context !== undefined) notImplemented("contextify", "ContextifyScript.runInContext", "a worker cannot create a second realm (design 8.5)")();
       const indirectEval = eval;
-      return indirectEval(`${guardDynamicImport(this.#code)}\n//# sourceURL=${this.#filename}`);
+      return indirectEval(`${this.#code}\n//# sourceURL=${this.#filename}`);
     }
     createCachedData(): Uint8Array {
       return new Uint8Array(0);
@@ -223,7 +181,7 @@ export function contextifyBinding(rt: Runtime): BindingObject {
       if (context !== undefined || (Array.isArray(extensions) && extensions.length > 0)) {
         notImplemented("contextify", "compileFunction", "a worker cannot create a second realm (design 8.5)")();
       }
-      return { function: compileWrapped(params ?? [], guardDynamicImport(code), filename), sourceMapURL: undefined, cachedDataRejected: false };
+      return { function: compileWrapped(params ?? [], code, filename), sourceMapURL: undefined, cachedDataRejected: false };
     },
     ContextifyScript,
     makeContext: notImplemented("contextify", "makeContext", "a worker cannot create a second realm (design 8.5)"),

@@ -4,6 +4,7 @@ import { SyscallError } from "../../../protocol/src/kernel-channel/index.ts";
 import { SYSCALL_FLAGS } from "../../../protocol/src/syscall-abi.ts";
 
 import { isCallable } from "../builtins.ts";
+import { readWholeFile } from "../kernel.ts";
 import {
   CRYPTO_CONSTANTS,
   DLOPEN_CONSTANTS,
@@ -20,7 +21,7 @@ import type { BindingObject } from "../registry.ts";
 import type { Runtime } from "../runtime.ts";
 import { requireBuiltin } from "../runtime.ts";
 
-const { at: AT, clock: CLOCK } = SYSCALL_FLAGS;
+const { clock: CLOCK } = SYSCALL_FLAGS;
 const PATH_MAX = 4096;
 const text = new TextDecoder();
 
@@ -60,7 +61,7 @@ type Passwd = { readonly username: string; readonly uid: number; readonly gid: n
 
 function readText(rt: Runtime, path: string): string | undefined {
   try {
-    return text.decode(rt.kernel.sys.nuriteo_readfile(AT.AT_FDCWD, path, 0, 1 << 20).buf);
+    return text.decode(readWholeFile(rt.kernel.sys, path));
   } catch (error) {
     if (error instanceof SyscallError) return undefined;
     throw error;
