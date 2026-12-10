@@ -163,7 +163,10 @@ export function runNode(options: RunNodeOptions): void {
   let command;
   try {
     // A worker thread runs what its parent's Worker sends it; its command line is only the options.
-    command = parseNodeCommand(worker === undefined ? context.argv : [context.argv[0] ?? "node", ...worker.execArgv, "-e", ""]);
+    command =
+      worker === undefined
+        ? parseNodeCommand(context.argv, context.env["NODE_OPTIONS"])
+        : parseNodeCommand([context.argv[0] ?? "node", ...worker.execArgv, "-e", ""], worker.env instanceof SharedArrayBuffer ? undefined : worker.env["NODE_OPTIONS"]);
   } catch (error) {
     if (!(error instanceof NodeCliError)) throw error;
     writeStderr(`${error.message}\n`);

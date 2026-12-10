@@ -92,8 +92,9 @@ export class PortHub {
         hub.#ref(this, false);
       },
       hasRef(this: object): boolean | undefined {
-        const state = hub.#states.get(this);
-        return state === undefined || state.closed ? undefined : state.refed;
+        // A closed handle answers undefined; a non-port throws, which io.js's inspect relies on.
+        const state = hub.#state(this);
+        return state.closed ? undefined : state.refed;
       },
       getAsyncId: () => -1
     };
@@ -363,6 +364,13 @@ export class PortHub {
     if (args.length === 0) throw nodeError(TypeError, "ERR_MISSING_ARGS", "Not enough arguments to MessagePort.postMessage");
     const transfer = this.#transferList(args[1]);
     if (transfer.includes(port)) throw this.#domException("Transfer list contains source port", "DataCloneError");
+    for (const [index, item] of transfer.entries()) {
+      if (transfer.indexOf(item) === index) continue;
+      throw this.#domException(`Transfer list contains duplicate ${item instanceof ArrayBuffer ? "ArrayBuffer" : "MessagePort"}`, "DataCloneError");
+    }
+    for (const item of transfer) {
+      if (this.#states.get(item)?.closed === true) throw this.#domException("MessagePort in transfer list is already detached", "DataCloneError");
+    }
     const untransferable = this.#rt.privateSymbols["untransferable_object_private_symbol"];
     for (const item of transfer) {
       if (untransferable !== undefined && typeof item === "object" && item !== null && Reflect.get(item, untransferable) === true) {
@@ -459,14 +467,31 @@ export class PortHub {
     }
   }
 
+  /** node_messaging.cc's reading of postMessage's second argument: an iterable, or options with `transfer`. */
   #transferList(value: unknown): object[] {
     if (value === undefined || value === null) return [];
-    const list: unknown = typeof value === "object" && !(Symbol.iterator in value) && "transfer" in value ? (value as { transfer: unknown }).transfer : value;
+    if (typeof value !== "object") throw nodeError(TypeError, "ERR_INVALID_ARG_TYPE", "Optional transferList argument must be an iterable");
+    if (Symbol.iterator in value) return this.#iterate(value, "Optional transferList argument must be an iterable");
+    const list: unknown = (value as { transfer?: unknown }).transfer;
     if (list === undefined) return [];
-    if (typeof list !== "object" || list === null || !(Symbol.iterator in list)) {
-      throw nodeError(TypeError, "ERR_INVALID_ARG_TYPE", "Optional transferList argument must be an iterable");
+    return this.#iterate(list, "Optional options.transfer argument must be an iterable");
+  }
+
+  #iterate(list: unknown, message: string): object[] {
+    const invalid = (): Error => nodeError(TypeError, "ERR_INVALID_ARG_TYPE", message);
+    if (typeof list !== "object" || list === null) throw invalid();
+    const iterate: unknown = Reflect.get(list, Symbol.iterator);
+    if (typeof iterate !== "function") throw invalid();
+    const iterator: unknown = Reflect.apply(iterate, list, []);
+    const next: unknown = typeof iterator === "object" && iterator !== null ? Reflect.get(iterator, "next") : undefined;
+    if (typeof next !== "function") throw invalid();
+    const items: object[] = [];
+    for (;;) {
+      const step: unknown = Reflect.apply(next, iterator, []);
+      if (typeof step !== "object" || step === null) throw invalid();
+      if (Reflect.get(step, "done") === true) return items;
+      items.push(Reflect.get(step, "value") as object);
     }
-    return [...(list as Iterable<object>)];
   }
 
   #domException(message: string, name: string): Error {

@@ -23,10 +23,21 @@ const timeoutMs = Number(value("--timeout") ?? "60000");
 const vendoredTest = path.resolve(import.meta.dirname, "../../../node-layer/third_party/node/test");
 const GUEST_ROOT = "/workspace/node/test";
 /**
- * WorkerGlobalScope's TEMPORARY and PERSISTENT are WebIDL constants, non-configurable, so the
- * layer cannot hide them; test/common's leak check takes extra known globals from this variable.
+ * DedicatedWorkerGlobalScope's TEMPORARY and PERSISTENT are WebIDL constants, non-configurable on
+ * an immutable prototype chain, so the layer cannot hide them, and test/common's leak check
+ * compares values, which NODE_TEST_KNOWN_GLOBALS cannot name. This preload, in every process
+ * through NODE_OPTIONS, registers them with test/common's own allowGlobals when a test loads it.
  */
-const ENV = { TMPDIR: "/tmp", NODE_TEST_KNOWN_GLOBALS: "TEMPORARY,PERSISTENT" };
+const KNOWN_GLOBALS = "/workspace/node/known-globals.cjs";
+const KNOWN_GLOBALS_SOURCE = `const Module = require("node:module");
+const load = Module._load;
+Module._load = function (...args) {
+  const exports = Reflect.apply(load, this, args);
+  if (typeof exports?.allowGlobals === "function" && typeof exports?.mustCall === "function") exports.allowGlobals(globalThis.TEMPORARY, globalThis.PERSISTENT);
+  return exports;
+};
+`;
+const ENV = { TMPDIR: "/tmp", NODE_OPTIONS: `--require ${KNOWN_GLOBALS}` };
 
 type Result = { readonly area: string; readonly name: string; readonly outcome: WasiOutcome; readonly ms: number };
 
@@ -36,6 +47,7 @@ async function freshSession(): Promise<Session> {
   const session = await openSession();
   await loadTree(session.page, vendoredTest, GUEST_ROOT);
   for (const dir of EMPTY_DIRS) await session.page.evaluate((target) => window.vk.mkdirs(target), `${GUEST_ROOT}/${dir}`);
+  await session.page.evaluate(([file, text]) => window.vk.write(file, text, "entries"), [KNOWN_GLOBALS, KNOWN_GLOBALS_SOURCE] as const);
   return session;
 }
 
