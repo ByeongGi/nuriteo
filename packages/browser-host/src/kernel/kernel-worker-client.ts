@@ -1,6 +1,7 @@
 import type { KernelServerStats, OpenedChannel, TaskId } from "../../../protocol/src/kernel-channel/index.ts";
-import { parseCounts, parseEvent, parseOpened, parseStats } from "./kernel-worker-protocol.ts";
-import type { KernelCommand, KernelWasmSource } from "./kernel-worker-protocol.ts";
+import { parseCounts, parseEvent, parseOpened, parseSnapshot, parseStats } from "./kernel-worker-protocol.ts";
+import type { KernelCommand, KernelWasmSource, RunnerConfig } from "./kernel-worker-protocol.ts";
+import type { ProcessSnapshot } from "./process-host.ts";
 
 /** A browser `Worker` and a Node `worker_threads` `Worker` both adapt to this. */
 export type KernelWorkerPort = {
@@ -45,11 +46,17 @@ export class KernelWorkerClient {
     });
   }
 
-  async boot(wasm: KernelWasmSource, options: { readonly cpuCount?: number } = {}): Promise<void> {
-    await this.#request(options.cpuCount === undefined ? { kind: "boot", wasm } : { kind: "boot", wasm, cpuCount: options.cpuCount });
+  /** With `runner`, `nuriteo_spawn` starts each child in a worker running `runner.entry`. */
+  async boot(wasm: KernelWasmSource, options: { readonly cpuCount?: number; readonly runner?: RunnerConfig } = {}): Promise<void> {
+    await this.#request({
+      kind: "boot",
+      wasm,
+      ...(options.cpuCount === undefined ? {} : { cpuCount: options.cpuCount }),
+      ...(options.runner === undefined ? {} : { runner: options.runner })
+    });
   }
 
-  /** A new process under `parent` (default: init) with its own channel. */
+  /** A new process under `parent` (default: init) with its own channel and no runner: the caller drives it. */
   async spawn(parent?: TaskId): Promise<OpenedChannel> {
     return parseOpened(await this.#request(parent === undefined ? { kind: "spawn" } : { kind: "spawn", parent }));
   }
@@ -66,6 +73,11 @@ export class KernelWorkerClient {
 
   async enosysCounts(): Promise<Map<number, number>> {
     return parseCounts(await this.#request({ kind: "enosys" }));
+  }
+
+  /** The processes the host runs and the channels open, to check that nothing leaked. */
+  async processes(): Promise<ProcessSnapshot> {
+    return parseSnapshot(await this.#request({ kind: "processes" }));
   }
 
   async stats(): Promise<KernelServerStats> {

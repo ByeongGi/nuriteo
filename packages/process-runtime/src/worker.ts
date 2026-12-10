@@ -1,0 +1,73 @@
+import { isTaskId } from "../../protocol/src/kernel-channel/index.ts";
+import type { Launch } from "../../browser-host/src/kernel/process-host.ts";
+import { IMAGE_KINDS } from "../../browser-host/src/kernel/process-image.ts";
+import type { ImageKind } from "../../browser-host/src/kernel/process-image.ts";
+import { RUNNER_RUNNING } from "../../browser-host/src/kernel/worker-runner.ts";
+import { runProcess } from "./runner.ts";
+import type { Process, Programs } from "./runner.ts";
+
+function strings(value: unknown, what: string): string[] {
+  if (!Array.isArray(value) || !value.every((entry) => typeof entry === "string")) throw new TypeError(`launch ${what} must be strings`);
+  return value;
+}
+
+function imageKind(value: unknown): ImageKind {
+  const kind = IMAGE_KINDS.find((candidate) => candidate === value);
+  if (kind === undefined) throw new TypeError(`launch has unknown image kind ${String(value)}`);
+  return kind;
+}
+
+/** Checks the launch a host posted; it crossed a thread boundary as plain data. */
+export function parseLaunch(value: unknown): Launch {
+  if (typeof value !== "object" || value === null) throw new TypeError("launch must be an object");
+  const { pid, task, endpoint, image } = value as Record<string, unknown>;
+  if (typeof pid !== "number" || typeof task !== "number" || !isTaskId(task)) throw new TypeError("launch needs a pid and a task id");
+  if (typeof endpoint !== "object" || endpoint === null || typeof image !== "object" || image === null) throw new TypeError("launch needs an endpoint and an image");
+  const { channel, doorbell } = endpoint as Record<string, unknown>;
+  if (!(channel instanceof SharedArrayBuffer) || !(doorbell instanceof SharedArrayBuffer)) throw new TypeError("launch endpoint needs two SharedArrayBuffers");
+  const fields = image as Record<string, unknown>;
+  if (typeof fields["path"] !== "string") throw new TypeError("launch image needs a path");
+  return {
+    pid,
+    task,
+    endpoint: { channel, doorbell },
+    image: { path: fields["path"], argv: strings(fields["argv"], "argv"), envp: strings(fields["envp"], "envp"), kind: imageKind(fields["kind"]) }
+  };
+}
+
+/**
+ * The entry of a process worker: receives the launch (Node `workerData`, or the first message in
+ * a browser), reports uncaught errors as exit status 1, and runs the program from `programs`.
+ */
+export async function runWorker(programs: Programs): Promise<never> {
+  let attached: Process | undefined;
+  const fail = (error: unknown): void => {
+    if (attached === undefined) throw error;
+    attached.fail(error);
+  };
+  if (typeof process === "object" && typeof process.versions?.node === "string") {
+    const { parentPort, workerData } = await import("node:worker_threads");
+    if (parentPort === null) throw new Error("a process runner must run in a worker thread");
+    process.on("uncaughtException", fail);
+    process.on("unhandledRejection", fail);
+    return runProcess(parseLaunch(workerData), programs, (running) => {
+      attached = running;
+      parentPort.postMessage({ kind: RUNNER_RUNNING });
+    });
+  }
+  addEventListener("error", (event: ErrorEvent) => {
+    event.preventDefault();
+    fail(event.error);
+  });
+  addEventListener("unhandledrejection", (event: PromiseRejectionEvent) => {
+    event.preventDefault();
+    fail(event.reason);
+  });
+  const launch = await new Promise<Launch>((resolve) => {
+    addEventListener("message", (event: MessageEvent<unknown>) => resolve(parseLaunch(event.data)), { once: true });
+  });
+  return runProcess(launch, programs, (running) => {
+    attached = running;
+    postMessage({ kind: RUNNER_RUNNING });
+  });
+}

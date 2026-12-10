@@ -1,6 +1,8 @@
-import { KernelHost } from "./kernel-host.ts";
 import { parseCommand } from "./kernel-worker-protocol.ts";
-import type { KernelCommand, KernelEvent } from "./kernel-worker-protocol.ts";
+import type { KernelCommand, KernelEvent, RunnerConfig } from "./kernel-worker-protocol.ts";
+import { ProcessHost, SpawnRefused } from "./process-host.ts";
+import type { RunnerFactory } from "./process-host.ts";
+import { browserWorkerRunners, nodeWorkerRunners } from "./worker-runner.ts";
 
 type Port = {
   readonly post: (event: KernelEvent) => void;
@@ -24,10 +26,23 @@ function describe(error: unknown): string {
   return error instanceof Error ? `${error.name}: ${error.message}` : String(error);
 }
 
-const port = await workerPort();
-let host: KernelHost | undefined;
+const ENOSYS = 38;
+const isNode = typeof process === "object" && typeof process.versions?.node === "string";
 
-function running(): KernelHost {
+async function runners(config: RunnerConfig | undefined): Promise<RunnerFactory> {
+  if (config === undefined) {
+    return () => {
+      throw new SpawnRefused(ENOSYS, "the kernel was booted without a process runner");
+    };
+  }
+  const options = { entry: config.entry, programs: new Set(config.programs) };
+  return isNode ? nodeWorkerRunners(options) : browserWorkerRunners(options);
+}
+
+const port = await workerPort();
+let host: ProcessHost | undefined;
+
+function running(): ProcessHost {
   if (host === undefined) throw new Error("kernel is not booted");
   return host;
 }
@@ -36,12 +51,13 @@ async function execute(command: Exclude<KernelCommand, { kind: "panic" }>): Prom
   switch (command.kind) {
     case "boot": {
       if (host !== undefined) throw new Error("kernel is already booted");
-      const booted = await KernelHost.boot(command.wasm, {
+      const booted = await ProcessHost.boot(command.wasm, {
         ...(command.cpuCount === undefined ? {} : { cpuCount: command.cpuCount }),
+        factory: await runners(command.runner),
         onDeath: (error, panic) => port.post({ kind: "died", message: panic ?? describe(error) })
       });
       host = booted;
-      booted.run().catch((error: unknown) => port.post({ kind: "died", message: describe(error) }));
+      booted.kernel.run().catch((error: unknown) => port.post({ kind: "died", message: describe(error) }));
       return null;
     }
     case "spawn":
@@ -51,11 +67,13 @@ async function execute(command: Exclude<KernelCommand, { kind: "panic" }>): Prom
     case "release":
       return running().release(command.task);
     case "enosys":
-      return [...running().enosysCounts()];
+      return [...running().kernel.enosysCounts()];
     case "stats":
-      return { ...running().server.stats };
+      return { ...running().kernel.server.stats };
+    case "processes":
+      return running().snapshot();
     case "stop":
-      running().server.stop();
+      running().kernel.server.stop();
       return null;
     default: {
       const exhaustive: never = command;
@@ -67,7 +85,7 @@ async function execute(command: Exclude<KernelCommand, { kind: "panic" }>): Prom
 port.listen((data) => {
   const command = parseCommand(data);
   if (command.kind === "panic") {
-    running().injectPanic();
+    running().kernel.injectPanic();
     return;
   }
   execute(command).then(

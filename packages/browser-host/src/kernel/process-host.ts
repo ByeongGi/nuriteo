@@ -1,0 +1,189 @@
+import { attachChannel, isTaskId } from "../../../protocol/src/kernel-channel/index.ts";
+import type { ChannelEndpoint, OpenedChannel, TaskId } from "../../../protocol/src/kernel-channel/index.ts";
+import { CHANNEL_WORD } from "../../../protocol/src/kernel-channel/layout.ts";
+import { INIT_TASK, KernelHost } from "./kernel-host.ts";
+import type { KernelHostOptions } from "./kernel-host.ts";
+import type { ProcessImage } from "./process-image.ts";
+
+/** What a runner gets to start process `pid`: its channel, bound to the main task, and the image. */
+export type Launch = {
+  readonly pid: number;
+  readonly task: TaskId;
+  readonly endpoint: ChannelEndpoint;
+  readonly image: ProcessImage;
+};
+
+/** How a runner ended without the kernel stopping it: before its program started, or after. */
+export type RunnerEnd = "start-failed" | "lost";
+
+/** One running program, typically a worker. */
+export type Runner = {
+  /** Settles once the runner can make no more calls on its own; never rejects. */
+  readonly gone: Promise<RunnerEnd>;
+  terminate(): void;
+};
+
+/**
+ * Starts a runner for a launch. Throw `SpawnRefused` to fail `nuriteo_spawn` with an errno; any
+ * other error lets the spawn succeed and the child exit with status 127.
+ */
+export type RunnerFactory = (launch: Launch) => Runner;
+
+export class SpawnRefused extends Error {
+  readonly errno: number;
+
+  constructor(errno: number, message = `spawn refused with errno ${errno}`) {
+    super(message);
+    this.name = "SpawnRefused";
+    this.errno = errno;
+  }
+}
+
+/** A process the host knows: its tasks' channels and, unless the main thread drives it, its runner. */
+type HostedProcess = {
+  readonly pid: number;
+  readonly tasks: Map<TaskId, Int32Array>;
+  runner: Runner | undefined;
+};
+
+export type ProcessSnapshot = {
+  readonly processes: readonly { readonly pid: number; readonly tasks: readonly number[]; readonly runner: boolean }[];
+  readonly channels: number;
+};
+
+export type ProcessHostOptions = Omit<KernelHostOptions, "processes"> & { readonly factory: RunnerFactory };
+
+/**
+ * Gives every process the kernel starts a runner and a channel, and takes them away when the
+ * kernel stops it. A runner that disappears on its own is reported back to the kernel, which
+ * turns its process into a zombie for the parent to reap.
+ */
+export class ProcessHost {
+  readonly kernel: KernelHost;
+  readonly #factory: RunnerFactory;
+  readonly #processes = new Map<number, HostedProcess>();
+
+  private constructor(kernel: KernelHost, factory: RunnerFactory) {
+    this.kernel = kernel;
+    this.#factory = factory;
+  }
+
+  static async boot(source: WebAssembly.Module | BufferSource, options: ProcessHostOptions): Promise<ProcessHost> {
+    let host: ProcessHost | undefined;
+    const ENOSYS = 38;
+    const kernel = await KernelHost.boot(source, {
+      ...options,
+      onDeath: (error, panic) => {
+        if (host !== undefined) host.#stopAll();
+        options.onDeath?.(error, panic);
+      },
+      processes: {
+        startProcess: (pid, image) => (host === undefined ? ENOSYS : host.#start(pid, image)),
+        stopProcess: (pid) => {
+          if (host !== undefined) host.#stop(pid);
+        },
+        signalPending: (task, pending) => {
+          if (host !== undefined) host.#signal(task, pending);
+        }
+      }
+    });
+    host = new ProcessHost(kernel, options.factory);
+    return host;
+  }
+
+  /** A process with no runner, under `parent` (default: init), for a client such as the main thread. */
+  spawn(parent: number = INIT_TASK): OpenedChannel {
+    const opened = this.kernel.spawn(parent);
+    this.#processes.set(opened.task, { pid: opened.task, tasks: new Map([[opened.task, words(opened.endpoint)]]), runner: undefined });
+    return opened;
+  }
+
+  /** A thread in the process of `sibling` with its own channel; the caller runs it. */
+  thread(sibling: number): OpenedChannel {
+    const opened = this.kernel.thread(sibling);
+    const pid = this.kernel.pidOf(opened.task);
+    const process = pid === undefined ? undefined : this.#processes.get(pid);
+    process?.tasks.set(opened.task, words(opened.endpoint));
+    return opened;
+  }
+
+  /**
+   * A client of `task` went away. A process with no runner ends as if killed by `SIGKILL`; a
+   * thread's channel closes and its parked calls are dropped. Idempotent.
+   */
+  release(task: TaskId): boolean {
+    const process = this.#processes.get(task);
+    if (process === undefined || process.runner !== undefined) {
+      for (const hosted of this.#processes.values()) hosted.tasks.delete(task);
+      return this.kernel.release(task);
+    }
+    this.#forget(process);
+    this.kernel.server.postHostEvent({ kind: "runner-lost", task });
+    return true;
+  }
+
+  snapshot(): ProcessSnapshot {
+    const processes = [...this.#processes.values()].map((process) => ({
+      pid: process.pid,
+      tasks: [...process.tasks.keys()],
+      runner: process.runner !== undefined
+    }));
+    return { processes, channels: this.kernel.server.channelCount };
+  }
+
+  #start(pid: number, image: ProcessImage): number {
+    if (!isTaskId(pid)) throw new RangeError(`kernel started invalid pid ${pid}`);
+    const opened = this.kernel.server.openChannel(undefined, pid);
+    const process: HostedProcess = { pid, tasks: new Map([[pid, words(opened.endpoint)]]), runner: undefined };
+    try {
+      process.runner = this.#factory({ pid, task: pid, endpoint: opened.endpoint, image });
+    } catch (error) {
+      if (error instanceof SpawnRefused) {
+        this.kernel.server.closeChannel(pid);
+        return error.errno;
+      }
+      this.#processes.set(pid, process);
+      this.#ended(process, "start-failed");
+      return 0;
+    }
+    this.#processes.set(pid, process);
+    void process.runner.gone.then((end) => this.#ended(process, end));
+    return 0;
+  }
+
+  /** Runs outside kernel calls or posts to the kernel loop, so it never re-enters the kernel. */
+  #ended(process: HostedProcess, end: RunnerEnd): void {
+    if (this.#processes.get(process.pid) !== process) return;
+    this.#forget(process);
+    this.kernel.server.postHostEvent(end === "start-failed" ? { kind: "start-failed", pid: process.pid } : { kind: "runner-lost", task: process.pid });
+  }
+
+  #stop(pid: number): void {
+    const process = this.#processes.get(pid);
+    if (process !== undefined) this.#forget(process);
+  }
+
+  #signal(task: number, pending: boolean): void {
+    for (const process of this.#processes.values()) {
+      const signal = isTaskId(task) ? process.tasks.get(task) : undefined;
+      if (signal === undefined) continue;
+      Atomics.store(signal, CHANNEL_WORD.signal, pending ? 1 : 0);
+      Atomics.notify(signal, CHANNEL_WORD.signal);
+      return;
+    }
+  }
+
+  #forget(process: HostedProcess): void {
+    this.#processes.delete(process.pid);
+    for (const task of process.tasks.keys()) this.kernel.server.closeChannel(task);
+    process.runner?.terminate();
+  }
+
+  #stopAll(): void {
+    for (const process of [...this.#processes.values()]) process.runner?.terminate();
+  }
+}
+
+function words(endpoint: ChannelEndpoint): Int32Array {
+  return attachChannel(endpoint).words;
+}

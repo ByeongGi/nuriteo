@@ -1,16 +1,21 @@
 import { isTaskId } from "../../../protocol/src/kernel-channel/index.ts";
 import type { KernelServerStats, OpenedChannel, TaskId } from "../../../protocol/src/kernel-channel/index.ts";
+import type { ProcessSnapshot } from "./process-host.ts";
 
 export type KernelWasmSource = WebAssembly.Module | ArrayBuffer | Uint8Array<ArrayBuffer>;
 
+/** The worker module processes run in and the image paths it has programs for. */
+export type RunnerConfig = { readonly entry: string; readonly programs: readonly string[] };
+
 /** Messages to the kernel worker. Each but `panic` gets exactly one `reply` with its `id`. */
 export type KernelCommand =
-  | { readonly kind: "boot"; readonly id: number; readonly wasm: KernelWasmSource; readonly cpuCount?: number }
+  | { readonly kind: "boot"; readonly id: number; readonly wasm: KernelWasmSource; readonly cpuCount?: number; readonly runner?: RunnerConfig }
   | { readonly kind: "spawn"; readonly id: number; readonly parent?: number }
   | { readonly kind: "thread"; readonly id: number; readonly sibling: number }
   | { readonly kind: "release"; readonly id: number; readonly task: TaskId }
   | { readonly kind: "enosys"; readonly id: number }
   | { readonly kind: "stats"; readonly id: number }
+  | { readonly kind: "processes"; readonly id: number }
   | { readonly kind: "stop"; readonly id: number }
   | { readonly kind: "panic" };
 
@@ -53,8 +58,14 @@ export function parseCommand(value: unknown): KernelCommand {
   switch (kind) {
     case "boot": {
       const cpuCount = optionalInteger(record, "cpuCount");
-      const boot = { kind, id: integer(record, "id"), wasm: wasmSource(record["wasm"]) };
-      return cpuCount === undefined ? boot : { ...boot, cpuCount };
+      const runner = record["runner"] === undefined ? undefined : runnerConfig(record["runner"]);
+      return {
+        kind,
+        id: integer(record, "id"),
+        wasm: wasmSource(record["wasm"]),
+        ...(cpuCount === undefined ? {} : { cpuCount }),
+        ...(runner === undefined ? {} : { runner })
+      };
     }
     case "spawn": {
       const parent = optionalInteger(record, "parent");
@@ -69,6 +80,7 @@ export function parseCommand(value: unknown): KernelCommand {
     }
     case "enosys":
     case "stats":
+    case "processes":
     case "stop":
       return { kind, id: integer(record, "id") };
     case "panic":
@@ -76,6 +88,29 @@ export function parseCommand(value: unknown): KernelCommand {
     default:
       throw new TypeError(`unknown kernel command ${String(kind)}`);
   }
+}
+
+function runnerConfig(value: unknown): RunnerConfig {
+  const record = fields(value);
+  const { entry, programs } = record;
+  if (typeof entry !== "string") throw new TypeError("runner needs an entry module URL");
+  if (!Array.isArray(programs) || !programs.every((path) => typeof path === "string")) throw new TypeError("runner programs must be paths");
+  return { entry, programs };
+}
+
+export function parseSnapshot(value: unknown): ProcessSnapshot {
+  const record = fields(value);
+  const { processes } = record;
+  if (!Array.isArray(processes)) throw new TypeError("process snapshot needs a process list");
+  return {
+    channels: integer(record, "channels"),
+    processes: processes.map((entry: unknown) => {
+      const process = fields(entry);
+      const { tasks } = process;
+      if (!Array.isArray(tasks) || !tasks.every((task) => typeof task === "number")) throw new TypeError("process tasks must be numbers");
+      return { pid: integer(process, "pid"), tasks, runner: process["runner"] === true };
+    })
+  };
 }
 
 export function parseEvent(value: unknown): KernelEvent {

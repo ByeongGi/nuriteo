@@ -283,6 +283,8 @@ importers:
         specifier: workspace:*
         version: link:../protocol
 
+  packages/process-runtime: {}
+
   packages/protocol: {}
 
   packages/sdk:

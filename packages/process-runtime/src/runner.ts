@@ -1,0 +1,177 @@
+import { attachChannel, ParkClient, SyncClient, SyscallError } from "../../protocol/src/kernel-channel/index.ts";
+import type { CallResult, FrameArg } from "../../protocol/src/kernel-channel/index.ts";
+import { SYSCALL_FLAGS } from "../../protocol/src/syscall-abi.ts";
+import { parkSys, syncSys } from "../../protocol/src/sys/index.ts";
+import type { AsyncSys, Sys } from "../../protocol/src/sys/index.ts";
+import type { Launch } from "../../browser-host/src/kernel/process-host.ts";
+import type { ProcessImage } from "../../browser-host/src/kernel/process-image.ts";
+import { Signals } from "./signals.ts";
+
+/** Everything a program gets. `sys` blocks the thread; `park` holds one call open on the event loop. */
+export type ProgramContext = {
+  readonly sys: Sys;
+  readonly park: AsyncSys;
+  readonly argv: readonly string[];
+  readonly env: Readonly<Record<string, string>>;
+  readonly image: ProcessImage;
+  readonly signals: Signals;
+  /** Ends the process with `exit_group(code)`; never returns. */
+  readonly exit: (code: number) => never;
+};
+
+/** A program's entry; its result is the exit code. */
+export type Program = (context: ProgramContext) => Promise<number> | number;
+
+/** Built-in programs by the image path the kernel resolved, such as `/bin/cat`. */
+export type Programs = ReadonlyMap<string, Program>;
+
+/** The kernel's mark for a call a handler interrupted that must be submitted again. */
+const ERESTARTSYS = SYSCALL_FLAGS.signal.ERESTARTSYS;
+const NOT_FOUND = 127;
+const FAILED = 1;
+const STDERR = 2;
+const KEEP_ALIVE_MS = 2 ** 30;
+
+const encoder = new TextEncoder();
+
+function restarts(error: unknown): boolean {
+  return error instanceof SyscallError && error.errno === ERESTARTSYS;
+}
+
+function environment(envp: readonly string[]): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const entry of envp) {
+    const at = entry.indexOf("=");
+    if (at > 0) env[entry.slice(0, at)] = entry.slice(at + 1);
+  }
+  return env;
+}
+
+function describe(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/** Blocks the thread until the host terminates it, for a process whose exit was already sent. */
+function hang(): never {
+  const word = new Int32Array(new SharedArrayBuffer(4));
+  for (;;) Atomics.wait(word, 0, 0);
+}
+
+/** A process attached to its channel: the signal-aware syscalls, exit, and failure reporting. */
+export class Process {
+  readonly sys: Sys;
+  readonly park: AsyncSys;
+  readonly signals: Signals;
+  readonly #raw: Sys;
+  readonly #name: string;
+
+  constructor(launch: Launch) {
+    const channel = attachChannel(launch.endpoint);
+    const client = new SyncClient(channel);
+    const parkClient = new ParkClient(channel);
+    this.#raw = syncSys(client);
+    this.#name = launch.image.argv[0] ?? launch.image.path;
+    const signals = new Signals(this.#raw, channel.words);
+    this.signals = signals;
+    this.sys = syncSys({
+      channel,
+      call(nr: number, args: readonly FrameArg[]): CallResult {
+        for (;;) {
+          signals.deliver();
+          try {
+            const result = client.call(nr, args);
+            signals.deliver();
+            return result;
+          } catch (error) {
+            signals.deliver();
+            if (!restarts(error)) throw error;
+          }
+        }
+      }
+    });
+    this.park = parkSys({
+      channel,
+      async park(nr: number, args: readonly FrameArg[]): Promise<CallResult> {
+        for (;;) {
+          signals.deliver();
+          try {
+            const result = await parkClient.park(nr, args);
+            signals.deliver();
+            return result;
+          } catch (error) {
+            signals.deliver();
+            if (!restarts(error)) throw error;
+          }
+        }
+      }
+    });
+  }
+
+  /** Runs handlers whenever the kernel raises the signal word while the thread is idle on its event loop. */
+  async watchSignals(onError: (error: unknown) => void): Promise<never> {
+    for (;;) {
+      await this.signals.raised();
+      try {
+        if (this.signals.deliver() === 0) await new Promise((resolve) => setTimeout(resolve, 1));
+      } catch (error) {
+        onError(error);
+      }
+    }
+  }
+
+  exit(code: number): never {
+    try {
+      this.#raw.exit_group(code & 0xff);
+    } catch {
+      // The host closes the channel when the kernel ends the process; it terminates this thread next.
+    }
+    return hang();
+  }
+
+  /** Reports `error` on fd 2 and exits with status 1. */
+  fail(error: unknown): never {
+    this.report(describe(error));
+    return this.exit(FAILED);
+  }
+
+  report(message: string): void {
+    try {
+      this.#raw.write(STDERR, encoder.encode(`${this.#name}: ${message}\n`));
+    } catch {
+      // A process without a usable fd 2 fails silently, as a C program's perror would.
+    }
+  }
+}
+
+/**
+ * Runs `launch.image` from `programs` to its exit code. `running` is called once the channel is
+ * attached, before the program starts. Never returns: the process ends with `exit_group`.
+ */
+export async function runProcess(launch: Launch, programs: Programs, running: (process: Process) => void): Promise<never> {
+  const process = new Process(launch);
+  running(process);
+  // Node lets a worker whose only work is a pending Atomics.waitAsync exit; this keeps it alive.
+  setInterval(() => undefined, KEEP_ALIVE_MS);
+  void process.watchSignals((error) => process.fail(error));
+  const program = programs.get(launch.image.path);
+  if (program === undefined) {
+    process.report(`${launch.image.path}: no such program`);
+    return process.exit(NOT_FOUND);
+  }
+  const context: ProgramContext = {
+    sys: process.sys,
+    park: process.park,
+    argv: launch.image.argv,
+    env: environment(launch.image.envp),
+    image: launch.image,
+    signals: process.signals,
+    exit: (code) => process.exit(code)
+  };
+  let code: number;
+  try {
+    code = await program(context);
+  } catch (error) {
+    return process.fail(error);
+  }
+  return process.exit(code);
+}
