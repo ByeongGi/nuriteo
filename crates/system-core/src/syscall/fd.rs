@@ -5,7 +5,7 @@ use crate::abi::{
     Cloexec, CloseRangeFlags, Errno, FcntlCmd, Fd, LinuxDirent64, Mode, OpenFlags, fcntl, inotify,
 };
 use crate::file::{FdEntry, FileKind};
-use crate::vfs::{MAY_EXEC, Node};
+use crate::vfs::{MAY_EXEC, Vnode};
 
 impl Cx<'_> {
     pub(super) fn close(&mut self, fd: Fd) -> SysResult {
@@ -91,14 +91,10 @@ impl Cx<'_> {
         if length > super::io::MAX_FILE_BYTES {
             return Err(Errno::EFBIG);
         }
-        let length = usize::try_from(length).expect("below MAX_FILE_BYTES");
         let now = self.now();
-        let inode = self.vfs.inode_mut(id);
-        let Node::File(data) = &mut inode.node else {
-            unreachable!("regular open files point at files")
-        };
-        super::io::grow(data, length)?;
-        self.vfs.modified(id, now);
+        self.vfs.truncate(id, length, now)?;
+        self.vfs
+            .notify_path(Vnode::Inode(id), crate::abi::inotify::IN_MODIFY);
         Ok(0)
     }
 

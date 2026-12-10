@@ -9,8 +9,8 @@ use crate::abi::{
 };
 use crate::file::{Device, FileKind};
 use crate::vfs::{
-    AnonNode, DevNumber, FileType, Follow, Kind, Last, Link, MAY_EXEC, MAY_READ, MAY_WRITE, Node,
-    Vfs, Vnode,
+    AnonNode, DevNumber, FileType, Follow, Kind, Last, Link, MAY_EXEC, MAY_READ, MAY_WRITE, Vfs,
+    Vnode,
 };
 
 impl Cx<'_> {
@@ -71,9 +71,7 @@ impl Cx<'_> {
                     let perm = a.mode.bits() & !self.proc().umask.bits();
                     let name = name.to_vec();
                     let now = self.now();
-                    let id = self
-                        .vfs
-                        .create(dir, name, Kind::File(Vec::new()), perm, cred, now);
+                    let id = self.vfs.create(dir, name, Kind::File, perm, cred, now)?;
                     break (Vnode::Inode(id), true);
                 }
             }
@@ -158,10 +156,8 @@ impl Cx<'_> {
         self.vfs.notify_path(node, inotify::IN_OPEN);
         if let (true, Vnode::Inode(id)) = (truncate, node) {
             let now = self.now();
-            if let Node::File(data) = &mut self.vfs.inode_mut(id).node {
-                data.clear();
-            }
-            self.vfs.modified(id, now);
+            self.vfs.truncate(id, 0, now)?;
+            self.vfs.notify_path(node, inotify::IN_MODIFY);
         }
         Ok(fd)
     }
@@ -207,7 +203,7 @@ impl Cx<'_> {
         let perm = a.mode.bits() & 0o1777 & !self.proc().umask.bits();
         let name = name.to_vec();
         let now = self.now();
-        self.vfs.create(dir, name, Kind::Dir, perm, cred, now);
+        self.vfs.create(dir, name, Kind::Dir, perm, cred, now)?;
         Ok(0)
     }
 
@@ -243,16 +239,11 @@ impl Cx<'_> {
         if self.vfs.is_mountpoint(victim) {
             return Err(Errno::EBUSY);
         }
-        if self
-            .vfs
-            .inode(victim)
-            .dir()
-            .is_some_and(|dir| !dir.entries.is_empty())
-        {
+        if is_dir && !self.vfs.dir_is_empty(victim) {
             return Err(Errno::ENOTEMPTY);
         }
         let now = self.now();
-        self.vfs.remove_entry(dir, &name, now);
+        self.vfs.remove_entry(dir, &name, now)?;
         Ok(0)
     }
 
@@ -343,13 +334,8 @@ impl Cx<'_> {
         {
             return Err(Errno::EBUSY);
         }
-        let nonempty = |target: crate::vfs::InodeId| {
-            self.vfs
-                .inode(target)
-                .dir()
-                .is_some_and(|dir| !dir.entries.is_empty())
-        };
-        if !exchange && target.is_some_and(nonempty) {
+        if !exchange && target_is_dir && target.is_some_and(|target| !self.vfs.dir_is_empty(target))
+        {
             return Err(Errno::ENOTEMPTY);
         }
         let (old_name, new_name) = (old_name.to_vec(), new_name.to_vec());
@@ -358,12 +344,13 @@ impl Cx<'_> {
         match a.flags {
             RenameFlags::Exchange => self
                 .vfs
-                .exchange(old_dir, &old_name, new_dir, &new_name, now),
+                .exchange(old_dir, &old_name, new_dir, &new_name, now)?,
             RenameFlags::Replace(whiteout) | RenameFlags::NoReplace(whiteout) => {
-                self.vfs.rename(old_dir, &old_name, new_dir, new_name, now);
+                self.vfs
+                    .rename(old_dir, &old_name, new_dir, new_name, now)?;
                 if whiteout == Whiteout::Leave {
                     let kind = Kind::CharDev(DevNumber::NONE);
-                    self.vfs.create(old_dir, old_name, kind, 0, cred, now);
+                    self.vfs.create(old_dir, old_name, kind, 0, cred, now)?;
                 }
             }
         }
@@ -379,7 +366,7 @@ impl Cx<'_> {
         let dir = Vfs::stored(parent.dir)?;
         let now = self.now();
         self.vfs
-            .create(dir, name, Kind::Symlink(target), 0o777, cred, now);
+            .create(dir, name, Kind::Symlink(target), 0o777, cred, now)?;
         Ok(0)
     }
 
@@ -446,7 +433,7 @@ impl Cx<'_> {
         let dir = Vfs::stored(parent.dir)?;
         let source = source.inode().ok_or(Errno::EPERM)?;
         let now = self.now();
-        self.vfs.link(dir, name, source, now);
+        self.vfs.link(dir, name, source, now)?;
         Ok(0)
     }
 
@@ -527,14 +514,16 @@ impl Cx<'_> {
             }; 2],
         );
         let (atime, mtime) = (pick(atime, now), pick(mtime, now));
-        let inode = self.vfs.inode_mut(id);
-        if let Some(atime) = atime {
-            inode.atime = atime;
-        }
-        if let Some(mtime) = mtime {
-            inode.mtime = mtime;
-        }
-        inode.ctime = now;
+        let stored = |time: Timespec| crate::storage::Timespec {
+            sec: time.tv_sec,
+            nsec: u32::try_from(time.tv_nsec).expect("checked by nsec_valid"),
+        };
+        let set = crate::storage::SetAttr {
+            atime: atime.map(stored),
+            mtime: mtime.map(stored),
+            ..crate::storage::SetAttr::default()
+        };
+        self.vfs.set_attr(id, set, now);
         let mask = match (atime.is_some(), mtime.is_some()) {
             (true, true) => inotify::IN_ATTRIB,
             (true, false) => inotify::IN_ACCESS,

@@ -7,7 +7,7 @@ import { MemoryDevice } from "../../src/storage-opfs/device.ts";
 import type { StorageDevice } from "../../src/storage-opfs/device.ts";
 import { SLOT_HEADER, SlotDevice } from "../../src/storage-opfs/slot-device.ts";
 import { StorageError, StorageStore } from "../../src/storage-opfs/storage-module.ts";
-import { NodeDevice, nodeSlotDirectory } from "./node-device.ts";
+import { NodeDevice, nodeSlotDirectory } from "../../src/storage-opfs/node-device.ts";
 
 const WASM = new URL("../../../../target/wasm32-unknown-unknown/release/system_storage_wasm.wasm", import.meta.url);
 if (!fs.existsSync(WASM)) throw new Error(`${WASM.pathname} is missing; run pnpm build:storage-wasm`);

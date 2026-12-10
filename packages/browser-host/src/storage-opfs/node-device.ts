@@ -1,10 +1,16 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { DEVICE_ERRNO, DeviceError } from "../../src/storage-opfs/device.ts";
-import type { StorageDevice } from "../../src/storage-opfs/device.ts";
-import type { SlotDirectory, SyncHandle } from "../../src/storage-opfs/slot-device.ts";
+/**
+ * Store devices on Node's filesystem, for Node hosts and tests. Node only: import it
+ * dynamically so browser bundles never load `node:fs`.
+ */
 
+import { DEVICE_ERRNO, DeviceError } from "./device.ts";
+import type { StorageDevice } from "./device.ts";
+import type { SlotDirectory, SyncHandle } from "./slot-device.ts";
+
+/** One host file per store file in `dir`; `flush` is `fsync`. */
 export class NodeDevice implements StorageDevice {
   private readonly fds = new Map<string, number>();
   private readonly dir: string;
@@ -74,6 +80,7 @@ export class NodeDevice implements StorageDevice {
   }
 }
 
+/** A slot directory on Node's filesystem, as OPFS would hold one. */
 export function nodeSlotDirectory(dir: string): SlotDirectory {
   fs.mkdirSync(dir, { recursive: true });
   return {

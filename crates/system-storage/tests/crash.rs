@@ -104,14 +104,14 @@ fn apply_fs<S: FileStore>(s: &mut S, op: &Op, t: Timespec) -> Result<(), Error> 
     match op {
         Op::Create { parent, name, node } => s.create(*parent, name, node.clone(), t).map(drop),
         Op::Link { parent, name, ino } => s.link(*parent, name, *ino, t),
-        Op::Unlink { parent, name } => s.unlink(*parent, name, t),
-        Op::Rmdir { parent, name } => s.rmdir(*parent, name, t),
-        Op::Rename { from, to, mode } => s.rename(from.0, &from.1, to.0, &to.1, *mode, t),
+        Op::Unlink { parent, name } => s.unlink(*parent, name, t).map(drop),
+        Op::Rmdir { parent, name } => s.rmdir(*parent, name, t).map(drop),
+        Op::Rename { from, to, mode } => s.rename(from.0, &from.1, to.0, &to.1, *mode, t).map(drop),
         Op::SetAttr { ino, set } => s.set_attr(*ino, *set, t),
         Op::Write { ino, off, data } => s.write(*ino, *off, data, t),
         Op::Truncate { ino, len } => s.truncate(*ino, *len, t),
         Op::Retain(ino) => s.retain(*ino),
-        Op::Release(ino) => s.release(*ino),
+        Op::Release(ino) => s.release(*ino).map(drop),
         Op::Commit => s.commit(),
         Op::Checkpoint | Op::Compact | Op::Snapshot(_) | Op::DropSnapshot(_) => Ok(()),
     }

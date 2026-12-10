@@ -22,6 +22,42 @@ export const DEVICE_ERRNO = Object.freeze({ ENOENT: -2, EIO: -5, ENOSPC: -28 });
 
 export const CHUNK = 1 << 20;
 
+const DEVICE_OPS = ["list", "len", "read", "write", "truncate", "flush", "remove"] as const;
+export type DeviceOp = (typeof DEVICE_OPS)[number];
+
+/** Calls, bytes moved, and milliseconds spent per device operation. */
+export type DeviceTimings = Record<DeviceOp, { calls: number; bytes: number; ms: number }>;
+
+/** Wraps `device` so every call is counted and timed into the returned `timings`. */
+export function timedDevice(device: StorageDevice): { readonly device: StorageDevice; readonly timings: DeviceTimings } {
+  const timings = Object.fromEntries(DEVICE_OPS.map((op) => [op, { calls: 0, bytes: 0, ms: 0 }])) as DeviceTimings;
+  const timed = <A extends unknown[], R>(op: DeviceOp, call: (...args: A) => R, bytes: (args: A) => number = () => 0) => {
+    return (...args: A): R => {
+      const started = performance.now();
+      try {
+        return call(...args);
+      } finally {
+        const entry = timings[op];
+        entry.calls += 1;
+        entry.bytes += bytes(args);
+        entry.ms += performance.now() - started;
+      }
+    };
+  };
+  return {
+    timings,
+    device: {
+      list: timed("list", device.list),
+      len: timed("len", device.len),
+      read: timed("read", device.read, ([, , into]) => into.length),
+      write: timed("write", device.write, ([, , data]) => data.length),
+      truncate: timed("truncate", device.truncate),
+      flush: timed("flush", device.flush),
+      remove: timed("remove", device.remove)
+    }
+  };
+}
+
 export class MemoryDevice implements StorageDevice {
   private readonly files = new Map<string, { bytes: Uint8Array; len: number }>();
 

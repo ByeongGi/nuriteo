@@ -743,7 +743,7 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::READLINKAT => ("readlinkat", Status::Implemented, false),
         nr::NEWFSTATAT => ("newfstatat", Status::Implemented, false),
         nr::FSTAT => ("fstat", Status::Implemented, false),
-        nr::SYNC => ("sync", Status::Enosys, false),
+        nr::SYNC => ("sync", Status::Implemented, false),
         nr::FSYNC => ("fsync", Status::Implemented, false),
         nr::FDATASYNC => ("fdatasync", Status::Implemented, false),
         nr::SYNC_FILE_RANGE => ("sync_file_range", Status::Enosys, false),
@@ -913,7 +913,7 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::NAME_TO_HANDLE_AT => ("name_to_handle_at", Status::Enosys, false),
         nr::OPEN_BY_HANDLE_AT => ("open_by_handle_at", Status::Enosys, false),
         nr::CLOCK_ADJTIME => ("clock_adjtime", Status::Enosys, false),
-        nr::SYNCFS => ("syncfs", Status::Enosys, false),
+        nr::SYNCFS => ("syncfs", Status::Implemented, false),
         nr::SETNS => ("setns", Status::NotPlanned, false),
         nr::SENDMMSG => ("sendmmsg", Status::Enosys, false),
         nr::PROCESS_VM_READV => ("process_vm_readv", Status::Enosys, false),
@@ -5409,6 +5409,13 @@ pub struct Prlimit64Args<'f> {
     pub old_limit: Option<&'f mut [u8]>,
 }
 
+/// Arguments of `syncfs`.
+#[derive(Debug)]
+pub struct SyncfsArgs {
+    /// `fd` argument.
+    pub fd: Fd,
+}
+
 /// Arguments of `renameat2`.
 #[derive(Debug)]
 pub struct Renameat2Args<'f> {
@@ -5669,6 +5676,8 @@ pub enum Syscall<'f> {
     Newfstatat(NewfstatatArgs<'f>),
     /// `fstat` (80).
     Fstat(FstatArgs<'f>),
+    /// `sync` (81).
+    Sync,
     /// `fsync` (82).
     Fsync(FsyncArgs),
     /// `fdatasync` (83).
@@ -5783,6 +5792,8 @@ pub enum Syscall<'f> {
     Wait4(Wait4Args<'f>),
     /// `prlimit64` (261).
     Prlimit64(Prlimit64Args<'f>),
+    /// `syncfs` (267).
+    Syncfs(SyncfsArgs),
     /// `renameat2` (276).
     Renameat2(Renameat2Args<'f>),
     /// `getrandom` (278).
@@ -5853,6 +5864,7 @@ impl Syscall<'_> {
             Self::Readlinkat(_) => nr::READLINKAT,
             Self::Newfstatat(_) => nr::NEWFSTATAT,
             Self::Fstat(_) => nr::FSTAT,
+            Self::Sync => nr::SYNC,
             Self::Fsync(_) => nr::FSYNC,
             Self::Fdatasync(_) => nr::FDATASYNC,
             Self::Utimensat(_) => nr::UTIMENSAT,
@@ -5910,6 +5922,7 @@ impl Syscall<'_> {
             Self::Accept4(_) => nr::ACCEPT4,
             Self::Wait4(_) => nr::WAIT4,
             Self::Prlimit64(_) => nr::PRLIMIT64,
+            Self::Syncfs(_) => nr::SYNCFS,
             Self::Renameat2(_) => nr::RENAMEAT2,
             Self::Getrandom(_) => nr::GETRANDOM,
             Self::Statx(_) => nr::STATX,
@@ -6153,6 +6166,7 @@ pub(super) fn decode_args<'f>(
             fd: Fd::from_raw(a[0]),
             statbuf: r.output(a[1], Stat::SIZE as u64)?,
         }),
+        nr::SYNC => Syscall::Sync,
         nr::FSYNC => Syscall::Fsync(FsyncArgs {
             fd: Fd::from_raw(a[0]),
         }),
@@ -6380,6 +6394,9 @@ pub(super) fn decode_args<'f>(
             resource: uint(a[1]),
             new_limit: if a[2] == 0 { None } else { Some(Rlimit::decode(r.input(a[2], Rlimit::SIZE as u64)?)) },
             old_limit: if a[3] == 0 { None } else { Some(r.output(a[3], Rlimit::SIZE as u64)?) },
+        }),
+        nr::SYNCFS => Syscall::Syncfs(SyncfsArgs {
+            fd: Fd::from_raw(a[0]),
         }),
         nr::RENAMEAT2 => Syscall::Renameat2(Renameat2Args {
             olddirfd: DirFd::from_raw(a[0]),

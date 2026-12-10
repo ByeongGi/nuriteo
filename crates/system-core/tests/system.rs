@@ -8,11 +8,12 @@ mod common;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use common::{Record, RecordingHost, Session, errno};
+use common::{Record, RecordingHost, Session, SharedDevice, errno};
 use system_core::abi::{
     Errno, FrameBuilder, Rlimit, Sysinfo, Timespec, Utsname, clock, nr, open, random, rlimit,
 };
 use system_core::host::TestHost;
+use system_core::storage::MemDevice;
 use system_core::{Pid, ProcessImage};
 
 fn c_field(field: &[u8]) -> &str {
@@ -245,29 +246,65 @@ fn process_ids_reflect_parent_and_task() {
 }
 
 #[test]
-fn fsync_commits_storage_for_the_root_filesystem_only() {
-    let record = Rc::new(RefCell::new(Record::default()));
-    let mut session = Session::with_host(RecordingHost::new(Rc::clone(&record)));
-    session.write_file("/home/user/f", b"x");
-    session.write_file("/tmp/f", b"x");
-    let stored = session.open("/home/user/f", open::O_RDONLY);
-    let memory = session.open("/tmp/f", open::O_RDONLY);
-    let fsync = |fd| {
-        let mut builder = FrameBuilder::new(nr::FSYNC, 1);
+fn fsync_and_sync_make_root_files_survive_a_reboot() {
+    let device = SharedDevice::new(MemDevice::new());
+    let mut session = Session::on_device(&device);
+    let reboot = || Session::on_device(&device.copy());
+    let fsync = |number, fd| {
+        let mut builder = FrameBuilder::new(number, 1);
         builder.arg(0, fd);
         builder
     };
-    assert_eq!(session.ret(&fsync(memory)), 0);
-    assert_eq!(record.borrow().commits, 0, "/tmp is memory only");
-    assert_eq!(session.ret(&fsync(stored)), 0);
-    let mut fdatasync = FrameBuilder::new(nr::FDATASYNC, 1);
-    fdatasync.arg(0, stored);
-    assert_eq!(session.ret(&fdatasync), 0);
+    session.write_file("/tmp/f", b"x");
+    let memory = session.open("/tmp/f", open::O_RDONLY);
+    assert_eq!(session.ret(&fsync(nr::FSYNC, memory)), 0);
+    session.write_file("/home/user/f", b"first");
     assert_eq!(
-        record.borrow().commits,
-        2,
-        "fsync and fdatasync commit the journal"
+        reboot().read_file("/home/user/f"),
+        Err(errno(Errno::ENOENT)),
+        "nothing committed yet"
     );
-    record.borrow_mut().fail_commits = true;
-    assert_eq!(session.ret(&fsync(stored)), errno(Errno::EIO));
+    let stored = session.open("/home/user/f", open::O_RDWR);
+    assert_eq!(session.ret(&fsync(nr::FSYNC, stored)), 0);
+    assert_eq!(reboot().read_file("/home/user/f"), Ok(b"first".to_vec()));
+    for (number, text) in [(nr::FDATASYNC, &b"second"[..]), (nr::SYNCFS, b"third!")] {
+        session.write_file("/home/user/f", text);
+        assert_eq!(session.ret(&fsync(number, stored)), 0);
+        assert_eq!(reboot().read_file("/home/user/f"), Ok(text.to_vec()));
+    }
+    session.write_file("/home/user/g", b"synced");
+    assert_eq!(session.ret(&FrameBuilder::new(nr::SYNC, 1)), 0);
+    assert_eq!(reboot().read_file("/home/user/g"), Ok(b"synced".to_vec()));
+    assert_eq!(reboot().read_file("/tmp/f"), Err(errno(Errno::ENOENT)));
+    session.write_file("/home/user/f", b"lost");
+    device.failing.set(true);
+    assert_eq!(session.ret(&fsync(nr::FSYNC, stored)), errno(Errno::EIO));
+    assert_eq!(
+        session.ret(&FrameBuilder::new(nr::SYNC, 1)),
+        0,
+        "sync reports no failure"
+    );
+}
+
+#[test]
+fn a_process_exit_commits_what_it_wrote() {
+    let device = SharedDevice::new(MemDevice::new());
+    let mut session = Session::on_device(&device);
+    session.write_file("/home/user/exit", b"written before exit");
+    assert_eq!(
+        Session::on_device(&device.copy()).read_file("/home/user/exit"),
+        Err(errno(Errno::ENOENT))
+    );
+    let mut exit = FrameBuilder::new(nr::EXIT_GROUP, 1);
+    exit.arg(0, 0);
+    assert!(matches!(
+        session
+            .kernel
+            .submit(session.task, system_core::wait::Slot::Sync, exit.build()),
+        system_core::wait::SysOutcome::Exited
+    ));
+    assert_eq!(
+        Session::on_device(&device.copy()).read_file("/home/user/exit"),
+        Ok(b"written before exit".to_vec())
+    );
 }

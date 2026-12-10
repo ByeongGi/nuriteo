@@ -6,7 +6,11 @@ use std::cell::RefCell;
 use std::net::SocketAddr;
 use std::rc::Rc;
 
-use crate::abi::{Errno, Fd, Request, Syscall, decode_request, inotify, set_frame_ret, signal};
+use system_storage::{FileStore, MemStore};
+
+use crate::abi::{
+    Errno, Fd, Request, Syscall, Timespec, decode_request, inotify, set_frame_ret, signal,
+};
 use crate::file::{FdTable, OpenFile};
 use crate::host::{ConnId, Host, HostEvent, Outbound, PortEvent};
 use crate::socket::addr::SockAddr;
@@ -18,7 +22,7 @@ use crate::task::control::{Started, Sys};
 use crate::task::signal::{Actions, SigSet, Signal};
 use crate::task::{Child, Cred, ExitStatus, Life, Pid, ProcessImage, TaskId, Tasks};
 use crate::vfs::watch::{Owner, WatchEvent, WatchId};
-use crate::vfs::{Follow, Kind, Node, Update, Vfs, Walker};
+use crate::vfs::{FileType, Follow, Kind, SeedError, Update, Vfs, Vnode, Walker};
 use crate::wait::WaitKey;
 use crate::wait::{CallState, Reply, Resume, Slot, SysOutcome, WaitQueues};
 
@@ -41,7 +45,22 @@ pub struct Kernel {
     enosys: BTreeMap<u32, u64>,
     /// The last host watch id handed out.
     last_watch: u32,
+    /// When the timer commits `/` and runs a step of its store's upkeep; set once a change is
+    /// uncommitted or upkeep remains.
+    upkeep: Option<Timespec>,
 }
+
+/// How long a change to `/` may stay uncommitted before the timer commits it.
+pub const COMMIT_INTERVAL: Timespec = Timespec {
+    tv_sec: 1,
+    tv_nsec: 0,
+};
+
+/// The pause between two upkeep steps, so guests run between them.
+const UPKEEP_GAP: Timespec = Timespec {
+    tv_sec: 0,
+    tv_nsec: 20_000_000,
+};
 
 impl std::fmt::Debug for Kernel {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -54,14 +73,48 @@ impl std::fmt::Debug for Kernel {
 }
 
 impl Kernel {
-    /// Boots a kernel with `/`, `/tmp`, `/dev`, `/proc`, the seeded `/etc`, home, and
-    /// `/workspace` directories, and pid 1: an init without a runner that adopts orphans and
-    /// reaps them. The host creates the first process with [`Kernel::create_process`].
+    /// Boots a kernel whose `/` lives in memory; see [`Kernel::with_root`].
     pub fn new(host: impl Host + 'static) -> Self {
-        let mut vfs = Vfs::new(host.now());
+        let root = MemStore::with_root(0o755, stored_now(&host));
+        Self::with_root(host, Box::new(root)).expect("an empty memory root takes every seed")
+    }
+
+    /// Boots a kernel on the store `root` for `/`, with `/tmp`, `/dev`, and `/proc` mounted
+    /// over it, the seeded `/etc`, home, and `/workspace` entries `root` lacks, and pid 1: an
+    /// init without a runner that adopts orphans and reaps them. The host creates the first
+    /// process with [`Kernel::create_process`].
+    ///
+    /// Changes to `root` become durable on `fsync`, `syncfs`, `sync`, a process exit, and a
+    /// timer [`COMMIT_INTERVAL`] after the first uncommitted change.
+    ///
+    /// # Errors
+    ///
+    /// [`SeedError`] when `root` holds something where a seed entry belongs, such as a file
+    /// where `/tmp` is mounted.
+    pub fn with_root(
+        host: impl Host + 'static,
+        root: Box<dyn FileStore>,
+    ) -> Result<Self, SeedError> {
+        let tmp = MemStore::with_root(0o1777, stored_now(&host));
+        Self::with_stores(host, root, Box::new(tmp))
+    }
+
+    /// Boots as [`Kernel::with_root`] does with `/tmp` on `tmp` instead of kernel memory, so
+    /// the conformance scripts, which work in `/tmp`, can run on a persistent store. `/tmp`
+    /// is never committed.
+    ///
+    /// # Errors
+    ///
+    /// [`SeedError`] as [`Kernel::with_root`] reports it.
+    pub fn with_stores(
+        host: impl Host + 'static,
+        root: Box<dyn FileStore>,
+        tmp: Box<dyn FileStore>,
+    ) -> Result<Self, SeedError> {
+        let mut vfs = Vfs::new(host.now(), root, tmp)?;
         let root = vfs.root();
         vfs.acquire(root);
-        Self {
+        Ok(Self {
             tasks: Tasks::new(root, host.monotonic()),
             vfs,
             host: Box::new(host),
@@ -71,7 +124,17 @@ impl Kernel {
             net: Net::default(),
             enosys: BTreeMap::new(),
             last_watch: 0,
-        }
+            upkeep: None,
+        })
+    }
+
+    /// Makes every change to `/` durable now, as `sync` does.
+    ///
+    /// # Errors
+    ///
+    /// `EIO` when the device fails; the changes stay pending for the next attempt.
+    pub fn sync(&mut self) -> Result<(), Errno> {
+        self.vfs.commit()
     }
 
     /// Runs the request in `frame` for `task` through `slot`.
@@ -106,6 +169,13 @@ impl Kernel {
     pub fn tick(&mut self) {
         let now = self.host.monotonic();
         self.waits.expire(now);
+        if self.upkeep.is_some_and(|at| at <= now) {
+            self.upkeep = match self.vfs.maintain() {
+                Ok(true) => Some(crate::time::add(now, UPKEEP_GAP)),
+                Ok(false) => None,
+                Err(_) => Some(crate::time::add(now, COMMIT_INTERVAL)),
+            };
+        }
         self.settle();
     }
 
@@ -390,8 +460,9 @@ impl Kernel {
     ///
     /// # Errors
     ///
-    /// `EINVAL` for any other path, and `EEXIST` when something other than a regular file
-    /// holds the name.
+    /// `EINVAL` for any other path, `EEXIST` when something other than a regular file holds the
+    /// name, and `EIO` or `ENOSPC` when the store fails. A placeholder already in place is left
+    /// alone, so installing on every boot of a persistent root writes nothing.
     pub fn install_program(&mut self, path: &[u8]) -> Result<(), Errno> {
         let (dir, name) = [&b"/bin/"[..], b"/usr/bin/"]
             .into_iter()
@@ -411,21 +482,25 @@ impl Kernel {
                 .expect("/bin and /usr/bin are seeded");
         }
         let now = self.host.now();
-        match self.vfs.entry(parent, name) {
+        let id = match self.vfs.entry(parent, name) {
+            Some(id) if self.vfs.inode_attr(id).kind != FileType::Regular => {
+                return Err(Errno::EEXIST);
+            }
             Some(id) => {
-                let Node::File(data) = &mut self.vfs.inode_mut(id).node else {
-                    return Err(Errno::EEXIST);
-                };
-                data.clear();
-                data.extend_from_slice(PROGRAM_PLACEHOLDER);
-                self.vfs.modified(id, now);
+                let mut held = vec![0; PROGRAM_PLACEHOLDER.len() + 1];
+                let n = self.vfs.read(id, 0, &mut held)?;
+                if held[..n] == *PROGRAM_PLACEHOLDER {
+                    return Ok(());
+                }
+                self.vfs.truncate(id, 0, now)?;
+                id
             }
-            None => {
-                let kind = Kind::File(PROGRAM_PLACEHOLDER.to_vec());
-                self.vfs
-                    .create(parent, name.to_vec(), kind, 0o755, Cred::ROOT, now);
-            }
-        }
+            None => self
+                .vfs
+                .create(parent, name.to_vec(), Kind::File, 0o755, Cred::ROOT, now)?,
+        };
+        self.vfs.write(id, 0, PROGRAM_PLACEHOLDER, now)?;
+        self.vfs.notify_path(Vnode::Inode(id), inotify::IN_MODIFY);
         self.settle();
         Ok(())
     }
@@ -576,13 +651,27 @@ impl Kernel {
         if std::mem::take(&mut self.vfs.watches.host_ready) {
             self.host.watch_ready();
         }
-        let next = self.waits.earliest_deadline();
+        if self.upkeep.is_none() && self.vfs.uncommitted() {
+            self.upkeep = Some(crate::time::add(self.host.monotonic(), COMMIT_INTERVAL));
+        }
+        let next = match (self.waits.earliest_deadline(), self.upkeep) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
         if let Some(at) = next
             && next != self.waits.armed
         {
             self.host.wake_at(at);
         }
         self.waits.armed = next;
+    }
+}
+
+fn stored_now(host: &impl Host) -> system_storage::Timespec {
+    let now = host.now();
+    system_storage::Timespec {
+        sec: now.tv_sec,
+        nsec: u32::try_from(now.tv_nsec).expect("normalized nanoseconds"),
     }
 }
 

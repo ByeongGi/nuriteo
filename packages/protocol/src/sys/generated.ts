@@ -982,7 +982,7 @@ function ioctlArg(request: IoctlRequest): FrameArg {
   return shape.dir === "out" ? output(shape.size) : 0;
 }
 
-/** The 109 implemented syscalls, named as in Linux, with typed arguments and results. */
+/** The 111 implemented syscalls, named as in Linux, with typed arguments and results. */
 export type Sys = {
   getcwd(size: number): string;
   eventfd2(initval: number, flags: number): number;
@@ -1027,6 +1027,7 @@ export type Sys = {
   readlinkat(dirfd: number, path: Path, bufsiz: number): Uint8Array;
   newfstatat(dirfd: number, path: Path, flags: number): Stat;
   fstat(fd: number): Stat;
+  sync(): void;
   fsync(fd: number): void;
   fdatasync(fd: number): void;
   utimensat(dirfd: number, path: Path | null, times: readonly [Timespec, Timespec] | null, flags: number): void;
@@ -1084,6 +1085,7 @@ export type Sys = {
   accept4(fd: number, flags: number): { readonly fd: number; readonly addr: SockAddr };
   wait4(pid: number, options: number): { readonly pid: number; readonly wstatus: number | null; readonly rusage: Rusage | null };
   prlimit64(pid: number, resource: number, new_limit: Rlimit | null): Rlimit;
+  syncfs(fd: number): void;
   renameat2(olddirfd: number, oldpath: Path, newdirfd: number, newpath: Path, flags: number): void;
   getrandom(count: number, flags: number): Uint8Array;
   statx(dirfd: number, path: Path | null, flags: number, mask: number): Statx;
@@ -1428,6 +1430,11 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
     80,
     (_room, [fd]) => [fd, output(Stat.size)],
     (result) => Stat.decode(outputAt(result, 0))
+  ),
+  sync: spec<Sys["sync"]>(
+    81,
+    (_room) => [],
+    () => undefined
   ),
   fsync: spec<Sys["fsync"]>(
     82,
@@ -1793,6 +1800,11 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
       return [pid, resource, new_limit_ === null ? 0 : input(new_limit_), output(Rlimit.size)];
     },
     (result) => Rlimit.decode(outputAt(result, 0))
+  ),
+  syncfs: spec<Sys["syncfs"]>(
+    267,
+    (_room, [fd]) => [fd],
+    () => undefined
   ),
   renameat2: spec<Sys["renameat2"]>(
     276,
