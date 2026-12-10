@@ -1,6 +1,6 @@
 //! Scripts: sequences of raw syscalls with the comparison each step expects.
 
-use system_core::abi::{FRAME_ARG_COUNT, Timespec, at, nr};
+use system_core::abi::{EpollEvent, FRAME_ARG_COUNT, Pollfd, Timespec, at, nr};
 
 /// Which process a step runs in; `TaskLabel(0)` is the first process.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -27,6 +27,69 @@ pub enum Arg {
     IovOut(Vec<usize>),
     /// A null pointer.
     Null,
+    /// The `index`-th 32-bit integer in the output of an earlier step, such as a `pipe2` fd.
+    OutInt {
+        /// Index of the earlier step.
+        step: usize,
+        /// Which integer of its output.
+        index: usize,
+    },
+    /// Bytes passed by pointer with 32-bit fields filled in from other arguments when the step
+    /// runs; `inout` buffers are also read back as output.
+    Template {
+        /// The bytes before the fields are filled in.
+        bytes: Vec<u8>,
+        /// Byte offsets and the integer arguments written there.
+        fields: Vec<(usize, Arg)>,
+        /// Whether the kernel overwrites the buffer.
+        inout: bool,
+    },
+}
+
+impl Arg {
+    /// The register value of an integer argument, given the outcomes of earlier steps.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the argument is a pointer or names a step that has not run.
+    #[must_use]
+    pub fn scalar(&self, earlier: &[Option<crate::outcome::Outcome>]) -> i64 {
+        let outcome = |step: usize| {
+            earlier[step]
+                .as_ref()
+                .unwrap_or_else(|| panic!("step {step} has not returned"))
+        };
+        match self {
+            Self::Int(value) => *value,
+            Self::Ret(step) => outcome(*step).ret,
+            Self::OutInt { step, index } => {
+                let out = &outcome(*step).out;
+                out.get(index * 4..index * 4 + 4).map_or(-1, |bytes| {
+                    i64::from(i32::from_le_bytes(bytes.try_into().expect("4 bytes")))
+                })
+            }
+            other => panic!("{other:?} is not an integer argument"),
+        }
+    }
+
+    /// The bytes of a template with its fields filled in.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `self` is not a template.
+    #[must_use]
+    pub fn fill(&self, earlier: &[Option<crate::outcome::Outcome>]) -> Vec<u8> {
+        let Self::Template { bytes, fields, .. } = self else {
+            panic!("{self:?} is not a template");
+        };
+        let mut bytes = bytes.clone();
+        for (at, arg) in fields {
+            let value =
+                u32::try_from(arg.scalar(earlier) & 0xffff_ffff).expect("masked to 32 bits");
+            bytes[*at..*at + 4].copy_from_slice(&value.to_le_bytes());
+        }
+        bytes
+    }
 }
 
 /// A syscall number with its raw arguments.
@@ -229,6 +292,35 @@ fn len_arg(len: usize) -> Arg {
 
 /// Size of `struct stat` on aarch64.
 const STAT_SIZE: usize = system_core::abi::Stat::SIZE;
+
+/// A `timespec` of `nanos` nanoseconds passed by pointer.
+fn timespec(nanos: i64) -> Arg {
+    let mut bytes = vec![0; Timespec::SIZE];
+    Timespec {
+        tv_sec: nanos / 1_000_000_000,
+        tv_nsec: nanos % 1_000_000_000,
+    }
+    .encode(&mut bytes);
+    Arg::In(bytes)
+}
+
+/// The read and write descriptors a `pipe2` step returned.
+#[must_use]
+pub fn pipe_fds(step: &Arg) -> (Arg, Arg) {
+    let Arg::Ret(step) = step else {
+        panic!("pipe_fds takes the step reference script.step returned");
+    };
+    (
+        Arg::OutInt {
+            step: *step,
+            index: 0,
+        },
+        Arg::OutInt {
+            step: *step,
+            index: 1,
+        },
+    )
+}
 
 fn rlimit_bytes(cur: u64, max: u64) -> Arg {
     let mut bytes = vec![0; system_core::abi::Rlimit::SIZE];
@@ -588,6 +680,107 @@ pub mod sys {
                 len_arg(len),
             ],
         )
+    }
+    /// `pipe2`; its descriptors are [`pipe_fds`] of the returned step.
+    #[must_use]
+    pub fn pipe2(flags: u32) -> Call {
+        call(nr::PIPE2, [Arg::Out(8), int(flags)])
+    }
+    /// `nanosleep` for `nanos` nanoseconds, with room for the remaining time.
+    #[must_use]
+    pub fn nanosleep(nanos: i64) -> Call {
+        call(nr::NANOSLEEP, [timespec(nanos), Arg::Out(Timespec::SIZE)])
+    }
+    /// `clock_nanosleep`.
+    #[must_use]
+    pub fn clock_nanosleep(clock: u32, flags: u32, nanos: i64) -> Call {
+        call(
+            nr::CLOCK_NANOSLEEP,
+            [
+                int(clock),
+                int(flags),
+                timespec(nanos),
+                Arg::Out(Timespec::SIZE),
+            ],
+        )
+    }
+    /// `ppoll` over `(fd, events)` pairs; `timeout` of `None` waits forever.
+    #[must_use]
+    pub fn ppoll(fds: &[(Arg, i16)], timeout: Option<i64>) -> Call {
+        let mut bytes = vec![0; fds.len() * Pollfd::SIZE];
+        let mut fields = Vec::new();
+        for (index, (fd, events)) in fds.iter().enumerate() {
+            let at = index * Pollfd::SIZE;
+            bytes[at + Pollfd::OFFSET_EVENTS..at + Pollfd::OFFSET_EVENTS + 2]
+                .copy_from_slice(&events.to_le_bytes());
+            fields.push((at + Pollfd::OFFSET_FD, fd.clone()));
+        }
+        let fds_arg = Arg::Template {
+            bytes,
+            fields,
+            inout: true,
+        };
+        let timeout = timeout.map_or(Arg::Null, timespec);
+        call(
+            nr::PPOLL,
+            [fds_arg, len_arg(fds.len()), timeout, Arg::Null, int(8)],
+        )
+    }
+    /// `epoll_create1`.
+    #[must_use]
+    pub fn epoll_create1(flags: u32) -> Call {
+        call(nr::EPOLL_CREATE1, [int(flags)])
+    }
+    /// `epoll_ctl`; `event` of `None` passes a null pointer.
+    #[must_use]
+    pub fn epoll_ctl(epfd: Arg, op: u32, fd: Arg, event: Option<(u32, u64)>) -> Call {
+        let event = event.map_or(Arg::Null, |(events, data)| {
+            let mut bytes = vec![0; EpollEvent::SIZE];
+            EpollEvent { events, data }.encode(&mut bytes);
+            Arg::In(bytes)
+        });
+        call(nr::EPOLL_CTL, [epfd, int(op), fd, event])
+    }
+    /// `epoll_pwait` with room for `max` events and a millisecond timeout.
+    #[must_use]
+    pub fn epoll_wait(epfd: Arg, max: usize, timeout: i32) -> Call {
+        call(
+            nr::EPOLL_PWAIT,
+            [
+                epfd,
+                Arg::Out(max * EpollEvent::SIZE),
+                len_arg(max),
+                int(timeout),
+                Arg::Null,
+                int(8),
+            ],
+        )
+    }
+    /// `epoll_pwait2` with room for `max` events; `timeout` of `None` waits forever.
+    #[must_use]
+    pub fn epoll_pwait2(epfd: Arg, max: usize, timeout: Option<i64>) -> Call {
+        let timeout = timeout.map_or(Arg::Null, timespec);
+        call(
+            nr::EPOLL_PWAIT2,
+            [
+                epfd,
+                Arg::Out(max * EpollEvent::SIZE),
+                len_arg(max),
+                timeout,
+                Arg::Null,
+                int(8),
+            ],
+        )
+    }
+    /// `eventfd2`.
+    #[must_use]
+    pub fn eventfd2(initval: u32, flags: u32) -> Call {
+        call(nr::EVENTFD2, [int(initval), int(flags)])
+    }
+    /// `write` of one native-endian `u64`, as eventfd takes it.
+    #[must_use]
+    pub fn write_u64(fd: Arg, value: u64) -> Call {
+        write(fd, &value.to_le_bytes())
     }
     /// Any syscall by number with integer arguments.
     #[must_use]

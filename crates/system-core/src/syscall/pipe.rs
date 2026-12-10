@@ -15,15 +15,16 @@ impl Cx<'_> {
         let now = self.now();
         let ino = self.vfs.new_pipe_inode(self.cred(), now);
         let pipe = Rc::new(RefCell::new(Pipe::new(id, ino)));
-        let status = flags.bits() & (open::O_NONBLOCK | open::O_DIRECT);
+        self.vfs.pipe_inode_mut(ino).pipe = Rc::downgrade(&pipe);
+        let nonblock = flags.bits() & open::O_NONBLOCK;
         let read = self.install(
             FileKind::PipeRead(Rc::clone(&pipe)),
-            OpenFlags::from_bits(open::O_RDONLY | status),
+            OpenFlags::from_bits(open::O_RDONLY | nonblock),
             flags.cloexec(),
         )?;
         let write = match self.install(
             FileKind::PipeWrite(pipe),
-            OpenFlags::from_bits(open::O_WRONLY | status),
+            OpenFlags::from_bits(open::O_WRONLY | (flags.bits() & open::O_DIRECT) | nonblock),
             flags.cloexec(),
         ) {
             Ok(fd) => fd,

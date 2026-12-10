@@ -1,7 +1,7 @@
 //! Sleeping: `nanosleep` and `clock_nanosleep`.
 
 use super::{CallResult, Cx, Stop};
-use crate::abi::{ClockId, Errno, Timespec, timer};
+use crate::abi::{Errno, Timespec, clock, timer};
 use crate::time;
 
 impl Cx<'_> {
@@ -12,21 +12,28 @@ impl Cx<'_> {
     }
 
     /// `clock_nanosleep`; an absolute wall-clock time becomes a monotonic deadline once, so
-    /// later changes of the wall clock do not move it.
+    /// later changes of the wall clock do not move it. The process CPU clock sleeps like the
+    /// monotonic clock.
     pub(super) fn clock_nanosleep(
         &mut self,
-        clock: ClockId,
+        clock: i32,
         flags: i32,
         req: Timespec,
         rem: Option<&mut [u8]>,
     ) -> CallResult {
-        let wall = match clock {
-            ClockId::Realtime | ClockId::Tai => true,
-            ClockId::Monotonic | ClockId::Boottime => false,
-            ClockId::ProcessCputime | ClockId::ThreadCputime => return Err(Errno::EINVAL.into()),
-            ClockId::MonotonicRaw | ClockId::RealtimeCoarse | ClockId::MonotonicCoarse => {
-                return Err(Errno::EOPNOTSUPP.into());
+        let wall = match u32::try_from(clock).map_err(|_| Errno::EINVAL)? {
+            clock::CLOCK_REALTIME | clock::CLOCK_TAI => true,
+            clock::CLOCK_MONOTONIC | clock::CLOCK_BOOTTIME | clock::CLOCK_PROCESS_CPUTIME_ID => {
+                false
             }
+            clock::CLOCK_THREAD_CPUTIME_ID
+            | clock::CLOCK_MONOTONIC_RAW
+            | clock::CLOCK_REALTIME_COARSE
+            | clock::CLOCK_MONOTONIC_COARSE => return Err(Errno::EOPNOTSUPP.into()),
+            clock::CLOCK_REALTIME_ALARM | clock::CLOCK_BOOTTIME_ALARM => {
+                return Err(Errno::EPERM.into());
+            }
+            _ => return Err(Errno::EINVAL.into()),
         };
         let req = time::valid(req)?;
         if flags.cast_unsigned() & timer::TIMER_ABSTIME == 0 {

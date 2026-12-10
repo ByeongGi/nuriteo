@@ -2,13 +2,24 @@
 //!
 //! The runner process closes every descriptor below [`RESULT_FD`] so descriptor numbers start
 //! at 0, as they do in a fresh virtual process.
+//!
+//! Each task label runs on its own thread of the runner process, so tasks share the descriptor
+//! table as the virtual runner's threads do. A step expected to block is sent to its thread and
+//! left running; the runner sleeps [`GRACE`] before the releasing step so an early return shows,
+//! then waits for the released step. A step that does not return in time is interrupted with
+//! `SIGUSR1` and marked stuck.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::thread::JoinHandleExt;
 use std::path::Path;
 use std::process::Command;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
-use crate::outcome::{Outcome, Run};
-use crate::script::{Arg, Expect, Script, Source, TaskLabel};
+use crate::outcome::{Outcome, Run, Timing};
+use crate::script::{Arg, Expect, Script, Source, Step, TaskLabel};
 use crate::virt::{nul_terminated, rooted};
 
 /// Descriptor the runner writes its encoded [`Run`] to; it starts as a copy of stdout.
@@ -111,86 +122,285 @@ pub fn runner_main() {
 }
 
 fn execute(script: &Script, root: Vec<u8>, uid: u32, gid: u32) -> Run {
-    let mut outcomes: Vec<Outcome> = Vec::new();
-    for step in &script.steps {
+    // SAFETY: installs a handler that does nothing and ignores SIGPIPE; no other thread runs yet.
+    unsafe {
+        let mut action: libc::sigaction = std::mem::zeroed();
+        action.sa_sigaction = on_interrupt as *const () as libc::sighandler_t;
         assert_eq!(
-            step.task,
-            TaskLabel(0),
-            "the linux runner drives one process until phase 2"
+            libc::sigaction(libc::SIGUSR1, &action, std::ptr::null_mut()),
+            0,
+            "install SIGUSR1 without SA_RESTART"
         );
-        assert!(
-            !matches!(step.expect, Expect::BlocksUntil { .. }),
-            "blocking steps need the phase 2 runner"
-        );
-        let mut buffers: Vec<Vec<u8>> = Vec::new();
-        let mut outputs: Vec<Vec<u8>> = Vec::new();
-        let mut regs = [0_i64; 6];
-        for (index, arg) in step.call.args.iter().enumerate() {
-            let owned = match arg {
-                Arg::Int(value) => {
-                    regs[index] = *value;
-                    continue;
-                }
-                Arg::Ret(earlier) => {
-                    regs[index] = outcomes[*earlier].ret;
-                    continue;
-                }
-                Arg::Null => continue,
-                Arg::In(bytes) => bytes.clone(),
-                Arg::Str(bytes) => nul_terminated(bytes),
-                Arg::RootPath(bytes) => nul_terminated(&rooted(&root, bytes)),
-                Arg::Out(len) => {
-                    outputs.push(vec![0; *len]);
-                    regs[index] = address(outputs.last().expect("just pushed"));
-                    continue;
-                }
-                Arg::IovIn(chunks) => {
-                    buffers.extend(chunks.iter().cloned());
-                    let chunks = &buffers[buffers.len() - chunks.len()..];
-                    iovec_array(chunks.iter().map(|chunk| (address(chunk), chunk.len())))
-                }
-                Arg::IovOut(lens) => {
-                    let first = outputs.len();
-                    outputs.extend(lens.iter().map(|len| vec![0; *len]));
-                    iovec_array(outputs[first..].iter().map(|out| (address(out), out.len())))
-                }
-            };
-            buffers.push(owned);
-            regs[index] = address(buffers.last().expect("just pushed"));
-        }
-        // SAFETY: every pointer argument points into a live buffer in `buffers` or `outputs` that is at least
-        // as long as the length argument the script pairs with it.
-        let ret = unsafe {
-            libc::syscall(
-                i64::from(step.call.nr),
-                regs[0],
-                regs[1],
-                regs[2],
-                regs[3],
-                regs[4],
-                regs[5],
-            )
-        };
-        let ret = if ret == -1 {
-            -i64::from(
-                std::io::Error::last_os_error()
-                    .raw_os_error()
-                    .expect("errno set"),
-            )
-        } else {
-            ret
-        };
-        outcomes.push(Outcome {
-            ret,
-            out: outputs.concat(),
-        });
+        libc::signal(libc::SIGPIPE, libc::SIG_IGN);
     }
+    let mut runner = Runner::new(script);
+    for (index, step) in script.steps.iter().enumerate() {
+        runner.step(index, step, &root);
+    }
+    let outcomes = runner.finish();
     Run {
         root,
         uid,
         gid,
         outcomes,
     }
+}
+
+extern "C" fn on_interrupt(_: libc::c_int) {}
+
+/// How long a step expected to return may run before the runner interrupts it.
+const STEP_LIMIT: Duration = Duration::from_secs(2);
+/// How long the runner waits after sending a step expected to block, and again before the step
+/// that releases it, so the call is really waiting and an early return shows.
+const GRACE: Duration = Duration::from_millis(50);
+/// How long a released step may take to return.
+const RELEASE_LIMIT: Duration = Duration::from_secs(5);
+
+/// A syscall for a task thread: the step it belongs to and its registers.
+struct Job {
+    step: usize,
+    nr: u32,
+    regs: [i64; 6],
+}
+
+/// A thread running the calls of one task label.
+struct Worker {
+    jobs: Sender<Job>,
+    thread: JoinHandle<()>,
+}
+
+/// Buffers a step's pointers point into; they live until the run ends.
+#[derive(Default)]
+struct Buffers {
+    inputs: Vec<Vec<u8>>,
+    outputs: Vec<Vec<u8>>,
+}
+
+/// Runs a script's steps on task threads, one step at a time.
+struct Runner<'s> {
+    script: &'s Script,
+    workers: BTreeMap<TaskLabel, Worker>,
+    replies: Receiver<(usize, i64)>,
+    reply_to: Sender<(usize, i64)>,
+    buffers: Vec<Buffers>,
+    outcomes: Vec<Option<Outcome>>,
+    /// Steps sent but not returned.
+    pending: BTreeSet<usize>,
+}
+
+impl<'s> Runner<'s> {
+    fn new(script: &'s Script) -> Self {
+        let (reply_to, replies) = mpsc::channel();
+        Self {
+            script,
+            workers: BTreeMap::new(),
+            replies,
+            reply_to,
+            buffers: Vec::new(),
+            outcomes: vec![None; script.steps.len()],
+            pending: BTreeSet::new(),
+        }
+    }
+
+    fn step(&mut self, index: usize, step: &Step, root: &[u8]) {
+        let releases = self
+            .pending
+            .iter()
+            .any(|blocked| self.until(*blocked) == Some(index));
+        if releases {
+            std::thread::sleep(GRACE);
+            self.drain(index);
+        }
+        assert!(
+            self.pending
+                .iter()
+                .all(|blocked| self.script.steps[*blocked].task != step.task),
+            "step {index}: {:?} is still blocked",
+            step.task
+        );
+        let (regs, buffers) = prepare(step, root, &self.outcomes);
+        self.buffers.push(buffers);
+        let reply_to = self.reply_to.clone();
+        let worker = self
+            .workers
+            .entry(step.task)
+            .or_insert_with(|| Worker::spawn(reply_to));
+        worker
+            .jobs
+            .send(Job {
+                step: index,
+                nr: step.call.nr,
+                regs,
+            })
+            .expect("task thread is running");
+        self.pending.insert(index);
+        if self.until(index).is_none() {
+            self.wait_for(index, index, STEP_LIMIT);
+        } else {
+            std::thread::sleep(GRACE);
+        }
+        self.drain(index);
+        let released: Vec<usize> = self
+            .pending
+            .iter()
+            .copied()
+            .filter(|blocked| self.until(*blocked) == Some(index))
+            .collect();
+        for blocked in released {
+            self.wait_for(blocked, index, RELEASE_LIMIT);
+        }
+    }
+
+    fn until(&self, index: usize) -> Option<usize> {
+        match self.script.steps[index].expect {
+            Expect::BlocksUntil { until, .. } => Some(until),
+            Expect::Same | Expect::Ignore | Expect::Normalize(_) => None,
+        }
+    }
+
+    /// Records a returned step; one that returns before its releasing step ran is early.
+    fn record(&mut self, index: usize, ret: i64, now: usize, timing: Option<Timing>) {
+        self.pending.remove(&index);
+        let timing = timing.unwrap_or(match self.until(index) {
+            Some(until) if now < until => Timing::Early,
+            _ => Timing::AsExpected,
+        });
+        self.outcomes[index] = Some(Outcome {
+            ret,
+            out: self.buffers[index].outputs.concat(),
+            timing,
+        });
+    }
+
+    fn drain(&mut self, now: usize) {
+        while let Ok((index, ret)) = self.replies.try_recv() {
+            self.record(index, ret, now, None);
+        }
+    }
+
+    /// Waits for step `index`; past `limit` it interrupts the call and marks it stuck.
+    fn wait_for(&mut self, index: usize, now: usize, limit: Duration) {
+        let deadline = Instant::now() + limit;
+        while self.pending.contains(&index) {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match self.replies.recv_timeout(left) {
+                Ok((step, ret)) => self.record(step, ret, now, None),
+                Err(RecvTimeoutError::Timeout) => {
+                    self.interrupt(index, now);
+                }
+                Err(RecvTimeoutError::Disconnected) => panic!("task threads hung up"),
+            }
+        }
+    }
+
+    /// Signals the thread of a stuck step until its call returns, then marks it stuck.
+    fn interrupt(&mut self, index: usize, now: usize) {
+        let thread = self.workers[&self.script.steps[index].task]
+            .thread
+            .as_pthread_t();
+        loop {
+            // SAFETY: the thread is alive: it only exits when its job sender is dropped.
+            unsafe { libc::pthread_kill(thread, libc::SIGUSR1) };
+            match self.replies.recv_timeout(Duration::from_millis(100)) {
+                Ok((step, _)) if step == index => {
+                    self.record(index, 0, now, Some(Timing::Stuck));
+                    return;
+                }
+                Ok((step, ret)) => self.record(step, ret, now, None),
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => panic!("task threads hung up"),
+            }
+        }
+    }
+
+    fn finish(mut self) -> Vec<Outcome> {
+        let left: Vec<usize> = self.pending.iter().copied().collect();
+        for index in left {
+            self.wait_for(index, usize::MAX, RELEASE_LIMIT);
+        }
+        for (_, worker) in std::mem::take(&mut self.workers) {
+            drop(worker.jobs);
+            worker.thread.join().expect("task thread exits cleanly");
+        }
+        self.outcomes
+            .into_iter()
+            .map(|outcome| outcome.expect("every step returned"))
+            .collect()
+    }
+}
+
+impl Worker {
+    fn spawn(reply_to: Sender<(usize, i64)>) -> Self {
+        let (jobs, inbox) = mpsc::channel::<Job>();
+        let thread = std::thread::spawn(move || {
+            for job in inbox {
+                let r = job.regs;
+                // SAFETY: every pointer register points into a buffer the runner keeps alive
+                // until the run ends and does not touch until this call's reply arrives.
+                let ret =
+                    unsafe { libc::syscall(i64::from(job.nr), r[0], r[1], r[2], r[3], r[4], r[5]) };
+                let ret = if ret == -1 {
+                    -i64::from(
+                        std::io::Error::last_os_error()
+                            .raw_os_error()
+                            .expect("errno set"),
+                    )
+                } else {
+                    ret
+                };
+                if reply_to.send((job.step, ret)).is_err() {
+                    break;
+                }
+            }
+        });
+        Self { jobs, thread }
+    }
+}
+
+/// Builds a step's registers and the buffers they point into.
+fn prepare(step: &Step, root: &[u8], earlier: &[Option<Outcome>]) -> ([i64; 6], Buffers) {
+    let mut buffers = Buffers::default();
+    let mut regs = [0_i64; 6];
+    for (index, arg) in step.call.args.iter().enumerate() {
+        let owned = match arg {
+            Arg::Int(_) | Arg::Ret(_) | Arg::OutInt { .. } => {
+                regs[index] = arg.scalar(earlier);
+                continue;
+            }
+            Arg::Null => continue,
+            Arg::In(bytes) => bytes.clone(),
+            Arg::Str(bytes) => nul_terminated(bytes),
+            Arg::RootPath(bytes) => nul_terminated(&rooted(root, bytes)),
+            Arg::Template { inout: false, .. } => arg.fill(earlier),
+            Arg::Template { inout: true, .. } => {
+                buffers.outputs.push(arg.fill(earlier));
+                regs[index] = address(buffers.outputs.last().expect("just pushed"));
+                continue;
+            }
+            Arg::Out(len) => {
+                buffers.outputs.push(vec![0; *len]);
+                regs[index] = address(buffers.outputs.last().expect("just pushed"));
+                continue;
+            }
+            Arg::IovIn(chunks) => {
+                buffers.inputs.extend(chunks.iter().cloned());
+                let chunks = &buffers.inputs[buffers.inputs.len() - chunks.len()..];
+                iovec_array(chunks.iter().map(|chunk| (address(chunk), chunk.len())))
+            }
+            Arg::IovOut(lens) => {
+                let first = buffers.outputs.len();
+                buffers.outputs.extend(lens.iter().map(|len| vec![0; *len]));
+                iovec_array(
+                    buffers.outputs[first..]
+                        .iter()
+                        .map(|out| (address(out), out.len())),
+                )
+            }
+        };
+        buffers.inputs.push(owned);
+        regs[index] = address(buffers.inputs.last().expect("just pushed"));
+    }
+    (regs, buffers)
 }
 
 /// The user-space address of a buffer, as a register value.

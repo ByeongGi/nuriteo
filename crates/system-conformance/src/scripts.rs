@@ -2,6 +2,7 @@
 
 use system_core::abi::{Timespec, access, at, fcntl, open, rename, seek, utime};
 
+mod blocking;
 mod io;
 mod metadata;
 mod special;
@@ -58,6 +59,23 @@ const SCRIPTS: &[(&str, Builder)] = &[
     ("rename_exchange_whiteout", io::rename_exchange_whiteout),
     ("process_identity", system::process_identity),
     ("random_and_clocks", system::random_and_clocks),
+    ("pipe_basics", blocking::pipe_basics),
+    (
+        "pipe_read_blocks_until_write",
+        blocking::pipe_read_blocks_until_write,
+    ),
+    (
+        "pipe_write_blocks_while_full",
+        blocking::pipe_write_blocks_while_full,
+    ),
+    ("pipe_eof_and_epipe", blocking::pipe_eof_and_epipe),
+    (
+        "pipe_close_while_reading",
+        blocking::pipe_close_while_reading,
+    ),
+    ("pipe_buf_atomicity", blocking::pipe_buf_atomicity),
+    ("pipe_packets", blocking::pipe_packets),
+    ("sleeps", blocking::sleeps),
 ];
 
 /// Names of every hand-written script.

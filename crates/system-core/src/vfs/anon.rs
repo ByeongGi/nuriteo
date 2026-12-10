@@ -1,10 +1,13 @@
 //! Inodes outside the namespace: one per pipe on pipefs, and the single anon inode that epoll
 //! and eventfd files share.
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::rc::{Rc, Weak};
 
 use super::{Attr, DevNumber, FileType, Vfs};
 use crate::abi::Timespec;
+use crate::file::pipe::Pipe;
 use crate::task::Cred;
 
 /// A node reachable only through an open file.
@@ -40,8 +43,10 @@ impl AnonNode {
 }
 
 /// Metadata of one pipe inode; it lives while any end of the pipe is open.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub(crate) struct PipeInode {
+    /// The pipe, for opening it again through `/proc/<pid>/fd`.
+    pub(crate) pipe: Weak<RefCell<Pipe>>,
     pub(crate) cred: Cred,
     pub(crate) atime: Timespec,
     pub(crate) mtime: Timespec,
@@ -67,6 +72,7 @@ impl Vfs {
         self.anon.pipes.insert(
             ino,
             PipeInode {
+                pipe: Weak::new(),
                 cred,
                 atime: now,
                 mtime: now,
@@ -82,6 +88,14 @@ impl Vfs {
             .pipes
             .get_mut(&ino)
             .expect("open pipes have inodes")
+    }
+
+    /// The pipe behind a pipe inode.
+    pub(crate) fn pipe(&self, ino: u64) -> Rc<RefCell<Pipe>> {
+        self.anon.pipes[&ino]
+            .pipe
+            .upgrade()
+            .expect("a pipe inode lives no longer than its pipe")
     }
 
     pub(super) fn acquire_anon(&mut self, node: AnonNode) {
@@ -103,7 +117,7 @@ impl Vfs {
     pub(super) fn anon_attr(&self, node: AnonNode) -> Attr {
         let (kind, ino, cred, times, mount) = match node {
             AnonNode::Pipe(ino) => {
-                let inode = self.anon.pipes[&ino];
+                let inode = &self.anon.pipes[&ino];
                 let times = (inode.atime, inode.mtime, inode.ctime);
                 (FileType::Fifo, ino, inode.cred, times, self.pipefs)
             }

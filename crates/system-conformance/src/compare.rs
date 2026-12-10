@@ -3,10 +3,11 @@
 use std::fmt::Write;
 
 use system_core::abi::{
-    Errno, LinuxDirent64, Rlimit, Stat, Statfs, Statx, Timespec, Utsname, mode, nr, syscall_info,
+    EpollEvent, Errno, LinuxDirent64, Pollfd, Rlimit, Stat, Statfs, Statx, Timespec, Utsname, mode,
+    nr, syscall_info,
 };
 
-use crate::outcome::{Outcome, Run};
+use crate::outcome::{Outcome, Run, Timing};
 use crate::script::{Arg, Detail, Normalizer, Script, Step};
 
 /// One step whose normalized results differ.
@@ -99,6 +100,17 @@ pub fn describe(step: &Step) -> String {
 /// Renders one outcome with filesystem-specific values erased.
 #[must_use]
 pub fn render(step: &Step, outcome: &Outcome, run: &Run, normalizer: Normalizer) -> String {
+    match outcome.timing {
+        Timing::AsExpected => render_returned(step, outcome, run, normalizer),
+        Timing::Early => format!(
+            "returned early: {}",
+            render_returned(step, outcome, run, normalizer)
+        ),
+        Timing::Stuck => "never returned".to_string(),
+    }
+}
+
+fn render_returned(step: &Step, outcome: &Outcome, run: &Run, normalizer: Normalizer) -> String {
     if outcome.ret < 0 {
         let errno = i32::try_from(-outcome.ret)
             .ok()
@@ -150,8 +162,28 @@ pub fn render(step: &Step, outcome: &Outcome, run: &Run, normalizer: Normalizer)
             render_dirents(&outcome.out[..len])
         ),
         nr::GETCWD | nr::READ | nr::PREAD64 | nr::READLINKAT | nr::READV | nr::PREADV => {
-            let text = unroot(&outcome.out[..len], &run.root);
+            let text = unpipe(&unroot(&outcome.out[..len], &run.root));
             format!("len {} {:?}", text.len(), String::from_utf8_lossy(&text))
+        }
+        nr::PIPE2 => format!("fds {:?}", &out[..8]),
+        nr::PPOLL => {
+            let revents: Vec<i16> = out
+                .chunks_exact(Pollfd::SIZE)
+                .map(|entry| Pollfd::decode(entry).revents)
+                .collect();
+            format!("ret {} revents {revents:?}", outcome.ret)
+        }
+        nr::EPOLL_PWAIT | nr::EPOLL_PWAIT2 => {
+            let mut events: Vec<(u64, u32)> = out
+                .chunks_exact(EpollEvent::SIZE)
+                .take(len)
+                .map(|entry| {
+                    let event = EpollEvent::decode(entry);
+                    (event.data, event.events)
+                })
+                .collect();
+            events.sort_unstable();
+            format!("ret {} events {events:x?}", outcome.ret)
         }
         nr::GETPID => format!("pid>0={}", outcome.ret > 0),
         _ => format!("ret {}", outcome.ret),
@@ -273,6 +305,18 @@ fn render_dirents(mut bytes: &[u8]) -> String {
     }
     names.sort();
     names.join(" ")
+}
+
+/// Replaces the inode number in `pipe:[N]` link text, which differs between kernels.
+fn unpipe(bytes: &[u8]) -> Vec<u8> {
+    let Some(start) = bytes.windows(6).position(|window| window == b"pipe:[") else {
+        return bytes.to_vec();
+    };
+    let digits = bytes[start + 6..]
+        .iter()
+        .take_while(|byte| byte.is_ascii_digit())
+        .count();
+    [&bytes[..start + 6], b"N", &bytes[start + 6 + digits..]].concat()
 }
 
 /// Replaces the runner's scratch root with `$ROOT`.

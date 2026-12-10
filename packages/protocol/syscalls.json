@@ -2610,7 +2610,7 @@
       "args": [
         {
           "name": "clockid",
-          "type": "clock_id",
+          "type": "int",
           "dir": "in"
         },
         {

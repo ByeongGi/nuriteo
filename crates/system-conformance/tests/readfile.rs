@@ -53,7 +53,8 @@ fn composed(session: &mut virt::Session, path: &str, len: usize) -> (i64, Vec<u8
     let mut data = Vec::new();
     let mut ret = stat.ret;
     while ret == 0 && data.len() < len {
-        let Outcome { ret: n, out } = session.call(&sys::read(fd_arg.clone(), len - data.len()));
+        let Outcome { ret: n, out, .. } =
+            session.call(&sys::read(fd_arg.clone(), len - data.len()));
         if n < 0 {
             ret = n;
             break;
@@ -72,7 +73,7 @@ fn composed(session: &mut virt::Session, path: &str, len: usize) -> (i64, Vec<u8
 }
 
 fn extension(session: &mut virt::Session, path: &str, len: usize) -> (i64, Vec<u8>, Vec<u8>) {
-    let Outcome { ret, out } = session.call(&sys::readfile(cwd(), p(path), len));
+    let Outcome { ret, out, .. } = session.call(&sys::readfile(cwd(), p(path), len));
     if ret < 0 {
         return (ret, Vec::new(), Vec::new());
     }
@@ -100,8 +101,8 @@ fn readfile_equals_its_composition_on_random_states() {
             len: STATE_LEN,
         });
         let mut session = virt::Session::new();
-        for step in &script.steps {
-            session.step(step);
+        for (index, step) in script.steps.iter().enumerate() {
+            session.step(index, step);
         }
         for path in PATHS {
             for &len in LENS {

@@ -7,6 +7,38 @@ pub struct Outcome {
     pub ret: i64,
     /// The output buffer after the call, empty when the call had none.
     pub out: Vec<u8>,
+    /// When the call returned compared with what the step expected.
+    pub timing: Timing,
+}
+
+/// When a call returned, judged against its step's expectation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Timing {
+    /// The call returned when the step expected it to.
+    AsExpected,
+    /// A step expected to block returned before the step that should release it.
+    Early,
+    /// The call did not return within the runner's limit and was interrupted.
+    Stuck,
+}
+
+impl Timing {
+    fn code(self) -> u8 {
+        match self {
+            Self::AsExpected => 0,
+            Self::Early => 1,
+            Self::Stuck => 2,
+        }
+    }
+
+    fn from_code(code: u8) -> Option<Self> {
+        Some(match code {
+            0 => Self::AsExpected,
+            1 => Self::Early,
+            2 => Self::Stuck,
+            _ => return None,
+        })
+    }
 }
 
 /// The results of one script run.
@@ -32,6 +64,7 @@ impl Run {
         bytes.extend_from_slice(&self.gid.to_le_bytes());
         for outcome in &self.outcomes {
             bytes.extend_from_slice(&outcome.ret.to_le_bytes());
+            bytes.push(outcome.timing.code());
             put_bytes(&mut bytes, &outcome.out);
         }
         bytes
@@ -47,8 +80,9 @@ impl Run {
         let mut outcomes = Vec::new();
         while !rest.is_empty() {
             let ret = i64::from_le_bytes(take(&mut rest, 8)?.try_into().ok()?);
+            let timing = Timing::from_code(take(&mut rest, 1)?[0])?;
             let out = take_bytes(&mut rest)?;
-            outcomes.push(Outcome { ret, out });
+            outcomes.push(Outcome { ret, out, timing });
         }
         Some(Self {
             root,

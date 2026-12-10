@@ -106,6 +106,7 @@ pub struct FrameBuilder {
     args: [i64; FRAME_ARG_COUNT],
     input: Vec<u8>,
     outputs: Vec<(usize, usize)>,
+    prefilled: Vec<(usize, Vec<u8>)>,
     iovec_outputs: Vec<(usize, usize)>,
     out_len: usize,
 }
@@ -120,6 +121,7 @@ impl FrameBuilder {
             args: [0; FRAME_ARG_COUNT],
             input: Vec::new(),
             outputs: Vec::new(),
+            prefilled: Vec::new(),
             iovec_outputs: Vec::new(),
             out_len: 0,
         }
@@ -143,6 +145,13 @@ impl FrameBuilder {
         self.outputs.push((index, self.out_len));
         self.out_len += len;
         self
+    }
+
+    /// Places `bytes` in the output region and points argument `index` at them, for arguments
+    /// the kernel reads and then overwrites, such as `ppoll`'s `pollfd` array.
+    pub fn inout(&mut self, index: usize, bytes: &[u8]) -> &mut Self {
+        self.prefilled.push((self.out_len, bytes.to_vec()));
+        self.output(index, bytes.len())
     }
 
     /// Copies each buffer into the input region and points argument `index` at an `iovec`
@@ -204,6 +213,9 @@ impl FrameBuilder {
         frame[IN_LEN..IN_LEN + 4].copy_from_slice(&len_u32(self.input.len()).to_le_bytes());
         frame[OUT_LEN..OUT_LEN + 4].copy_from_slice(&len_u32(self.out_len).to_le_bytes());
         frame[FRAME_HEADER_LENGTH..out_start].copy_from_slice(&self.input);
+        for (start, bytes) in &self.prefilled {
+            frame[out_start + start..out_start + start + bytes.len()].copy_from_slice(bytes);
+        }
         for &(entry, start) in &self.iovec_outputs {
             let at = FRAME_HEADER_LENGTH + entry + Iovec::OFFSET_IOV_BASE;
             frame[at..at + 8].copy_from_slice(&offset(out_start + start).to_le_bytes());

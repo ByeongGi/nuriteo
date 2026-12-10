@@ -3338,7 +3338,7 @@ pub struct ClockGetresArgs<'f> {
 #[derive(Debug)]
 pub struct ClockNanosleepArgs<'f> {
     /// `clockid` argument.
-    pub clockid: ClockId,
+    pub clockid: i32,
     /// `flags` argument.
     pub flags: i32,
     /// `req` argument.
@@ -3923,7 +3923,7 @@ pub(super) fn decode_args<'f>(
             res: if a[1] == 0 { None } else { Some(r.output(a[1], Timespec::SIZE as u64)?) },
         }),
         nr::CLOCK_NANOSLEEP => Syscall::ClockNanosleep(ClockNanosleepArgs {
-            clockid: ClockId::decode(a[0])?,
+            clockid: sint(a[0]),
             flags: sint(a[1]),
             req: Timespec::decode(r.input(a[2], Timespec::SIZE as u64)?),
             rem: if a[3] == 0 { None } else { Some(r.output(a[3], Timespec::SIZE as u64)?) },

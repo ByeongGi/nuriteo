@@ -8,7 +8,8 @@ use crate::abi::{
 };
 use crate::file::{Device, FileKind};
 use crate::vfs::{
-    DevNumber, FileType, Follow, Kind, Last, Link, MAY_EXEC, MAY_READ, MAY_WRITE, Node, Vfs, Vnode,
+    AnonNode, DevNumber, FileType, Follow, Kind, Last, Link, MAY_EXEC, MAY_READ, MAY_WRITE, Node,
+    Vfs, Vnode,
 };
 
 impl Cx<'_> {
@@ -105,8 +106,8 @@ impl Cx<'_> {
         match attr.kind {
             FileType::Symlink => return Err(Errno::ELOOP),
             FileType::Directory if want & MAY_WRITE != 0 => return Err(Errno::EISDIR),
-            FileType::Fifo | FileType::Anon => return Err(Errno::ENXIO),
-            FileType::Directory | FileType::Regular | FileType::CharDev => {}
+            FileType::Anon => return Err(Errno::ENXIO),
+            FileType::Directory | FileType::Regular | FileType::CharDev | FileType::Fifo => {}
         }
         let cred = self.cred();
         if !created && !attr.permits(cred, want) {
@@ -135,6 +136,20 @@ impl Cx<'_> {
             }
             (FileType::CharDev, Vnode::Inode(id)) => {
                 FileKind::Device(id, Device::for_number(attr.rdev)?)
+            }
+            (FileType::Fifo, Vnode::Anon(AnonNode::Pipe(ino))) => {
+                let pipe = self.vfs.pipe(ino);
+                match flags.access() {
+                    Access::Read => {
+                        pipe.borrow_mut().readers += 1;
+                        FileKind::PipeRead(pipe)
+                    }
+                    Access::Write => {
+                        pipe.borrow_mut().writers += 1;
+                        FileKind::PipeWrite(pipe)
+                    }
+                    Access::ReadWrite | Access::None => return Err(Errno::ENXIO),
+                }
             }
             (FileType::CharDev, Vnode::Proc(_))
             | (FileType::Regular | FileType::CharDev, Vnode::Anon(_))

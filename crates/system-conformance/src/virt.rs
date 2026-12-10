@@ -1,13 +1,17 @@
 //! Runs a script on the virtual kernel, passing every call through the frame decoder.
+//!
+//! Each task label is a thread of one process, so descriptors are shared between tasks. A call
+//! that parks stays parked until another step wakes it; when nothing can, the virtual clock
+//! jumps to the deadline the kernel asked the host for.
 
 use std::collections::BTreeMap;
 
 use system_core::abi::{FrameBuilder, at, nr};
-use system_core::host::TestHost;
+use system_core::host::{TestClock, TestHost};
 use system_core::wait::{Slot, SysOutcome};
-use system_core::{Kernel, ProcessImage, TaskId};
+use system_core::{Kernel, TaskId};
 
-use crate::outcome::{Outcome, Run};
+use crate::outcome::{Outcome, Run, Timing};
 use crate::script::{Arg, Call, Expect, Script, Step, TaskLabel};
 
 /// Scratch directory every virtual run works in.
@@ -20,8 +24,13 @@ const USER: u32 = 1000;
 #[derive(Debug)]
 pub struct Session {
     kernel: Kernel,
+    clock: TestClock,
     tasks: BTreeMap<TaskLabel, TaskId>,
-    outcomes: Vec<Outcome>,
+    outcomes: Vec<Option<Outcome>>,
+    /// Steps whose call is parked, by the task that made it.
+    pending: BTreeMap<TaskId, usize>,
+    /// For each step expected to block, the step that releases it.
+    releases: BTreeMap<usize, usize>,
 }
 
 impl Session {
@@ -32,10 +41,15 @@ impl Session {
     /// Panics when the scratch directory cannot be set up.
     #[must_use]
     pub fn new() -> Self {
+        let host = TestHost::new(0);
+        let clock = host.clock();
         let mut session = Self {
-            kernel: Kernel::new(TestHost::new(0)),
+            kernel: Kernel::new(host),
+            clock,
             tasks: BTreeMap::from([(TaskLabel(0), TaskId::INIT)]),
             outcomes: Vec::new(),
+            pending: BTreeMap::new(),
+            releases: BTreeMap::new(),
         };
         for call in [
             Call {
@@ -51,36 +65,117 @@ impl Session {
                 args: vec![path(ROOT)],
             },
         ] {
-            let setup = execute(&mut session.kernel, TaskId::INIT, &call, &[]);
-            assert_eq!(setup.ret, 0, "scratch setup {call:?}");
+            assert_eq!(session.call(&call).ret, 0, "scratch setup {call:?}");
         }
         session
     }
 
-    /// Runs one step and records its outcome.
+    /// Runs step `index` of a script, then collects the calls it woke.
     ///
     /// # Panics
     ///
-    /// Panics when the step expects to block.
-    pub fn step(&mut self, step: &Step) -> &Outcome {
-        assert!(
-            !matches!(step.expect, Expect::BlocksUntil { .. }),
-            "blocking steps need the phase 2 runner"
-        );
+    /// Panics when the step's task is still waiting on an earlier step.
+    pub fn step(&mut self, index: usize, step: &Step) {
+        if self.outcomes.len() <= index {
+            self.outcomes.resize(index + 1, None);
+        }
         let kernel = &mut self.kernel;
         let task = *self.tasks.entry(step.task).or_insert_with(|| {
             kernel
-                .create_process(TaskId::INIT, ProcessImage::default())
+                .create_thread(TaskId::INIT)
                 .expect("init task exists")
         });
-        let outcome = execute(&mut self.kernel, task, &step.call, &self.outcomes);
-        self.outcomes.push(outcome);
-        self.outcomes.last().expect("just pushed")
+        assert!(
+            !self.pending.contains_key(&task),
+            "step {index}: {:?} is still blocked",
+            step.task
+        );
+        let frame = build(task, &step.call, &self.outcomes);
+        match self.kernel.submit(task, Slot::Sync, frame) {
+            SysOutcome::Done(reply) => {
+                let timing = if matches!(step.expect, Expect::BlocksUntil { .. }) {
+                    Timing::Early
+                } else {
+                    Timing::AsExpected
+                };
+                self.outcomes[index] = Some(outcome(reply.ret, reply.output(), timing));
+            }
+            SysOutcome::Blocked => {
+                self.pending.insert(task, index);
+                if let Expect::BlocksUntil { until, .. } = step.expect {
+                    self.releases.insert(index, until);
+                } else {
+                    self.finish(index, index);
+                }
+            }
+            SysOutcome::Exited => panic!("step {index} exited its task"),
+        }
+        self.collect(index);
+        let released: Vec<usize> = self
+            .releases
+            .iter()
+            .filter(|(blocked, until)| **until == index && self.outcomes[**blocked].is_none())
+            .map(|(blocked, _)| *blocked)
+            .collect();
+        for blocked in released {
+            self.finish(blocked, index);
+        }
+    }
+
+    /// Records replies of parked calls; one that returns before its releasing step is early.
+    fn collect(&mut self, now: usize) {
+        let replies: Vec<_> = self.kernel.completions().collect();
+        for reply in replies {
+            let index = self
+                .pending
+                .remove(&reply.task)
+                .expect("replies come from pending steps");
+            let timing = match self.releases.get(&index) {
+                Some(until) if now < *until => Timing::Early,
+                _ => Timing::AsExpected,
+            };
+            self.outcomes[index] = Some(outcome(reply.ret, reply.output(), timing));
+        }
+    }
+
+    /// Lets time pass until step `index` returns, or gives up when no deadline is pending.
+    fn finish(&mut self, index: usize, now: usize) {
+        while self.outcomes[index].is_none() {
+            match self.clock.wake_request() {
+                Some(wake) if wake > self.clock.monotonic() => {
+                    self.clock.advance_to(wake);
+                    self.kernel.tick();
+                    self.collect(now);
+                }
+                _ => {
+                    let task = *self
+                        .pending
+                        .iter()
+                        .find(|(_, pending)| **pending == index)
+                        .expect("an unfinished step is pending")
+                        .0;
+                    self.pending.remove(&task);
+                    assert!(
+                        self.kernel.cancel(task, Slot::Sync),
+                        "step {index} was parked"
+                    );
+                    self.outcomes[index] = Some(outcome(0, &[], Timing::Stuck));
+                }
+            }
+        }
     }
 
     /// Runs one call in the first process without recording it.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the call blocks.
     pub fn call(&mut self, call: &Call) -> Outcome {
-        execute(&mut self.kernel, TaskId::INIT, call, &self.outcomes)
+        let frame = build(TaskId::INIT, call, &self.outcomes);
+        match self.kernel.submit(TaskId::INIT, Slot::Sync, frame) {
+            SysOutcome::Done(reply) => outcome(reply.ret, reply.output(), Timing::AsExpected),
+            other => panic!("unrecorded calls finish immediately, got {other:?}"),
+        }
     }
 
     /// The kernel under test.
@@ -89,13 +184,31 @@ impl Session {
     }
 
     /// Ends the session with the outcomes of every recorded step.
+    ///
+    /// # Panics
+    ///
+    /// Panics when a step expected to block never got its releasing step.
     #[must_use]
-    pub fn finish(self) -> Run {
+    pub fn finish_run(mut self) -> Run {
+        let unreleased: Vec<usize> = self
+            .outcomes
+            .iter()
+            .enumerate()
+            .filter(|(_, outcome)| outcome.is_none())
+            .map(|(index, _)| index)
+            .collect();
+        for index in unreleased {
+            self.finish(index, usize::MAX);
+        }
         Run {
             root: ROOT.as_bytes().to_vec(),
             uid: USER,
             gid: USER,
-            outcomes: self.outcomes,
+            outcomes: self
+                .outcomes
+                .into_iter()
+                .map(|outcome| outcome.expect("every step finished"))
+                .collect(),
         }
     }
 }
@@ -110,26 +223,35 @@ impl Default for Session {
 ///
 /// # Panics
 ///
-/// Panics when the scratch directory cannot be set up or a step expects to block.
+/// Panics when the scratch directory cannot be set up or a step reuses a blocked task.
 #[must_use]
 pub fn run(script: &Script) -> Run {
     let mut session = Session::new();
-    for step in &script.steps {
-        session.step(step);
+    for (index, step) in script.steps.iter().enumerate() {
+        session.step(index, step);
     }
-    session.finish()
+    session.finish_run()
+}
+
+fn outcome(ret: i64, out: &[u8], timing: Timing) -> Outcome {
+    Outcome {
+        ret,
+        out: out.to_vec(),
+        timing,
+    }
 }
 
 fn path(path: &str) -> Arg {
     Arg::Str(path.as_bytes().to_vec())
 }
 
-fn execute(kernel: &mut Kernel, task: TaskId, call: &Call, earlier: &[Outcome]) -> Outcome {
+fn build(task: TaskId, call: &Call, earlier: &[Option<Outcome>]) -> Vec<u8> {
     let mut builder = FrameBuilder::new(call.nr, task.as_u32());
     for (index, arg) in call.args.iter().enumerate() {
         match arg {
-            Arg::Int(value) => builder.arg(index, *value),
-            Arg::Ret(step) => builder.arg(index, earlier[*step].ret),
+            Arg::Int(_) | Arg::Ret(_) | Arg::OutInt { .. } => {
+                builder.arg(index, arg.scalar(earlier))
+            }
             Arg::In(bytes) => builder.input(index, bytes),
             Arg::Str(bytes) => builder.input(index, &nul_terminated(bytes)),
             Arg::RootPath(bytes) => {
@@ -141,16 +263,12 @@ fn execute(kernel: &mut Kernel, task: TaskId, call: &Call, earlier: &[Outcome]) 
                 builder.input_iovec(index, &buffers)
             }
             Arg::IovOut(lens) => builder.output_iovec(index, lens),
+            Arg::Template { inout: true, .. } => builder.inout(index, &arg.fill(earlier)),
+            Arg::Template { inout: false, .. } => builder.input(index, &arg.fill(earlier)),
             Arg::Null => builder.arg(index, 0),
         };
     }
-    match kernel.submit(task, Slot::Sync, builder.build()) {
-        SysOutcome::Done(reply) => Outcome {
-            ret: reply.ret,
-            out: reply.output().to_vec(),
-        },
-        other => panic!("scripted calls finish immediately, got {other:?}"),
-    }
+    builder.build()
 }
 
 /// Appends a NUL terminator.
