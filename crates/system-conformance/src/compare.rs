@@ -4,7 +4,7 @@ use std::fmt::Write;
 
 use system_core::abi::{
     EpollEvent, Errno, InotifyEvent, LinuxDirent64, Pollfd, Rlimit, Sigaction, Siginfo, StackT,
-    Stat, Statfs, Statx, Timespec, Utsname, ioctl, mode, nr, syscall_info,
+    Stat, Statfs, Statx, Timespec, Utsname, ioctl, mode, nr, socket, syscall_info,
 };
 
 use crate::outcome::{Outcome, Run, Timing};
@@ -238,9 +238,34 @@ fn render_returned(step: &Step, outcome: &Outcome, run: &Run, normalizer: Normal
         ),
         nr::GETCWD | nr::READ | nr::PREAD64 | nr::READLINKAT | nr::READV | nr::PREADV => {
             let text = unpipe(&unroot(&outcome.out[..len], &run.root));
-            format!("len {} {:?}", text.len(), String::from_utf8_lossy(&text))
+            render_text(&text)
         }
-        nr::PIPE2 => format!("fds {:?}", &out[..8]),
+        nr::PIPE2 | nr::SOCKETPAIR => format!("fds {:?}", &out[..8]),
+        nr::ACCEPT | nr::ACCEPT4 | nr::GETSOCKNAME | nr::GETPEERNAME => {
+            format!("ret {} {}", outcome.ret, render_named(out, 0))
+        }
+        nr::RECVFROM => {
+            let size = out_len(step.call.args.get(1));
+            let data = &out[..len.min(size)];
+            format!("{} {}", render_text(data), render_named(out, size))
+        }
+        nr::GETSOCKOPT
+            if step.call.args.get(2) == Some(&Arg::Int(i64::from(socket::SO_PEERCRED))) =>
+        {
+            let cred = system_core::abi::Ucred::decode(out);
+            format!(
+                "pid {} uid {} gid {}",
+                run.ids.name(i64::from(cred.pid)),
+                owner(cred.uid, run.uid),
+                owner(cred.gid, run.gid)
+            )
+        }
+        nr::GETSOCKOPT => {
+            let size = out_len(step.call.args.get(3));
+            let written = word(out, size).unwrap_or(0) as usize;
+            format!("len {written} value {:?}", &out[..written.min(size)])
+        }
+        nr::RECVMSG => render_recvmsg(step, outcome),
         nr::PPOLL => {
             let revents: Vec<i16> = out
                 .chunks_exact(Pollfd::SIZE)
@@ -261,6 +286,127 @@ fn render_returned(step: &Step, outcome: &Outcome, run: &Run, normalizer: Normal
         }
         _ => format!("ret {}", outcome.ret),
     }
+}
+
+/// Bytes read, shown whole when short and as a length and checksum when long.
+fn render_text(bytes: &[u8]) -> String {
+    if bytes.len() <= 512 {
+        return format!("len {} {:?}", bytes.len(), String::from_utf8_lossy(bytes));
+    }
+    let sum = bytes.iter().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+        (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3)
+    });
+    format!("len {} fnv {sum:016x}", bytes.len())
+}
+
+/// The size of an output argument.
+fn out_len(arg: Option<&Arg>) -> usize {
+    match arg {
+        Some(Arg::Out(len)) => *len,
+        _ => 0,
+    }
+}
+
+/// The 32-bit word at `at`, if the output holds one.
+fn word(out: &[u8], at: usize) -> Option<u32> {
+    out.get(at..at + 4)
+        .map(|bytes| u32::from_le_bytes(bytes.try_into().expect("4 bytes")))
+}
+
+/// An address buffer at `at` followed by its `socklen_t`.
+fn render_named(out: &[u8], at: usize) -> String {
+    let Some(len) = word(out, at + crate::script::ADDR_OUT) else {
+        return "no addr".to_string();
+    };
+    let shown = (len as usize).min(crate::script::ADDR_OUT);
+    format!("addr {} len {len}", render_addr(&out[at..at + shown]))
+}
+
+/// Renders a `sockaddr`, with ephemeral ports and autobind names erased.
+fn render_addr(bytes: &[u8]) -> String {
+    let port = |raw: &[u8]| {
+        let port = u16::from_be_bytes([raw[0], raw[1]]);
+        if (32_768..=60_999).contains(&port) {
+            "eph".to_string()
+        } else {
+            port.to_string()
+        }
+    };
+    match bytes
+        .get(..2)
+        .map(|family| u16::from_le_bytes([family[0], family[1]]))
+    {
+        None => format!("short {bytes:?}"),
+        Some(2) if bytes.len() >= 8 => format!(
+            "in {}.{}.{}.{}:{}",
+            bytes[4],
+            bytes[5],
+            bytes[6],
+            bytes[7],
+            port(&bytes[2..4])
+        ),
+        Some(10) if bytes.len() >= 24 => {
+            let ip =
+                std::net::Ipv6Addr::from(<[u8; 16]>::try_from(&bytes[8..24]).expect("16 bytes"));
+            format!("in6 [{ip}]:{}", port(&bytes[2..4]))
+        }
+        Some(1) => {
+            let path = &bytes[2..];
+            match path.first() {
+                None => "unix unnamed".to_string(),
+                Some(0) if path.len() == 6 && path[1..].iter().all(u8::is_ascii_hexdigit) => {
+                    "unix @auto".to_string()
+                }
+                Some(0) => format!("unix @{:?}", String::from_utf8_lossy(&path[1..])),
+                Some(_) => format!("unix {:?}", String::from_utf8_lossy(c_string(path))),
+            }
+        }
+        Some(family) => format!("family {family} {bytes:?}"),
+    }
+}
+
+/// Renders a `recvmsg`: the data, the name, the header fields, and the control messages.
+fn render_recvmsg(step: &Step, outcome: &Outcome) -> String {
+    let Some(Arg::MsgOut { name, iov, control }) = step.call.args.get(1) else {
+        return format!("ret {}", outcome.ret);
+    };
+    let out = &outcome.out;
+    let header = system_core::abi::Msghdr::decode(&out[..system_core::abi::Msghdr::SIZE]);
+    let mut at = system_core::abi::Msghdr::SIZE;
+    let name_bytes = &out[at..at + name];
+    at += name;
+    let data_len: usize = iov.iter().sum();
+    let data = &out[at..at + data_len];
+    at += data_len;
+    let control_bytes = &out[at..at + control];
+    let shown = usize::try_from(outcome.ret).unwrap_or(0).min(data_len);
+    let name_shown = (header.msg_namelen as usize).min(*name);
+    let mut messages = Vec::new();
+    let mut rest = &control_bytes[..usize::try_from(header.msg_controllen)
+        .unwrap_or(0)
+        .min(*control)];
+    while rest.len() >= system_core::abi::Cmsghdr::SIZE {
+        let cmsg = system_core::abi::Cmsghdr::decode(rest);
+        let end = usize::try_from(cmsg.cmsg_len)
+            .unwrap_or(0)
+            .clamp(16, rest.len());
+        let words: Vec<i32> = rest[16..end]
+            .chunks_exact(4)
+            .map(|word| i32::from_le_bytes(word.try_into().expect("4 bytes")))
+            .collect();
+        messages.push(format!("{}/{} {words:?}", cmsg.cmsg_level, cmsg.cmsg_type));
+        rest = &rest[end.next_multiple_of(8).min(rest.len())..];
+    }
+    format!(
+        "len {} {:?} name {} namelen {} controllen {} flags {:#x} cmsg [{}]",
+        outcome.ret,
+        String::from_utf8_lossy(&data[..shown]),
+        render_addr(&name_bytes[..name_shown]),
+        header.msg_namelen,
+        header.msg_controllen,
+        header.msg_flags,
+        messages.join(", ")
+    )
 }
 
 /// Renders `inotify_event` records; nonzero cookies become their order of first appearance.
@@ -420,16 +566,20 @@ fn render_dirents(mut bytes: &[u8]) -> String {
     names.join(" ")
 }
 
-/// Replaces the inode number in `pipe:[N]` link text, which differs between kernels.
+/// Replaces the inode number in `pipe:[N]` and `socket:[N]` link text, which differs between
+/// kernels.
 fn unpipe(bytes: &[u8]) -> Vec<u8> {
-    let Some(start) = bytes.windows(6).position(|window| window == b"pipe:[") else {
+    let Some(start) = bytes.windows(2).position(|window| window == b":[") else {
         return bytes.to_vec();
     };
-    let digits = bytes[start + 6..]
+    let digits = bytes[start + 2..]
         .iter()
         .take_while(|byte| byte.is_ascii_digit())
         .count();
-    [&bytes[..start + 6], b"N", &bytes[start + 6 + digits..]].concat()
+    if digits == 0 {
+        return bytes.to_vec();
+    }
+    [&bytes[..start + 2], b"N", &bytes[start + 2 + digits..]].concat()
 }
 
 /// Replaces the runner's scratch root with `$ROOT`.

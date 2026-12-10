@@ -66,6 +66,25 @@ pub enum Arg {
     Action(Action),
     /// The child a spawn step creates; the only argument of [`sys::spawn`].
     Spawn(Box<Spawn>),
+    /// A `msghdr` for `sendmsg`: an optional name, iovec buffers, and control bytes, which may
+    /// be a template whose descriptor fields are filled in when the step runs.
+    MsgIn {
+        /// `msg_name` bytes.
+        name: Option<Vec<u8>>,
+        /// The data buffers.
+        iov: Vec<Vec<u8>>,
+        /// `msg_control`: [`Arg::In`], a [`Arg::Template`], or [`Arg::Null`].
+        control: Box<Arg>,
+    },
+    /// A `msghdr` for `recvmsg` with buffers of these lengths; zero is a null pointer.
+    MsgOut {
+        /// `msg_name` length.
+        name: usize,
+        /// The data buffer lengths.
+        iov: Vec<usize>,
+        /// `msg_control` length.
+        control: usize,
+    },
 }
 
 /// What resolves step references and label ids into register values.
@@ -253,6 +272,22 @@ pub fn sigset(signals: &[u32]) -> u64 {
 }
 
 impl Arg {
+    /// The bytes of an input argument with any template fields filled in; empty for
+    /// [`Arg::Null`].
+    ///
+    /// # Panics
+    ///
+    /// Panics for arguments that are not input bytes.
+    #[must_use]
+    pub fn bytes(&self, resolver: &Resolver<'_>) -> Vec<u8> {
+        match self {
+            Self::In(bytes) => bytes.clone(),
+            Self::Null => Vec::new(),
+            Self::Template { .. } => self.fill(resolver),
+            other => panic!("{other:?} is not input bytes"),
+        }
+    }
+
     /// The register value of an integer argument.
     ///
     /// # Panics
@@ -553,6 +588,89 @@ fn rlimit_bytes(cur: u64, max: u64) -> Arg {
     .encode(&mut bytes);
     Arg::In(bytes)
 }
+
+/// An `AF_INET` address.
+#[must_use]
+pub fn inet(ip: [u8; 4], port: u16) -> Vec<u8> {
+    let mut bytes = vec![0; system_core::abi::SockaddrIn::SIZE];
+    system_core::abi::SockaddrIn {
+        sin_family: 2,
+        sin_port: port.to_be_bytes(),
+        sin_addr: ip,
+        sin_zero: [0; 8],
+    }
+    .encode(&mut bytes);
+    bytes
+}
+
+/// An `AF_INET6` address.
+#[must_use]
+pub fn inet6(ip: std::net::Ipv6Addr, port: u16) -> Vec<u8> {
+    let mut bytes = vec![0; system_core::abi::SockaddrIn6::SIZE];
+    system_core::abi::SockaddrIn6 {
+        sin6_family: 10,
+        sin6_port: port.to_be_bytes(),
+        sin6_flowinfo: [0; 4],
+        sin6_addr: ip.octets(),
+        sin6_scope_id: 0,
+    }
+    .encode(&mut bytes);
+    bytes
+}
+
+/// An `AF_UNIX` path address with its terminating NUL.
+#[must_use]
+pub fn unix_path(path: &str) -> Vec<u8> {
+    let mut bytes = vec![1, 0];
+    bytes.extend_from_slice(path.as_bytes());
+    bytes.push(0);
+    bytes
+}
+
+/// An `AF_UNIX` abstract address.
+#[must_use]
+pub fn unix_abstract(name: &[u8]) -> Vec<u8> {
+    let mut bytes = vec![1, 0, 0];
+    bytes.extend_from_slice(name);
+    bytes
+}
+
+/// An `SCM_RIGHTS` control message passing the descriptors `fds`.
+#[must_use]
+pub fn rights(fds: &[Arg]) -> Arg {
+    let len = system_core::abi::Cmsghdr::SIZE + 4 * fds.len();
+    let mut bytes = vec![0; len.next_multiple_of(8)];
+    system_core::abi::Cmsghdr {
+        cmsg_len: len as u64,
+        cmsg_level: 1,
+        cmsg_type: 1,
+    }
+    .encode(&mut bytes);
+    Arg::Template {
+        bytes,
+        fields: fds
+            .iter()
+            .enumerate()
+            .map(|(index, fd)| (system_core::abi::Cmsghdr::SIZE + 4 * index, fd.clone()))
+            .collect(),
+        inout: false,
+    }
+}
+
+/// A `socklen_t` the kernel reads and rewrites.
+fn socklen(len: usize) -> Arg {
+    Arg::Template {
+        bytes: u32::try_from(len)
+            .expect("small lengths")
+            .to_le_bytes()
+            .to_vec(),
+        fields: Vec::new(),
+        inout: true,
+    }
+}
+
+/// Bytes reserved for an address a call returns.
+pub const ADDR_OUT: usize = 128;
 
 /// Raw syscall builders, one per implemented call.
 pub mod sys {
@@ -1165,6 +1283,147 @@ pub mod sys {
     #[must_use]
     pub fn inotify_rm_watch(fd: Arg, wd: Arg) -> Call {
         call(nr::INOTIFY_RM_WATCH, [fd, wd])
+    }
+    /// `socket`.
+    #[must_use]
+    pub fn socket(domain: u32, ty: u32, protocol: u32) -> Call {
+        call(nr::SOCKET, [int(domain), int(ty), int(protocol)])
+    }
+    /// `socketpair`.
+    #[must_use]
+    pub fn socketpair(domain: u32, ty: u32, protocol: u32) -> Call {
+        call(
+            nr::SOCKETPAIR,
+            [int(domain), int(ty), int(protocol), Arg::Out(8)],
+        )
+    }
+    /// `bind`.
+    #[must_use]
+    pub fn bind(fd: Arg, addr: Vec<u8>) -> Call {
+        let len = len_arg(addr.len());
+        call(nr::BIND, [fd, Arg::In(addr), len])
+    }
+    /// `connect`.
+    #[must_use]
+    pub fn connect(fd: Arg, addr: Vec<u8>) -> Call {
+        let len = len_arg(addr.len());
+        call(nr::CONNECT, [fd, Arg::In(addr), len])
+    }
+    /// `listen`.
+    #[must_use]
+    pub fn listen(fd: Arg, backlog: i64) -> Call {
+        call(nr::LISTEN, [fd, int(backlog)])
+    }
+    /// `accept4` with room for the peer address.
+    #[must_use]
+    pub fn accept4(fd: Arg, flags: u32) -> Call {
+        call(
+            nr::ACCEPT4,
+            [fd, Arg::Out(ADDR_OUT), socklen(ADDR_OUT), int(flags)],
+        )
+    }
+    /// `accept` without an address.
+    #[must_use]
+    pub fn accept(fd: Arg) -> Call {
+        call(nr::ACCEPT, [fd, Arg::Null, Arg::Null])
+    }
+    /// `getsockname`.
+    #[must_use]
+    pub fn getsockname(fd: Arg) -> Call {
+        call(nr::GETSOCKNAME, [fd, Arg::Out(ADDR_OUT), socklen(ADDR_OUT)])
+    }
+    /// `getpeername`.
+    #[must_use]
+    pub fn getpeername(fd: Arg) -> Call {
+        call(nr::GETPEERNAME, [fd, Arg::Out(ADDR_OUT), socklen(ADDR_OUT)])
+    }
+    /// `sendto`; `dest` of `None` passes a null address.
+    #[must_use]
+    pub fn sendto(fd: Arg, data: &[u8], flags: u32, dest: Option<Vec<u8>>) -> Call {
+        let (dest, len) = match dest {
+            Some(addr) => {
+                let len = len_arg(addr.len());
+                (Arg::In(addr), len)
+            }
+            None => (Arg::Null, int(0)),
+        };
+        call(
+            nr::SENDTO,
+            [
+                fd,
+                Arg::In(data.to_vec()),
+                len_arg(data.len()),
+                int(flags),
+                dest,
+                len,
+            ],
+        )
+    }
+    /// `recvfrom` into `len` bytes, with room for the sender's address when `addr` is set.
+    #[must_use]
+    pub fn recvfrom(fd: Arg, len: usize, flags: u32, addr: bool) -> Call {
+        let (src, srclen) = if addr {
+            (Arg::Out(ADDR_OUT), socklen(ADDR_OUT))
+        } else {
+            (Arg::Null, Arg::Null)
+        };
+        call(
+            nr::RECVFROM,
+            [fd, Arg::Out(len), len_arg(len), int(flags), src, srclen],
+        )
+    }
+    /// `setsockopt` with an `int` value.
+    #[must_use]
+    pub fn setsockopt_int(fd: Arg, level: u32, name: u32, value: i32) -> Call {
+        setsockopt(fd, level, name, value.to_le_bytes().to_vec())
+    }
+    /// `setsockopt` with raw value bytes.
+    #[must_use]
+    pub fn setsockopt(fd: Arg, level: u32, name: u32, value: Vec<u8>) -> Call {
+        let len = len_arg(value.len());
+        call(
+            nr::SETSOCKOPT,
+            [fd, int(level), int(name), Arg::In(value), len],
+        )
+    }
+    /// `getsockopt` into `len` bytes.
+    #[must_use]
+    pub fn getsockopt(fd: Arg, level: u32, name: u32, len: usize) -> Call {
+        call(
+            nr::GETSOCKOPT,
+            [fd, int(level), int(name), Arg::Out(len), socklen(len)],
+        )
+    }
+    /// `shutdown`.
+    #[must_use]
+    pub fn shutdown(fd: Arg, how: u32) -> Call {
+        call(nr::SHUTDOWN, [fd, int(how)])
+    }
+    /// `sendmsg`.
+    #[must_use]
+    pub fn sendmsg(
+        fd: Arg,
+        name: Option<Vec<u8>>,
+        iov: &[&[u8]],
+        control: Arg,
+        flags: u32,
+    ) -> Call {
+        let msg = Arg::MsgIn {
+            name,
+            iov: iov.iter().map(|chunk| chunk.to_vec()).collect(),
+            control: Box::new(control),
+        };
+        call(nr::SENDMSG, [fd, msg, int(flags)])
+    }
+    /// `recvmsg` with a name buffer, data buffers, and a control buffer of these lengths.
+    #[must_use]
+    pub fn recvmsg(fd: Arg, name: usize, iov: &[usize], control: usize, flags: u32) -> Call {
+        let msg = Arg::MsgOut {
+            name,
+            iov: iov.to_vec(),
+            control,
+        };
+        call(nr::RECVMSG, [fd, msg, int(flags)])
     }
     /// Any syscall by number with integer arguments.
     #[must_use]

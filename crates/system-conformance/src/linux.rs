@@ -457,6 +457,10 @@ impl<'s> Coordinator<'s> {
                 Arg::IovIn(chunks) => Value::IovIn(chunks.clone()),
                 Arg::IovOut(lens) => Value::IovOut(lens.clone()),
                 Arg::Action(action) => Value::Action(*action),
+                Arg::MsgIn { name, iov, control } => {
+                    Value::MsgIn(name.clone(), iov.clone(), control.bytes(&resolver))
+                }
+                Arg::MsgOut { name, iov, control } => Value::MsgOut(*name, iov.clone(), *control),
                 Arg::Spawn(_) => panic!("a spawn block is the only argument of a spawn step"),
             })
             .collect();
