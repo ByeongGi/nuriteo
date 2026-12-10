@@ -10,7 +10,8 @@ type Tree = { readonly [name: string]: string | Uint8Array | Tree | { readonly s
 
 const json = (value: unknown) => JSON.stringify(value);
 const lines = (...text: string[]) => `${text.join("\n")}\n`;
-const ANSWER_WASM = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 127, 3, 2, 1, 0, 7, 7, 1, 3, 97, 110, 115, 0, 0, 10, 6, 1, 4, 0, 65, 42, 11]);
+/** Exports `ans()` returning 42 and an immutable i32 global `g` holding 7. */
+const ANSWER_WASM = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 127, 3, 2, 1, 0, 6, 6, 1, 127, 0, 65, 7, 11, 7, 11, 2, 3, 97, 110, 115, 0, 0, 1, 103, 3, 0, 10, 6, 1, 4, 0, 65, 42, 11]);
 const errorOf = "const errorOf = (e) => ({ name: e?.name, code: e?.code, message: String(e?.message).replaceAll(ROOT, '<root>') });";
 const root = "const ROOT = new URL('../', import.meta.url).pathname.replace(/\\/$/, '');";
 
@@ -205,7 +206,7 @@ export const TREE: Tree = {
   },
   wasm: {
     "a.wasm": ANSWER_WASM,
-    "main.js": lines('import * as instance from "./a.wasm";', "export default () => ({ keys: Object.keys(instance), ans: instance.ans() });")
+    "main.js": lines('import * as instance from "./a.wasm";', "export default () => ({ keys: Object.keys(instance), ans: instance.ans(), global: instance.g });")
   },
   node_modules: {
     "cond-pkg": {
