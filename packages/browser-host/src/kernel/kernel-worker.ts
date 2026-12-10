@@ -1,3 +1,5 @@
+import { MemoryDevice } from "../storage-opfs/device.ts";
+import type { StorageDevice } from "../storage-opfs/device.ts";
 import { opfsSlotDirectory } from "../storage-opfs/opfs-directory.ts";
 import { SlotDevice } from "../storage-opfs/slot-device.ts";
 import { KernelBootError } from "./kernel-module.ts";
@@ -42,15 +44,16 @@ async function runners(config: RunnerConfig | undefined): Promise<RunnerFactory>
   return isNode ? nodeWorkerRunners(options) : browserWorkerRunners(options);
 }
 
-/** The project's OPFS store, opened under the project's Web Lock, which stays held until the worker ends. */
-type ProjectStorage = { readonly device: SlotDevice; readonly release: () => void };
+/** The device `/` persists on and what to undo when the kernel goes away. */
+type OpenedStorage = { readonly device: StorageDevice; readonly close: () => void };
 
-async function openProject(config: StorageConfig): Promise<ProjectStorage> {
+/** Opens a project's OPFS store under the project's Web Lock, which stays held until the worker ends. */
+async function openProject(project: string): Promise<OpenedStorage> {
   const release = await new Promise<() => void>((resolve, reject) => {
     navigator.locks
-      .request(`vk-storage:${config.project}`, { ifAvailable: true }, (lock) => {
+      .request(`vk-storage:${project}`, { ifAvailable: true }, (lock) => {
         if (lock === null) {
-          reject(new KernelBootError("held-elsewhere", `project ${config.project} is open in another tab`));
+          reject(new KernelBootError("held-elsewhere", `project ${project} is open in another tab`));
           return undefined;
         }
         return new Promise<void>((held) => resolve(held));
@@ -58,10 +61,35 @@ async function openProject(config: StorageConfig): Promise<ProjectStorage> {
       .catch(reject);
   });
   try {
-    return { device: await SlotDevice.open(await opfsSlotDirectory(config.project)), release };
+    const device = await SlotDevice.open(await opfsSlotDirectory(project));
+    return {
+      device,
+      close: () => {
+        device.close();
+        release();
+      }
+    };
   } catch (error) {
     release();
-    throw new KernelBootError("device", `opening the store of ${config.project}: ${describe(error)}`);
+    throw new KernelBootError("device", `opening the store of ${project}: ${describe(error)}`);
+  }
+}
+
+async function openStorage(config: StorageConfig): Promise<OpenedStorage> {
+  switch (config.kind) {
+    case "opfs":
+      return openProject(config.project);
+    case "directory": {
+      const { NodeDevice } = await import("../storage-opfs/node-device.ts");
+      const device = new NodeDevice(config.path);
+      return { device, close: () => device.close() };
+    }
+    case "memory":
+      return { device: new MemoryDevice(), close: () => undefined };
+    default: {
+      const exhaustive: never = config;
+      throw new Error(`unhandled storage ${JSON.stringify(exhaustive)}`);
+    }
   }
 }
 
@@ -79,7 +107,7 @@ async function execute(command: Exclude<KernelCommand, { kind: "panic" }>): Prom
   switch (command.kind) {
     case "boot": {
       if (host !== undefined) throw new Error("kernel is already booted");
-      const storage = command.storage === undefined ? undefined : await openProject(command.storage);
+      const storage = command.storage === undefined ? undefined : await openStorage(command.storage);
       let booted: ProcessHost;
       try {
         booted = await ProcessHost.boot(command.wasm, {
@@ -90,8 +118,7 @@ async function execute(command: Exclude<KernelCommand, { kind: "panic" }>): Prom
           onPortEvent: (event) => port.post({ kind: "port", ...event })
         });
       } catch (error) {
-        storage?.device.close();
-        storage?.release();
+        storage?.close();
         throw error;
       }
       host = booted;

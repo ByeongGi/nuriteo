@@ -9,8 +9,14 @@ export type KernelWasmSource = WebAssembly.Module | ArrayBuffer | Uint8Array<Arr
 /** The worker module processes run in and the image paths it has programs for; boot installs a placeholder at each. */
 export type RunnerConfig = { readonly entry: string; readonly programs: readonly string[] };
 
-/** Where `/` persists: the OPFS store of `project`, which one worker at a time may hold. */
-export type StorageConfig = { readonly project: string };
+/**
+ * Where `/` persists: the OPFS store of `project`, which one worker at a time may hold (browsers);
+ * store files in a host directory (Node); or a memory device that ends with the worker.
+ */
+export type StorageConfig =
+  | { readonly kind: "opfs"; readonly project: string }
+  | { readonly kind: "directory"; readonly path: string }
+  | { readonly kind: "memory" };
 
 /** Messages to the kernel worker. Each but `panic` gets exactly one `reply` with its `id`. */
 export type KernelCommand =
@@ -123,9 +129,12 @@ export function parseCommand(value: unknown): KernelCommand {
 }
 
 function storageConfig(value: unknown): StorageConfig {
-  const { project } = fields(value);
-  if (typeof project !== "string" || project.length === 0) throw new TypeError("storage needs a project name");
-  return { project };
+  const record = fields(value);
+  const { kind, project, path } = record;
+  if (kind === "opfs" && typeof project === "string" && project.length > 0) return { kind, project };
+  if (kind === "directory" && typeof path === "string" && path.length > 0) return { kind, path };
+  if (kind === "memory") return { kind };
+  throw new TypeError("storage needs an OPFS project, a directory path, or kind memory");
 }
 
 const BOOT_FAILURES: readonly BootFailure[] = ["held-elsewhere", "corrupt", "version", "device", "seed"];
