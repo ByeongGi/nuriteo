@@ -1,10 +1,12 @@
 // Runs the same scripts as concurrent processes on host Node and on the layer, so a case can compare
 // what each process printed. Processes of one case share a directory; they meet through files in it.
+import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { openSession } from "../harness.ts";
 import type { GuestRun, Session } from "../harness.ts";
 
 export type Proc = { readonly main: string; readonly args?: readonly string[] };
@@ -68,3 +70,33 @@ function waitFor(file) {
   });
 }
 `;
+
+/**
+ * Runs each case on host Node and on the layer and requires every process's exit code, stdout, and
+ * stderr to match. `--only <name>` on the command line runs one case. Sets the exit code on failure.
+ */
+export async function runCases(label: string, cases: readonly Case[], normalize: (name: string, stdout: string) => string = (_name, stdout) => stdout): Promise<void> {
+  const only = process.argv.includes("--only") ? process.argv[process.argv.indexOf("--only") + 1] : undefined;
+  const session = await openSession();
+  let passed = 0;
+  const failures: string[] = [];
+  try {
+    for (const c of cases) {
+      if (only !== undefined && c.name !== only) continue;
+      const [host, layer] = await Promise.all([onHost(c), onLayer(session, c)]);
+      const view = (outputs: readonly ProcOutput[]) => outputs.map(({ code, stdout, stderr }) => ({ code, stdout: normalize(c.name, stdout), stderr }));
+      try {
+        assert.deepEqual(view(layer), view(host));
+        passed += 1;
+        console.log(`  ok ${c.name}`);
+      } catch (error) {
+        failures.push(c.name);
+        console.log(`  FAIL ${c.name}\n${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+  } finally {
+    await session.close();
+  }
+  console.log(`${label}: ${passed} passed, ${failures.length} failed${failures.length > 0 ? ` (${failures.join(", ")})` : ""}`);
+  if (failures.length > 0) process.exitCode = 1;
+}

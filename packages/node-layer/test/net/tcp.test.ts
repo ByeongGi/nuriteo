@@ -1,10 +1,7 @@
 // net over tcp_wrap and pipe_wrap: each case runs on host Node and on the layer, and every process's
 // output must match. Usage: node packages/node-layer/test/net/tcp.test.ts [--only <name>]
-import assert from "node:assert/strict";
-
-import { openSession } from "../harness.ts";
-import type { Case, ProcOutput } from "./compare.ts";
-import { MEET, onHost, onLayer } from "./compare.ts";
+import type { Case } from "./compare.ts";
+import { MEET, runCases } from "./compare.ts";
 
 const MiB = 1 << 20;
 
@@ -187,30 +184,5 @@ const CASES: readonly Case[] = [
   { name: "options", files: { "main.js": options }, procs: [{ main: "main.js" }] }
 ];
 
-/** Where host Node on macOS and Linux Node differ for reasons outside the layer. */
-const HOST_DIFFERENCES: Readonly<Record<string, (output: string) => string>> = {};
 
-const only = process.argv.includes("--only") ? process.argv[process.argv.indexOf("--only") + 1] : undefined;
-const session = await openSession();
-let passed = 0;
-const failures: string[] = [];
-try {
-  for (const c of CASES) {
-    if (only !== undefined && c.name !== only) continue;
-    const [host, layer] = await Promise.all([onHost(c), onLayer(session, c)]);
-    const normalize = HOST_DIFFERENCES[c.name] ?? ((output: string) => output);
-    const view = (outputs: readonly ProcOutput[]) => outputs.map((output) => ({ code: output.code, stdout: normalize(output.stdout), stderr: output.stderr }));
-    try {
-      assert.deepEqual(view(layer), view(host));
-      passed += 1;
-      console.log(`  ok ${c.name}`);
-    } catch (error) {
-      failures.push(c.name);
-      console.log(`  FAIL ${c.name}\n${error instanceof Error ? error.message : String(error)}`);
-    }
-  }
-} finally {
-  await session.close();
-}
-console.log(`tcp: ${passed} passed, ${failures.length} failed${failures.length > 0 ? ` (${failures.join(", ")})` : ""}`);
-if (failures.length > 0) process.exitCode = 1;
+await runCases("tcp", CASES);
