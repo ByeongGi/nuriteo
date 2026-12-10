@@ -196,6 +196,7 @@ export class Loop {
       this.#schedule();
       return;
     }
+    this.#takeDueTimer();
     const task = this.#queue.shift();
     if (task !== undefined) {
       this.dispatched += 1;
@@ -210,6 +211,17 @@ export class Loop {
       return;
     }
     if (this.#queueImmediates()) this.#schedule();
+  }
+
+  /**
+   * uv_run runs due timers before it polls and checks: a timer already due when the loop gets here
+   * runs now, before immediates queued after it, whichever host task would have fired it first.
+   */
+  #takeDueTimer(): void {
+    if (this.#timer.kind !== "armed" || this.#timer.due > this.#now) return;
+    this.#timer.handle.cancel();
+    this.#timer = { kind: "idle" };
+    this.#queue.push(() => this.#runTimers());
   }
 
   #queueImmediates(): boolean {

@@ -9,6 +9,7 @@ import { UV_ERRORS } from "../generated/node-data.ts";
 import type { BindingObject } from "../registry.ts";
 import type { Runtime } from "../runtime.ts";
 import { bytesOf, encodeString, encodingNamed } from "./buffer.ts";
+import { negativeErrno } from "./process.ts";
 
 const { at: AT, epoll: EPOLL, fcntl: F, open: O, termios: T } = SYSCALL_FLAGS;
 const PTS = "/dev/pts/";
@@ -35,17 +36,6 @@ class ShutdownWrap {
 }
 
 type PendingWrite = { bytes: Uint8Array; readonly request: StreamRequest };
-
-/** Runs a call and answers as libuv does: 0, or a negative errno. */
-function negative(call: () => unknown): number {
-  try {
-    call();
-    return 0;
-  } catch (error) {
-    if (error instanceof SyscallError) return -error.errno;
-    throw error;
-  }
-}
 
 export function streamBindings(rt: Runtime): { stream_wrap: BindingObject; pipe_wrap: BindingObject; tty_wrap: BindingObject } {
   const { sys } = rt.kernel;
@@ -321,7 +311,8 @@ export function streamBindings(rt: Runtime): { stream_wrap: BindingObject; pipe_
   /** The termios uv_tty_set_mode saved before the first mode change; restored as the process exits. */
   let saved: { readonly fd: number; readonly termios: Uint8Array } | undefined;
   rt.onExit(() => {
-    if (saved !== undefined) negative(() => sys.ioctl(saved?.fd ?? -1, "TCSETSW", saved?.termios ?? new Uint8Array(0)));
+    const original = saved;
+    if (original !== undefined) negativeErrno(() => sys.ioctl(original.fd, "TCSETSW", original.termios));
   });
 
   /** uv_tty_t: a stream over a terminal, with its window size and line discipline mode. */
@@ -338,7 +329,7 @@ export function streamBindings(rt: Runtime): { stream_wrap: BindingObject; pipe_
     }
 
     getWindowSize(size: number[]): number {
-      return negative(() => {
+      return negativeErrno(() => {
         const window = Winsize.decode(sys.ioctl(this.fd, "TIOCGWINSZ"));
         size[0] = window.ws_col;
         size[1] = window.ws_row;
@@ -347,7 +338,7 @@ export function streamBindings(rt: Runtime): { stream_wrap: BindingObject; pipe_
 
     /** uv_tty_set_mode: raw is cfmakeraw's flags with VMIN 1, VTIME 0; normal restores the saved termios. */
     setRawMode(raw: boolean): number {
-      return negative(() => {
+      return negativeErrno(() => {
         const current = sys.ioctl(this.fd, "TCGETS");
         saved ??= { fd: this.fd, termios: current.slice() };
         if (!raw) {
