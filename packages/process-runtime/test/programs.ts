@@ -133,11 +133,12 @@ const orphan: Program = ({ sys }) => {
   return 0;
 };
 
-/** First syscall for the spawn benchmark: the kernel's monotonic clock, as seen right after the runner attached. */
+/** The spawn benchmark's program: wall-clock marks for worker start, module load, program entry, and its first syscall. */
 const clock: Program = ({ sys }) => {
-  const first = sys.clock_gettime(1);
-  const now = performance.timeOrigin + performance.now();
-  writeAll(sys, 1, `${JSON.stringify({ first, now, origin: performance.timeOrigin, loaded: Number(Reflect.get(globalThis, "loadedAt") ?? 0) })}\n`);
+  const entered = performance.timeOrigin + performance.now();
+  sys.getppid();
+  const answered = performance.timeOrigin + performance.now();
+  writeAll(sys, 1, `${JSON.stringify({ begun: Number(Reflect.get(globalThis, "begunAt") ?? 0), loaded: Number(Reflect.get(globalThis, "loadedAt") ?? 0), entered, answered })}\n`);
   return 0;
 };
 

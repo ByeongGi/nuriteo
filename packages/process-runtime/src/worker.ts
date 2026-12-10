@@ -2,7 +2,7 @@ import { isTaskId } from "../../protocol/src/kernel-channel/index.ts";
 import type { Launch } from "../../browser-host/src/kernel/process-host.ts";
 import { IMAGE_KINDS } from "../../browser-host/src/kernel/process-image.ts";
 import type { ImageKind } from "../../browser-host/src/kernel/process-image.ts";
-import { RUNNER_RUNNING } from "../../browser-host/src/kernel/worker-runner.ts";
+import { RUNNER_RUNNING, RUNNER_WAITING } from "../../browser-host/src/kernel/worker-runner.ts";
 import { runProcess } from "./runner.ts";
 import type { Process, Programs } from "./runner.ts";
 
@@ -36,8 +36,8 @@ export function parseLaunch(value: unknown): Launch {
 }
 
 /**
- * The entry of a process worker: receives the launch (Node `workerData`, or the first message in
- * a browser), reports uncaught errors as exit status 1, and runs the program from `programs`.
+ * The entry of a process worker: receives the launch (Node `workerData`, or in a browser the
+ * message that answers its request for it), reports uncaught errors as exit status 1, and runs the program from `programs`.
  */
 export async function runWorker(programs: Programs): Promise<never> {
   let attached: Process | undefined;
@@ -65,6 +65,7 @@ export async function runWorker(programs: Programs): Promise<never> {
   });
   const launch = await new Promise<Launch>((resolve) => {
     addEventListener("message", (event: MessageEvent<unknown>) => resolve(parseLaunch(event.data)), { once: true });
+    postMessage({ kind: RUNNER_WAITING });
   });
   return runProcess(launch, programs, (running) => {
     attached = running;

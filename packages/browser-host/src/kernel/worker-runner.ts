@@ -4,6 +4,9 @@ import type { Launch, Runner, RunnerEnd, RunnerFactory } from "./process-host.ts
 /** Posted by the runner once the program's entry is about to run; a worker gone before it failed to start. */
 export const RUNNER_RUNNING = "nuriteo-runner-running";
 
+/** Posted by a browser runner once it listens for its launch; a message posted before that is lost. */
+export const RUNNER_WAITING = "nuriteo-runner-waiting";
+
 const ENOEXEC = 8;
 
 export type WorkerRunnerOptions = {
@@ -19,8 +22,8 @@ function refuseUnknown(options: WorkerRunnerOptions, launch: Launch): void {
   }
 }
 
-function isRunning(data: unknown): boolean {
-  return typeof data === "object" && data !== null && (data as { readonly kind?: unknown }).kind === RUNNER_RUNNING;
+function isKind(data: unknown, kind: string): boolean {
+  return typeof data === "object" && data !== null && (data as { readonly kind?: unknown }).kind === kind;
 }
 
 /** Runs each process in its own `worker_threads` worker with the launch as `workerData`. */
@@ -31,7 +34,7 @@ export async function nodeWorkerRunners(options: WorkerRunnerOptions): Promise<R
     const worker = new Worker(new URL(options.entry), { workerData: launch });
     let running = false;
     worker.on("message", (data: unknown) => {
-      if (isRunning(data)) running = true;
+      if (isKind(data, RUNNER_RUNNING)) running = true;
     });
     // Without a listener an uncaught error in the worker would throw in the kernel's thread.
     worker.on("error", () => undefined);
@@ -41,7 +44,7 @@ export async function nodeWorkerRunners(options: WorkerRunnerOptions): Promise<R
 }
 
 /**
- * Runs each process in its own module `Worker`, posting the launch as its first message. A
+ * Runs each process in its own module `Worker`, posting the launch when the worker asks for it. A
  * browser reports no worker exit, so `gone` settles only when the worker fails to load before its
  * program runs or when the host terminates it; the runner turns every other failure into an exit.
  */
@@ -52,14 +55,14 @@ export function browserWorkerRunners(options: WorkerRunnerOptions): RunnerFactor
     const gone = Promise.withResolvers<RunnerEnd>();
     let running = false;
     worker.addEventListener("message", (event: MessageEvent<unknown>) => {
-      if (isRunning(event.data)) running = true;
+      if (isKind(event.data, RUNNER_WAITING)) worker.postMessage(launch);
+      if (isKind(event.data, RUNNER_RUNNING)) running = true;
     });
     worker.addEventListener("error", () => {
       if (running) return;
       worker.terminate();
       gone.resolve("start-failed");
     });
-    worker.postMessage(launch);
     return {
       gone: gone.promise,
       terminate: () => {
