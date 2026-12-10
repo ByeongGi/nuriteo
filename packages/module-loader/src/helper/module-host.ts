@@ -141,6 +141,9 @@ export class ModuleHost {
       case "prelink":
         response = javascript(prelinkModule(target.urls));
         break;
+      case "linked":
+        response = javascript("__vk_rt.linked();\n");
+        break;
       case "raw":
         response = await this.#raw(target.path);
         break;

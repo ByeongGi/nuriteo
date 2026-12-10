@@ -72,6 +72,7 @@ jobs:
       - run: pnpm test:preview-service
       - run: pnpm test:browser
       - run: pnpm test:module-loader-browser
+      - run: pnpm test:node-esm-chrome
 
   extended:
     name: Extended runtime evidence (serial)

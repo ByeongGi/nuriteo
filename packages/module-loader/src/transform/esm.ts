@@ -16,6 +16,7 @@
  */
 import type { Import } from "../../vendor/es-module-lexer/lexer.js";
 import { pathToFileUrl } from "../paths.ts";
+import { LINKED_MARKER } from "../urls.ts";
 
 export type StaticSite = {
   readonly specifier: string;
@@ -114,6 +115,7 @@ export function renderEsm(source: string, scan: EsmScan, targets: readonly Stati
   if (scan.metas.length > 0) hooks.push(`function __vk_meta(){return __vk_rt.meta(${path})}`);
   const prelink = self.prelink === null ? "" : `import${JSON.stringify(self.prelink)};`;
   const register = self.url === null ? "" : `import*as __vk_self from${JSON.stringify(self.url)};__vk_rt.register(${path},__vk_self);`;
-  parts.push(`\n;${hooks.join("")}${prelink}${register}`, `\n//# sourceURL=${pathToFileUrl(self.path).href}`);
+  const marker = self.url === null ? "" : `import${JSON.stringify(LINKED_MARKER)};`;
+  parts.push(`\n;${hooks.join("")}${prelink}${marker}${register}`, `\n//# sourceURL=${pathToFileUrl(self.path).href}`);
   return parts.join("");
 }

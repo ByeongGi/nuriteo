@@ -18,6 +18,8 @@ export type NodeEsm = {
   readonly loader: EsmRuntime;
   /** The `import()` hook for code compiled from `parent`; `parent` undefined resolves from the working directory. */
   readonly dynamicImport: (parent: Filename | undefined) => DynamicImport;
+  /** The entry point's URL while its evaluation waits on top-level await with the loop idle; Node exits 13 then. */
+  readonly unsettledEntry: () => string | undefined;
 };
 
 /** The name `import(` becomes: the same width, so columns do not move. */
@@ -41,6 +43,41 @@ export function rewriteDynamicImports(source: string, name: string): string | nu
     at = start + DYNAMIC_IMPORT_HOOK.length;
   }
   return out + source.slice(at);
+}
+
+/** The first guest frame below the caller: a CommonJS file (plain path, as Node names it) or a module (file URL). */
+const GUEST_FRAME = /(?:\(|at )(file:\/\/\/[^\s()]+|\/[^\s():]+):\d+:\d+\)?$/;
+
+function callerFile(stack: string | undefined): Filename | undefined {
+  for (const line of (stack ?? "").split("\n").slice(2)) {
+    const match = GUEST_FRAME.exec(line.trim())?.[1];
+    if (match !== undefined) return match.startsWith("file:") ? decodeURIComponent(new URL(match).pathname) : match;
+  }
+  return undefined;
+}
+
+/**
+ * `new Function(..., "import(x)")`: in Node the engine resolves that `import()` against the
+ * calling script; in a worker, against the worker's URL. prettier's CLI loads its ES module
+ * entry this way. The body is compiled inside a function that binds the hook to the caller's
+ * file; `this`, `arguments`, the name and the parameters stay the engine's own.
+ */
+function installFunctionImports(dynamicImport: (parent: Filename | undefined) => DynamicImport): void {
+  const NativeFunction = Function;
+  const compile = (args: readonly unknown[], caller: Filename | undefined): unknown => {
+    const body = args.length === 0 ? "" : String(args[args.length - 1]);
+    const rewritten = rewriteDynamicImports(body, caller ?? "[function]");
+    if (rewritten === null) return Reflect.construct(NativeFunction, args);
+    const parameters = args.slice(0, -1).map(String).join(",");
+    const outer = Reflect.construct(NativeFunction, [DYNAMIC_IMPORT_HOOK, `return function anonymous(${parameters}\n) {\n${rewritten}\n}`]) as (hook: DynamicImport) => unknown;
+    return outer(dynamicImport(caller));
+  };
+  const Wrapped = new Proxy(NativeFunction, {
+    apply: (_target, _this, args: unknown[]) => compile(args, callerFile(new Error().stack)),
+    construct: (_target, args: unknown[]) => compile(args, callerFile(new Error().stack)) as object
+  });
+  Object.defineProperty(globalThis, "Function", { value: Wrapped, configurable: true, writable: true });
+  Object.defineProperty(NativeFunction.prototype, "constructor", { value: Wrapped, configurable: true, writable: true });
 }
 
 /** The origin module URLs are fetched from: the worker's own in a browser; a placeholder a Node worker's hooks map back. */
@@ -78,9 +115,19 @@ export function installEsm(rt: Runtime): NodeEsm {
    * holds it one host task longer: the browser reports an unhandled rejection in a task of its
    * own, which must reach Node's rejection handling before the loop can find itself idle.
    */
+  let entry: { readonly url: string; readonly handle: object; settled: boolean; linked: boolean } | undefined;
+  let startingEntry: string | undefined;
   const onLoad = <T>(pending: Promise<T>): Promise<T> => {
     const handle = {};
     rt.loop.ref(handle);
+    if (startingEntry !== undefined) {
+      const started = { url: startingEntry, handle, settled: false, linked: false };
+      entry = started;
+      pending.then(
+        () => (started.settled = true),
+        () => (started.settled = true)
+      );
+    }
     const release = (): void => rt.loop.unref(handle);
     return pending.then(
       (value) => {
@@ -96,6 +143,12 @@ export function installEsm(rt: Runtime): NodeEsm {
 
   const loader = new EsmRuntime({
     onLoad,
+    // Linked means fetched: from here the entry waits only on itself, as Node's would.
+    onEntryLinked: () => {
+      if (entry === undefined || entry.linked) return;
+      entry.linked = true;
+      rt.loop.unref(entry.handle);
+    },
     fs: syncKernelFs(rt.kernel.sys),
     resolver: new Resolver({ cwd: cwd(), userConditions: Array.isArray(conditions) ? conditions : [] }),
     origin: ORIGIN,
@@ -111,6 +164,7 @@ export function installEsm(rt: Runtime): NodeEsm {
       loader.importModule(String(specifier), parent ?? evalParent(), options);
 
   Object.defineProperty(globalThis, DYNAMIC_IMPORT_HOOK, { value: dynamicImport(undefined), configurable: true, writable: true });
+  installFunctionImports(dynamicImport);
 
   const resolveFilename = Module._resolveFilename;
   Module._resolveFilename = function (request, parent, isMain, options) {
@@ -140,7 +194,14 @@ export function installEsm(rt: Runtime): NodeEsm {
     kSourcePhase: 1,
     kEvaluationPhase: 2,
     import(specifier: unknown, parentURL: unknown, attributes: unknown, _phase: unknown, isEntryPoint: unknown): Promise<object> {
-      if (isEntryPoint === true) return loader.runMain(fileUrlPath(String(specifier)));
+      if (isEntryPoint === true) {
+        startingEntry = String(specifier);
+        try {
+          return loader.runMain(fileUrlPath(startingEntry));
+        } finally {
+          startingEntry = undefined;
+        }
+      }
       return loader.importModule(String(specifier), parentOf(parentURL), { with: attributes ?? {} });
     },
     eval(source: string, url: string): Promise<object> {
@@ -159,5 +220,5 @@ export function installEsm(rt: Runtime): NodeEsm {
   esmLoader["getOrInitializeCascadedLoader"] = () => cascaded;
   esmLoader["isCascadedLoaderInitialized"] = () => true;
 
-  return { loader, dynamicImport };
+  return { loader, dynamicImport, unsettledEntry: () => (entry !== undefined && entry.linked && !entry.settled ? entry.url : undefined) };
 }

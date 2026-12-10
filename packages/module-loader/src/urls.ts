@@ -16,6 +16,11 @@ export const RAW_PREFIX = "/__vfs-raw/";
 export const NODE_PREFIX = "/__node/";
 export const UNRESOLVED_PREFIX = "/__vk_unresolved/";
 export const PRELINK_PREFIX = "/__vk_prelink/";
+/**
+ * Imported last by every served ES module. It evaluates once per worker, before the first
+ * module body of the first graph that reaches it: the graph is fetched and linked by then.
+ */
+export const LINKED_MARKER = `${PRELINK_PREFIX}linked.js`;
 
 export type ModuleUrl =
   | { readonly kind: "module"; readonly path: string; readonly search: string }
@@ -23,7 +28,8 @@ export type ModuleUrl =
   | { readonly kind: "builtin"; readonly name: string }
   | { readonly kind: "unresolved"; readonly failure: ResolutionFailure }
   /** ES modules a CommonJS `require` will ask for synchronously; see helper/module-host.ts. */
-  | { readonly kind: "prelink"; readonly urls: readonly string[] };
+  | { readonly kind: "prelink"; readonly urls: readonly string[] }
+  | { readonly kind: "linked" };
 
 function encodePath(path: string): string {
   return path.split("/").map(encodeURIComponent).join("/");
@@ -41,6 +47,8 @@ export function moduleUrl(target: ModuleUrl): string {
     case "unresolved":
       // Quotes are encoded too: the browser quotes this URL with ' in its link error, which the runtime parses.
       return `${UNRESOLVED_PREFIX}${encodeURIComponent(target.failure.code)}.js?f=${encodeURIComponent(JSON.stringify(target.failure)).replaceAll("'", "%27")}`;
+    case "linked":
+      return LINKED_MARKER;
     case "prelink":
       return `${PRELINK_PREFIX}m.js?u=${encodeURIComponent(JSON.stringify(target.urls)).replaceAll("'", "%27")}`;
   }
@@ -78,6 +86,7 @@ export function parseModuleUrl(pathname: string, search: string): ModuleUrl | nu
   if (pathname.startsWith(VFS_PREFIX)) return { kind: "module", path: decodeURIComponent(pathname.slice(VFS_PREFIX.length - 1)), search };
   if (pathname.startsWith(RAW_PREFIX)) return { kind: "raw", path: decodeURIComponent(pathname.slice(RAW_PREFIX.length - 1)) };
   if (pathname.startsWith(NODE_PREFIX) && pathname.endsWith(".js")) return { kind: "builtin", name: decodeURIComponent(pathname.slice(NODE_PREFIX.length, -3)) };
+  if (pathname === LINKED_MARKER) return { kind: "linked" };
   if (pathname.startsWith(PRELINK_PREFIX)) {
     const urls = parseUrlList(new URLSearchParams(search).get("u"));
     return urls === null ? null : { kind: "prelink", urls };

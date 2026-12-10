@@ -236,9 +236,13 @@ export function runNode(options: RunNodeOptions): void {
       loop.start();
       return;
     }
+    const unsettled = runtime.esm?.unsettledEntry();
+    // node.cc: an entry point still waiting on top-level await when the loop runs dry.
+    if (unsettled !== undefined) writeStderr(`Warning: Detected unsettled top-level await at ${unsettled}\n`);
+    const code = exitCode(unsettled === undefined ? 0 : 13);
     exitInfo[UTIL_CONSTANTS.kExiting] = 1;
-    emit("exit", exitCode(0));
-    exit(exitCode(0));
+    emit("exit", code);
+    exit(code);
   }
 
   context.trapFaults({

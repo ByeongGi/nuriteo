@@ -45,6 +45,7 @@ export type RuntimeHooks = {
   readonly dynamicImport: (specifier: unknown, options: unknown, parent: Filename) => Promise<object>;
   readonly meta: (parent: Filename) => ImportMetaObject;
   readonly register: (path: Filename, namespace: object) => void;
+  readonly linked: () => void;
   readonly commonJsNamespace: (path: Filename, names: readonly string[]) => unknown[];
   readonly builtinNamespace: (name: string, names: readonly string[]) => unknown[];
   readonly requireJson: (path: Filename) => unknown;
@@ -65,6 +66,12 @@ export type RuntimeOptions = {
    * until guest code handles it.
    */
   readonly onLoad?: <T>(pending: Promise<T>) => Promise<T>;
+  /**
+   * Called when the entry point's graph is linked and starts to evaluate, if that happens after
+   * `runMain` and the worker had evaluated no graph before. A promise still pending then waits
+   * on top-level await, not on the network.
+   */
+  readonly onEntryLinked?: () => void;
 };
 
 // Node's bootstrap replaces these globals with its own; the runtime keeps the host's.
@@ -129,6 +136,8 @@ export class EsmRuntime implements EsmLoader {
   readonly #commonJs: CommonJsLoader;
   readonly #origin: string;
   readonly #onLoad: <T>(pending: Promise<T>) => Promise<T>;
+  readonly #onEntryLinked: () => void;
+  #linked = false;
   readonly #namespaces = new Map<Filename, object>();
   readonly #metas = new Map<Filename, ImportMetaObject>();
   readonly #interop = new Map<Filename, object>();
@@ -140,6 +149,7 @@ export class EsmRuntime implements EsmLoader {
     this.#commonJs = options.commonJs;
     this.#origin = options.origin ?? globalThis.location.origin;
     this.#onLoad = options.onLoad ?? ((pending) => pending);
+    this.#onEntryLinked = options.onEntryLinked ?? (() => undefined);
     this.substitutionEnv = this.#resolver.substitutions === null ? {} : substitutionEnvironment(this.#resolver.substitutions);
   }
 
@@ -156,6 +166,10 @@ export class EsmRuntime implements EsmLoader {
       meta: (parent: string) => this.meta(parent),
       register: (path: string, namespace: object) => {
         this.#namespaces.set(path, namespace);
+      },
+      linked: () => {
+        this.#linked = true;
+        if (this.#main !== undefined) this.#onEntryLinked();
       },
       commonJsNamespace: (path: string, names: readonly string[]) => {
         const exports = this.#commonJs.requireFile(path);
@@ -258,6 +272,11 @@ export class EsmRuntime implements EsmLoader {
     } catch (error) {
       throw translateLinkError(error);
     }
+  }
+
+  /** Whether `onEntryLinked` can still fire: no graph evaluated in this worker before the entry's. */
+  get entryLinkObservable(): boolean {
+    return !this.#linked;
   }
 
   runMain(filename: Filename): Promise<object> {

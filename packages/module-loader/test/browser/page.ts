@@ -83,6 +83,8 @@ async function mkdirs(target: AsyncSys, path: string): Promise<void> {
 async function writeFile(target: AsyncSys, path: string, bytes: Uint8Array, mode = 0o644): Promise<void> {
   const fd = await target.openat(AT.AT_FDCWD, path, O.O_CREAT | O.O_WRONLY | O.O_TRUNC, mode);
   try {
+    // O_CREAT's mode applies only to a new file.
+    await target.fchmod(fd, mode);
     for (let done = 0; done < bytes.byteLength; ) done += await target.write(fd, bytes.subarray(done));
   } finally {
     await target.close(fd);
