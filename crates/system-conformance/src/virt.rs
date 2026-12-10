@@ -171,10 +171,8 @@ impl Session {
         if self.outcomes.len() <= index {
             self.outcomes.resize(index + 1, None);
         }
-        if self.dead.contains(&step.task) {
-            self.outcomes[index] = Some(outcome(0, &[], Timing::Exited));
-        } else {
-            let task = self.task(step.task);
+        let task = self.task(step.task);
+        if let Some(task) = task.filter(|_| !self.dead.contains(&step.task)) {
             assert!(
                 !self.pending.contains_key(&task),
                 "step {index}: {:?} is still blocked",
@@ -195,6 +193,8 @@ impl Session {
                 let frame = self.build(task, &step.call);
                 self.submit(index, step, task, frame);
             }
+        } else {
+            self.outcomes[index] = Some(outcome(0, &[], Timing::Exited));
         }
         self.settle(index);
         let released: Vec<usize> = self
@@ -208,19 +208,17 @@ impl Session {
         }
     }
 
-    /// The task of `label`, adding a thread to the first process for a new label.
-    fn task(&mut self, label: TaskLabel) -> TaskId {
+    /// The task of `label`, adding a thread to the first process for a new label; `None`
+    /// when the label is new and the first process has exited.
+    fn task(&mut self, label: TaskLabel) -> Option<TaskId> {
         if let Some(task) = self.tasks.get(&label) {
-            return *task;
+            return Some(*task);
         }
-        let task = self
-            .kernel
-            .create_thread(self.main)
-            .expect("the first process exists");
+        let task = self.kernel.create_thread(self.main)?;
         let pid = self.ids.get(TaskLabel(0)).expect("label 0 exists").pid;
         self.ids.insert(label, pid, i64::from(task.as_u32()));
         self.tasks.insert(label, task);
-        task
+        Some(task)
     }
 
     /// Submits a step's first attempt and records what it came to.
