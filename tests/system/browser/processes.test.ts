@@ -10,6 +10,8 @@ const wasmPath = new URL("../../../target/wasm32-unknown-unknown/release/kernel_
 if (!fs.existsSync(wasmPath)) throw new Error(`${wasmPath.pathname} is missing; run pnpm build:kernel-wasm`);
 const RUNS = Number(process.env["RUNS"] ?? "5");
 const SPAWNS = Number(process.env["SPAWNS"] ?? "60");
+/** A site path for the process runner; defaults to the unbundled test entry. */
+const RUNNER_ENTRY = process.env["RUNNER_ENTRY"] ?? "/packages/process-runtime/test/process-worker.ts";
 
 const server = spawn(process.execPath, [new URL("../../fixtures/runtime-lab/server.ts", import.meta.url).pathname], {
   env: { ...process.env, PORT: "0" },
@@ -29,7 +31,7 @@ try {
   );
   await page.goto(baseUrl, { waitUntil: "load" });
   const result = await page.evaluate(
-    async ({ runs, spawns }) => {
+    async ({ runs, spawns, entry }) => {
       const { KernelWorkerClient } = await import("/packages/browser-host/src/kernel/kernel-worker-client.ts");
       const { installPrograms } = await import("/packages/browser-host/src/kernel/install-programs.ts");
       const { AsyncClient, attachChannel } = await import("/packages/protocol/src/kernel-channel/index.ts");
@@ -47,7 +49,7 @@ try {
           onMessage: (listener) => kernelWorker.addEventListener("message", (event) => listener(event.data))
         });
         await client.boot(await WebAssembly.compileStreaming(fetch("/kernel_wasm.wasm")), {
-          runner: { entry: new URL("/packages/process-runtime/test/process-worker.ts", location.href).href, programs: [...PROGRAMS.keys()] }
+          runner: { entry: new URL(entry, location.href).href, programs: [...PROGRAMS.keys()] }
         });
         const opened = await client.spawn();
         const shell = asyncSys(new AsyncClient(attachChannel(opened.endpoint)));
@@ -114,7 +116,7 @@ try {
       }
       return { isolated: globalThis.crossOriginIsolated, piped, statuses, seen, survived, treeCount, snapshot, bench };
     },
-    { runs: RUNS, spawns: SPAWNS }
+    { runs: RUNS, spawns: SPAWNS, entry: RUNNER_ENTRY }
   );
 
   assert.equal(result.isolated, true);
