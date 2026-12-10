@@ -6,10 +6,10 @@
 
 use std::collections::BTreeMap;
 
-use system_core::abi::{FrameBuilder, at, nr};
+use system_core::abi::{FrameBuilder, Sigaction, at, nr, signal};
 use system_core::host::{TestClock, TestHost};
 use system_core::wait::{Slot, SysOutcome};
-use system_core::{Kernel, TaskId};
+use system_core::{Kernel, Pid, ProcessImage, TaskId};
 
 use crate::outcome::{Outcome, Run, Timing};
 use crate::script::{Arg, Call, Expect, Script, Step, TaskLabel};
@@ -29,6 +29,8 @@ const MAX_JUMPS: usize = 1000;
 pub struct Session {
     kernel: Kernel,
     clock: TestClock,
+    /// The first process's task, which the runner's own process stands for.
+    main: TaskId,
     tasks: BTreeMap<TaskLabel, TaskId>,
     outcomes: Vec<Option<Outcome>>,
     /// Steps whose call is parked, by the task that made it.
@@ -47,10 +49,15 @@ impl Session {
     pub fn new() -> Self {
         let host = TestHost::new(0);
         let clock = host.clock();
+        let mut kernel = Kernel::new(host);
+        let main = kernel
+            .create_process(Pid::INIT, ProcessImage::default())
+            .expect("init exists");
         let mut session = Self {
-            kernel: Kernel::new(host),
+            kernel,
             clock,
-            tasks: BTreeMap::from([(TaskLabel(0), TaskId::INIT)]),
+            main,
+            tasks: BTreeMap::from([(TaskLabel(0), main)]),
             outcomes: Vec::new(),
             pending: BTreeMap::new(),
             releases: BTreeMap::new(),
@@ -68,6 +75,15 @@ impl Session {
                 nr: nr::CHDIR,
                 args: vec![path(ROOT)],
             },
+            Call {
+                nr: nr::RT_SIGACTION,
+                args: vec![
+                    Arg::Int(i64::from(signal::SIGPIPE)),
+                    Arg::In(ignore_action()),
+                    Arg::Null,
+                    Arg::Int(8),
+                ],
+            },
         ] {
             assert_eq!(session.call(&call).ret, 0, "scratch setup {call:?}");
         }
@@ -84,10 +100,11 @@ impl Session {
             self.outcomes.resize(index + 1, None);
         }
         let kernel = &mut self.kernel;
+        let main = self.main;
         let task = *self.tasks.entry(step.task).or_insert_with(|| {
             kernel
-                .create_thread(TaskId::INIT)
-                .expect("init task exists")
+                .create_thread(main)
+                .expect("the first process exists")
         });
         assert!(
             !self.pending.contains_key(&task),
@@ -177,8 +194,8 @@ impl Session {
     ///
     /// Panics when the call blocks.
     pub fn call(&mut self, call: &Call) -> Outcome {
-        let frame = build(TaskId::INIT, call, &self.outcomes);
-        match self.kernel.submit(TaskId::INIT, Slot::Sync, frame) {
+        let frame = build(self.main, call, &self.outcomes);
+        match self.kernel.submit(self.main, Slot::Sync, frame) {
             SysOutcome::Done(reply) => outcome(reply.ret, reply.output(), Timing::AsExpected),
             other => panic!("unrecorded calls finish immediately, got {other:?}"),
         }
@@ -245,6 +262,17 @@ fn outcome(ret: i64, out: &[u8], timing: Timing) -> Outcome {
         out: out.to_vec(),
         timing,
     }
+}
+
+/// A `sigaction` that ignores the signal, as the Linux runner sets `SIGPIPE`.
+fn ignore_action() -> Vec<u8> {
+    let mut bytes = vec![0; Sigaction::SIZE];
+    Sigaction {
+        sa_handler: 1,
+        ..Sigaction::default()
+    }
+    .encode(&mut bytes);
+    bytes
 }
 
 fn path(path: &str) -> Arg {

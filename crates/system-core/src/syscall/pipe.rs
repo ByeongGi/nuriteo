@@ -144,10 +144,6 @@ impl Cx<'_> {
         Ok(count(done))
     }
 
-    /// Where `SIGPIPE` reaches the writer once signals exist (phase 2b); a write to a pipe
-    /// without readers already fails with `EPIPE`.
-    fn raise_sigpipe(&mut self) {}
-
     /// `FIONREAD` on a pipe: unread bytes.
     pub(super) fn pipe_unread(file: &OpenFile) -> Option<usize> {
         match &file.kind {

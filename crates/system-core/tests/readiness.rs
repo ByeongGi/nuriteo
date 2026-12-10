@@ -5,7 +5,9 @@
 mod common;
 
 use common::errno;
-use system_core::abi::{EpollEvent, Errno, FrameBuilder, Pollfd, Timespec, epoll, nr, poll};
+use system_core::abi::{
+    EpollEvent, Errno, FrameBuilder, Pollfd, Timespec, epoll, nr, poll, signal,
+};
 use system_core::host::{TestClock, TestHost};
 use system_core::wait::{Reply, Slot, SysOutcome};
 use system_core::{Kernel, TaskId};
@@ -14,6 +16,7 @@ const MILLI: i64 = 1_000_000;
 
 struct Rig {
     kernel: Kernel,
+    main: TaskId,
     clock: TestClock,
 }
 
@@ -21,8 +24,11 @@ impl Rig {
     fn new() -> Self {
         let host = TestHost::default();
         let clock = host.clock();
+        let mut kernel = Kernel::new(host);
+        let main = common::first(&mut kernel);
         Self {
-            kernel: Kernel::new(host),
+            main,
+            kernel,
             clock,
         }
     }
@@ -35,13 +41,13 @@ impl Rig {
     }
 
     fn ret(&mut self, frame: &FrameBuilder) -> i64 {
-        self.done(TaskId::INIT, frame).ret
+        self.done(self.main, frame).ret
     }
 
     fn pipe(&mut self) -> (i64, i64) {
         let mut frame = FrameBuilder::new(nr::PIPE2, 1);
         frame.output(0, 8);
-        let reply = self.done(TaskId::INIT, &frame);
+        let reply = self.done(self.main, &frame);
         let fd = |at: usize| {
             i64::from(i32::from_le_bytes(
                 reply.output()[at..at + 4].try_into().expect("4 bytes"),
@@ -89,8 +95,8 @@ fn a_wait_woken_without_events_keeps_its_first_deadline() {
     let (r, _w) = rig.pipe();
     let (r2, _w2) = rig.pipe();
     let ep = rig.epoll();
-    assert_eq!(rig.add(TaskId::INIT, ep, r, epoll::EPOLLIN, 1), 0);
-    let waiter = rig.kernel.create_thread(TaskId::INIT).expect("init exists");
+    assert_eq!(rig.add(rig.main, ep, r, epoll::EPOLLIN, 1), 0);
+    let waiter = rig.kernel.create_thread(rig.main).expect("init exists");
     let start = nanos(rig.clock.monotonic());
     let outcome = rig
         .kernel
@@ -98,7 +104,7 @@ fn a_wait_woken_without_events_keeps_its_first_deadline() {
     assert_eq!(outcome, SysOutcome::Blocked);
     rig.clock.advance(60 * MILLI);
     assert_eq!(
-        rig.add(TaskId::INIT, ep, r2, epoll::EPOLLIN, 2),
+        rig.add(rig.main, ep, r2, epoll::EPOLLIN, 2),
         0,
         "wakes the waiter"
     );
@@ -124,10 +130,10 @@ fn the_event_loop_waits_in_the_park_slot_while_sync_calls_run() {
     let mut rig = Rig::new();
     let (r, w) = rig.pipe();
     let ep = rig.epoll();
-    assert_eq!(rig.add(TaskId::INIT, ep, r, epoll::EPOLLIN, 7), 0);
+    assert_eq!(rig.add(rig.main, ep, r, epoll::EPOLLIN, 7), 0);
     let outcome = rig
         .kernel
-        .submit(TaskId::INIT, Slot::Park, epoll_wait(ep, -1).build());
+        .submit(rig.main, Slot::Park, epoll_wait(ep, -1).build());
     assert_eq!(outcome, SysOutcome::Blocked);
     let mut write = FrameBuilder::new(nr::WRITE, 1);
     write.arg(0, w).input(1, b"go").arg(2, 2);
@@ -152,9 +158,15 @@ fn an_interrupted_poll_returns_eintr() {
     .encode(&mut bytes);
     let mut ppoll = FrameBuilder::new(nr::PPOLL, 1);
     ppoll.inout(0, &bytes).arg(1, 1).arg(4, 8);
-    let outcome = rig.kernel.submit(TaskId::INIT, Slot::Sync, ppoll.build());
+    let outcome = rig.kernel.submit(rig.main, Slot::Sync, ppoll.build());
     assert_eq!(outcome, SysOutcome::Blocked);
-    rig.kernel.interrupt(TaskId::INIT);
+    let sender = rig
+        .kernel
+        .create_thread(rig.main)
+        .expect("the process exists");
+    common::catch(&mut rig.kernel, sender, signal::SIGUSR1, 0);
+    let pid = rig.main.as_u32();
+    common::tgkill(&mut rig.kernel, sender, pid, rig.main, signal::SIGUSR1);
     let replies: Vec<i64> = rig.kernel.completions().map(|reply| reply.ret).collect();
     assert_eq!(replies, [errno(Errno::EINTR)]);
 }

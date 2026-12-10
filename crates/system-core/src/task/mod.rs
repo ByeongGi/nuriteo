@@ -1,10 +1,14 @@
-//! Processes and tasks.
+//! Processes, tasks, process groups, sessions, and signal state.
+
+pub(crate) mod control;
+pub(crate) mod signal;
 
 use std::collections::BTreeMap;
 
-use crate::abi::{Mode, RLIM_INFINITY, Rlimit, Timespec, rlimit};
+use crate::abi::{Mode, RLIM_INFINITY, Rlimit, StackT, Timespec, rlimit, signal as sig};
 use crate::file::FdTable;
 use crate::vfs::Vnode;
+use signal::{Actions, Pending, SigSet, Signal};
 
 /// A process id.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -33,8 +37,9 @@ impl Pid {
 pub struct TaskId(u32);
 
 impl TaskId {
-    /// The task of the initial process.
-    pub const INIT: Self = Self(1);
+    pub(crate) fn from_raw(raw: u32) -> Self {
+        Self(raw)
+    }
 
     /// Returns the numeric id.
     #[must_use]
@@ -43,13 +48,32 @@ impl TaskId {
     }
 }
 
-/// What a new process runs, as `/proc/<pid>/exe` and `/proc/<pid>/cmdline` report it.
+/// How the runner executes an image, from the head of the executable.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum ImageKind {
+    /// The interpreter at `path` is not a format the kernel knows; the host runs it as a
+    /// built-in program such as `node`, `sh`, or `env`.
+    #[default]
+    Script,
+    /// A WebAssembly module (`\0asm`).
+    Wasm,
+    /// An ELF executable, for a translator.
+    Elf,
+}
+
+/// What a new process runs: the program the runner loads and its argument and environment
+/// vectors, after `#!` lines are applied.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ProcessImage {
-    /// Absolute path of the executable; `None` makes `/proc/<pid>/exe` fail with `ENOENT`.
-    pub exe: Option<Vec<u8>>,
-    /// Argument vector.
+    /// Absolute path of the program the runner loads; empty when the process has none, which
+    /// makes `/proc/<pid>/exe` fail with `ENOENT`.
+    pub path: Vec<u8>,
+    /// Argument vector; for a `#!` script the interpreter and its argument come first.
     pub argv: Vec<Vec<u8>>,
+    /// Environment strings, `NAME=value`.
+    pub envp: Vec<Vec<u8>>,
+    /// How to run `path`.
+    pub kind: ImageKind,
 }
 
 /// The single non-root user every process runs as.
@@ -121,106 +145,253 @@ impl Limits {
     }
 }
 
+/// How a process ended, as `wait4` encodes it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ExitStatus {
+    /// `exit` or `exit_group` with this low byte.
+    Exited(u8),
+    /// Killed by a signal.
+    Signaled(Signal),
+}
+
+impl ExitStatus {
+    /// The `wstatus` word: the code in bits 8 to 15, or the signal in the low bits.
+    pub(crate) fn wstatus(self) -> i32 {
+        match self {
+            Self::Exited(code) => i32::from(code) << 8,
+            Self::Signaled(signal) => signal.raw(),
+        }
+    }
+
+    /// `si_code` and `si_status` of the `SIGCHLD` and `waitid` report.
+    pub(crate) fn child_code(self) -> (i32, i32) {
+        match self {
+            Self::Exited(code) => (sig::CLD_EXITED.cast_signed(), i32::from(code)),
+            Self::Signaled(signal) => (sig::CLD_KILLED.cast_signed(), signal.raw()),
+        }
+    }
+}
+
+/// Whether a process runs, is stopped by a signal, or has exited and waits to be reaped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Life {
+    Running,
+    Stopped,
+    Zombie(ExitStatus),
+}
+
+/// A stop or continue the parent has not collected with `wait4` yet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum JobReport {
+    Stopped(Signal),
+    Continued,
+}
+
+impl JobReport {
+    pub(crate) fn wstatus(self) -> i32 {
+        match self {
+            Self::Stopped(signal) => (signal.raw() << 8) | 0x7f,
+            Self::Continued => 0xffff,
+        }
+    }
+
+    pub(crate) fn child_code(self) -> (i32, i32) {
+        match self {
+            Self::Stopped(signal) => (sig::CLD_STOPPED.cast_signed(), signal.raw()),
+            Self::Continued => (sig::CLD_CONTINUED.cast_signed(), Signal::CONT.raw()),
+        }
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct Process {
     pub(crate) pid: Pid,
     pub(crate) parent: Pid,
+    pub(crate) pgid: Pid,
+    pub(crate) sid: Pid,
     pub(crate) cwd: Vnode,
     pub(crate) umask: Mode,
     pub(crate) fds: FdTable,
     pub(crate) cred: Cred,
     pub(crate) limits: Limits,
-    pub(crate) exe: Option<Vec<u8>>,
-    pub(crate) argv: Vec<Vec<u8>>,
+    pub(crate) image: ProcessImage,
     /// Monotonic time the process was created.
     pub(crate) start: Timespec,
+    /// Children in the order they were created or adopted, as Linux lists them for `wait4`.
+    pub(crate) children: Vec<Pid>,
+    /// Live tasks, the main task first.
+    pub(crate) tasks: Vec<TaskId>,
+    pub(crate) life: Life,
+    pub(crate) report: Option<JobReport>,
+    pub(crate) actions: Actions,
+    /// Signals sent to the process as a whole.
+    pub(crate) shared: Pending,
 }
 
 impl Process {
     /// The command name Linux keeps: the executable's base name, at most 15 bytes.
     pub(crate) fn comm(&self) -> Vec<u8> {
-        let path = self
-            .exe
-            .as_deref()
-            .or_else(|| self.argv.first().map(Vec::as_slice))
+        let path = Some(self.image.path.as_slice())
+            .filter(|path| !path.is_empty())
+            .or_else(|| self.image.argv.first().map(Vec::as_slice))
             .unwrap_or(b"init");
         let base = path.rsplit(|byte| *byte == b'/').next().unwrap_or(path);
         base[..base.len().min(15)].to_vec()
+    }
+
+    pub(crate) fn is_zombie(&self) -> bool {
+        matches!(self.life, Life::Zombie(_))
+    }
+}
+
+/// One thread of a process: its signal mask and the signals sent to it alone.
+#[derive(Debug)]
+pub(crate) struct Task {
+    pub(crate) pid: Pid,
+    pub(crate) mask: SigSet,
+    pub(crate) pending: Pending,
+    /// The mask a temporary mask replaced (`rt_sigsuspend`, `ppoll`, `epoll_pwait`); the next
+    /// handler restores it on return.
+    pub(crate) saved_mask: Option<SigSet>,
+    /// A signal dequeued when it interrupted a call; the runner takes it first.
+    pub(crate) committed: Option<crate::abi::Siginfo>,
+    pub(crate) altstack: StackT,
+    /// Whether the host was told the task has a signal for its runner.
+    pub(crate) flagged: bool,
+}
+
+impl Task {
+    fn new(pid: Pid, mask: SigSet) -> Self {
+        Self {
+            pid,
+            mask,
+            pending: Pending::default(),
+            saved_mask: None,
+            committed: None,
+            altstack: StackT {
+                ss_flags: sig::SS_DISABLE.cast_signed(),
+                ..StackT::default()
+            },
+            flagged: false,
+        }
     }
 }
 
 #[derive(Debug)]
 pub(crate) struct Tasks {
     processes: BTreeMap<Pid, Process>,
-    owners: BTreeMap<TaskId, Pid>,
+    tasks: BTreeMap<TaskId, Task>,
     next: u32,
 }
 
 impl Tasks {
+    /// The table with only pid 1: the in-kernel init, owned by root, with no runner.
     pub(crate) fn new(init_cwd: Vnode, start: Timespec) -> Self {
         let mut tasks = Self {
             processes: BTreeMap::new(),
-            owners: BTreeMap::new(),
+            tasks: BTreeMap::new(),
             next: 1,
         };
-        tasks.insert(|pid| Process {
+        let pid = tasks.allocate();
+        tasks.processes.insert(
             pid,
-            parent: Pid::NONE,
-            cwd: init_cwd,
-            umask: Mode::new(DEFAULT_UMASK),
-            fds: FdTable::default(),
-            cred: Cred::USER,
-            limits: Limits::boot(),
-            exe: None,
-            argv: Vec::new(),
-            start,
-        });
+            Process {
+                pid,
+                parent: Pid::NONE,
+                pgid: pid,
+                sid: pid,
+                cwd: init_cwd,
+                umask: Mode::new(DEFAULT_UMASK),
+                fds: FdTable::default(),
+                cred: Cred::ROOT,
+                limits: Limits::boot(),
+                image: ProcessImage::default(),
+                start,
+                children: Vec::new(),
+                tasks: Vec::new(),
+                life: Life::Running,
+                report: None,
+                actions: Actions::default(),
+                shared: Pending::default(),
+            },
+        );
         tasks
     }
 
-    /// Adds a single-task child of `parent` with its cwd, umask, user, and limits, and no
-    /// open descriptors.
-    pub(crate) fn spawn(
-        &mut self,
-        parent: Pid,
-        image: ProcessImage,
-        start: Timespec,
-    ) -> Option<TaskId> {
-        let from = self.processes.get(&parent)?;
-        let (cwd, umask, cred, limits) = (from.cwd, from.umask, from.cred, from.limits);
-        Some(self.insert(|pid| Process {
+    fn allocate(&mut self) -> Pid {
+        let pid = Pid(self.next);
+        self.next += 1;
+        pid
+    }
+
+    /// Adds a single-task child of `parent` in its process group and session, with its cwd,
+    /// umask, user, and limits, the given descriptors, signal table, and mask.
+    pub(crate) fn spawn(&mut self, parent: Pid, child: Child) -> TaskId {
+        let pid = self.allocate();
+        let from = self.processes.get_mut(&parent).expect("the parent exists");
+        from.children.push(pid);
+        let process = Process {
             pid,
             parent,
-            cwd,
-            umask,
-            fds: FdTable::default(),
-            cred,
-            limits,
-            exe: image.exe,
-            argv: image.argv,
-            start,
-        }))
+            pgid: from.pgid,
+            sid: from.sid,
+            cwd: from.cwd,
+            umask: from.umask,
+            fds: child.fds,
+            cred: if from.pid == Pid::INIT {
+                Cred::USER
+            } else {
+                from.cred
+            },
+            limits: from.limits,
+            image: child.image,
+            start: child.start,
+            children: Vec::new(),
+            tasks: vec![TaskId(pid.0)],
+            life: Life::Running,
+            report: None,
+            actions: child.actions,
+            shared: Pending::default(),
+        };
+        self.processes.insert(pid, process);
+        self.tasks.insert(TaskId(pid.0), Task::new(pid, child.mask));
+        TaskId(pid.0)
     }
 
-    fn insert(&mut self, build: impl FnOnce(Pid) -> Process) -> TaskId {
-        let id = self.next;
-        self.next += 1;
-        let pid = Pid(id);
-        self.processes.insert(pid, build(pid));
-        self.owners.insert(TaskId(id), pid);
-        TaskId(id)
+    /// Adds a task to the process `pid` with `mask`; task ids and pids share one number space.
+    pub(crate) fn add_task(&mut self, pid: Pid, mask: SigSet) -> TaskId {
+        let id = TaskId(self.allocate().0);
+        self.tasks.insert(id, Task::new(pid, mask));
+        self.processes
+            .get_mut(&pid)
+            .expect("the process exists")
+            .tasks
+            .push(id);
+        id
     }
 
-    /// Adds a task to the process `pid`; task ids and pids share one number space.
-    pub(crate) fn add_task(&mut self, pid: Pid) -> TaskId {
-        let id = self.next;
-        self.next += 1;
-        self.owners.insert(TaskId(id), pid);
-        TaskId(id)
+    /// Removes a task; returns whether its process has no task left.
+    pub(crate) fn remove_task(&mut self, task: TaskId) -> bool {
+        let Some(removed) = self.tasks.remove(&task) else {
+            return false;
+        };
+        let process = self
+            .get_mut(removed.pid)
+            .expect("tasks belong to processes");
+        process.tasks.retain(|other| *other != task);
+        process.tasks.is_empty()
     }
 
     pub(crate) fn pid_of(&self, task: TaskId) -> Option<Pid> {
-        self.owners.get(&task).copied()
+        self.tasks.get(&task).map(|task| task.pid)
+    }
+
+    pub(crate) fn task(&self, task: TaskId) -> Option<&Task> {
+        self.tasks.get(&task)
+    }
+
+    pub(crate) fn task_mut(&mut self, task: TaskId) -> Option<&mut Task> {
+        self.tasks.get_mut(&task)
     }
 
     pub(crate) fn get(&self, pid: Pid) -> Option<&Process> {
@@ -231,11 +402,48 @@ impl Tasks {
         self.processes.get_mut(&pid)
     }
 
+    /// A process that has not exited.
+    pub(crate) fn live(&self, pid: Pid) -> Option<&Process> {
+        self.get(pid).filter(|process| !process.is_zombie())
+    }
+
+    /// Drops a reaped zombie from the table and from its parent's children.
+    pub(crate) fn remove(&mut self, pid: Pid) -> Option<Process> {
+        let process = self.processes.remove(&pid)?;
+        if let Some(parent) = self.processes.get_mut(&process.parent) {
+            parent.children.retain(|child| *child != pid);
+        }
+        Some(process)
+    }
+
     pub(crate) fn processes(&self) -> impl Iterator<Item = &Process> {
         self.processes.values()
+    }
+
+    /// Pids of the live processes in process group `pgid`, ascending.
+    pub(crate) fn group(&self, pgid: Pid) -> Vec<Pid> {
+        self.processes()
+            .filter(|process| process.pgid == pgid && !process.is_zombie())
+            .map(|process| process.pid)
+            .collect()
+    }
+
+    /// Whether any process, zombies included, has process group `pgid`.
+    pub(crate) fn group_exists(&self, pgid: Pid) -> bool {
+        self.processes().any(|process| process.pgid == pgid)
     }
 
     pub(crate) fn count(&self) -> usize {
         self.processes.len()
     }
+}
+
+/// What a new child starts with besides what it inherits from its parent.
+#[derive(Debug)]
+pub(crate) struct Child {
+    pub(crate) image: ProcessImage,
+    pub(crate) fds: FdTable,
+    pub(crate) actions: Actions,
+    pub(crate) mask: SigSet,
+    pub(crate) start: Timespec,
 }

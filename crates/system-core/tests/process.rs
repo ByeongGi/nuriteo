@@ -1,0 +1,272 @@
+//! Process lifecycle and signals as the driver sees them: zombies, init, stops, handlers.
+
+#![cfg(feature = "kernel")]
+
+mod common;
+
+use common::{call, errno};
+use system_core::abi::{Errno, FrameBuilder, NuriteoSignal, Siginfo, nr, signal, wait};
+use system_core::host::{TestHost, TestRunners};
+use system_core::wait::{Slot, SysOutcome};
+use system_core::{Kernel, ProcessImage, TaskId};
+
+struct Rig {
+    kernel: Kernel,
+    runners: TestRunners,
+    shell: TaskId,
+}
+
+impl Rig {
+    fn new() -> Self {
+        let host = TestHost::default();
+        let runners = host.runners();
+        let mut kernel = Kernel::new(host);
+        let shell = common::first(&mut kernel);
+        Self {
+            kernel,
+            runners,
+            shell,
+        }
+    }
+
+    fn child(&mut self, parent: TaskId) -> TaskId {
+        let pid = self.kernel.pid_of(parent).expect("live parent");
+        self.kernel
+            .create_process(pid, ProcessImage::default())
+            .expect("live parent")
+    }
+
+    fn raw(&mut self, task: TaskId, number: u32, args: &[i64]) -> i64 {
+        let mut frame = FrameBuilder::new(number, 1);
+        for (index, arg) in args.iter().enumerate() {
+            frame.arg(index, *arg);
+        }
+        call(&mut self.kernel, task, &frame).0
+    }
+
+    fn submit(&mut self, task: TaskId, number: u32, args: &[i64]) -> SysOutcome {
+        let mut frame = FrameBuilder::new(number, 1);
+        for (index, arg) in args.iter().enumerate() {
+            frame.arg(index, *arg);
+        }
+        self.kernel.submit(task, Slot::Sync, frame.build())
+    }
+
+    /// `wait4` with room for the status; returns the pid and the status word.
+    fn wait4(&mut self, task: TaskId, pid: i64, options: u32) -> (i64, i32) {
+        let mut frame = FrameBuilder::new(nr::WAIT4, 1);
+        frame.arg(0, pid).output(1, 4).arg(2, i64::from(options));
+        let (ret, out) = call(&mut self.kernel, task, &frame);
+        (
+            ret,
+            i32::from_le_bytes(out[..4].try_into().expect("4 bytes")),
+        )
+    }
+
+    fn pending(&mut self, task: TaskId) -> u64 {
+        let mut frame = FrameBuilder::new(nr::RT_SIGPENDING, 1);
+        frame.output(0, 8).arg(1, 8);
+        let (ret, out) = call(&mut self.kernel, task, &frame);
+        assert_eq!(ret, 0);
+        u64::from_le_bytes(out.try_into().expect("8 bytes"))
+    }
+
+    fn block(&mut self, task: TaskId, signal: u32) {
+        let mut frame = FrameBuilder::new(nr::RT_SIGPROCMASK, 1);
+        frame
+            .arg(0, i64::from(signal::SIG_BLOCK))
+            .input(1, &bit(signal).to_le_bytes())
+            .arg(3, 8);
+        assert_eq!(call(&mut self.kernel, task, &frame).0, 0);
+    }
+
+    fn take(&mut self, task: TaskId) -> (i64, NuriteoSignal, Siginfo) {
+        let mut frame = FrameBuilder::new(nr::NURITEO_SIGTAKE, 1);
+        frame.output(0, NuriteoSignal::SIZE);
+        let (ret, out) = call(&mut self.kernel, task, &frame);
+        let header = NuriteoSignal::decode(&out);
+        let info = Siginfo::decode(&out[NuriteoSignal::SIZE - Siginfo::SIZE..]);
+        (ret, header, info)
+    }
+
+    fn pid(&self, task: TaskId) -> i64 {
+        i64::from(task.as_u32())
+    }
+}
+
+fn bit(signal: u32) -> u64 {
+    1 << (signal - 1)
+}
+
+#[test]
+fn an_exited_child_stays_a_zombie_until_its_parent_waits() {
+    let mut rig = Rig::new();
+    let shell = rig.shell;
+    rig.block(shell, signal::SIGCHLD);
+    let child = rig.child(shell);
+    assert_eq!(
+        rig.submit(child, nr::EXIT_GROUP, &[3]),
+        SysOutcome::Exited,
+        "exit_group writes no reply"
+    );
+    assert_eq!(
+        rig.pending(shell),
+        bit(signal::SIGCHLD),
+        "SIGCHLD is pending"
+    );
+    let pid = rig.pid(child);
+    assert!(rig.kernel.pid_of(child).is_none(), "the task is gone");
+    assert_eq!(rig.wait4(shell, pid, 0), (pid, 3 << 8));
+    assert_eq!(
+        rig.wait4(shell, -1, wait::WNOHANG),
+        (errno(Errno::ECHILD), 0)
+    );
+}
+
+#[test]
+fn a_blocked_wait_wakes_when_the_child_dies_by_a_signal() {
+    let mut rig = Rig::new();
+    let shell = rig.shell;
+    let child = rig.child(shell);
+    let mut frame = FrameBuilder::new(nr::WAIT4, 1);
+    frame.arg(0, -1).output(1, 4).arg(2, 0);
+    assert_eq!(
+        rig.kernel.submit(shell, Slot::Sync, frame.build()),
+        SysOutcome::Blocked
+    );
+    let pid = rig.pid(child);
+    let child_pid = rig.kernel.pid_of(child).expect("live child");
+    let sender = rig.kernel.create_thread(child).expect("live child");
+    assert_eq!(
+        rig.submit(sender, nr::KILL, &[pid, i64::from(signal::SIGTERM)]),
+        SysOutcome::Exited,
+        "a thread that kills its own process gets no reply"
+    );
+    let replies: Vec<_> = rig.kernel.completions().collect();
+    assert_eq!(replies.len(), 1);
+    assert_eq!(replies[0].ret, pid);
+    assert_eq!(
+        i32::from_le_bytes(replies[0].output()[..4].try_into().expect("4 bytes")),
+        i32::try_from(signal::SIGTERM).expect("small")
+    );
+    assert_eq!(
+        rig.runners.stopped(),
+        vec![child_pid],
+        "the host stops the runner once"
+    );
+}
+
+#[test]
+fn init_adopts_and_reaps_orphans() {
+    let mut rig = Rig::new();
+    let shell = rig.shell;
+    let parent = rig.child(shell);
+    let orphan = rig.child(parent);
+    assert_eq!(rig.submit(parent, nr::EXIT_GROUP, &[0]), SysOutcome::Exited);
+    assert_eq!(
+        rig.raw(orphan, nr::GETPPID, &[]),
+        1,
+        "init adopted the orphan"
+    );
+    let orphan_pid = rig.pid(orphan);
+    assert_eq!(rig.submit(orphan, nr::EXIT_GROUP, &[0]), SysOutcome::Exited);
+    assert_eq!(
+        rig.raw(shell, nr::GETPGID, &[orphan_pid]),
+        errno(Errno::ESRCH),
+        "init reaped the orphan at once"
+    );
+    let parent_pid = rig.pid(parent);
+    assert_eq!(rig.wait4(shell, parent_pid, 0), (parent_pid, 0));
+}
+
+#[test]
+fn a_caught_signal_interrupts_a_wait_and_restarts_only_with_sa_restart() {
+    let mut rig = Rig::new();
+    let shell = rig.shell;
+    let _child = rig.child(shell);
+    let sender = rig.kernel.create_thread(shell).expect("live shell");
+    for (flags, expected) in [
+        (0, errno(Errno::EINTR)),
+        (
+            u64::from(signal::SA_RESTART),
+            -i64::from(signal::ERESTARTSYS),
+        ),
+    ] {
+        common::catch(&mut rig.kernel, shell, signal::SIGUSR1, flags);
+        assert_eq!(
+            rig.submit(shell, nr::WAIT4, &[-1, 0, 0, 0]),
+            SysOutcome::Blocked
+        );
+        common::tgkill(
+            &mut rig.kernel,
+            sender,
+            shell.as_u32(),
+            shell,
+            signal::SIGUSR1,
+        );
+        let replies: Vec<i64> = rig.kernel.completions().map(|reply| reply.ret).collect();
+        assert_eq!(replies, [expected], "flags {flags:#x}");
+        let (signo, header, info) = rig.take(shell);
+        assert_eq!(signo, i64::from(signal::SIGUSR1));
+        assert_eq!(header.handler, 0x1000);
+        assert_eq!(header.mask, 0, "the mask to restore after the handler");
+        assert_eq!(info.si_code, signal::SI_TKILL);
+        assert_eq!(rig.take(shell).0, 0, "nothing else is pending");
+        let mut restore = FrameBuilder::new(nr::RT_SIGPROCMASK, 1);
+        restore
+            .arg(0, i64::from(signal::SIG_SETMASK))
+            .input(1, &header.mask.to_le_bytes())
+            .arg(3, 8);
+        assert_eq!(call(&mut rig.kernel, shell, &restore).0, 0);
+    }
+    assert!(
+        rig.runners.flagged().is_empty(),
+        "the signal word is lowered"
+    );
+}
+
+#[test]
+fn stops_and_continues_are_reported_once_each() {
+    let mut rig = Rig::new();
+    let shell = rig.shell;
+    let child = rig.child(shell);
+    let pid = rig.pid(child);
+    assert_eq!(
+        rig.raw(shell, nr::KILL, &[pid, i64::from(signal::SIGSTOP)]),
+        0
+    );
+    assert_eq!(
+        rig.submit(child, nr::GETPID, &[]),
+        SysOutcome::Blocked,
+        "a stopped process's calls wait"
+    );
+    assert_eq!(rig.wait4(shell, pid, wait::WNOHANG), (0, 0));
+    let stopped = (i32::try_from(signal::SIGSTOP).expect("small") << 8) | 0x7f;
+    assert_eq!(rig.wait4(shell, pid, wait::WUNTRACED), (pid, stopped));
+    assert_eq!(
+        rig.wait4(shell, pid, wait::WUNTRACED | wait::WNOHANG),
+        (0, 0)
+    );
+    assert_eq!(
+        rig.raw(shell, nr::KILL, &[pid, i64::from(signal::SIGCONT)]),
+        0
+    );
+    let replies: Vec<i64> = rig.kernel.completions().map(|reply| reply.ret).collect();
+    assert_eq!(replies, [pid], "the parked getpid ran after SIGCONT");
+    assert_eq!(rig.wait4(shell, pid, wait::WCONTINUED), (pid, 0xffff));
+}
+
+#[test]
+fn ignoring_sigchld_reaps_children_and_wait_reports_echild() {
+    let mut rig = Rig::new();
+    let shell = rig.shell;
+    common::ignore(&mut rig.kernel, shell, signal::SIGCHLD);
+    let child = rig.child(shell);
+    assert_eq!(
+        rig.submit(shell, nr::WAIT4, &[-1, 0, 0, 0]),
+        SysOutcome::Blocked
+    );
+    assert_eq!(rig.submit(child, nr::EXIT_GROUP, &[1]), SysOutcome::Exited);
+    let replies: Vec<i64> = rig.kernel.completions().map(|reply| reply.ret).collect();
+    assert_eq!(replies, [errno(Errno::ECHILD)]);
+}

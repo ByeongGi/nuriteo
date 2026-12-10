@@ -5,7 +5,7 @@ use std::fmt::Write;
 use super::{Attr, DevNumber, DirEntry, FileType, Link, Walker};
 use crate::abi::{Errno, Timespec};
 use crate::identity;
-use crate::task::{Cred, Pid, Process};
+use crate::task::{Cred, Life, Pid, Process};
 
 /// A node under `/proc`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -275,8 +275,12 @@ impl Walker<'_> {
         };
         let process = self.process(pid);
         let link = match entry {
-            PidNode::Cwd => process.map(|process| Link::Jump(process.cwd)),
-            PidNode::Exe => process.and_then(|process| process.exe.clone().map(Link::Path)),
+            PidNode::Cwd => process
+                .filter(|process| !process.is_zombie())
+                .map(|process| Link::Jump(process.cwd)),
+            PidNode::Exe => process
+                .filter(|process| !process.is_zombie() && !process.image.path.is_empty())
+                .map(|process| Link::Path(process.image.path.clone())),
             PidNode::Fd(fd) => process
                 .and_then(|process| process.fds.get(crate::abi::Fd::new(fd)).ok())
                 .map(|entry| Link::Jump(entry.file.kind.vnode())),
@@ -303,6 +307,7 @@ impl Walker<'_> {
             ProcNode::Pid(pid, PidNode::Cmdline) => {
                 self.process(pid).map_or_else(Vec::new, |process| {
                     process
+                        .image
                         .argv
                         .iter()
                         .flat_map(|arg| arg.iter().copied().chain([0]))
@@ -392,10 +397,15 @@ fn pid_stat(process: &Process) -> String {
     let mut fields = vec![
         pid.to_string(),
         format!("({})", String::from_utf8_lossy(&process.comm())),
-        "R".to_string(),
+        match process.life {
+            Life::Running => "R",
+            Life::Stopped => "T",
+            Life::Zombie(_) => "Z",
+        }
+        .to_string(),
         process.parent.as_u32().to_string(),
-        pid.to_string(),
-        pid.to_string(),
+        process.pgid.as_u32().to_string(),
+        process.sid.as_u32().to_string(),
         "0".to_string(),
         "-1".to_string(),
         "4194304".to_string(),

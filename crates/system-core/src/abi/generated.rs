@@ -632,6 +632,8 @@ pub mod nr {
     pub const NURITEO_READFILE: u32 = 0x8000;
     /// `nuriteo_spawn` (extension).
     pub const NURITEO_SPAWN: u32 = 0x8001;
+    /// `nuriteo_sigtake` (extension).
+    pub const NURITEO_SIGTAKE: u32 = 0x8002;
 }
 
 /// Implementation status of a syscall in the virtual kernel.
@@ -753,10 +755,10 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::CAPGET => ("capget", Status::Enosys, false),
         nr::CAPSET => ("capset", Status::Enosys, false),
         nr::PERSONALITY => ("personality", Status::Enosys, false),
-        nr::EXIT => ("exit", Status::Enosys, false),
-        nr::EXIT_GROUP => ("exit_group", Status::Enosys, false),
-        nr::WAITID => ("waitid", Status::Enosys, false),
-        nr::SET_TID_ADDRESS => ("set_tid_address", Status::Enosys, false),
+        nr::EXIT => ("exit", Status::Implemented, false),
+        nr::EXIT_GROUP => ("exit_group", Status::Implemented, false),
+        nr::WAITID => ("waitid", Status::Implemented, false),
+        nr::SET_TID_ADDRESS => ("set_tid_address", Status::Implemented, false),
         nr::UNSHARE => ("unshare", Status::NotPlanned, false),
         nr::FUTEX => ("futex", Status::Enosys, false),
         nr::SET_ROBUST_LIST => ("set_robust_list", Status::Enosys, false),
@@ -789,15 +791,15 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::SCHED_GET_PRIORITY_MIN => ("sched_get_priority_min", Status::Enosys, false),
         nr::SCHED_RR_GET_INTERVAL => ("sched_rr_get_interval", Status::Enosys, false),
         nr::RESTART_SYSCALL => ("restart_syscall", Status::Enosys, false),
-        nr::KILL => ("kill", Status::Enosys, false),
-        nr::TKILL => ("tkill", Status::Enosys, false),
-        nr::TGKILL => ("tgkill", Status::Enosys, false),
-        nr::SIGALTSTACK => ("sigaltstack", Status::Enosys, false),
-        nr::RT_SIGSUSPEND => ("rt_sigsuspend", Status::Enosys, false),
-        nr::RT_SIGACTION => ("rt_sigaction", Status::Enosys, false),
-        nr::RT_SIGPROCMASK => ("rt_sigprocmask", Status::Enosys, false),
-        nr::RT_SIGPENDING => ("rt_sigpending", Status::Enosys, false),
-        nr::RT_SIGTIMEDWAIT => ("rt_sigtimedwait", Status::Enosys, false),
+        nr::KILL => ("kill", Status::Implemented, false),
+        nr::TKILL => ("tkill", Status::Implemented, false),
+        nr::TGKILL => ("tgkill", Status::Implemented, false),
+        nr::SIGALTSTACK => ("sigaltstack", Status::Implemented, false),
+        nr::RT_SIGSUSPEND => ("rt_sigsuspend", Status::Implemented, false),
+        nr::RT_SIGACTION => ("rt_sigaction", Status::Implemented, false),
+        nr::RT_SIGPROCMASK => ("rt_sigprocmask", Status::Implemented, false),
+        nr::RT_SIGPENDING => ("rt_sigpending", Status::Implemented, false),
+        nr::RT_SIGTIMEDWAIT => ("rt_sigtimedwait", Status::Implemented, false),
         nr::RT_SIGQUEUEINFO => ("rt_sigqueueinfo", Status::Enosys, false),
         nr::RT_SIGRETURN => ("rt_sigreturn", Status::Enosys, false),
         nr::SETPRIORITY => ("setpriority", Status::Enosys, false),
@@ -814,10 +816,10 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::SETFSUID => ("setfsuid", Status::Enosys, false),
         nr::SETFSGID => ("setfsgid", Status::Enosys, false),
         nr::TIMES => ("times", Status::Enosys, false),
-        nr::SETPGID => ("setpgid", Status::Enosys, false),
-        nr::GETPGID => ("getpgid", Status::Enosys, false),
-        nr::GETSID => ("getsid", Status::Enosys, false),
-        nr::SETSID => ("setsid", Status::Enosys, false),
+        nr::SETPGID => ("setpgid", Status::Implemented, false),
+        nr::GETPGID => ("getpgid", Status::Implemented, false),
+        nr::GETSID => ("getsid", Status::Implemented, false),
+        nr::SETSID => ("setsid", Status::Implemented, false),
         nr::GETGROUPS => ("getgroups", Status::Enosys, false),
         nr::SETGROUPS => ("setgroups", Status::Enosys, false),
         nr::UNAME => ("uname", Status::Implemented, false),
@@ -904,7 +906,7 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::PERF_EVENT_OPEN => ("perf_event_open", Status::Enosys, false),
         nr::ACCEPT4 => ("accept4", Status::Enosys, false),
         nr::RECVMMSG => ("recvmmsg", Status::Enosys, false),
-        nr::WAIT4 => ("wait4", Status::Enosys, false),
+        nr::WAIT4 => ("wait4", Status::Implemented, false),
         nr::PRLIMIT64 => ("prlimit64", Status::Implemented, false),
         nr::FANOTIFY_INIT => ("fanotify_init", Status::Enosys, false),
         nr::FANOTIFY_MARK => ("fanotify_mark", Status::Enosys, false),
@@ -968,6 +970,7 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::MSEAL => ("mseal", Status::Enosys, false),
         nr::NURITEO_READFILE => ("nuriteo_readfile", Status::Implemented, true),
         nr::NURITEO_SPAWN => ("nuriteo_spawn", Status::Enosys, true),
+        nr::NURITEO_SIGTAKE => ("nuriteo_sigtake", Status::Implemented, true),
         _ => return None,
     };
     Some(SyscallInfo { name, status, extension })
@@ -1979,6 +1982,152 @@ pub mod timer {
     pub const TIMER_ABSTIME: u32 = 1;
 }
 
+/// `wait` constants.
+pub mod wait {
+    /// `WNOHANG`.
+    pub const WNOHANG: u32 = 1;
+    /// `WUNTRACED`.
+    pub const WUNTRACED: u32 = 2;
+    /// `WSTOPPED`.
+    pub const WSTOPPED: u32 = 2;
+    /// `WEXITED`.
+    pub const WEXITED: u32 = 4;
+    /// `WCONTINUED`.
+    pub const WCONTINUED: u32 = 8;
+    /// `WNOWAIT`.
+    pub const WNOWAIT: u32 = 16777216;
+    /// `__WNOTHREAD`.
+    pub const __WNOTHREAD: u32 = 536870912;
+    /// `__WALL`.
+    pub const __WALL: u32 = 1073741824;
+    /// `__WCLONE`.
+    pub const __WCLONE: i32 = -2147483648;
+    /// `P_ALL`.
+    pub const P_ALL: u32 = 0;
+    /// `P_PID`.
+    pub const P_PID: u32 = 1;
+    /// `P_PGID`.
+    pub const P_PGID: u32 = 2;
+    /// `P_PIDFD`.
+    pub const P_PIDFD: u32 = 3;
+}
+
+/// `signal` constants.
+pub mod signal {
+    /// `SIGHUP`.
+    pub const SIGHUP: u32 = 1;
+    /// `SIGINT`.
+    pub const SIGINT: u32 = 2;
+    /// `SIGQUIT`.
+    pub const SIGQUIT: u32 = 3;
+    /// `SIGILL`.
+    pub const SIGILL: u32 = 4;
+    /// `SIGTRAP`.
+    pub const SIGTRAP: u32 = 5;
+    /// `SIGABRT`.
+    pub const SIGABRT: u32 = 6;
+    /// `SIGBUS`.
+    pub const SIGBUS: u32 = 7;
+    /// `SIGFPE`.
+    pub const SIGFPE: u32 = 8;
+    /// `SIGKILL`.
+    pub const SIGKILL: u32 = 9;
+    /// `SIGUSR1`.
+    pub const SIGUSR1: u32 = 10;
+    /// `SIGSEGV`.
+    pub const SIGSEGV: u32 = 11;
+    /// `SIGUSR2`.
+    pub const SIGUSR2: u32 = 12;
+    /// `SIGPIPE`.
+    pub const SIGPIPE: u32 = 13;
+    /// `SIGALRM`.
+    pub const SIGALRM: u32 = 14;
+    /// `SIGTERM`.
+    pub const SIGTERM: u32 = 15;
+    /// `SIGSTKFLT`.
+    pub const SIGSTKFLT: u32 = 16;
+    /// `SIGCHLD`.
+    pub const SIGCHLD: u32 = 17;
+    /// `SIGCONT`.
+    pub const SIGCONT: u32 = 18;
+    /// `SIGSTOP`.
+    pub const SIGSTOP: u32 = 19;
+    /// `SIGTSTP`.
+    pub const SIGTSTP: u32 = 20;
+    /// `SIGTTIN`.
+    pub const SIGTTIN: u32 = 21;
+    /// `SIGTTOU`.
+    pub const SIGTTOU: u32 = 22;
+    /// `SIGURG`.
+    pub const SIGURG: u32 = 23;
+    /// `SIGXCPU`.
+    pub const SIGXCPU: u32 = 24;
+    /// `SIGXFSZ`.
+    pub const SIGXFSZ: u32 = 25;
+    /// `SIGVTALRM`.
+    pub const SIGVTALRM: u32 = 26;
+    /// `SIGPROF`.
+    pub const SIGPROF: u32 = 27;
+    /// `SIGWINCH`.
+    pub const SIGWINCH: u32 = 28;
+    /// `SIGIO`.
+    pub const SIGIO: u32 = 29;
+    /// `SIGPWR`.
+    pub const SIGPWR: u32 = 30;
+    /// `SIGSYS`.
+    pub const SIGSYS: u32 = 31;
+    /// `SIG_BLOCK`.
+    pub const SIG_BLOCK: u32 = 0;
+    /// `SIG_UNBLOCK`.
+    pub const SIG_UNBLOCK: u32 = 1;
+    /// `SIG_SETMASK`.
+    pub const SIG_SETMASK: u32 = 2;
+    /// `SA_NOCLDSTOP`.
+    pub const SA_NOCLDSTOP: u32 = 1;
+    /// `SA_NOCLDWAIT`.
+    pub const SA_NOCLDWAIT: u32 = 2;
+    /// `SA_SIGINFO`.
+    pub const SA_SIGINFO: u32 = 4;
+    /// `SA_ONSTACK`.
+    pub const SA_ONSTACK: u32 = 134217728;
+    /// `SA_RESTART`.
+    pub const SA_RESTART: u32 = 268435456;
+    /// `SA_NODEFER`.
+    pub const SA_NODEFER: u32 = 1073741824;
+    /// `SA_RESETHAND`.
+    pub const SA_RESETHAND: i32 = -2147483648;
+    /// `SA_RESTORER`.
+    pub const SA_RESTORER: u32 = 67108864;
+    /// `SI_USER`.
+    pub const SI_USER: u32 = 0;
+    /// `SI_KERNEL`.
+    pub const SI_KERNEL: u32 = 128;
+    /// `SI_QUEUE`.
+    pub const SI_QUEUE: i32 = -1;
+    /// `SI_TKILL`.
+    pub const SI_TKILL: i32 = -6;
+    /// `CLD_EXITED`.
+    pub const CLD_EXITED: u32 = 1;
+    /// `CLD_KILLED`.
+    pub const CLD_KILLED: u32 = 2;
+    /// `CLD_DUMPED`.
+    pub const CLD_DUMPED: u32 = 3;
+    /// `CLD_TRAPPED`.
+    pub const CLD_TRAPPED: u32 = 4;
+    /// `CLD_STOPPED`.
+    pub const CLD_STOPPED: u32 = 5;
+    /// `CLD_CONTINUED`.
+    pub const CLD_CONTINUED: u32 = 6;
+    /// `SS_ONSTACK`.
+    pub const SS_ONSTACK: u32 = 1;
+    /// `SS_DISABLE`.
+    pub const SS_DISABLE: u32 = 2;
+    /// `MINSIGSTKSZ`.
+    pub const MINSIGSTKSZ: u32 = 5120;
+    /// `ERESTARTSYS`.
+    pub const ERESTARTSYS: u32 = 512;
+}
+
 /// aarch64 Linux `stat` with padding omitted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct Stat {
@@ -2923,6 +3072,300 @@ impl Pollfd {
     }
 }
 
+/// aarch64 Linux `rusage` with padding omitted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct Rusage {
+    /// `ru_utime_sec` field.
+    pub ru_utime_sec: i64,
+    /// `ru_utime_usec` field.
+    pub ru_utime_usec: i64,
+    /// `ru_stime_sec` field.
+    pub ru_stime_sec: i64,
+    /// `ru_stime_usec` field.
+    pub ru_stime_usec: i64,
+    /// `ru_maxrss` field.
+    pub ru_maxrss: i64,
+}
+
+impl Rusage {
+    /// Byte size of the encoded struct.
+    pub const SIZE: usize = 144;
+    /// Byte offset of `ru_utime_sec`.
+    pub const OFFSET_RU_UTIME_SEC: usize = 0;
+    /// Byte offset of `ru_utime_usec`.
+    pub const OFFSET_RU_UTIME_USEC: usize = 8;
+    /// Byte offset of `ru_stime_sec`.
+    pub const OFFSET_RU_STIME_SEC: usize = 16;
+    /// Byte offset of `ru_stime_usec`.
+    pub const OFFSET_RU_STIME_USEC: usize = 24;
+    /// Byte offset of `ru_maxrss`.
+    pub const OFFSET_RU_MAXRSS: usize = 32;
+
+    /// Writes the struct into the first `SIZE` bytes of `out`, zeroing padding.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `out` is shorter than `SIZE`.
+    pub fn encode(&self, out: &mut [u8]) {
+        out[..Self::SIZE].fill(0);
+        out[0..8].copy_from_slice(&self.ru_utime_sec.to_le_bytes());
+        out[8..16].copy_from_slice(&self.ru_utime_usec.to_le_bytes());
+        out[16..24].copy_from_slice(&self.ru_stime_sec.to_le_bytes());
+        out[24..32].copy_from_slice(&self.ru_stime_usec.to_le_bytes());
+        out[32..40].copy_from_slice(&self.ru_maxrss.to_le_bytes());
+    }
+
+    /// Reads the struct from the first `SIZE` bytes of `bytes`.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `bytes` is shorter than `SIZE`.
+    #[must_use]
+    pub fn decode(bytes: &[u8]) -> Self {
+        Self {
+            ru_utime_sec: i64::from_le_bytes(field(bytes, 0)),
+            ru_utime_usec: i64::from_le_bytes(field(bytes, 8)),
+            ru_stime_sec: i64::from_le_bytes(field(bytes, 16)),
+            ru_stime_usec: i64::from_le_bytes(field(bytes, 24)),
+            ru_maxrss: i64::from_le_bytes(field(bytes, 32)),
+        }
+    }
+}
+
+/// aarch64 Linux `siginfo` with padding omitted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct Siginfo {
+    /// `si_signo` field.
+    pub si_signo: i32,
+    /// `si_errno` field.
+    pub si_errno: i32,
+    /// `si_code` field.
+    pub si_code: i32,
+    /// `si_pid` field.
+    pub si_pid: i32,
+    /// `si_uid` field.
+    pub si_uid: u32,
+    /// `si_status` field.
+    pub si_status: i32,
+    /// `si_utime` field.
+    pub si_utime: i64,
+    /// `si_stime` field.
+    pub si_stime: i64,
+}
+
+impl Siginfo {
+    /// Byte size of the encoded struct.
+    pub const SIZE: usize = 128;
+    /// Byte offset of `si_signo`.
+    pub const OFFSET_SI_SIGNO: usize = 0;
+    /// Byte offset of `si_errno`.
+    pub const OFFSET_SI_ERRNO: usize = 4;
+    /// Byte offset of `si_code`.
+    pub const OFFSET_SI_CODE: usize = 8;
+    /// Byte offset of `si_pid`.
+    pub const OFFSET_SI_PID: usize = 16;
+    /// Byte offset of `si_uid`.
+    pub const OFFSET_SI_UID: usize = 20;
+    /// Byte offset of `si_status`.
+    pub const OFFSET_SI_STATUS: usize = 24;
+    /// Byte offset of `si_utime`.
+    pub const OFFSET_SI_UTIME: usize = 32;
+    /// Byte offset of `si_stime`.
+    pub const OFFSET_SI_STIME: usize = 40;
+
+    /// Writes the struct into the first `SIZE` bytes of `out`, zeroing padding.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `out` is shorter than `SIZE`.
+    pub fn encode(&self, out: &mut [u8]) {
+        out[..Self::SIZE].fill(0);
+        out[0..4].copy_from_slice(&self.si_signo.to_le_bytes());
+        out[4..8].copy_from_slice(&self.si_errno.to_le_bytes());
+        out[8..12].copy_from_slice(&self.si_code.to_le_bytes());
+        out[16..20].copy_from_slice(&self.si_pid.to_le_bytes());
+        out[20..24].copy_from_slice(&self.si_uid.to_le_bytes());
+        out[24..28].copy_from_slice(&self.si_status.to_le_bytes());
+        out[32..40].copy_from_slice(&self.si_utime.to_le_bytes());
+        out[40..48].copy_from_slice(&self.si_stime.to_le_bytes());
+    }
+
+    /// Reads the struct from the first `SIZE` bytes of `bytes`.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `bytes` is shorter than `SIZE`.
+    #[must_use]
+    pub fn decode(bytes: &[u8]) -> Self {
+        Self {
+            si_signo: i32::from_le_bytes(field(bytes, 0)),
+            si_errno: i32::from_le_bytes(field(bytes, 4)),
+            si_code: i32::from_le_bytes(field(bytes, 8)),
+            si_pid: i32::from_le_bytes(field(bytes, 16)),
+            si_uid: u32::from_le_bytes(field(bytes, 20)),
+            si_status: i32::from_le_bytes(field(bytes, 24)),
+            si_utime: i64::from_le_bytes(field(bytes, 32)),
+            si_stime: i64::from_le_bytes(field(bytes, 40)),
+        }
+    }
+}
+
+/// aarch64 Linux `sigaction` with padding omitted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct Sigaction {
+    /// `sa_handler` field.
+    pub sa_handler: u64,
+    /// `sa_flags` field.
+    pub sa_flags: u64,
+    /// `sa_restorer` field.
+    pub sa_restorer: u64,
+    /// `sa_mask` field.
+    pub sa_mask: u64,
+}
+
+impl Sigaction {
+    /// Byte size of the encoded struct.
+    pub const SIZE: usize = 32;
+    /// Byte offset of `sa_handler`.
+    pub const OFFSET_SA_HANDLER: usize = 0;
+    /// Byte offset of `sa_flags`.
+    pub const OFFSET_SA_FLAGS: usize = 8;
+    /// Byte offset of `sa_restorer`.
+    pub const OFFSET_SA_RESTORER: usize = 16;
+    /// Byte offset of `sa_mask`.
+    pub const OFFSET_SA_MASK: usize = 24;
+
+    /// Writes the struct into the first `SIZE` bytes of `out`, zeroing padding.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `out` is shorter than `SIZE`.
+    pub fn encode(&self, out: &mut [u8]) {
+        out[..Self::SIZE].fill(0);
+        out[0..8].copy_from_slice(&self.sa_handler.to_le_bytes());
+        out[8..16].copy_from_slice(&self.sa_flags.to_le_bytes());
+        out[16..24].copy_from_slice(&self.sa_restorer.to_le_bytes());
+        out[24..32].copy_from_slice(&self.sa_mask.to_le_bytes());
+    }
+
+    /// Reads the struct from the first `SIZE` bytes of `bytes`.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `bytes` is shorter than `SIZE`.
+    #[must_use]
+    pub fn decode(bytes: &[u8]) -> Self {
+        Self {
+            sa_handler: u64::from_le_bytes(field(bytes, 0)),
+            sa_flags: u64::from_le_bytes(field(bytes, 8)),
+            sa_restorer: u64::from_le_bytes(field(bytes, 16)),
+            sa_mask: u64::from_le_bytes(field(bytes, 24)),
+        }
+    }
+}
+
+/// aarch64 Linux `stack_t` with padding omitted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct StackT {
+    /// `ss_sp` field.
+    pub ss_sp: u64,
+    /// `ss_flags` field.
+    pub ss_flags: i32,
+    /// `ss_size` field.
+    pub ss_size: u64,
+}
+
+impl StackT {
+    /// Byte size of the encoded struct.
+    pub const SIZE: usize = 24;
+    /// Byte offset of `ss_sp`.
+    pub const OFFSET_SS_SP: usize = 0;
+    /// Byte offset of `ss_flags`.
+    pub const OFFSET_SS_FLAGS: usize = 8;
+    /// Byte offset of `ss_size`.
+    pub const OFFSET_SS_SIZE: usize = 16;
+
+    /// Writes the struct into the first `SIZE` bytes of `out`, zeroing padding.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `out` is shorter than `SIZE`.
+    pub fn encode(&self, out: &mut [u8]) {
+        out[..Self::SIZE].fill(0);
+        out[0..8].copy_from_slice(&self.ss_sp.to_le_bytes());
+        out[8..12].copy_from_slice(&self.ss_flags.to_le_bytes());
+        out[16..24].copy_from_slice(&self.ss_size.to_le_bytes());
+    }
+
+    /// Reads the struct from the first `SIZE` bytes of `bytes`.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `bytes` is shorter than `SIZE`.
+    #[must_use]
+    pub fn decode(bytes: &[u8]) -> Self {
+        Self {
+            ss_sp: u64::from_le_bytes(field(bytes, 0)),
+            ss_flags: i32::from_le_bytes(field(bytes, 8)),
+            ss_size: u64::from_le_bytes(field(bytes, 16)),
+        }
+    }
+}
+
+/// aarch64 Linux `nuriteo_signal` with padding omitted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct NuriteoSignal {
+    /// `handler` field.
+    pub handler: u64,
+    /// `flags` field.
+    pub flags: u64,
+    /// `mask` field.
+    pub mask: u64,
+    /// `restorer` field.
+    pub restorer: u64,
+}
+
+impl NuriteoSignal {
+    /// Byte size of the encoded struct.
+    pub const SIZE: usize = 160;
+    /// Byte offset of `handler`.
+    pub const OFFSET_HANDLER: usize = 0;
+    /// Byte offset of `flags`.
+    pub const OFFSET_FLAGS: usize = 8;
+    /// Byte offset of `mask`.
+    pub const OFFSET_MASK: usize = 16;
+    /// Byte offset of `restorer`.
+    pub const OFFSET_RESTORER: usize = 24;
+
+    /// Writes the struct into the first `SIZE` bytes of `out`, zeroing padding.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `out` is shorter than `SIZE`.
+    pub fn encode(&self, out: &mut [u8]) {
+        out[..Self::SIZE].fill(0);
+        out[0..8].copy_from_slice(&self.handler.to_le_bytes());
+        out[8..16].copy_from_slice(&self.flags.to_le_bytes());
+        out[16..24].copy_from_slice(&self.mask.to_le_bytes());
+        out[24..32].copy_from_slice(&self.restorer.to_le_bytes());
+    }
+
+    /// Reads the struct from the first `SIZE` bytes of `bytes`.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `bytes` is shorter than `SIZE`.
+    #[must_use]
+    pub fn decode(bytes: &[u8]) -> Self {
+        Self {
+            handler: u64::from_le_bytes(field(bytes, 0)),
+            flags: u64::from_le_bytes(field(bytes, 8)),
+            mask: u64::from_le_bytes(field(bytes, 16)),
+            restorer: u64::from_le_bytes(field(bytes, 24)),
+        }
+    }
+}
+
 fn field<const N: usize>(bytes: &[u8], offset: usize) -> [u8; N] {
     let mut out = [0; N];
     out.copy_from_slice(&bytes[offset..offset + N]);
@@ -3364,6 +3807,35 @@ pub struct UtimensatArgs<'f> {
     pub flags: AtFlags,
 }
 
+/// Arguments of `exit`.
+#[derive(Debug)]
+pub struct ExitArgs {
+    /// `status` argument.
+    pub status: i32,
+}
+
+/// Arguments of `exit_group`.
+#[derive(Debug)]
+pub struct ExitGroupArgs {
+    /// `status` argument.
+    pub status: i32,
+}
+
+/// Arguments of `waitid`.
+#[derive(Debug)]
+pub struct WaitidArgs<'f> {
+    /// `idtype` argument.
+    pub idtype: i32,
+    /// `id` argument.
+    pub id: i32,
+    /// `infop` argument.
+    pub infop: Option<&'f mut [u8]>,
+    /// `options` argument.
+    pub options: i32,
+    /// `rusage` argument.
+    pub rusage: Option<&'f mut [u8]>,
+}
+
 /// Arguments of `nanosleep`.
 #[derive(Debug)]
 pub struct NanosleepArgs<'f> {
@@ -3413,6 +3885,124 @@ pub struct SchedGetaffinityArgs<'f> {
     pub mask: &'f mut [u8],
 }
 
+/// Arguments of `kill`.
+#[derive(Debug)]
+pub struct KillArgs {
+    /// `pid` argument.
+    pub pid: i32,
+    /// `sig` argument.
+    pub sig: i32,
+}
+
+/// Arguments of `tkill`.
+#[derive(Debug)]
+pub struct TkillArgs {
+    /// `tid` argument.
+    pub tid: i32,
+    /// `sig` argument.
+    pub sig: i32,
+}
+
+/// Arguments of `tgkill`.
+#[derive(Debug)]
+pub struct TgkillArgs {
+    /// `tgid` argument.
+    pub tgid: i32,
+    /// `tid` argument.
+    pub tid: i32,
+    /// `sig` argument.
+    pub sig: i32,
+}
+
+/// Arguments of `sigaltstack`.
+#[derive(Debug)]
+pub struct SigaltstackArgs<'f> {
+    /// `ss` argument.
+    pub ss: Option<StackT>,
+    /// `old_ss` argument.
+    pub old_ss: Option<&'f mut [u8]>,
+}
+
+/// Arguments of `rt_sigsuspend`.
+#[derive(Debug)]
+pub struct RtSigsuspendArgs {
+    /// `mask` argument.
+    pub mask: Option<u64>,
+    /// `sigsetsize` argument.
+    pub sigsetsize: u32,
+}
+
+/// Arguments of `rt_sigaction`.
+#[derive(Debug)]
+pub struct RtSigactionArgs<'f> {
+    /// `sig` argument.
+    pub sig: i32,
+    /// `act` argument.
+    pub act: Option<Sigaction>,
+    /// `oact` argument.
+    pub oact: Option<&'f mut [u8]>,
+    /// `sigsetsize` argument.
+    pub sigsetsize: u32,
+}
+
+/// Arguments of `rt_sigprocmask`.
+#[derive(Debug)]
+pub struct RtSigprocmaskArgs<'f> {
+    /// `how` argument.
+    pub how: i32,
+    /// `set` argument.
+    pub set: Option<u64>,
+    /// `oset` argument.
+    pub oset: Option<&'f mut [u8]>,
+    /// `sigsetsize` argument.
+    pub sigsetsize: u32,
+}
+
+/// Arguments of `rt_sigpending`.
+#[derive(Debug)]
+pub struct RtSigpendingArgs<'f> {
+    /// `set` argument.
+    pub set: &'f mut [u8],
+    /// `sigsetsize` argument.
+    pub sigsetsize: u32,
+}
+
+/// Arguments of `rt_sigtimedwait`.
+#[derive(Debug)]
+pub struct RtSigtimedwaitArgs<'f> {
+    /// `set` argument.
+    pub set: Option<u64>,
+    /// `info` argument.
+    pub info: Option<&'f mut [u8]>,
+    /// `timeout` argument.
+    pub timeout: Option<Timespec>,
+    /// `sigsetsize` argument.
+    pub sigsetsize: u32,
+}
+
+/// Arguments of `setpgid`.
+#[derive(Debug)]
+pub struct SetpgidArgs {
+    /// `pid` argument.
+    pub pid: i32,
+    /// `pgid` argument.
+    pub pgid: i32,
+}
+
+/// Arguments of `getpgid`.
+#[derive(Debug)]
+pub struct GetpgidArgs {
+    /// `pid` argument.
+    pub pid: i32,
+}
+
+/// Arguments of `getsid`.
+#[derive(Debug)]
+pub struct GetsidArgs {
+    /// `pid` argument.
+    pub pid: i32,
+}
+
 /// Arguments of `uname`.
 #[derive(Debug)]
 pub struct UnameArgs<'f> {
@@ -3459,6 +4049,19 @@ pub struct GettimeofdayArgs<'f> {
 pub struct SysinfoArgs<'f> {
     /// `info` argument.
     pub info: &'f mut [u8],
+}
+
+/// Arguments of `wait4`.
+#[derive(Debug)]
+pub struct Wait4Args<'f> {
+    /// `pid` argument.
+    pub pid: i32,
+    /// `wstatus` argument.
+    pub wstatus: Option<&'f mut [u8]>,
+    /// `options` argument.
+    pub options: i32,
+    /// `rusage` argument.
+    pub rusage: Option<&'f mut [u8]>,
 }
 
 /// Arguments of `prlimit64`.
@@ -3565,6 +4168,13 @@ pub struct NuriteoReadfileArgs<'f> {
     pub statbuf: &'f mut [u8],
     /// `buf` argument.
     pub buf: &'f mut [u8],
+}
+
+/// Arguments of `nuriteo_sigtake`.
+#[derive(Debug)]
+pub struct NuriteoSigtakeArgs<'f> {
+    /// `info` argument.
+    pub info: &'f mut [u8],
 }
 
 /// An `ioctl` request with its argument decoded by request number.
@@ -3680,6 +4290,14 @@ pub enum Syscall<'f> {
     Fdatasync(FdatasyncArgs),
     /// `utimensat` (88).
     Utimensat(UtimensatArgs<'f>),
+    /// `exit` (93).
+    Exit(ExitArgs),
+    /// `exit_group` (94).
+    ExitGroup(ExitGroupArgs),
+    /// `waitid` (95).
+    Waitid(WaitidArgs<'f>),
+    /// `set_tid_address` (96).
+    SetTidAddress,
     /// `nanosleep` (101).
     Nanosleep(NanosleepArgs<'f>),
     /// `clock_gettime` (113).
@@ -3690,6 +4308,32 @@ pub enum Syscall<'f> {
     ClockNanosleep(ClockNanosleepArgs<'f>),
     /// `sched_getaffinity` (123).
     SchedGetaffinity(SchedGetaffinityArgs<'f>),
+    /// `kill` (129).
+    Kill(KillArgs),
+    /// `tkill` (130).
+    Tkill(TkillArgs),
+    /// `tgkill` (131).
+    Tgkill(TgkillArgs),
+    /// `sigaltstack` (132).
+    Sigaltstack(SigaltstackArgs<'f>),
+    /// `rt_sigsuspend` (133).
+    RtSigsuspend(RtSigsuspendArgs),
+    /// `rt_sigaction` (134).
+    RtSigaction(RtSigactionArgs<'f>),
+    /// `rt_sigprocmask` (135).
+    RtSigprocmask(RtSigprocmaskArgs<'f>),
+    /// `rt_sigpending` (136).
+    RtSigpending(RtSigpendingArgs<'f>),
+    /// `rt_sigtimedwait` (137).
+    RtSigtimedwait(RtSigtimedwaitArgs<'f>),
+    /// `setpgid` (154).
+    Setpgid(SetpgidArgs),
+    /// `getpgid` (155).
+    Getpgid(GetpgidArgs),
+    /// `getsid` (156).
+    Getsid(GetsidArgs),
+    /// `setsid` (157).
+    Setsid,
     /// `uname` (160).
     Uname(UnameArgs<'f>),
     /// `getrlimit` (163).
@@ -3716,6 +4360,8 @@ pub enum Syscall<'f> {
     Gettid,
     /// `sysinfo` (179).
     Sysinfo(SysinfoArgs<'f>),
+    /// `wait4` (260).
+    Wait4(Wait4Args<'f>),
     /// `prlimit64` (261).
     Prlimit64(Prlimit64Args<'f>),
     /// `renameat2` (276).
@@ -3732,6 +4378,8 @@ pub enum Syscall<'f> {
     EpollPwait2(EpollPwait2Args<'f>),
     /// `nuriteo_readfile` (0x8000).
     NuriteoReadfile(NuriteoReadfileArgs<'f>),
+    /// `nuriteo_sigtake` (0x8002).
+    NuriteoSigtake(NuriteoSigtakeArgs<'f>),
     /// A syscall the kernel does not implement; it returns `ENOSYS`.
     Unimplemented(u32),
 }
@@ -3784,11 +4432,28 @@ impl Syscall<'_> {
             Self::Fsync(_) => nr::FSYNC,
             Self::Fdatasync(_) => nr::FDATASYNC,
             Self::Utimensat(_) => nr::UTIMENSAT,
+            Self::Exit(_) => nr::EXIT,
+            Self::ExitGroup(_) => nr::EXIT_GROUP,
+            Self::Waitid(_) => nr::WAITID,
+            Self::SetTidAddress => nr::SET_TID_ADDRESS,
             Self::Nanosleep(_) => nr::NANOSLEEP,
             Self::ClockGettime(_) => nr::CLOCK_GETTIME,
             Self::ClockGetres(_) => nr::CLOCK_GETRES,
             Self::ClockNanosleep(_) => nr::CLOCK_NANOSLEEP,
             Self::SchedGetaffinity(_) => nr::SCHED_GETAFFINITY,
+            Self::Kill(_) => nr::KILL,
+            Self::Tkill(_) => nr::TKILL,
+            Self::Tgkill(_) => nr::TGKILL,
+            Self::Sigaltstack(_) => nr::SIGALTSTACK,
+            Self::RtSigsuspend(_) => nr::RT_SIGSUSPEND,
+            Self::RtSigaction(_) => nr::RT_SIGACTION,
+            Self::RtSigprocmask(_) => nr::RT_SIGPROCMASK,
+            Self::RtSigpending(_) => nr::RT_SIGPENDING,
+            Self::RtSigtimedwait(_) => nr::RT_SIGTIMEDWAIT,
+            Self::Setpgid(_) => nr::SETPGID,
+            Self::Getpgid(_) => nr::GETPGID,
+            Self::Getsid(_) => nr::GETSID,
+            Self::Setsid => nr::SETSID,
             Self::Uname(_) => nr::UNAME,
             Self::Getrlimit(_) => nr::GETRLIMIT,
             Self::Setrlimit(_) => nr::SETRLIMIT,
@@ -3802,6 +4467,7 @@ impl Syscall<'_> {
             Self::Getegid => nr::GETEGID,
             Self::Gettid => nr::GETTID,
             Self::Sysinfo(_) => nr::SYSINFO,
+            Self::Wait4(_) => nr::WAIT4,
             Self::Prlimit64(_) => nr::PRLIMIT64,
             Self::Renameat2(_) => nr::RENAMEAT2,
             Self::Getrandom(_) => nr::GETRANDOM,
@@ -3810,6 +4476,7 @@ impl Syscall<'_> {
             Self::Faccessat2(_) => nr::FACCESSAT2,
             Self::EpollPwait2(_) => nr::EPOLL_PWAIT2,
             Self::NuriteoReadfile(_) => nr::NURITEO_READFILE,
+            Self::NuriteoSigtake(_) => nr::NURITEO_SIGTAKE,
             Self::Unimplemented(number) => *number,
         }
     }
@@ -4026,6 +4693,20 @@ pub(super) fn decode_args<'f>(
             times: r.timespec_pair_or_null(a[2])?,
             flags: AtFlags::decode(a[3], at::AT_SYMLINK_NOFOLLOW | at::AT_EMPTY_PATH)?,
         }),
+        nr::EXIT => Syscall::Exit(ExitArgs {
+            status: sint(a[0]),
+        }),
+        nr::EXIT_GROUP => Syscall::ExitGroup(ExitGroupArgs {
+            status: sint(a[0]),
+        }),
+        nr::WAITID => Syscall::Waitid(WaitidArgs {
+            idtype: sint(a[0]),
+            id: sint(a[1]),
+            infop: if a[2] == 0 { None } else { Some(r.output(a[2], Siginfo::SIZE as u64)?) },
+            options: sint(a[3]),
+            rusage: if a[4] == 0 { None } else { Some(r.output(a[4], Rusage::SIZE as u64)?) },
+        }),
+        nr::SET_TID_ADDRESS => Syscall::SetTidAddress,
         nr::NANOSLEEP => Syscall::Nanosleep(NanosleepArgs {
             req: Timespec::decode(r.input(a[0], Timespec::SIZE as u64)?),
             rem: if a[1] == 0 { None } else { Some(r.output(a[1], Timespec::SIZE as u64)?) },
@@ -4048,6 +4729,60 @@ pub(super) fn decode_args<'f>(
             pid: sint(a[0]),
             mask: r.output(a[2], len(a[1]))?,
         }),
+        nr::KILL => Syscall::Kill(KillArgs {
+            pid: sint(a[0]),
+            sig: sint(a[1]),
+        }),
+        nr::TKILL => Syscall::Tkill(TkillArgs {
+            tid: sint(a[0]),
+            sig: sint(a[1]),
+        }),
+        nr::TGKILL => Syscall::Tgkill(TgkillArgs {
+            tgid: sint(a[0]),
+            tid: sint(a[1]),
+            sig: sint(a[2]),
+        }),
+        nr::SIGALTSTACK => Syscall::Sigaltstack(SigaltstackArgs {
+            ss: if a[0] == 0 { None } else { Some(StackT::decode(r.input(a[0], StackT::SIZE as u64)?)) },
+            old_ss: if a[1] == 0 { None } else { Some(r.output(a[1], StackT::SIZE as u64)?) },
+        }),
+        nr::RT_SIGSUSPEND => Syscall::RtSigsuspend(RtSigsuspendArgs {
+            mask: r.sigset(a[0], a[1])?,
+            sigsetsize: uint(a[1]),
+        }),
+        nr::RT_SIGACTION => Syscall::RtSigaction(RtSigactionArgs {
+            sig: sint(a[0]),
+            act: if a[1] == 0 { None } else { Some(Sigaction::decode(r.input(a[1], Sigaction::SIZE as u64)?)) },
+            oact: if a[2] == 0 { None } else { Some(r.output(a[2], Sigaction::SIZE as u64)?) },
+            sigsetsize: uint(a[3]),
+        }),
+        nr::RT_SIGPROCMASK => Syscall::RtSigprocmask(RtSigprocmaskArgs {
+            how: sint(a[0]),
+            set: r.sigset(a[1], a[3])?,
+            oset: if a[2] == 0 { None } else { Some(r.output(a[2], 8)?) },
+            sigsetsize: uint(a[3]),
+        }),
+        nr::RT_SIGPENDING => Syscall::RtSigpending(RtSigpendingArgs {
+            set: r.output(a[0], len(a[1]))?,
+            sigsetsize: uint(a[1]),
+        }),
+        nr::RT_SIGTIMEDWAIT => Syscall::RtSigtimedwait(RtSigtimedwaitArgs {
+            set: r.sigset(a[0], a[3])?,
+            info: if a[1] == 0 { None } else { Some(r.output(a[1], Siginfo::SIZE as u64)?) },
+            timeout: if a[2] == 0 { None } else { Some(Timespec::decode(r.input(a[2], Timespec::SIZE as u64)?)) },
+            sigsetsize: uint(a[3]),
+        }),
+        nr::SETPGID => Syscall::Setpgid(SetpgidArgs {
+            pid: sint(a[0]),
+            pgid: sint(a[1]),
+        }),
+        nr::GETPGID => Syscall::Getpgid(GetpgidArgs {
+            pid: sint(a[0]),
+        }),
+        nr::GETSID => Syscall::Getsid(GetsidArgs {
+            pid: sint(a[0]),
+        }),
+        nr::SETSID => Syscall::Setsid,
         nr::UNAME => Syscall::Uname(UnameArgs {
             buf: r.output(a[0], Utsname::SIZE as u64)?,
         }),
@@ -4075,6 +4810,12 @@ pub(super) fn decode_args<'f>(
         nr::GETTID => Syscall::Gettid,
         nr::SYSINFO => Syscall::Sysinfo(SysinfoArgs {
             info: r.output(a[0], Sysinfo::SIZE as u64)?,
+        }),
+        nr::WAIT4 => Syscall::Wait4(Wait4Args {
+            pid: sint(a[0]),
+            wstatus: if a[1] == 0 { None } else { Some(r.output(a[1], 4)?) },
+            options: sint(a[2]),
+            rusage: if a[3] == 0 { None } else { Some(r.output(a[3], Rusage::SIZE as u64)?) },
         }),
         nr::PRLIMIT64 => Syscall::Prlimit64(Prlimit64Args {
             pid: sint(a[0]),
@@ -4124,6 +4865,9 @@ pub(super) fn decode_args<'f>(
             flags: AtFlags::decode(a[2], 0)?,
             statbuf: r.output(a[3], Stat::SIZE as u64)?,
             buf: r.output(a[4], len(a[5]))?,
+        }),
+        nr::NURITEO_SIGTAKE => Syscall::NuriteoSigtake(NuriteoSigtakeArgs {
+            info: r.output(a[0], 160)?,
         }),
         other => Syscall::Unimplemented(other),
     })

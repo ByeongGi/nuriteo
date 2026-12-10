@@ -5,7 +5,7 @@
 mod common;
 
 use common::{cstr, errno};
-use system_core::abi::{Errno, FrameBuilder, Stat, at, fcntl, ioctl, mode, nr, open};
+use system_core::abi::{Errno, FrameBuilder, Stat, at, fcntl, ioctl, mode, nr, open, signal};
 use system_core::host::TestHost;
 use system_core::wait::{Reply, Slot, SysOutcome};
 use system_core::{Kernel, TaskId};
@@ -14,19 +14,19 @@ const CAPACITY: usize = 65_536;
 
 struct Pipes {
     kernel: Kernel,
+    main: TaskId,
 }
 
 impl Pipes {
     fn new() -> Self {
-        Self {
-            kernel: Kernel::new(TestHost::default()),
-        }
+        let mut kernel = Kernel::new(TestHost::default());
+        let main = common::first(&mut kernel);
+        common::ignore(&mut kernel, main, signal::SIGPIPE);
+        Self { main, kernel }
     }
 
     fn thread(&mut self) -> TaskId {
-        self.kernel
-            .create_thread(TaskId::INIT)
-            .expect("init exists")
+        self.kernel.create_thread(self.main).expect("init exists")
     }
 
     fn submit(&mut self, task: TaskId, frame: &FrameBuilder) -> SysOutcome {
@@ -41,13 +41,13 @@ impl Pipes {
     }
 
     fn ret(&mut self, frame: &FrameBuilder) -> i64 {
-        self.done(TaskId::INIT, frame).ret
+        self.done(self.main, frame).ret
     }
 
     fn pipe(&mut self, flags: u32) -> (i64, i64) {
         let mut frame = FrameBuilder::new(nr::PIPE2, 1);
         frame.output(0, 8).arg(1, i64::from(flags));
-        let reply = self.done(TaskId::INIT, &frame);
+        let reply = self.done(self.main, &frame);
         assert_eq!(reply.ret, 0, "pipe2");
         let fds = reply.output();
         let fd = |at: usize| i64::from(i32::from_le_bytes(fds[at..at + 4].try_into().expect("4")));
@@ -96,16 +96,13 @@ fn bytes_written_come_out_in_order_and_the_pipe_reports_itself() {
         .arg(0, r)
         .arg(1, i64::from(ioctl::FIONREAD))
         .output(2, 4);
-    assert_eq!(
-        k.done(TaskId::INIT, &fionread).output(),
-        11_i32.to_le_bytes()
-    );
-    let reply = k.done(TaskId::INIT, &read(r, 64));
+    assert_eq!(k.done(k.main, &fionread).output(), 11_i32.to_le_bytes());
+    let reply = k.done(k.main, &read(r, 64));
     assert_eq!(&reply.output()[..11], b"hello world");
 
     let mut fstat = FrameBuilder::new(nr::FSTAT, 1);
     fstat.arg(0, r).output(1, Stat::SIZE);
-    let stat = Stat::decode(k.done(TaskId::INIT, &fstat).output());
+    let stat = Stat::decode(k.done(k.main, &fstat).output());
     assert_eq!(stat.st_mode, mode::S_IFIFO | 0o600);
     assert_eq!((stat.st_uid, stat.st_nlink, stat.st_size), (1000, 1, 0));
 
@@ -124,7 +121,7 @@ fn bytes_written_come_out_in_order_and_the_pipe_reports_itself() {
         .input(1, &cstr("/proc/self/fd/0"))
         .output(2, 64)
         .arg(3, 64);
-    let reply = k.done(TaskId::INIT, &readlink);
+    let reply = k.done(k.main, &readlink);
     let link = &reply.output()[..usize::try_from(reply.ret).expect("readlink succeeds")];
     let expected = format!("pipe:[{}]", stat.st_ino);
     assert_eq!(link, expected.as_bytes());
@@ -164,7 +161,7 @@ fn a_large_write_commits_what_fits_and_finishes_with_the_full_count() {
     assert_eq!(k.submit(writer, &write(w, &data)), SysOutcome::Blocked);
     let mut received = Vec::new();
     while received.len() < data.len() {
-        let reply = k.done(TaskId::INIT, &read(r, 10_000));
+        let reply = k.done(k.main, &read(r, 10_000));
         let n = usize::try_from(reply.ret).expect("reads succeed");
         assert!(n > 0, "the writer keeps the pipe fed");
         received.extend_from_slice(&reply.output()[..n]);
@@ -182,11 +179,13 @@ fn an_interrupted_write_returns_the_bytes_it_moved() {
         k.submit(writer, &write(w, &vec![0; CAPACITY + 100])),
         SysOutcome::Blocked
     );
-    k.kernel.interrupt(writer);
+    let pid = k.main.as_u32();
+    common::catch(&mut k.kernel, k.main, signal::SIGUSR1, 0);
+    common::tgkill(&mut k.kernel, k.main, pid, writer, signal::SIGUSR1);
     assert_eq!(k.completions(), [(writer, count(CAPACITY))]);
     let other = k.thread();
     assert_eq!(k.submit(other, &write(w, b"x")), SysOutcome::Blocked);
-    k.kernel.interrupt(other);
+    common::tgkill(&mut k.kernel, k.main, pid, other, signal::SIGUSR1);
     assert_eq!(k.completions(), [(other, errno(Errno::EINTR))]);
 }
 

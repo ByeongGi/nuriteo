@@ -214,6 +214,18 @@ impl FdTable {
         })
     }
 
+    /// Every open descriptor with its entry, in ascending order, emptying the table.
+    pub(crate) fn into_entries(self) -> Vec<(Fd, FdEntry)> {
+        self.slots
+            .into_iter()
+            .enumerate()
+            .filter_map(|(slot, entry)| {
+                let fd = Fd::new(u32::try_from(slot).expect("slots stay below RLIMIT_NOFILE"));
+                entry.map(|entry| (fd, entry))
+            })
+            .collect()
+    }
+
     /// Places `entry` at the lowest free descriptor not below `min` and below `limit`.
     pub(crate) fn insert_lowest(
         &mut self,

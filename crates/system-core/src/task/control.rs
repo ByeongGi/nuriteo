@@ -1,0 +1,502 @@
+//! What one process does to others: signal delivery, stops, exits, and reaping.
+
+use crate::abi::{Siginfo, signal as sig};
+use crate::file;
+use crate::host::Host;
+use crate::vfs::Vfs;
+use crate::wait::{WaitKey, WaitQueues};
+
+use super::signal::{Action, DefaultAction, Handler, SigSet, Signal, info};
+use super::{ExitStatus, JobReport, Life, Pid, TaskId, Tasks};
+
+/// Where a signal is sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Target {
+    /// The process as a whole; one of its tasks that does not block the signal takes it.
+    Process(Pid),
+    /// One task.
+    Task(TaskId),
+}
+
+/// The parts of the kernel that process control touches.
+pub(crate) struct Sys<'k> {
+    pub(crate) tasks: &'k mut Tasks,
+    pub(crate) vfs: &'k mut Vfs,
+    pub(crate) host: &'k mut dyn Host,
+    pub(crate) waits: &'k mut WaitQueues,
+}
+
+/// A signal the runner must deliver: its `siginfo`, the action it runs under, and the mask to
+/// restore when the handler returns.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Delivery {
+    pub(crate) info: Siginfo,
+    pub(crate) action: Action,
+    pub(crate) restore: SigSet,
+}
+
+impl Sys<'_> {
+    /// Sends `signal` as Linux `send_signal` does: `SIGKILL` kills at once, `SIGCONT` resumes,
+    /// ignored signals are dropped unless blocked, and the rest wait in a pending set.
+    pub(crate) fn send(&mut self, target: Target, signal: Signal, info: Siginfo) {
+        let (pid, task) = match target {
+            Target::Process(pid) => (pid, None),
+            Target::Task(task) => match self.tasks.pid_of(task) {
+                Some(pid) => (pid, Some(task)),
+                None => return,
+            },
+        };
+        let Some(process) = self.tasks.live(pid) else {
+            return;
+        };
+        if pid == Pid::INIT {
+            return;
+        }
+        if signal == Signal::KILL {
+            self.exit(pid, ExitStatus::Signaled(signal));
+            return;
+        }
+        let checked = task.or_else(|| process.tasks.first().copied());
+        let blocked = checked
+            .and_then(|task| self.tasks.task(task))
+            .is_some_and(|task| task.mask.has(signal));
+        let ignored = process.actions.get(signal).ignores(signal);
+        if signal == Signal::CONT {
+            self.discard(
+                pid,
+                SigSet::of(&[Signal::STOP, Signal::TSTP, Signal::TTIN, Signal::TTOU]),
+            );
+            self.resume(pid);
+        } else if signal.stops() {
+            self.discard(pid, SigSet::of(&[Signal::CONT]));
+        }
+        if ignored && !blocked {
+            return;
+        }
+        match task {
+            Some(task) => self
+                .tasks
+                .task_mut(task)
+                .expect("checked above")
+                .pending
+                .push(signal, info),
+            None => self
+                .tasks
+                .get_mut(pid)
+                .expect("checked above")
+                .shared
+                .push(signal, info),
+        }
+        self.settle(pid);
+    }
+
+    /// Sends `signal` from the kernel to every live process in group `pgid`.
+    pub(crate) fn send_group(&mut self, pgid: Pid, signal: Signal) {
+        for pid in self.tasks.group(pgid) {
+            self.send(
+                Target::Process(pid),
+                signal,
+                info(signal, sig::SI_KERNEL.cast_signed(), 0, 0),
+            );
+        }
+    }
+
+    /// Drops pending instances of `set` from the process and all its tasks.
+    pub(crate) fn discard(&mut self, pid: Pid, set: SigSet) {
+        let Some(process) = self.tasks.get_mut(pid) else {
+            return;
+        };
+        process.shared.discard(set);
+        let tasks = process.tasks.clone();
+        for task in tasks {
+            let task = self.tasks.task_mut(task).expect("live tasks exist");
+            task.pending.discard(set);
+            if task
+                .committed
+                .is_some_and(|info| Signal::new(info.si_signo).is_some_and(|s| set.has(s)))
+            {
+                task.committed = None;
+            }
+        }
+    }
+
+    /// Acts on every signal of `pid` that a task no longer blocks: default actions run here,
+    /// and tasks with a signal for their handler are flagged to the host and interrupted.
+    pub(crate) fn settle(&mut self, pid: Pid) {
+        loop {
+            let Some(process) = self.tasks.live(pid) else {
+                return;
+            };
+            if process.life == Life::Stopped {
+                return;
+            }
+            let Some((task, signal)) = self.next_default(pid) else {
+                break;
+            };
+            self.dequeue(task, signal);
+            match signal.default_action() {
+                DefaultAction::Ignore | DefaultAction::Continue => {}
+                DefaultAction::Terminate | DefaultAction::Core => {
+                    self.exit(pid, ExitStatus::Signaled(signal));
+                    return;
+                }
+                DefaultAction::Stop if signal != Signal::STOP && self.orphaned(pid, None) => {}
+                DefaultAction::Stop => {
+                    self.stop(pid, signal);
+                    return;
+                }
+            }
+        }
+        let tasks = self.tasks.get(pid).expect("checked live").tasks.clone();
+        for task in tasks {
+            let want = self.catchable(task).is_some();
+            let entry = self.tasks.task_mut(task).expect("live tasks exist");
+            if entry.flagged == want {
+                continue;
+            }
+            entry.flagged = want;
+            self.host.signal_pending(task, want);
+            if want {
+                self.waits.fire(WaitKey::Signal(task));
+            }
+        }
+    }
+
+    /// The first deliverable signal of `pid` whose action is not a handler, with the task
+    /// that takes it.
+    fn next_default(&self, pid: Pid) -> Option<(TaskId, Signal)> {
+        let process = self.tasks.get(pid)?;
+        process.tasks.iter().find_map(|task| {
+            self.deliverable(*task)
+                .find(|signal| !matches!(process.actions.get(*signal).handler, Handler::Catch(_)))
+                .map(|signal| (*task, signal))
+        })
+    }
+
+    /// Signals `task` may take now in delivery order: its own first, then the process's when
+    /// the task is the one Linux would pick for them.
+    fn deliverable(&self, task: TaskId) -> impl Iterator<Item = Signal> {
+        let entry = self.tasks.task(task).expect("live tasks exist");
+        let own = entry.pending.set().minus(entry.mask);
+        let process = self
+            .tasks
+            .get(entry.pid)
+            .expect("tasks belong to processes");
+        let shared: SigSet = process
+            .shared
+            .set()
+            .delivery_order()
+            .filter(|signal| self.picks(entry.pid, *signal) == Some(task))
+            .fold(SigSet::EMPTY, SigSet::with);
+        own.delivery_order()
+            .chain(shared.minus(own).delivery_order())
+    }
+
+    /// The task that takes a process-wide `signal`: the main task unless it blocks the
+    /// signal, else the first task that does not, as Linux `complete_signal` picks.
+    fn picks(&self, pid: Pid, signal: Signal) -> Option<TaskId> {
+        let process = self.tasks.get(pid)?;
+        process.tasks.iter().copied().find(|task| {
+            self.tasks
+                .task(*task)
+                .is_some_and(|entry| !entry.mask.has(signal))
+        })
+    }
+
+    /// The next signal `task` must run a handler for, if any.
+    pub(crate) fn catchable(&self, task: TaskId) -> Option<Signal> {
+        let entry = self.tasks.task(task)?;
+        if let Some(committed) = entry.committed {
+            return Signal::new(committed.si_signo);
+        }
+        let process = self.tasks.live(entry.pid)?;
+        if process.life == Life::Stopped {
+            return None;
+        }
+        self.deliverable(task)
+            .find(|signal| matches!(process.actions.get(*signal).handler, Handler::Catch(_)))
+    }
+
+    /// Removes the first pending instance of `signal` for `task`, its own before the
+    /// process's.
+    fn dequeue(&mut self, task: TaskId, signal: Signal) -> Option<Siginfo> {
+        let entry = self.tasks.task_mut(task)?;
+        let pid = entry.pid;
+        if let Some(info) = entry.pending.take(signal) {
+            return Some(info);
+        }
+        self.tasks.get_mut(pid)?.shared.take(signal)
+    }
+
+    /// Dequeues the signal `task` will run a handler for and keeps it for the next take, so
+    /// an interrupted call can decide whether `SA_RESTART` applies.
+    pub(crate) fn commit(&mut self, task: TaskId) -> Option<Action> {
+        let signal = self.catchable(task)?;
+        let entry = self.tasks.task(task)?;
+        let pid = entry.pid;
+        if entry.committed.is_none() {
+            let info = self.dequeue(task, signal)?;
+            self.tasks.task_mut(task)?.committed = Some(info);
+        }
+        Some(self.tasks.get(pid)?.actions.get(signal))
+    }
+
+    /// Dequeues the next signal for `task`'s handler and blocks what the handler runs under.
+    pub(crate) fn take(&mut self, task: TaskId) -> Option<Delivery> {
+        let signal = self.catchable(task)?;
+        let entry = self.tasks.task_mut(task)?;
+        let pid = entry.pid;
+        let info = match entry.committed.take() {
+            Some(info) => info,
+            None => self.dequeue(task, signal)?,
+        };
+        let process = self.tasks.get_mut(pid)?;
+        let action = process.actions.get(signal);
+        if action.resets() {
+            process.actions.set(signal, Action::DEFAULT);
+        }
+        let entry = self.tasks.task_mut(task)?;
+        let restore = entry.saved_mask.take().unwrap_or(entry.mask);
+        let mut mask = entry.mask.union(action.mask);
+        if !action.has(sig::SA_NODEFER) {
+            mask = mask.with(signal);
+        }
+        entry.mask = SigSet::blockable(mask.raw());
+        self.settle(pid);
+        Some(Delivery {
+            info,
+            action,
+            restore,
+        })
+    }
+
+    /// Stops `pid` for `signal` and reports it to the parent.
+    fn stop(&mut self, pid: Pid, signal: Signal) {
+        let process = self.tasks.get_mut(pid).expect("stopping a live process");
+        process.life = Life::Stopped;
+        process.report = Some(JobReport::Stopped(signal));
+        self.notify_job(pid, JobReport::Stopped(signal));
+    }
+
+    /// Resumes a stopped `pid` and reports it to the parent.
+    fn resume(&mut self, pid: Pid) {
+        let Some(process) = self.tasks.get_mut(pid) else {
+            return;
+        };
+        if process.life != Life::Stopped {
+            return;
+        }
+        process.life = Life::Running;
+        process.report = Some(JobReport::Continued);
+        let tasks = process.tasks.clone();
+        self.notify_job(pid, JobReport::Continued);
+        for task in tasks {
+            self.waits.fire(WaitKey::Signal(task));
+        }
+        self.settle(pid);
+    }
+
+    /// Sends the parent `SIGCHLD` for a stop or continue unless it asked not to.
+    fn notify_job(&mut self, pid: Pid, report: JobReport) {
+        let process = self.tasks.get(pid).expect("reporting a known process");
+        let (parent, uid) = (process.parent, process.cred.uid);
+        let Some(parent_process) = self.tasks.live(parent) else {
+            return;
+        };
+        let action = parent_process.actions.get(Signal::CHLD);
+        if action.handler != Handler::Ignore && !action.has(sig::SA_NOCLDSTOP) {
+            let (code, status) = report.child_code();
+            self.send(
+                Target::Process(parent),
+                Signal::CHLD,
+                child_info(pid, uid, code, status),
+            );
+        }
+        self.waits.fire(WaitKey::ChildOf(parent));
+    }
+
+    /// Ends one task; the process exits with `code` when it was the last.
+    pub(crate) fn exit_task(&mut self, task: TaskId, code: u8) {
+        let Some(pid) = self.tasks.pid_of(task) else {
+            return;
+        };
+        let mut woken = Vec::new();
+        for parked in self.waits.cancel_task(task) {
+            for (_, pinned) in parked.state.pins {
+                file::release(pinned, self.vfs, &mut woken);
+            }
+        }
+        for key in woken {
+            self.waits.fire(key);
+        }
+        if self.tasks.remove_task(task) {
+            self.exit(pid, ExitStatus::Exited(code));
+        }
+    }
+
+    /// Ends `pid`: its calls stop, its descriptors close, its children go to init, and its
+    /// parent learns of it.
+    pub(crate) fn exit(&mut self, pid: Pid, status: ExitStatus) {
+        self.exit_with(pid, status, Started::Yes);
+    }
+
+    /// Ends `pid`; a process whose runner never started is not stopped on the host.
+    pub(crate) fn exit_with(&mut self, pid: Pid, status: ExitStatus, started: Started) {
+        let Some(process) = self.tasks.get_mut(pid) else {
+            return;
+        };
+        if process.is_zombie() || pid == Pid::INIT {
+            return;
+        }
+        let tasks = std::mem::take(&mut process.tasks);
+        let fds = std::mem::take(&mut process.fds);
+        process.life = Life::Zombie(status);
+        process.report = None;
+        process.shared = super::signal::Pending::default();
+        let cwd = process.cwd;
+        let mut woken = Vec::new();
+        for task in tasks {
+            for parked in self.waits.cancel_task(task) {
+                for (_, pinned) in parked.state.pins {
+                    file::release(pinned, self.vfs, &mut woken);
+                }
+            }
+            self.tasks.remove_task(task);
+        }
+        for (_, entry) in fds.into_entries() {
+            file::release(entry.file, self.vfs, &mut woken);
+        }
+        self.vfs.release(cwd);
+        for key in woken {
+            self.waits.fire(key);
+        }
+        if started == Started::Yes {
+            self.host.stop_process(pid);
+        }
+        self.orphan_children(pid);
+        let parent = self.tasks.get(pid).expect("zombies stay").parent;
+        if self
+            .tasks
+            .get(parent)
+            .is_some_and(|parent| parent.pgid != self.pgid(pid))
+            && self.same_session(parent, pid)
+            && self.orphaned(pid, Some(pid))
+        {
+            self.hangup_if_stopped(self.pgid(pid));
+        }
+        self.notify_exit(pid, status);
+    }
+
+    /// Hands the children of an exiting `pid` to init, which reaps zombies at once, and
+    /// hangs up process groups this orphans.
+    fn orphan_children(&mut self, pid: Pid) {
+        let children =
+            std::mem::take(&mut self.tasks.get_mut(pid).expect("exiting process").children);
+        let father_pgid = self.pgid(pid);
+        for child in children {
+            let entry = self.tasks.get_mut(child).expect("children exist");
+            entry.parent = Pid::INIT;
+            let zombie = entry.is_zombie();
+            let child_pgid = entry.pgid;
+            self.tasks
+                .get_mut(Pid::INIT)
+                .expect("init exists")
+                .children
+                .push(child);
+            if zombie {
+                self.tasks.remove(child);
+                continue;
+            }
+            if child_pgid != father_pgid
+                && self.same_session(pid, child)
+                && self.orphaned(child, None)
+            {
+                self.hangup_if_stopped(child_pgid);
+            }
+        }
+    }
+
+    /// Reports an exit to the parent with `SIGCHLD`, reaping at once when the parent is init
+    /// or ignores `SIGCHLD` or set `SA_NOCLDWAIT`.
+    fn notify_exit(&mut self, pid: Pid, status: ExitStatus) {
+        let process = self.tasks.get(pid).expect("exiting process");
+        let (parent, uid) = (process.parent, process.cred.uid);
+        if parent == Pid::INIT {
+            self.tasks.remove(pid);
+            return;
+        }
+        let Some(parent_process) = self.tasks.live(parent) else {
+            return;
+        };
+        let action = parent_process.actions.get(Signal::CHLD);
+        let autoreap = action.handler == Handler::Ignore || action.has(sig::SA_NOCLDWAIT);
+        if action.handler != Handler::Ignore {
+            let (code, status) = status.child_code();
+            self.send(
+                Target::Process(parent),
+                Signal::CHLD,
+                child_info(pid, uid, code, status),
+            );
+        }
+        if autoreap {
+            self.tasks.remove(pid);
+        }
+        self.waits.fire(WaitKey::ChildOf(parent));
+    }
+
+    fn pgid(&self, pid: Pid) -> Pid {
+        self.tasks
+            .get(pid)
+            .map_or(Pid::NONE, |process| process.pgid)
+    }
+
+    fn same_session(&self, a: Pid, b: Pid) -> bool {
+        match (self.tasks.get(a), self.tasks.get(b)) {
+            (Some(a), Some(b)) => a.sid == b.sid,
+            _ => false,
+        }
+    }
+
+    /// Whether the process group of `pid` has no member, other than `ignoring`, whose parent
+    /// is outside the group but in the same session, as Linux `will_become_orphaned_pgrp`.
+    pub(crate) fn orphaned(&self, pid: Pid, ignoring: Option<Pid>) -> bool {
+        let pgid = self.pgid(pid);
+        !self.tasks.processes().any(|member| {
+            member.pgid == pgid
+                && Some(member.pid) != ignoring
+                && !member.is_zombie()
+                && member.parent != Pid::INIT
+                && self
+                    .tasks
+                    .get(member.parent)
+                    .is_some_and(|parent| parent.pgid != pgid && parent.sid == member.sid)
+        })
+    }
+
+    /// Sends `SIGHUP` then `SIGCONT` to an orphaned group that has a stopped member.
+    fn hangup_if_stopped(&mut self, pgid: Pid) {
+        let stopped = self
+            .tasks
+            .processes()
+            .any(|process| process.pgid == pgid && process.life == Life::Stopped);
+        if stopped {
+            self.send_group(pgid, Signal::HUP);
+            self.send_group(pgid, Signal::CONT);
+        }
+    }
+}
+
+/// Whether the host started the runner of a process.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Started {
+    Yes,
+    No,
+}
+
+/// The `siginfo` of a `SIGCHLD`.
+pub(crate) fn child_info(pid: Pid, uid: u32, code: i32, status: i32) -> Siginfo {
+    Siginfo {
+        si_status: status,
+        ..info(Signal::CHLD, code, pid.as_u32(), uid)
+    }
+}

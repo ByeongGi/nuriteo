@@ -1,9 +1,10 @@
-//! What the kernel asks of its embedder: clocks, randomness, wakeups, and storage.
+//! What the kernel asks of its embedder: clocks, randomness, wakeups, storage, and runners.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use crate::abi::Timespec;
+use crate::abi::{Errno, Timespec};
+use crate::task::{Pid, ProcessImage, TaskId};
 
 /// Services the browser or native host provides to the kernel.
 pub trait Host {
@@ -21,11 +22,28 @@ pub trait Host {
     fn cpu_count(&self) -> u32;
     /// Bytes of memory, as `sysinfo` and `/proc/meminfo` report.
     fn memory_bytes(&self) -> u64;
+    /// Starts a runner for the new process `pid`, whose main task id equals the pid.
+    ///
+    /// A runner that fails later is reported with [`HostEvent::StartFailed`].
+    ///
+    /// # Errors
+    ///
+    /// The errno `nuriteo_spawn` returns when the runner cannot be created; the child is then
+    /// discarded.
+    fn start_process(&mut self, pid: Pid, image: ProcessImage) -> Result<(), Errno>;
+    /// Stops the runner of `pid`, which has exited or was killed; called once per process.
+    fn stop_process(&mut self, pid: Pid);
+    /// Raises or lowers the signal word of `task`: whether it has a signal whose handler the
+    /// runner must run, taken with `nuriteo_sigtake`.
+    fn signal_pending(&mut self, task: TaskId, pending: bool);
 }
 
 /// An event a host reports after asynchronous work finishes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum HostEvent {}
+pub enum HostEvent {
+    /// The runner of `pid` could not start; the process exits with status 127.
+    StartFailed(Pid),
+}
 
 /// Identifies one pack file in a storage backend.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -146,6 +164,46 @@ pub struct TestHost {
     clock: TestClock,
     state: u64,
     storage: MemoryStorage,
+    runners: TestRunners,
+}
+
+/// What a [`TestHost`] did with processes, shared with the test that drives the kernel.
+#[derive(Debug, Clone, Default)]
+pub struct TestRunners {
+    inner: Rc<RefCell<RunnerLog>>,
+}
+
+#[derive(Debug, Default)]
+struct RunnerLog {
+    started: Vec<(Pid, ProcessImage)>,
+    stopped: Vec<Pid>,
+    flagged: Vec<TaskId>,
+    refuse: Option<Errno>,
+}
+
+impl TestRunners {
+    /// Processes started, in order, with their images.
+    #[must_use]
+    pub fn started(&self) -> Vec<(Pid, ProcessImage)> {
+        self.inner.borrow().started.clone()
+    }
+
+    /// Processes stopped, in order.
+    #[must_use]
+    pub fn stopped(&self) -> Vec<Pid> {
+        self.inner.borrow().stopped.clone()
+    }
+
+    /// Tasks whose signal word is raised now, ascending.
+    #[must_use]
+    pub fn flagged(&self) -> Vec<TaskId> {
+        self.inner.borrow().flagged.clone()
+    }
+
+    /// Makes the next starts fail with `errno`, or succeed again with `None`.
+    pub fn refuse(&self, errno: Option<Errno>) {
+        self.inner.borrow_mut().refuse = errno;
+    }
 }
 
 /// The clock of a [`TestHost`], shared with the test so it can move time and see wake requests.
@@ -204,6 +262,7 @@ impl TestHost {
             clock: TestClock::default(),
             state: seed | 1,
             storage: MemoryStorage::default(),
+            runners: TestRunners::default(),
         }
     }
 
@@ -211,6 +270,12 @@ impl TestHost {
     #[must_use]
     pub fn clock(&self) -> TestClock {
         self.clock.clone()
+    }
+
+    /// A handle to what this host did with processes.
+    #[must_use]
+    pub fn runners(&self) -> TestRunners {
+        self.runners.clone()
     }
 }
 
@@ -257,5 +322,27 @@ impl Host for TestHost {
 
     fn memory_bytes(&self) -> u64 {
         Self::MEMORY
+    }
+
+    fn start_process(&mut self, pid: Pid, image: ProcessImage) -> Result<(), Errno> {
+        let mut log = self.runners.inner.borrow_mut();
+        if let Some(errno) = log.refuse {
+            return Err(errno);
+        }
+        log.started.push((pid, image));
+        Ok(())
+    }
+
+    fn stop_process(&mut self, pid: Pid) {
+        self.runners.inner.borrow_mut().stopped.push(pid);
+    }
+
+    fn signal_pending(&mut self, task: TaskId, pending: bool) {
+        let flagged = &mut self.runners.inner.borrow_mut().flagged;
+        flagged.retain(|other| *other != task);
+        if pending {
+            flagged.push(task);
+            flagged.sort();
+        }
     }
 }
