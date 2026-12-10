@@ -21,6 +21,13 @@ fn done(driver: &mut Driver, task: u32, frame: &[u8]) -> (i64, Vec<u8>) {
     (reply.ret, reply.output.to_vec())
 }
 
+/// A driver with its first process, a child of init, as a host creates it for its shell.
+fn boot() -> (Driver, u32) {
+    let mut driver = Driver::new(TestHost::default());
+    let first = driver.create_process(1).expect("init exists");
+    (driver, first)
+}
+
 fn errno(errno: Errno) -> i64 {
     -i64::from(errno.as_raw())
 }
@@ -38,15 +45,19 @@ fn pipe(driver: &mut Driver, task: u32) -> (i64, i64) {
 
 #[test]
 fn a_finished_call_leaves_its_return_value_and_output() {
-    let mut driver = Driver::new(TestHost::default());
-    let (ret, _) = done(&mut driver, 1, &FrameBuilder::new(nr::GETPID, 1).build());
-    assert_eq!(ret, 1);
+    let (mut driver, first) = boot();
+    let (ret, _) = done(
+        &mut driver,
+        first,
+        &FrameBuilder::new(nr::GETPID, first).build(),
+    );
+    assert_eq!(ret, i64::from(first));
 
     let path = b"/workspace\0";
     let (ret, out) = done(
         &mut driver,
-        1,
-        &FrameBuilder::new(nr::NEWFSTATAT, 1)
+        first,
+        &FrameBuilder::new(nr::NEWFSTATAT, first)
             .arg(0, -100)
             .input(1, path)
             .output(2, 128)
@@ -60,20 +71,22 @@ fn a_finished_call_leaves_its_return_value_and_output() {
 
 #[test]
 fn unknown_tasks_and_slots_finish_with_linux_errors() {
-    let mut driver = Driver::new(TestHost::default());
+    let (mut driver, first) = boot();
     let frame = FrameBuilder::new(nr::GETPID, 9).build();
     assert_eq!(submit(&mut driver, 9, SYNC, &frame), Outcome::Done);
     assert_eq!(driver.reply().expect("reply").ret, errno(Errno::ESRCH));
-    assert_eq!(submit(&mut driver, 1, 7, &frame), Outcome::Done);
+    assert_eq!(submit(&mut driver, first, 7, &frame), Outcome::Done);
     assert_eq!(driver.reply().expect("reply").ret, errno(Errno::EINVAL));
     assert!(driver.request_buffer(MAX_FRAME_LENGTH + 1).is_none());
 }
 
 #[test]
 fn a_parked_read_completes_when_another_task_writes() {
-    let mut driver = Driver::new(TestHost::default());
-    let reader = driver.create_thread(1).expect("thread of init");
-    let (read_end, write_end) = pipe(&mut driver, 1);
+    let (mut driver, first) = boot();
+    let reader = driver
+        .create_thread(first)
+        .expect("thread of the first process");
+    let (read_end, write_end) = pipe(&mut driver, first);
 
     let read = FrameBuilder::new(nr::READ, reader)
         .arg(0, read_end)
@@ -85,8 +98,8 @@ fn a_parked_read_completes_when_another_task_writes() {
 
     let (written, _) = done(
         &mut driver,
-        1,
-        &FrameBuilder::new(nr::WRITE, 1)
+        first,
+        &FrameBuilder::new(nr::WRITE, first)
             .arg(0, write_end)
             .input(1, b"ping")
             .arg(2, 4)
@@ -125,19 +138,29 @@ fn cancelling_a_parked_call_drops_it_without_a_reply() {
 
 #[test]
 fn unimplemented_calls_are_counted() {
-    let mut driver = Driver::new(TestHost::default());
-    let (ret, _) = done(&mut driver, 1, &FrameBuilder::new(nr::EXECVE, 1).build());
+    let (mut driver, first) = boot();
+    let (ret, _) = done(
+        &mut driver,
+        first,
+        &FrameBuilder::new(nr::EXECVE, first).build(),
+    );
     assert_eq!(ret, errno(Errno::ENOSYS));
-    done(&mut driver, 1, &FrameBuilder::new(nr::EXECVE, 1).build());
+    done(
+        &mut driver,
+        first,
+        &FrameBuilder::new(nr::EXECVE, first).build(),
+    );
     let counts: Vec<(u32, u64)> = driver.enosys_counts().collect();
     assert_eq!(counts, vec![(nr::EXECVE, 2)]);
 }
 
 #[test]
 fn a_call_can_park_and_finish_within_its_own_submit() {
-    let mut driver = Driver::new(TestHost::default());
-    let reader = driver.create_thread(1).expect("thread of init");
-    let (read_end, write_end) = pipe(&mut driver, 1);
+    let (mut driver, first) = boot();
+    let reader = driver
+        .create_thread(first)
+        .expect("thread of the first process");
+    let (read_end, write_end) = pipe(&mut driver, first);
     let read = FrameBuilder::new(nr::READ, reader)
         .arg(0, read_end)
         .output(1, 1 << 17)
@@ -146,13 +169,13 @@ fn a_call_can_park_and_finish_within_its_own_submit() {
     assert_eq!(submit(&mut driver, reader, SYNC, &read), Outcome::Blocked);
 
     let bytes = vec![7; 65_536 + 1_277];
-    let write = FrameBuilder::new(nr::WRITE, 1)
+    let write = FrameBuilder::new(nr::WRITE, first)
         .arg(0, write_end)
         .input(1, &bytes)
         .arg(2, i64::try_from(bytes.len()).expect("fits"))
         .build();
     assert_eq!(
-        submit(&mut driver, 1, SYNC, &write),
+        submit(&mut driver, first, SYNC, &write),
         Outcome::Blocked,
         "the write filled the pipe and parked"
     );
@@ -163,7 +186,7 @@ fn a_call_can_park_and_finish_within_its_own_submit() {
     }
     assert_eq!(
         finished,
-        vec![(reader, 65_536), (1, 66_813)],
+        vec![(reader, 65_536), (first, 66_813)],
         "the parked read drained the pipe, so the write finished before submit returned"
     );
 }

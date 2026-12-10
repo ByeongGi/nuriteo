@@ -1,7 +1,8 @@
 //! The kernel's [`Host`] backed by functions the kernel worker passes in at instantiation.
 
-use system_core::abi::Timespec;
+use system_core::abi::{Errno, Timespec};
 use system_core::host::{BlobId, Extent, Host, MemoryStorage, Storage, StorageError, StorageImage};
+use system_core::{Pid, ProcessImage, TaskId};
 
 const NANOS_PER_SEC: i64 = 1_000_000_000;
 
@@ -119,6 +120,14 @@ impl Host for WasmHost {
         // SAFETY: the import takes no arguments.
         unsafe { imports::memory_bytes() }
     }
+
+    fn start_process(&mut self, _pid: Pid, _image: ProcessImage) -> Result<(), Errno> {
+        Err(Errno::ENOSYS)
+    }
+
+    fn stop_process(&mut self, _pid: Pid) {}
+
+    fn signal_pending(&mut self, _task: TaskId, _pending: bool) {}
 }
 
 fn timespec(nanos: i64) -> Timespec {

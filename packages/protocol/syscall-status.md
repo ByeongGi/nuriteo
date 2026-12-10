@@ -6,8 +6,8 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 
 | Status | Count |
 |---|---|
-| implemented | 69 |
-| enosys | 224 |
+| implemented | 89 |
+| enosys | 205 |
 | not_planned | 15 |
 
 ## Extension calls
@@ -15,7 +15,8 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | Number | Name | Status | Meaning |
 |---|---|---|---|
 | 0x8000 | `nuriteo_readfile` | implemented | openat(dirfd, path, O_RDONLY | O_CLOEXEC) + fstat + read until EOF or buf is full + close, in one round trip; returns the bytes read |
-| 0x8001 | `nuriteo_spawn` | enosys | posix_spawn-shaped process creation (design 8.2) |
+| 0x8001 | `nuriteo_spawn` | implemented | posix_spawn of dirfd-relative path with the nuriteo_spawn_attr block: file actions, process group, session, signal mask and defaults; O_CLOEXEC descriptors close; returns the child pid (design 8.2) |
+| 0x8002 | `nuriteo_sigtake` | implemented | dequeues the next signal the caller's handler must run: applies the handler mask and SA_RESETHAND, writes nuriteo_signal (the mask to restore after the handler, then the siginfo), and returns the signal number, or 0 when none is deliverable |
 
 ## Linux calls
 
@@ -114,10 +115,10 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 90 | `capget` | enosys |
 | 91 | `capset` | enosys |
 | 92 | `personality` | enosys |
-| 93 | `exit` | enosys |
-| 94 | `exit_group` | enosys |
-| 95 | `waitid` | enosys |
-| 96 | `set_tid_address` | enosys |
+| 93 | `exit` | implemented |
+| 94 | `exit_group` | implemented |
+| 95 | `waitid` | implemented |
+| 96 | `set_tid_address` | implemented |
 | 97 | `unshare` | not_planned |
 | 98 | `futex` | enosys |
 | 99 | `set_robust_list` | enosys |
@@ -150,15 +151,15 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 126 | `sched_get_priority_min` | enosys |
 | 127 | `sched_rr_get_interval` | enosys |
 | 128 | `restart_syscall` | enosys |
-| 129 | `kill` | enosys |
-| 130 | `tkill` | enosys |
-| 131 | `tgkill` | enosys |
-| 132 | `sigaltstack` | enosys |
-| 133 | `rt_sigsuspend` | enosys |
-| 134 | `rt_sigaction` | enosys |
-| 135 | `rt_sigprocmask` | enosys |
-| 136 | `rt_sigpending` | enosys |
-| 137 | `rt_sigtimedwait` | enosys |
+| 129 | `kill` | implemented |
+| 130 | `tkill` | implemented |
+| 131 | `tgkill` | implemented |
+| 132 | `sigaltstack` | implemented |
+| 133 | `rt_sigsuspend` | implemented |
+| 134 | `rt_sigaction` | implemented |
+| 135 | `rt_sigprocmask` | implemented |
+| 136 | `rt_sigpending` | implemented |
+| 137 | `rt_sigtimedwait` | implemented |
 | 138 | `rt_sigqueueinfo` | enosys |
 | 139 | `rt_sigreturn` | enosys |
 | 140 | `setpriority` | enosys |
@@ -175,10 +176,10 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 151 | `setfsuid` | enosys |
 | 152 | `setfsgid` | enosys |
 | 153 | `times` | enosys |
-| 154 | `setpgid` | enosys |
-| 155 | `getpgid` | enosys |
-| 156 | `getsid` | enosys |
-| 157 | `setsid` | enosys |
+| 154 | `setpgid` | implemented |
+| 155 | `getpgid` | implemented |
+| 156 | `getsid` | implemented |
+| 157 | `setsid` | implemented |
 | 158 | `getgroups` | enosys |
 | 159 | `setgroups` | enosys |
 | 160 | `uname` | implemented |
@@ -265,7 +266,7 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 241 | `perf_event_open` | enosys |
 | 242 | `accept4` | enosys |
 | 243 | `recvmmsg` | enosys |
-| 260 | `wait4` | enosys |
+| 260 | `wait4` | implemented |
 | 261 | `prlimit64` | implemented |
 | 262 | `fanotify_init` | enosys |
 | 263 | `fanotify_mark` | enosys |

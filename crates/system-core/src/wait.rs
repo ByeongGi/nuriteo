@@ -89,7 +89,7 @@ pub enum WaitKey {
     Writable(FileId),
     /// A child of the process changed state.
     ChildOf(Pid),
-    /// A signal arrived for the task.
+    /// The task got a signal for its handler, or its stopped process continued.
     Signal(TaskId),
     /// The futex word was woken.
     Futex(FutexKey),
@@ -146,6 +146,10 @@ pub(crate) struct CallState {
     pub(crate) interrupted: bool,
     /// The call parked at least once.
     pub(crate) parked: bool,
+    /// The call replaced the signal mask until it returns, as `ppoll` with a mask does.
+    pub(crate) temp_mask: bool,
+    /// Input bytes a waiting terminal read last saw, to restart its `VTIME` timer on new input.
+    pub(crate) seen: usize,
 }
 
 impl CallState {
@@ -156,6 +160,8 @@ impl CallState {
             pins: Vec::new(),
             interrupted: false,
             parked: false,
+            temp_mask: false,
+            seen: 0,
         }
     }
 }
@@ -196,9 +202,10 @@ impl WaitQueues {
         slot: Slot,
         frame: Vec<u8>,
         mut state: CallState,
-        keys: Vec<WaitKey>,
+        mut keys: Vec<WaitKey>,
     ) {
         state.parked = true;
+        keys.push(WaitKey::Signal(task));
         let seq = self.next_seq;
         self.next_seq += 1;
         let ticket = (seq, task, slot);
@@ -239,11 +246,11 @@ impl WaitQueues {
         Some(parked)
     }
 
-    /// Slots of `task` holding a parked call.
-    pub(crate) fn slots_of(&self, task: TaskId) -> Vec<Slot> {
-        self.parked
-            .range((task, Slot::Sync)..=(task, Slot::Park))
-            .map(|((_, slot), _)| *slot)
+    /// Removes every call `task` has parked.
+    pub(crate) fn cancel_task(&mut self, task: TaskId) -> Vec<Parked> {
+        [Slot::Sync, Slot::Park]
+            .into_iter()
+            .filter_map(|slot| self.take(task, slot))
             .collect()
     }
 

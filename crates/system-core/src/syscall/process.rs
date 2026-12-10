@@ -1,8 +1,11 @@
-//! Handlers for per-process state: working directory, umask, resource limits, and CPU affinity.
+//! Handlers for per-process state and lifecycle: working directory, umask, limits, affinity,
+//! exit, wait, process groups, and sessions.
 
-use super::{Cx, SysResult, count};
-use crate::abi::{Errno, Mode, Rlimit, rlimit};
-use crate::task::{NR_OPEN, Pid};
+use super::{CallResult, Cx, Stop, SysResult, count};
+use crate::abi::{Errno, Mode, Rlimit, Rusage, Siginfo, rlimit, wait};
+use crate::task::control::child_info;
+use crate::task::{ExitStatus, JobReport, Life, NR_OPEN, Pid, Process, TaskId};
+use crate::wait::WaitKey;
 
 impl Cx<'_> {
     pub(super) fn getcwd(&mut self, buf: &mut [u8]) -> SysResult {
@@ -74,4 +77,306 @@ impl Cx<'_> {
         }
         Ok(count(written))
     }
+}
+
+/// Which children a `wait4` or `waitid` call waits for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Select {
+    Any,
+    Pid(Pid),
+    Group(Pid),
+}
+
+/// A child state change a wait call reports.
+#[derive(Debug, Clone, Copy)]
+struct Found {
+    pid: Pid,
+    uid: u32,
+    change: Change,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Change {
+    Exited(ExitStatus),
+    Job(JobReport),
+}
+
+impl Change {
+    fn wstatus(self) -> i32 {
+        match self {
+            Self::Exited(status) => status.wstatus(),
+            Self::Job(report) => report.wstatus(),
+        }
+    }
+
+    fn child_code(self) -> (i32, i32) {
+        match self {
+            Self::Exited(status) => status.child_code(),
+            Self::Job(report) => report.child_code(),
+        }
+    }
+}
+
+/// Whether a wait call consumes what it reports, or leaves it for the next wait (`WNOWAIT`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Consume {
+    Yes,
+    No,
+}
+
+impl Cx<'_> {
+    pub(super) fn exit_thread(&mut self, status: i32) -> SysResult {
+        let code = exit_code(status);
+        let task = self.task;
+        self.sys().exit_task(task, code);
+        Ok(0)
+    }
+
+    pub(super) fn exit_group(&mut self, status: i32) -> SysResult {
+        let pid = self.pid;
+        self.sys().exit(pid, ExitStatus::Exited(exit_code(status)));
+        Ok(0)
+    }
+
+    pub(super) fn wait4(
+        &mut self,
+        pid: i32,
+        wstatus: Option<&mut [u8]>,
+        options: i32,
+        rusage: Option<&mut [u8]>,
+    ) -> CallResult {
+        let options = options.cast_unsigned();
+        let known = wait::WNOHANG
+            | wait::WUNTRACED
+            | wait::WCONTINUED
+            | wait::__WNOTHREAD
+            | wait::__WALL
+            | wait::__WCLONE.cast_unsigned();
+        if options & !known != 0 {
+            return Err(Errno::EINVAL.into());
+        }
+        if pid == i32::MIN {
+            return Err(Errno::ESRCH.into());
+        }
+        let select = match pid {
+            -1 => Select::Any,
+            0 => Select::Group(self.proc().pgid),
+            pid if pid < 0 => Select::Group(Pid::new(pid.unsigned_abs())),
+            pid => Select::Pid(Pid::new(pid.cast_unsigned())),
+        };
+        match self.wait_child(select, options | wait::WEXITED, Consume::Yes)? {
+            Some(found) => {
+                if let Some(out) = wstatus {
+                    out.copy_from_slice(&found.change.wstatus().to_le_bytes());
+                }
+                if let Some(out) = rusage {
+                    Rusage::default().encode(out);
+                }
+                Ok(i64::from(found.pid.as_u32()))
+            }
+            None if options & wait::WNOHANG != 0 => Ok(0),
+            None => Err(Stop::Block(vec![WaitKey::ChildOf(self.pid)])),
+        }
+    }
+
+    pub(super) fn waitid(
+        &mut self,
+        idtype: i32,
+        id: i32,
+        infop: Option<&mut [u8]>,
+        options: i32,
+        rusage: Option<&mut [u8]>,
+    ) -> CallResult {
+        let options = options.cast_unsigned();
+        let known = wait::WNOHANG
+            | wait::WNOWAIT
+            | wait::WEXITED
+            | wait::WSTOPPED
+            | wait::WCONTINUED
+            | wait::__WNOTHREAD
+            | wait::__WALL
+            | wait::__WCLONE.cast_unsigned();
+        if options & !known != 0
+            || options & (wait::WEXITED | wait::WSTOPPED | wait::WCONTINUED) == 0
+        {
+            return Err(Errno::EINVAL.into());
+        }
+        let select = match u32::try_from(idtype) {
+            Ok(wait::P_ALL) => Select::Any,
+            Ok(wait::P_PID) if id > 0 => Select::Pid(Pid::new(id.cast_unsigned())),
+            Ok(wait::P_PGID) if id == 0 => Select::Group(self.proc().pgid),
+            Ok(wait::P_PGID) if id > 0 => Select::Group(Pid::new(id.cast_unsigned())),
+            Ok(wait::P_PIDFD) => return Err(Errno::EBADF.into()),
+            _ => return Err(Errno::EINVAL.into()),
+        };
+        let consume = if options & wait::WNOWAIT == 0 {
+            Consume::Yes
+        } else {
+            Consume::No
+        };
+        let found = match self.wait_child(select, options, consume)? {
+            Some(found) => Some(found),
+            None if options & wait::WNOHANG != 0 => None,
+            None => return Err(Stop::Block(vec![WaitKey::ChildOf(self.pid)])),
+        };
+        if let Some(out) = infop {
+            let info = found.map_or_else(Siginfo::default, |found| {
+                let (code, status) = found.change.child_code();
+                child_info(found.pid, found.uid, code, status)
+            });
+            info.encode(out);
+        }
+        if let Some(out) = rusage {
+            Rusage::default().encode(out);
+        }
+        Ok(0)
+    }
+
+    /// The first child matching `select` with a change `options` asks for, in the order
+    /// Linux lists children; consuming a zombie reaps it.
+    fn wait_child(
+        &mut self,
+        select: Select,
+        options: u32,
+        consume: Consume,
+    ) -> Result<Option<Found>, Errno> {
+        let clone_only =
+            options & wait::__WCLONE.cast_unsigned() != 0 && options & wait::__WALL == 0;
+        let eligible: Vec<Pid> = self
+            .proc()
+            .children
+            .iter()
+            .copied()
+            .filter(|child| !clone_only && self.selects(select, *child))
+            .collect();
+        if eligible.is_empty() {
+            return Err(Errno::ECHILD);
+        }
+        for child in eligible {
+            let process = self.tasks.get_mut(child).expect("children exist");
+            let uid = process.cred.uid;
+            let change = match (process.life, process.report) {
+                (Life::Zombie(status), _) if options & wait::WEXITED != 0 => {
+                    if consume == Consume::Yes {
+                        self.tasks.remove(child);
+                    }
+                    Change::Exited(status)
+                }
+                (Life::Stopped, Some(report @ JobReport::Stopped(_)))
+                    if options & wait::WSTOPPED != 0 =>
+                {
+                    if consume == Consume::Yes {
+                        process.report = None;
+                    }
+                    Change::Job(report)
+                }
+                (Life::Running, Some(report @ JobReport::Continued))
+                    if options & wait::WCONTINUED != 0 =>
+                {
+                    if consume == Consume::Yes {
+                        process.report = None;
+                    }
+                    Change::Job(report)
+                }
+                _ => continue,
+            };
+            return Ok(Some(Found {
+                pid: child,
+                uid,
+                change,
+            }));
+        }
+        Ok(None)
+    }
+
+    fn selects(&self, select: Select, child: Pid) -> bool {
+        match select {
+            Select::Any => true,
+            Select::Pid(pid) => pid == child,
+            Select::Group(pgid) => self.tasks.get(child).is_some_and(|p| p.pgid == pgid),
+        }
+    }
+
+    /// The process a `getpgid`-style pid names: `0` is the caller; a thread id names its
+    /// process; zombies still count.
+    fn lookup(&self, pid: i32) -> Result<&Process, Errno> {
+        if pid == 0 {
+            return Ok(self.proc());
+        }
+        let raw = u32::try_from(pid).map_err(|_| Errno::ESRCH)?;
+        let pid = self
+            .tasks
+            .pid_of(TaskId::from_raw(raw))
+            .unwrap_or(Pid::new(raw));
+        self.tasks.get(pid).ok_or(Errno::ESRCH)
+    }
+
+    pub(super) fn getpgid(&mut self, pid: i32) -> SysResult {
+        Ok(i64::from(self.lookup(pid)?.pgid.as_u32()))
+    }
+
+    pub(super) fn getsid(&mut self, pid: i32) -> SysResult {
+        Ok(i64::from(self.lookup(pid)?.sid.as_u32()))
+    }
+
+    /// `setpgid` with Linux's checks: only the caller or a child that has not exec'd, and a
+    /// child spawned by `nuriteo_spawn` always has.
+    pub(super) fn setpgid(&mut self, pid: i32, pgid: i32) -> SysResult {
+        let pid = if pid == 0 {
+            self.pid.as_u32().cast_signed()
+        } else {
+            pid
+        };
+        let pgid = if pgid == 0 { pid } else { pgid };
+        if pgid < 0 {
+            return Err(Errno::EINVAL);
+        }
+        let raw = u32::try_from(pid).map_err(|_| Errno::ESRCH)?;
+        let target = match self.tasks.pid_of(TaskId::from_raw(raw)) {
+            Some(owner) if owner.as_u32() != raw => return Err(Errno::EINVAL),
+            _ => Pid::new(raw),
+        };
+        let process = self.tasks.get(target).ok_or(Errno::ESRCH)?;
+        let me = self.proc();
+        if process.parent == self.pid {
+            if process.sid != me.sid {
+                return Err(Errno::EPERM);
+            }
+            return Err(Errno::EACCES);
+        }
+        if target != self.pid {
+            return Err(Errno::ESRCH);
+        }
+        if process.sid == target {
+            return Err(Errno::EPERM);
+        }
+        let pgid = Pid::new(pgid.cast_unsigned());
+        if pgid != target
+            && !self
+                .tasks
+                .processes()
+                .any(|other| other.pgid == pgid && other.sid == me.sid)
+        {
+            return Err(Errno::EPERM);
+        }
+        self.proc_mut().pgid = pgid;
+        Ok(0)
+    }
+
+    pub(super) fn setsid(&mut self) -> SysResult {
+        if self.tasks.group_exists(self.pid) {
+            return Err(Errno::EPERM);
+        }
+        let pid = self.pid;
+        let process = self.proc_mut();
+        process.sid = pid;
+        process.pgid = pid;
+        process.ctty = None;
+        Ok(i64::from(pid.as_u32()))
+    }
+}
+
+/// The low byte of an exit status, as Linux keeps it.
+fn exit_code(status: i32) -> u8 {
+    u8::try_from(status & 0xff).expect("masked to a byte")
 }

@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, VecDeque};
 use system_core::abi::{Errno, FRAME_HEADER_LENGTH, FRAME_MAX_DATA_LENGTH};
 use system_core::host::Host;
 use system_core::wait::{Reply, Slot, SysOutcome};
-use system_core::{Kernel, ProcessImage, TaskId};
+use system_core::{Kernel, Pid, ProcessImage, TaskId};
 
 /// Largest frame a channel slot carries: the header plus the largest data area.
 pub const MAX_FRAME_LENGTH: usize = FRAME_HEADER_LENGTH + FRAME_MAX_DATA_LENGTH;
@@ -102,11 +102,11 @@ impl std::fmt::Debug for Driver {
 }
 
 impl Driver {
-    /// Boots a kernel on `host`; the initial task (`1`) is the only task the host may name.
+    /// Boots a kernel on `host`; the host names no task until it creates a process.
     pub fn new(host: impl Host + 'static) -> Self {
         Self {
             kernel: Kernel::new(host),
-            tasks: BTreeMap::from([(TaskId::INIT.as_u32(), TaskId::INIT)]),
+            tasks: BTreeMap::new(),
             request: Vec::new(),
             current: None,
             completions: VecDeque::new(),
@@ -206,20 +206,12 @@ impl Driver {
         cancelled
     }
 
-    /// Interrupts every parked call of `task` as a signal would.
-    pub fn interrupt(&mut self, task: u32) {
-        if let Some(id) = self.tasks.get(&task).copied() {
-            self.kernel.interrupt(id);
-            self.collect();
-        }
-    }
-
-    /// Creates a child process of `parent` with an empty image; returns its task id.
+    /// Creates a child process of the process `parent` (`1` is init) with an empty image;
+    /// returns its task id, which equals its pid.
     pub fn create_process(&mut self, parent: u32) -> Option<u32> {
-        let parent = *self.tasks.get(&parent)?;
         let child = self
             .kernel
-            .create_process(parent, ProcessImage::default())?;
+            .create_process(Pid::from_raw(parent), ProcessImage::default())?;
         Some(self.register(child))
     }
 

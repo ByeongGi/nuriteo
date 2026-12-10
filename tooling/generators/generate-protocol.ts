@@ -112,6 +112,10 @@ const flagTypes = {
   epoll: "u32",
   eventfd: "u32",
   timer: "u32",
+  wait: "u32",
+  signal: "u32",
+  spawn: "u32",
+  termios: "u32",
 };
 
 function flagType(group, value) {
@@ -247,7 +251,10 @@ function argIndex(call, name) {
 }
 
 function regionLength(call, arg) {
-  if (arg.size.arg) return `len(a[${argIndex(call, arg.size.arg)}])`;
+  if (arg.size.arg) {
+    const length = `len(a[${argIndex(call, arg.size.arg)}])`;
+    return arg.size.max ? `${length}.min(${arg.size.max})` : length;
+  }
   if (arg.size.struct) return `${structName(arg.size.struct)}::SIZE as u64`;
   if (arg.size.fixed) return `${arg.size.fixed}`;
   throw new Error(`${call.name}.${arg.name}: unsupported size source`);
@@ -267,6 +274,13 @@ function ioctlRequestType(call, arg) {
     const variant = ioctlVariant(name);
     if (shape === null) {
       return { name, doc: `    /// \`${name}\`; the argument is unused.\n    ${variant},`, decode: `ioctl::${name} => IoctlRequest::${variant},` };
+    }
+    if (shape.dir === "value") {
+      return {
+        name,
+        doc: `    /// \`${name}\` with its argument passed by value.\n    ${variant}(i64),`,
+        decode: `ioctl::${name} => IoctlRequest::${variant}(a[${valueIndex}]),`,
+      };
     }
     const length = regionLength(call, shape);
     const [type, decode] =
@@ -324,6 +338,9 @@ function argField(call, arg, index) {
   }
   if (arg.type === "sigset") {
     return { type: "Option<u64>", decode: `r.sigset(${raw}, a[${argIndex(call, arg.size.arg)}])?` };
+  }
+  if (arg.type === "spawn_block") {
+    return { type: "SpawnRequest<'f>", borrows: true, decode: `r.spawn_block(${raw}, a[${argIndex(call, arg.size.arg)}])?` };
   }
   if (arg.type === "struct_array") {
     if (arg.dir === "in") throw new Error(`${call.name}.${arg.name}: input struct arrays are not supported`);
@@ -402,7 +419,7 @@ const decodeArms = callTypes
 
 const typeImportNames = [
   "AccessMode", "AtFlags", "ClockId", "CloseRangeFlags", "DirFd", "Dup3Flags", "EpollCreateFlags", "EventFdFlags",
-  "FcntlCmd", "Fd", "GetrandomFlags", "Mode", "OpenFlags", "PathArg", "PipeFlags", "RenameFlags", "StatxMask",
+  "FcntlCmd", "Fd", "GetrandomFlags", "Mode", "OpenFlags", "PathArg", "PipeFlags", "RenameFlags", "SpawnRequest", "StatxMask",
   "Whence", "owner_id", "sint", "uint",
 ];
 const decoderText = callTypes.flatMap((entry) => entry.fields.map(({ field }) => `${field.type} ${field.decode}`)).join("\n");

@@ -7,8 +7,11 @@
 //   user data, inode numbers, and byte counts such as stx_size alike) and encode from bigint.
 // - Struct fields of type i64 and narrower decode to number; an i64 outside the safe integer
 //   range throws RangeError.
-// - u8[N] struct fields are fixed C strings and decode to string up to the first NUL.
+// - u8[N] struct fields are fixed C strings and decode to string up to the first NUL, except
+//   fields the table marks "encoding": "bytes" (termios c_cc), which decode to Uint8Array.
+// - An output the kernel writes only "when ret > 0" decodes to null otherwise.
 // - Scalar arguments and return values are numbers; the transport rejects unsafe integers.
+// - exit and exit_group return never: the kernel ends the process and sends no reply.
 //
 // Lengths: an input buffer's length argument is its byteLength and is not a parameter; an
 // output's length argument is the requested size. Where the table marks a length, the variable
@@ -19,6 +22,7 @@ import type { FrameArg } from "../kernel-channel/frame.ts";
 import { inout, input, iovecIn, iovecOut, output } from "../kernel-channel/frame.ts";
 import type { CallSpec, Path, StructCodec, StructDecoder } from "./runtime.ts";
 import {
+  concat,
   cstr,
   cstring,
   encodeArray,
@@ -408,10 +412,339 @@ export const Pollfd: StructCodec<Pollfd> = {
   }
 };
 
+export type Rusage = {
+  readonly ru_utime_sec: number;
+  readonly ru_utime_usec: number;
+  readonly ru_stime_sec: number;
+  readonly ru_stime_usec: number;
+  readonly ru_maxrss: number;
+};
+
+export const Rusage: StructDecoder<Rusage> = {
+  size: 144,
+  decode(bytes) {
+    const view = fields(bytes);
+    return {
+      ru_utime_sec: i64(view, 0),
+      ru_utime_usec: i64(view, 8),
+      ru_stime_sec: i64(view, 16),
+      ru_stime_usec: i64(view, 24),
+      ru_maxrss: i64(view, 32)
+    };
+  }
+};
+
+export type Siginfo = {
+  readonly si_signo: number;
+  readonly si_errno: number;
+  readonly si_code: number;
+  readonly si_pid: number;
+  readonly si_uid: number;
+  readonly si_status: number;
+  readonly si_utime: number;
+  readonly si_stime: number;
+};
+
+export const Siginfo: StructDecoder<Siginfo> = {
+  size: 128,
+  decode(bytes) {
+    const view = fields(bytes);
+    return {
+      si_signo: view.getInt32(0, true),
+      si_errno: view.getInt32(4, true),
+      si_code: view.getInt32(8, true),
+      si_pid: view.getInt32(16, true),
+      si_uid: view.getUint32(20, true),
+      si_status: view.getInt32(24, true),
+      si_utime: i64(view, 32),
+      si_stime: i64(view, 40)
+    };
+  }
+};
+
+export type Sigaction = {
+  readonly sa_handler: bigint;
+  readonly sa_flags: bigint;
+  readonly sa_restorer: bigint;
+  readonly sa_mask: bigint;
+};
+
+export const Sigaction: StructCodec<Sigaction> = {
+  size: 32,
+  decode(bytes) {
+    const view = fields(bytes);
+    return {
+      sa_handler: u64(view, 0),
+      sa_flags: u64(view, 8),
+      sa_restorer: u64(view, 16),
+      sa_mask: u64(view, 24)
+    };
+  },
+  encode(value) {
+    const bytes = new Uint8Array(32);
+    const view = fields(bytes);
+    setU64(view, 0, value.sa_handler);
+    setU64(view, 8, value.sa_flags);
+    setU64(view, 16, value.sa_restorer);
+    setU64(view, 24, value.sa_mask);
+    return bytes;
+  }
+};
+
+export type StackT = {
+  readonly ss_sp: bigint;
+  readonly ss_flags: number;
+  readonly ss_size: bigint;
+};
+
+export const StackT: StructCodec<StackT> = {
+  size: 24,
+  decode(bytes) {
+    const view = fields(bytes);
+    return {
+      ss_sp: u64(view, 0),
+      ss_flags: view.getInt32(8, true),
+      ss_size: u64(view, 16)
+    };
+  },
+  encode(value) {
+    const bytes = new Uint8Array(24);
+    const view = fields(bytes);
+    setU64(view, 0, value.ss_sp);
+    view.setInt32(8, value.ss_flags, true);
+    setU64(view, 16, value.ss_size);
+    return bytes;
+  }
+};
+
+export type NuriteoSignal = {
+  readonly handler: bigint;
+  readonly flags: bigint;
+  readonly mask: bigint;
+  readonly restorer: bigint;
+};
+
+export const NuriteoSignal: StructDecoder<NuriteoSignal> = {
+  size: 160,
+  decode(bytes) {
+    const view = fields(bytes);
+    return {
+      handler: u64(view, 0),
+      flags: u64(view, 8),
+      mask: u64(view, 16),
+      restorer: u64(view, 24)
+    };
+  }
+};
+
+export type NuriteoSpawnAttr = {
+  readonly flags: number;
+  readonly pgroup: number;
+  readonly sigmask: bigint;
+  readonly sigdefault: bigint;
+  readonly argc: number;
+  readonly envc: number;
+  readonly nactions: number;
+};
+
+export const NuriteoSpawnAttr: StructCodec<NuriteoSpawnAttr> = {
+  size: 40,
+  decode(bytes) {
+    const view = fields(bytes);
+    return {
+      flags: view.getUint32(0, true),
+      pgroup: view.getInt32(4, true),
+      sigmask: u64(view, 8),
+      sigdefault: u64(view, 16),
+      argc: view.getUint32(24, true),
+      envc: view.getUint32(28, true),
+      nactions: view.getUint32(32, true)
+    };
+  },
+  encode(value) {
+    const bytes = new Uint8Array(40);
+    const view = fields(bytes);
+    view.setUint32(0, value.flags, true);
+    view.setInt32(4, value.pgroup, true);
+    setU64(view, 8, value.sigmask);
+    setU64(view, 16, value.sigdefault);
+    view.setUint32(24, value.argc, true);
+    view.setUint32(28, value.envc, true);
+    view.setUint32(32, value.nactions, true);
+    return bytes;
+  }
+};
+
+export type NuriteoSpawnAction = {
+  readonly kind: number;
+  readonly fd: number;
+  readonly src: number;
+  readonly flags: number;
+  readonly mode: number;
+};
+
+export const NuriteoSpawnAction: StructCodec<NuriteoSpawnAction> = {
+  size: 20,
+  decode(bytes) {
+    const view = fields(bytes);
+    return {
+      kind: view.getUint32(0, true),
+      fd: view.getInt32(4, true),
+      src: view.getInt32(8, true),
+      flags: view.getUint32(12, true),
+      mode: view.getUint32(16, true)
+    };
+  },
+  encode(value) {
+    const bytes = new Uint8Array(20);
+    const view = fields(bytes);
+    view.setUint32(0, value.kind, true);
+    view.setInt32(4, value.fd, true);
+    view.setInt32(8, value.src, true);
+    view.setUint32(12, value.flags, true);
+    view.setUint32(16, value.mode, true);
+    return bytes;
+  }
+};
+
+export type Termios = {
+  readonly c_iflag: number;
+  readonly c_oflag: number;
+  readonly c_cflag: number;
+  readonly c_lflag: number;
+  readonly c_line: number;
+  readonly c_cc: Uint8Array;
+};
+
+export const Termios: StructCodec<Termios> = {
+  size: 36,
+  decode(bytes) {
+    const view = fields(bytes);
+    return {
+      c_iflag: view.getUint32(0, true),
+      c_oflag: view.getUint32(4, true),
+      c_cflag: view.getUint32(8, true),
+      c_lflag: view.getUint32(12, true),
+      c_line: view.getUint8(16),
+      c_cc: bytes.slice(17, 36)
+    };
+  },
+  encode(value) {
+    const bytes = new Uint8Array(36);
+    const view = fields(bytes);
+    view.setUint32(0, value.c_iflag, true);
+    view.setUint32(4, value.c_oflag, true);
+    view.setUint32(8, value.c_cflag, true);
+    view.setUint32(12, value.c_lflag, true);
+    view.setUint8(16, value.c_line);
+    bytes.set(value.c_cc.subarray(0, 19), 17);
+    return bytes;
+  }
+};
+
+export type Winsize = {
+  readonly ws_row: number;
+  readonly ws_col: number;
+  readonly ws_xpixel: number;
+  readonly ws_ypixel: number;
+};
+
+export const Winsize: StructCodec<Winsize> = {
+  size: 8,
+  decode(bytes) {
+    const view = fields(bytes);
+    return {
+      ws_row: view.getUint16(0, true),
+      ws_col: view.getUint16(2, true),
+      ws_xpixel: view.getUint16(4, true),
+      ws_ypixel: view.getUint16(6, true)
+    };
+  },
+  encode(value) {
+    const bytes = new Uint8Array(8);
+    const view = fields(bytes);
+    view.setUint16(0, value.ws_row, true);
+    view.setUint16(2, value.ws_col, true);
+    view.setUint16(4, value.ws_xpixel, true);
+    view.setUint16(6, value.ws_ypixel, true);
+    return bytes;
+  }
+};
+
 const LinuxDirent64Offsets = { d_reclen: 16 } as const;
 
-/** An `ioctl` request by name; input requests carry their argument bytes. */
-export type IoctlRequest = ["FIOCLEX"] | ["FIONCLEX"] | ["FIONBIO", arg: Uint8Array] | ["FIOASYNC", arg: Uint8Array] | ["FIONREAD"] | ["FIOQSIZE"];
+const SIGNAL_INFO_OFFSET = 32;
+
+/** A signal `nuriteo_sigtake` took: the handler to run with its flags and the mask to restore, and its siginfo. */
+export type TakenSignal = NuriteoSignal & { readonly info: Siginfo };
+
+/** One `posix_spawn` file action; the child applies them in order. */
+export type SpawnAction =
+  | { readonly kind: "close"; readonly fd: number }
+  | { readonly kind: "dup2"; readonly from: number; readonly to: number }
+  | { readonly kind: "open"; readonly fd: number; readonly path: Path; readonly flags: number; readonly mode: number }
+  | { readonly kind: "chdir"; readonly path: Path }
+  | { readonly kind: "fchdir"; readonly fd: number };
+
+/** What `nuriteo_spawn` gives the child besides its path. An attribute left out keeps the parent's. */
+export type SpawnBlock = {
+  readonly argv: readonly string[];
+  readonly envp?: readonly string[];
+  readonly actions?: readonly SpawnAction[];
+  /** Process group to join; 0 makes the child the leader of a new group. */
+  readonly pgroup?: number;
+  /** Starts a new session with the child as its leader. */
+  readonly setsid?: boolean;
+  readonly sigmask?: bigint;
+  /** Signals reset to SIG_DFL in the child. */
+  readonly sigdefault?: bigint;
+};
+
+const SPAWN_ACTION_KIND = { close: 1, dup2: 2, open: 3, chdir: 4, fchdir: 5 } as const;
+
+function spawnAction(action: SpawnAction): NuriteoSpawnAction {
+  const kind = SPAWN_ACTION_KIND[action.kind];
+  switch (action.kind) {
+    case "close":
+    case "fchdir":
+      return { kind, fd: action.fd, src: 0, flags: 0, mode: 0 };
+    case "dup2":
+      return { kind, fd: action.to, src: action.from, flags: 0, mode: 0 };
+    case "open":
+      return { kind, fd: action.fd, src: 0, flags: action.flags, mode: action.mode };
+    case "chdir":
+      return { kind, fd: 0, src: 0, flags: 0, mode: 0 };
+  }
+}
+
+/** Lays out a spawn block as `nuriteo_spawn_attr` documents it. */
+export function spawnBlock(block: SpawnBlock): Uint8Array {
+  const envp = block.envp ?? [];
+  const actions = block.actions ?? [];
+  const flags =
+    (block.pgroup === undefined ? 0 : 2) |
+    (block.setsid === true ? 128 : 0) |
+    (block.sigmask === undefined ? 0 : 8) |
+    (block.sigdefault === undefined ? 0 : 4);
+  const head = NuriteoSpawnAttr.encode({
+    flags,
+    pgroup: block.pgroup ?? 0,
+    sigmask: block.sigmask ?? 0n,
+    sigdefault: block.sigdefault ?? 0n,
+    argc: block.argv.length,
+    envc: envp.length,
+    nactions: actions.length
+  });
+  const strings = [...block.argv, ...envp].map((text) => cstring(text));
+  const encoded = actions.flatMap((action) => {
+    const fixed = NuriteoSpawnAction.encode(spawnAction(action));
+    return action.kind === "open" || action.kind === "chdir" ? [fixed, cstring(action.path)] : [fixed];
+  });
+  return concat([head, ...strings, ...encoded]);
+}
+
+/** An `ioctl` request by name; input requests carry their argument bytes, value requests a number. */
+export type IoctlRequest = ["FIOCLEX"] | ["FIONCLEX"] | ["FIONBIO", arg: Uint8Array] | ["FIOASYNC", arg: Uint8Array] | ["FIONREAD"] | ["FIOQSIZE"] | ["TCGETS"] | ["TCSETS", arg: Uint8Array] | ["TCSETSW", arg: Uint8Array] | ["TCSETSF", arg: Uint8Array] | ["TIOCGWINSZ"] | ["TIOCSWINSZ", arg: Uint8Array] | ["TIOCGPGRP"] | ["TIOCSPGRP", arg: Uint8Array] | ["TIOCGSID"] | ["TIOCGPTN"] | ["TIOCSPTLCK", arg: Uint8Array] | ["TIOCOUTQ"] | ["TIOCSCTTY", value: number] | ["TIOCNOTTY"] | ["TIOCGPTPEER", value: number] | ["TCFLSH", value: number] | ["TCSBRK", value: number] | ["TCXONC", value: number];
 
 const IOCTL = {
   FIOCLEX: { request: 0x5451, dir: "none", size: 0 },
@@ -419,16 +752,34 @@ const IOCTL = {
   FIONBIO: { request: 0x5421, dir: "in", size: 4 },
   FIOASYNC: { request: 0x5452, dir: "in", size: 4 },
   FIONREAD: { request: 0x541b, dir: "out", size: 4 },
-  FIOQSIZE: { request: 0x5460, dir: "out", size: 8 }
+  FIOQSIZE: { request: 0x5460, dir: "out", size: 8 },
+  TCGETS: { request: 0x5401, dir: "out", size: 36 },
+  TCSETS: { request: 0x5402, dir: "in", size: 36 },
+  TCSETSW: { request: 0x5403, dir: "in", size: 36 },
+  TCSETSF: { request: 0x5404, dir: "in", size: 36 },
+  TIOCGWINSZ: { request: 0x5413, dir: "out", size: 8 },
+  TIOCSWINSZ: { request: 0x5414, dir: "in", size: 8 },
+  TIOCGPGRP: { request: 0x540f, dir: "out", size: 4 },
+  TIOCSPGRP: { request: 0x5410, dir: "in", size: 4 },
+  TIOCGSID: { request: 0x5429, dir: "out", size: 4 },
+  TIOCGPTN: { request: 0x80045430, dir: "out", size: 4 },
+  TIOCSPTLCK: { request: 0x40045431, dir: "in", size: 4 },
+  TIOCOUTQ: { request: 0x5411, dir: "out", size: 4 },
+  TIOCSCTTY: { request: 0x540e, dir: "value", size: 0 },
+  TIOCNOTTY: { request: 0x5422, dir: "none", size: 0 },
+  TIOCGPTPEER: { request: 0x5441, dir: "value", size: 0 },
+  TCFLSH: { request: 0x540b, dir: "value", size: 0 },
+  TCSBRK: { request: 0x5409, dir: "value", size: 0 },
+  TCXONC: { request: 0x540a, dir: "value", size: 0 }
 } as const;
 
 function ioctlArg(request: IoctlRequest): FrameArg {
-  if (request.length === 2) return input(request[1]);
+  if (request.length === 2) return typeof request[1] === "number" ? request[1] : input(request[1]);
   const shape = IOCTL[request[0]];
   return shape.dir === "out" ? output(shape.size) : 0;
 }
 
-/** The 69 implemented syscalls, named as in Linux, with typed arguments and results. */
+/** The 89 implemented syscalls, named as in Linux, with typed arguments and results. */
 export type Sys = {
   getcwd(size: number): string;
   eventfd2(initval: number, flags: number): number;
@@ -473,11 +824,28 @@ export type Sys = {
   fsync(fd: number): void;
   fdatasync(fd: number): void;
   utimensat(dirfd: number, path: Path | null, times: readonly [Timespec, Timespec] | null, flags: number): void;
+  exit(status: number): never;
+  exit_group(status: number): never;
+  waitid(idtype: number, id: number, options: number): { readonly infop: Siginfo; readonly rusage: Rusage };
+  set_tid_address(): number;
   nanosleep(req: Timespec): void;
   clock_gettime(clockid: number): Timespec;
   clock_getres(clockid: number): Timespec;
   clock_nanosleep(clockid: number, flags: number, req: Timespec): void;
   sched_getaffinity(pid: number, len: number): Uint8Array;
+  kill(pid: number, sig: number): void;
+  tkill(tid: number, sig: number): void;
+  tgkill(tgid: number, tid: number, sig: number): void;
+  sigaltstack(ss: StackT | null): StackT;
+  rt_sigsuspend(mask: bigint | null): void;
+  rt_sigaction(sig: number, act: Sigaction | null, sigsetsize: number): Sigaction;
+  rt_sigprocmask(how: number, set: bigint | null): bigint;
+  rt_sigpending(): bigint;
+  rt_sigtimedwait(set: bigint | null, timeout: Timespec | null): { readonly sig: number; readonly info: Siginfo | null };
+  setpgid(pid: number, pgid: number): void;
+  getpgid(pid: number): number;
+  getsid(pid: number): number;
+  setsid(): number;
   uname(): Utsname;
   getrlimit(resource: number): Rlimit;
   setrlimit(resource: number, rlim: Rlimit): void;
@@ -491,6 +859,7 @@ export type Sys = {
   getegid(): number;
   gettid(): number;
   sysinfo(): Sysinfo;
+  wait4(pid: number, options: number): { readonly pid: number; readonly wstatus: number | null; readonly rusage: Rusage | null };
   prlimit64(pid: number, resource: number, new_limit: Rlimit | null): Rlimit;
   renameat2(olddirfd: number, oldpath: Path, newdirfd: number, newpath: Path, flags: number): void;
   getrandom(count: number, flags: number): Uint8Array;
@@ -499,6 +868,8 @@ export type Sys = {
   faccessat2(dirfd: number, path: Path, mode: number, flags: number): void;
   epoll_pwait2(epfd: number, maxevents: number, timeout: Timespec | null, sigmask: bigint | null): EpollEvent[];
   nuriteo_readfile(dirfd: number, path: Path, flags: number, bufsize: number): { readonly statbuf: Stat; readonly buf: Uint8Array };
+  nuriteo_spawn(dirfd: number, path: Path, block: SpawnBlock): number;
+  nuriteo_sigtake(): { readonly sig: number; readonly info: TakenSignal | null };
 };
 
 export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
@@ -808,6 +1179,30 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
     },
     () => undefined
   ),
+  exit: spec<Sys["exit"]>(
+    93,
+    (_room, [status]) => [status],
+    () => {
+      throw new Error("exit returned");
+    }
+  ),
+  exit_group: spec<Sys["exit_group"]>(
+    94,
+    (_room, [status]) => [status],
+    () => {
+      throw new Error("exit_group returned");
+    }
+  ),
+  waitid: spec<Sys["waitid"]>(
+    95,
+    (_room, [idtype, id, options]) => [idtype, id, output(Siginfo.size), options, output(Rusage.size)],
+    (result) => ({ infop: Siginfo.decode(outputAt(result, 0)), rusage: Rusage.decode(outputAt(result, 1)) })
+  ),
+  set_tid_address: spec<Sys["set_tid_address"]>(
+    96,
+    (_room) => [0],
+    (result) => result.value
+  ),
   nanosleep: spec<Sys["nanosleep"]>(
     101,
     (_room, [req]) => {
@@ -841,6 +1236,87 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
       return [pid, len_, output(len_)];
     },
     (result) => written(result, 0)
+  ),
+  kill: spec<Sys["kill"]>(
+    129,
+    (_room, [pid, sig]) => [pid, sig],
+    () => undefined
+  ),
+  tkill: spec<Sys["tkill"]>(
+    130,
+    (_room, [tid, sig]) => [tid, sig],
+    () => undefined
+  ),
+  tgkill: spec<Sys["tgkill"]>(
+    131,
+    (_room, [tgid, tid, sig]) => [tgid, tid, sig],
+    () => undefined
+  ),
+  sigaltstack: spec<Sys["sigaltstack"]>(
+    132,
+    (_room, [ss]) => {
+      const ss_ = ss === null ? null : StackT.encode(ss);
+      return [ss_ === null ? 0 : input(ss_), output(StackT.size)];
+    },
+    (result) => StackT.decode(outputAt(result, 0))
+  ),
+  rt_sigsuspend: spec<Sys["rt_sigsuspend"]>(
+    133,
+    (_room, [mask]) => {
+      const mask_ = mask === null ? null : u64Bytes(mask);
+      return [mask_ === null ? 0 : input(mask_), 8];
+    },
+    () => undefined
+  ),
+  rt_sigaction: spec<Sys["rt_sigaction"]>(
+    134,
+    (_room, [sig, act, sigsetsize]) => {
+      const act_ = act === null ? null : Sigaction.encode(act);
+      return [sig, act_ === null ? 0 : input(act_), output(Sigaction.size), sigsetsize];
+    },
+    (result) => Sigaction.decode(outputAt(result, 0))
+  ),
+  rt_sigprocmask: spec<Sys["rt_sigprocmask"]>(
+    135,
+    (_room, [how, set]) => {
+      const set_ = set === null ? null : u64Bytes(set);
+      return [how, set_ === null ? 0 : input(set_), output(8), 8];
+    },
+    (result) => u64(fields(outputAt(result, 0)), 0)
+  ),
+  rt_sigpending: spec<Sys["rt_sigpending"]>(
+    136,
+    (_room) => [output(8), 8],
+    (result) => u64(fields(outputAt(result, 0)), 0)
+  ),
+  rt_sigtimedwait: spec<Sys["rt_sigtimedwait"]>(
+    137,
+    (_room, [set, timeout]) => {
+      const set_ = set === null ? null : u64Bytes(set);
+      const timeout_ = timeout === null ? null : Timespec.encode(timeout);
+      return [set_ === null ? 0 : input(set_), output(Siginfo.size), timeout_ === null ? 0 : input(timeout_), 8];
+    },
+    (result) => ({ sig: result.value, info: result.value > 0 ? Siginfo.decode(outputAt(result, 0)) : null })
+  ),
+  setpgid: spec<Sys["setpgid"]>(
+    154,
+    (_room, [pid, pgid]) => [pid, pgid],
+    () => undefined
+  ),
+  getpgid: spec<Sys["getpgid"]>(
+    155,
+    (_room, [pid]) => [pid],
+    (result) => result.value
+  ),
+  getsid: spec<Sys["getsid"]>(
+    156,
+    (_room, [pid]) => [pid],
+    (result) => result.value
+  ),
+  setsid: spec<Sys["setsid"]>(
+    157,
+    (_room) => [],
+    (result) => result.value
   ),
   uname: spec<Sys["uname"]>(
     160,
@@ -910,6 +1386,11 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
     (_room) => [output(Sysinfo.size)],
     (result) => Sysinfo.decode(outputAt(result, 0))
   ),
+  wait4: spec<Sys["wait4"]>(
+    260,
+    (_room, [pid, options]) => [pid, output(4), options, output(Rusage.size)],
+    (result) => ({ pid: result.value, wstatus: result.value > 0 ? fields(outputAt(result, 0)).getInt32(0, true) : null, rusage: result.value > 0 ? Rusage.decode(outputAt(result, 1)) : null })
+  ),
   prlimit64: spec<Sys["prlimit64"]>(
     261,
     (_room, [pid, resource, new_limit]) => {
@@ -974,5 +1455,19 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
       return [dirfd, input(path_), flags, output(Stat.size), output(bufsize_), bufsize_];
     },
     (result) => ({ statbuf: Stat.decode(outputAt(result, 0)), buf: written(result, 1) })
+  ),
+  nuriteo_spawn: spec<Sys["nuriteo_spawn"]>(
+    32769,
+    (_room, [dirfd, path, block]) => {
+      const path_ = cstring(path);
+      const block_ = spawnBlock(block);
+      return [dirfd, input(path_), input(block_), block_.byteLength];
+    },
+    (result) => result.value
+  ),
+  nuriteo_sigtake: spec<Sys["nuriteo_sigtake"]>(
+    32770,
+    (_room) => [output(160)],
+    (result) => ({ sig: result.value, info: result.value > 0 ? { ...NuriteoSignal.decode(outputAt(result, 0)), info: Siginfo.decode(outputAt(result, 0).subarray(SIGNAL_INFO_OFFSET)) } : null })
   )
 };

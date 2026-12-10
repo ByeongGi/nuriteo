@@ -174,14 +174,19 @@ impl Cx<'_> {
         Ok(0)
     }
 
-    /// `epoll_pwait` and `epoll_pwait2`; a `timeout` of `None` waits forever.
+    /// `epoll_pwait` and `epoll_pwait2`; a `timeout` of `None` waits forever, and `sigmask`
+    /// replaces the signal mask until the call returns.
     pub(super) fn epoll_wait(
         &mut self,
         epfd: Fd,
         out: &mut [u8],
         maxevents: i32,
         timeout: Option<Timespec>,
+        sigmask: Option<u64>,
     ) -> CallResult {
+        if let Some(mask) = sigmask {
+            self.swap_mask(mask);
+        }
         if !(1..=MAX_EVENTS).contains(&maxevents) {
             return Err(Errno::EINVAL.into());
         }
@@ -208,14 +213,18 @@ impl Cx<'_> {
         Err(Stop::Block(keys))
     }
 
-    /// `ppoll`; the signal mask waits for phase 2b.
+    /// `ppoll`; `sigmask` replaces the signal mask until the call returns.
     pub(super) fn ppoll(
         &mut self,
         fds: &mut [u8],
         nfds: u32,
         timeout: Option<Timespec>,
+        sigmask: Option<u64>,
     ) -> CallResult {
         let timeout = timeout.map(time::valid).transpose()?;
+        if let Some(mask) = sigmask {
+            self.swap_mask(mask);
+        }
         if u64::from(nfds) > self.proc().limits.nofile() {
             return Err(Errno::EINVAL.into());
         }

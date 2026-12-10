@@ -5,10 +5,10 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use system_core::abi::{Errno, FrameBuilder, Timespec, at, nr, open};
+use system_core::abi::{Errno, FrameBuilder, Sigaction, Timespec, at, nr, open};
 use system_core::host::{BlobId, Extent, Host, Storage, StorageError, StorageImage, TestHost};
 use system_core::wait::{Slot, SysOutcome};
-use system_core::{Kernel, TaskId};
+use system_core::{Kernel, Pid, ProcessImage, TaskId};
 
 /// Decodes and runs one frame; decode failures come back as `-errno` like handler failures.
 pub fn call(kernel: &mut Kernel, task: TaskId, builder: &FrameBuilder) -> (i64, Vec<u8>) {
@@ -16,6 +16,58 @@ pub fn call(kernel: &mut Kernel, task: TaskId, builder: &FrameBuilder) -> (i64, 
         SysOutcome::Done(reply) => (reply.ret, reply.output().to_vec()),
         other => panic!("unexpected outcome {other:?}"),
     }
+}
+
+/// Creates the first process, a child of init, as a host does for its shell.
+pub fn first(kernel: &mut Kernel) -> TaskId {
+    kernel
+        .create_process(Pid::INIT, ProcessImage::default())
+        .expect("init exists")
+}
+
+/// Boots a kernel on [`TestHost`] with its first process.
+pub fn boot_first() -> (Kernel, TaskId) {
+    let mut kernel = Kernel::new(TestHost::default());
+    let task = first(&mut kernel);
+    (kernel, task)
+}
+
+/// Installs a handler token for `signal` in the process of `task`, with `flags`.
+pub fn catch(kernel: &mut Kernel, task: TaskId, signal: u32, flags: u64) {
+    let mut act = vec![0; Sigaction::SIZE];
+    Sigaction {
+        sa_handler: 0x1000,
+        sa_flags: flags,
+        sa_restorer: 0,
+        sa_mask: 0,
+    }
+    .encode(&mut act);
+    let mut frame = FrameBuilder::new(nr::RT_SIGACTION, 1);
+    frame.arg(0, i64::from(signal)).input(1, &act).arg(3, 8);
+    assert_eq!(call(kernel, task, &frame).0, 0, "sigaction {signal}");
+}
+
+/// Sets `signal` to `SIG_IGN` in the process of `task`.
+pub fn ignore(kernel: &mut Kernel, task: TaskId, signal: u32) {
+    let mut act = vec![0; Sigaction::SIZE];
+    Sigaction {
+        sa_handler: 1,
+        ..Sigaction::default()
+    }
+    .encode(&mut act);
+    let mut frame = FrameBuilder::new(nr::RT_SIGACTION, 1);
+    frame.arg(0, i64::from(signal)).input(1, &act).arg(3, 8);
+    assert_eq!(call(kernel, task, &frame).0, 0, "ignore {signal}");
+}
+
+/// Sends `signal` to task `target` with `tgkill` from `from`.
+pub fn tgkill(kernel: &mut Kernel, from: TaskId, pid: u32, target: TaskId, signal: u32) {
+    let mut frame = FrameBuilder::new(nr::TGKILL, 1);
+    frame
+        .arg(0, i64::from(pid))
+        .arg(1, i64::from(target.as_u32()))
+        .arg(2, i64::from(signal));
+    assert_eq!(call(kernel, from, &frame).0, 0, "tgkill {signal}");
 }
 
 pub fn errno(errno: Errno) -> i64 {
@@ -84,6 +136,15 @@ impl Host for RecordingHost {
     fn memory_bytes(&self) -> u64 {
         self.inner.memory_bytes()
     }
+    fn start_process(&mut self, pid: Pid, image: ProcessImage) -> Result<(), Errno> {
+        self.inner.start_process(pid, image)
+    }
+    fn stop_process(&mut self, pid: Pid) {
+        self.inner.stop_process(pid);
+    }
+    fn signal_pending(&mut self, task: TaskId, pending: bool) {
+        self.inner.signal_pending(task, pending);
+    }
 }
 
 impl Storage for RecordingHost {
@@ -118,10 +179,9 @@ impl Session {
     }
 
     pub fn with_host(host: impl Host + 'static) -> Self {
-        Self {
-            kernel: Kernel::new(host),
-            task: TaskId::INIT,
-        }
+        let mut kernel = Kernel::new(host);
+        let task = first(&mut kernel);
+        Self { kernel, task }
     }
 
     pub fn run(&mut self, builder: &FrameBuilder) -> (i64, Vec<u8>) {

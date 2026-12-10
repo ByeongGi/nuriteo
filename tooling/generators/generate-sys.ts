@@ -1,6 +1,6 @@
-type Size = { readonly arg?: string; readonly struct?: string; readonly fixed?: number };
+type Size = { readonly arg?: string; readonly struct?: string; readonly fixed?: number; readonly max?: number };
 
-type IoctlShape = { readonly dir: "in" | "out"; readonly size: Size };
+type IoctlShape = { readonly dir: "in" | "out"; readonly size: Size } | { readonly dir: "value" };
 
 type Arg = {
   readonly name: string;
@@ -10,7 +10,7 @@ type Arg = {
   readonly count?: { readonly arg: string };
   readonly struct?: string;
   readonly nullable?: boolean;
-  readonly written?: "ret" | "all" | "on EINTR";
+  readonly written?: "ret" | "all" | "on EINTR" | "when ret > 0" | "when a child is reported";
   readonly records?: string;
   readonly requests?: Readonly<Record<string, IoctlShape | null>>;
 };
@@ -24,7 +24,8 @@ type Call = {
   readonly args?: readonly Arg[];
 };
 
-type Field = { readonly name: string; readonly type: string; readonly offset: number; readonly size: number };
+/** `encoding: "bytes"` marks a u8[N] field that holds raw bytes rather than a C string. */
+type Field = { readonly name: string; readonly type: string; readonly offset: number; readonly size: number; readonly encoding?: "bytes" };
 type Struct = { readonly size: number; readonly fields: readonly Field[] };
 
 type Table = {
@@ -61,8 +62,11 @@ const header = `${notice}
 //   user data, inode numbers, and byte counts such as stx_size alike) and encode from bigint.
 // - Struct fields of type i64 and narrower decode to number; an i64 outside the safe integer
 //   range throws RangeError.
-// - u8[N] struct fields are fixed C strings and decode to string up to the first NUL.
+// - u8[N] struct fields are fixed C strings and decode to string up to the first NUL, except
+//   fields the table marks "encoding": "bytes" (termios c_cc), which decode to Uint8Array.
+// - An output the kernel writes only "when ret > 0" decodes to null otherwise.
 // - Scalar arguments and return values are numbers; the transport rejects unsafe integers.
+// - exit and exit_group return never: the kernel ends the process and sends no reply.
 //
 // Lengths: an input buffer's length argument is its byteLength and is not a parameter; an
 // output's length argument is the requested size. Where the table marks a length, the variable
@@ -105,6 +109,9 @@ function fieldDecode(field: Field): { readonly type: string; readonly value: str
     return { type: reader.type, value: reader.read(`${field.offset}`), usesView: true };
   }
   const [, element = "", count = ""] = array;
+  if (element === "u8" && field.encoding === "bytes") {
+    return { type: "Uint8Array", value: `bytes.slice(${field.offset}, ${field.offset + Number(count)})`, usesView: false };
+  }
   if (element === "u8") {
     return { type: "string", value: `cstr(bytes.subarray(${field.offset}, ${field.offset + Number(count)}))`, usesView: false };
   }
@@ -131,6 +138,7 @@ ${decoded.map(({ field, value }) => `      ${field.name}: ${value}`).join(",\n")
   let encode = "";
   if (encodable) {
     const writes = layout.fields.map((field) => {
+      if (field.encoding === "bytes") return `    bytes.set(value.${field.name}.subarray(0, ${field.size}), ${field.offset});`;
       if (!(field.type in scalarReaders)) throw new Error(`${name}.${field.name}: cannot encode ${field.type}`);
       return `    ${scalar(field.type).write(`${field.offset}`, `value.${field.name}`)}`;
     });
@@ -165,6 +173,13 @@ function sentStructs(table: Table): Set<string> {
         sent.add(arg.struct ?? "");
       }
       if (arg.type === "timespec_pair_or_null") sent.add("timespec");
+      if (arg.type === "spawn_block") {
+        sent.add("nuriteo_spawn_attr");
+        sent.add("nuriteo_spawn_action");
+      }
+      for (const shape of Object.values(arg.requests ?? {})) {
+        if (shape?.dir === "in" && shape.size.struct !== undefined) sent.add(shape.size.struct);
+      }
     }
   }
   return sent;
@@ -192,6 +207,9 @@ function planArgs(call: Call): Planned {
       if (target.type === "iovec") return { frame: `${target.dir === "in" ? "buffers" : "lengths"}_.length` };
       if (target.type === "sigset") return { frame: "8" };
       if (target.type === "bytes" && target.dir === "in") return { frame: `${target.name}_.byteLength` };
+      if (target.type === "spawn_block") return { frame: `${target.name}_.byteLength` };
+      const cap = typeof target.size === "object" ? target.size.max : undefined;
+      if (target.type === "bytes" && target.dir === "out" && cap !== undefined) return { frame: `${cap}` };
       if (target.type === "struct_array" && target.dir === "inout") return { frame: `${target.name}.length` };
       if (target.type === "bytes" && target.dir === "out") {
         return { param: `${name}: number`, variable: (room) => `const ${name}_ = fit(${name}, ${room});`, frame: `${name}_` };
@@ -293,9 +311,11 @@ function planArgs(call: Call): Planned {
           return { param: `${name}: ${type}`, pre: `const ${name}_ = ${type}.encode(${name});`, fixed: `${name}_.byteLength`, frame: `input(${name}_)` };
         }
         if (arg.written === "on EINTR") return { frame: "0" };
-        outputs.push({ name, type, decode: (index) => ({ value: `${type}.decode(outputAt(result, ${index}))` }) });
+        outputs.push(whenWritten(arg, { name, type, decode: (index) => ({ value: `${type}.decode(outputAt(result, ${index}))` }) }));
         return { fixed: `${type}.size`, frame: `output(${type}.size)` };
       }
+      case "spawn_block":
+        return { param: `${name}: SpawnBlock`, pre: `const ${name}_ = spawnBlock(${name});`, fixed: `${name}_.byteLength`, frame: `input(${name}_)` };
       case "bytes":
         return planBytes(call, arg, outputs);
       case "ioctl_request":
@@ -342,23 +362,53 @@ function planBytes(call: Call, arg: Arg, outputs: Output[]): Plan {
     if (size.arg === undefined) throw new Error(`${call.name}.${name}: a ret-sized output needs a length argument`);
     return { frame: `output(${size.arg}_)` };
   }
-  if (size.fixed === undefined) throw new Error(`${call.name}.${name}: a fully written output needs a fixed size`);
-  if (records === "i32") {
-    const count = size.fixed / 4;
-    outputs.push({
-      name,
-      type: `[${Array.from({ length: count }, () => "number").join(", ")}]`,
-      decode: (index) => ({
-        pre: `const ${name}View = fields(outputAt(result, ${index}));`,
-        value: `[${Array.from({ length: count }, (_value, at) => `${name}View.getInt32(${at * 4}, true)`).join(", ")}]`
-      })
-    });
-  } else if (records === undefined) {
-    outputs.push({ name, type: "Uint8Array", decode: (index) => ({ value: `outputAt(result, ${index})` }) });
-  } else {
-    throw new Error(`${call.name}.${name}: records ${records} need a ret-sized output`);
+  const length = size.fixed ?? size.max;
+  if (length === undefined) throw new Error(`${call.name}.${name}: a fully written output needs a fixed or capped size`);
+  const fixed = fixedRecords(call, arg, length);
+  outputs.push(whenWritten(arg, { name, type: fixed.type, decode: (index) => fixed.decode(`outputAt(result, ${index})`) }));
+  return { fixed: `${length}`, frame: `output(${length})` };
+}
+
+/** How a fixed-size output decodes, by its `records` kind: raw bytes, i32s, a u64, or a taken signal. */
+function fixedRecords(call: Call, arg: Arg, length: number): { readonly type: string; readonly decode: (bytes: string) => { readonly pre?: string; readonly value: string } } {
+  const name = arg.name;
+  switch (arg.records) {
+    case undefined:
+      return { type: "Uint8Array", decode: (bytes) => ({ value: bytes }) };
+    case "u64":
+      return { type: "bigint", decode: (bytes) => ({ value: `u64(fields(${bytes}), 0)` }) };
+    case "i32": {
+      const count = length / 4;
+      if (count === 1) return { type: "number", decode: (bytes) => ({ value: `fields(${bytes}).getInt32(0, true)` }) };
+      return {
+        type: `[${Array.from({ length: count }, () => "number").join(", ")}]`,
+        decode: (bytes) => ({
+          pre: `const ${name}View = fields(${bytes});`,
+          value: `[${Array.from({ length: count }, (_value, at) => `${name}View.getInt32(${at * 4}, true)`).join(", ")}]`
+        })
+      };
+    }
+    case "nuriteo_signal":
+      return {
+        type: "TakenSignal",
+        decode: (bytes) => ({ value: `{ ...NuriteoSignal.decode(${bytes}), info: Siginfo.decode(${bytes}.subarray(SIGNAL_INFO_OFFSET)) }` })
+      };
+    default:
+      throw new Error(`${call.name}.${name}: records ${arg.records} need a ret-sized output`);
   }
-  return { fixed: `${size.fixed}`, frame: `output(${size.fixed})` };
+}
+
+/** An output the kernel fills only on a positive return decodes to null otherwise. */
+function whenWritten(arg: Arg, output: Output): Output {
+  if (arg.written !== "when ret > 0") return output;
+  return {
+    ...output,
+    type: `${output.type} | null`,
+    decode: (index) => {
+      const decoded = output.decode(index);
+      return { value: `result.value > 0 ? ${decoded.pre === undefined ? decoded.value : `(() => { ${decoded.pre} return ${decoded.value}; })()`} : null` };
+    }
+  };
 }
 
 function callTs(call: Call, planned: Planned): { readonly signature: string; readonly spec: string } {
@@ -378,7 +428,11 @@ function callTs(call: Call, planned: Planned): { readonly signature: string; rea
   }
   let returnType: string;
   let decode: string;
-  if (values.length === 0) {
+  if (call.ret === "none") {
+    if (values.length > 0) throw new Error(`${call.name}: a call that never returns has no outputs`);
+    returnType = "never";
+    decode = `() => {\n    throw new Error(${JSON.stringify(`${call.name} returned`)});\n  }`;
+  } else if (values.length === 0) {
     returnType = yieldsRet ? "number" : "void";
     decode = yieldsRet ? "(result) => result.value" : "() => undefined";
   } else {
@@ -427,6 +481,13 @@ function callTs(call: Call, planned: Planned): { readonly signature: string; rea
   };
 }
 
+function shapeSize(table: Table, size: Size): number {
+  if (size.fixed !== undefined) return size.fixed;
+  const layout = size.struct === undefined ? undefined : table.structs[size.struct];
+  if (layout === undefined) throw new Error(`ioctl: no size for ${JSON.stringify(size)}`);
+  return layout.size;
+}
+
 function ioctlTs(table: Table): string {
   const call = table.syscalls.find((entry) => entry.status === "implemented" && entry.name === "ioctl");
   const requests = call?.args?.find((arg) => arg.type === "ioctl_request")?.requests;
@@ -435,13 +496,12 @@ function ioctlTs(table: Table): string {
   const entries = Object.entries(requests).map(([name, shape]) => {
     const request = numbers[name];
     if (request === undefined) throw new Error(`ioctl: no number for ${name}`);
-    const size = shape?.size.fixed ?? 0;
+    const size = shape === null || shape.dir === "value" ? 0 : shapeSize(table, shape.size);
     return { name, request, dir: shape?.dir ?? "none", size };
   });
-  const tuple = entries
-    .map((entry) => (entry.dir === "in" ? `[${JSON.stringify(entry.name)}, arg: Uint8Array]` : `[${JSON.stringify(entry.name)}]`))
-    .join(" | ");
-  return `/** An \`ioctl\` request by name; input requests carry their argument bytes. */
+  const argument: Readonly<Record<string, string>> = { in: ", arg: Uint8Array", value: ", value: number" };
+  const tuple = entries.map((entry) => `[${JSON.stringify(entry.name)}${argument[entry.dir] ?? ""}]`).join(" | ");
+  return `/** An \`ioctl\` request by name; input requests carry their argument bytes, value requests a number. */
 export type IoctlRequest = ${tuple};
 
 const IOCTL = {
@@ -449,9 +509,94 @@ ${entries.map((entry) => `  ${entry.name}: { request: 0x${entry.request.toString
 } as const;
 
 function ioctlArg(request: IoctlRequest): FrameArg {
-  if (request.length === 2) return input(request[1]);
+  if (request.length === 2) return typeof request[1] === "number" ? request[1] : input(request[1]);
   const shape = IOCTL[request[0]];
   return shape.dir === "out" ? output(shape.size) : 0;
+}`;
+}
+
+/** The typed result of `nuriteo_sigtake`: the handler header, then the siginfo after it. */
+function signalTs(table: Table): string {
+  const header = table.structs["nuriteo_signal"];
+  if (header === undefined) throw new Error("structs: nuriteo_signal is missing");
+  const end = Math.max(...header.fields.map((field) => field.offset + field.size));
+  return `const SIGNAL_INFO_OFFSET = ${end};
+
+/** A signal \`nuriteo_sigtake\` took: the handler to run with its flags and the mask to restore, and its siginfo. */
+export type TakenSignal = NuriteoSignal & { readonly info: Siginfo };`;
+}
+
+/** The `nuriteo_spawn` block as a typed value; each optional attribute sets its POSIX_SPAWN_* flag. */
+function spawnTs(table: Table): string {
+  const flags = table.flags["spawn"];
+  const flag = (name: string): number => {
+    const value = flags?.[name];
+    if (value === undefined) throw new Error(`flags.spawn: ${name} is missing`);
+    return value;
+  };
+  return `/** One \`posix_spawn\` file action; the child applies them in order. */
+export type SpawnAction =
+  | { readonly kind: "close"; readonly fd: number }
+  | { readonly kind: "dup2"; readonly from: number; readonly to: number }
+  | { readonly kind: "open"; readonly fd: number; readonly path: Path; readonly flags: number; readonly mode: number }
+  | { readonly kind: "chdir"; readonly path: Path }
+  | { readonly kind: "fchdir"; readonly fd: number };
+
+/** What \`nuriteo_spawn\` gives the child besides its path. An attribute left out keeps the parent's. */
+export type SpawnBlock = {
+  readonly argv: readonly string[];
+  readonly envp?: readonly string[];
+  readonly actions?: readonly SpawnAction[];
+  /** Process group to join; 0 makes the child the leader of a new group. */
+  readonly pgroup?: number;
+  /** Starts a new session with the child as its leader. */
+  readonly setsid?: boolean;
+  readonly sigmask?: bigint;
+  /** Signals reset to SIG_DFL in the child. */
+  readonly sigdefault?: bigint;
+};
+
+const SPAWN_ACTION_KIND = { close: ${flag("SPAWN_CLOSE")}, dup2: ${flag("SPAWN_DUP2")}, open: ${flag("SPAWN_OPEN")}, chdir: ${flag("SPAWN_CHDIR")}, fchdir: ${flag("SPAWN_FCHDIR")} } as const;
+
+function spawnAction(action: SpawnAction): NuriteoSpawnAction {
+  const kind = SPAWN_ACTION_KIND[action.kind];
+  switch (action.kind) {
+    case "close":
+    case "fchdir":
+      return { kind, fd: action.fd, src: 0, flags: 0, mode: 0 };
+    case "dup2":
+      return { kind, fd: action.to, src: action.from, flags: 0, mode: 0 };
+    case "open":
+      return { kind, fd: action.fd, src: 0, flags: action.flags, mode: action.mode };
+    case "chdir":
+      return { kind, fd: 0, src: 0, flags: 0, mode: 0 };
+  }
+}
+
+/** Lays out a spawn block as \`nuriteo_spawn_attr\` documents it. */
+export function spawnBlock(block: SpawnBlock): Uint8Array {
+  const envp = block.envp ?? [];
+  const actions = block.actions ?? [];
+  const flags =
+    (block.pgroup === undefined ? 0 : ${flag("POSIX_SPAWN_SETPGROUP")}) |
+    (block.setsid === true ? ${flag("POSIX_SPAWN_SETSID")} : 0) |
+    (block.sigmask === undefined ? 0 : ${flag("POSIX_SPAWN_SETSIGMASK")}) |
+    (block.sigdefault === undefined ? 0 : ${flag("POSIX_SPAWN_SETSIGDEF")});
+  const head = NuriteoSpawnAttr.encode({
+    flags,
+    pgroup: block.pgroup ?? 0,
+    sigmask: block.sigmask ?? 0n,
+    sigdefault: block.sigdefault ?? 0n,
+    argc: block.argv.length,
+    envc: envp.length,
+    nactions: actions.length
+  });
+  const strings = [...block.argv, ...envp].map((text) => cstring(text));
+  const encoded = actions.flatMap((action) => {
+    const fixed = NuriteoSpawnAction.encode(spawnAction(action));
+    return action.kind === "open" || action.kind === "chdir" ? [fixed, cstring(action.path)] : [fixed];
+  });
+  return concat([head, ...strings, ...encoded]);
 }`;
 }
 
@@ -476,6 +621,7 @@ import type { FrameArg } from "../kernel-channel/frame.ts";
 import { inout, input, iovecIn, iovecOut, output } from "../kernel-channel/frame.ts";
 import type { CallSpec, Path, StructCodec, StructDecoder } from "./runtime.ts";
 import {
+  concat,
   cstr,
   cstring,
   encodeArray,
@@ -500,6 +646,10 @@ import {
 ${structs}
 
 ${offsets}
+
+${signalTs(table)}
+
+${spawnTs(table)}
 
 ${ioctlTs(table)}
 

@@ -38,7 +38,6 @@ type Exports = {
   readonly kernel_next_completion: () => number;
   readonly kernel_tick: () => number;
   readonly kernel_cancel: (task: number, slot: number) => number;
-  readonly kernel_interrupt: (task: number) => number;
   readonly kernel_create_process: (parent: number) => number;
   readonly kernel_create_thread: (sibling: number) => number;
   readonly kernel_enosys_counts: () => number;
@@ -54,7 +53,6 @@ const EXPORTED_FUNCTIONS = [
   "kernel_next_completion",
   "kernel_tick",
   "kernel_cancel",
-  "kernel_interrupt",
   "kernel_create_process",
   "kernel_create_thread",
   "kernel_enosys_counts",
@@ -172,10 +170,6 @@ export class KernelModule {
 
   cancel(task: number, slot: SlotNumber): boolean {
     return this.#exports.kernel_cancel(task, slot) !== 0;
-  }
-
-  interrupt(task: number): void {
-    this.#exports.kernel_interrupt(task);
   }
 
   createProcess(parent: number): number | undefined {

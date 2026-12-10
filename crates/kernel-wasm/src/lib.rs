@@ -150,17 +150,8 @@ pub extern "C" fn kernel_cancel(task: u32, slot: u32) -> u32 {
     with_driver(|driver| u32::from(driver.cancel(task, slot)))
 }
 
-/// Ends the waits of `task` as a signal would; returns how many replies wait.
-#[must_use]
-#[unsafe(no_mangle)]
-pub extern "C" fn kernel_interrupt(task: u32) -> u32 {
-    with_driver(|driver| {
-        driver.interrupt(task);
-        count(driver.pending())
-    })
-}
-
-/// Creates a child process of `parent`; returns its task id, or `0` when `parent` is unknown.
+/// Creates a child process of the process `parent` (`1` is init); returns its task id, or `0`
+/// when `parent` is not a live process.
 #[must_use]
 #[unsafe(no_mangle)]
 pub extern "C" fn kernel_create_process(parent: u32) -> u32 {

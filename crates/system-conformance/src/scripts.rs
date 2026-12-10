@@ -5,7 +5,10 @@ use system_core::abi::{Timespec, access, at, fcntl, open, rename, seek, utime};
 mod blocking;
 mod io;
 mod metadata;
+mod process;
+mod pty;
 mod readiness;
+mod signals;
 mod special;
 mod system;
 
@@ -96,6 +99,25 @@ const SCRIPTS: &[(&str, Builder)] = &[
         readiness::epoll_blocks_until_write,
     ),
     ("eventfd_counters", readiness::eventfd_counters),
+    ("exit_statuses", process::exit_statuses),
+    ("zombies_and_waitid", process::zombies_and_waitid),
+    ("wait_selectors", process::wait_selectors),
+    ("stop_and_continue", process::stop_and_continue),
+    ("reparenting", process::reparenting),
+    ("orphaned_stopped_group", process::orphaned_stopped_group),
+    ("groups_and_sessions", process::groups_and_sessions),
+    ("kill_targets", process::kill_targets),
+    ("sigchld_reports", process::sigchld_reports),
+    ("spawn_descriptors", process::spawn_descriptors),
+    ("sigpipe_kills_child", process::sigpipe_kills_child),
+    ("sigaction_rules", signals::sigaction_rules),
+    ("signal_masks", signals::signal_masks),
+    ("handler_order", signals::handler_order),
+    ("sigsuspend_and_altstack", signals::sigsuspend_and_altstack),
+    ("interrupted_calls", signals::interrupted_calls),
+    ("pty_line_discipline", pty::pty_line_discipline),
+    ("pty_job_control", pty::pty_job_control),
+    ("pty_session_hangup", pty::pty_session_hangup),
 ];
 
 /// Names of every hand-written script.

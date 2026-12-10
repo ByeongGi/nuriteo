@@ -1,6 +1,18 @@
 //! Scripts: sequences of raw syscalls with the comparison each step expects.
 
-use system_core::abi::{EpollEvent, FRAME_ARG_COUNT, Pollfd, Timespec, at, nr};
+use system_core::abi::{
+    EpollEvent, FRAME_ARG_COUNT, Pollfd, Sigaction, Siginfo, StackT, Timespec, at, nr,
+    signal as sig,
+};
+
+use crate::outcome::{Ids, Outcome};
+
+/// Pseudo-syscall number of a step that reports and clears the handler runs its process
+/// recorded; each runner answers it without a syscall.
+pub const DELIVERIES: u32 = 0x8f00;
+
+/// Handler address the virtual runner registers for [`Disposition::Record`].
+pub const HANDLER_TOKEN: u64 = 0x5157_0000;
 
 /// Which process a step runs in; `TaskLabel(0)` is the first process.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -44,18 +56,218 @@ pub enum Arg {
         /// Whether the kernel overwrites the buffer.
         inout: bool,
     },
+    /// The pid of the process `label` runs in.
+    Pid(TaskLabel),
+    /// Minus the pid of the process `label` runs in, naming the process group it leads.
+    Group(TaskLabel),
+    /// The thread id of `label`.
+    Tid(TaskLabel),
+    /// A `struct sigaction` passed by pointer.
+    Action(Action),
+    /// The child a spawn step creates; the only argument of [`sys::spawn`].
+    Spawn(Box<Spawn>),
+}
+
+/// What resolves step references and label ids into register values.
+#[derive(Debug, Clone, Copy)]
+pub struct Resolver<'r> {
+    /// Outcomes of the steps run so far.
+    pub earlier: &'r [Option<Outcome>],
+    /// Ids of the labels that exist so far.
+    pub ids: &'r Ids,
+}
+
+/// Where a signal goes under an [`Action`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Disposition {
+    /// `SIG_DFL`.
+    Default,
+    /// `SIG_IGN`.
+    Ignore,
+    /// A handler that records the signal number and `si_code` of each run.
+    Record,
+}
+
+/// A signal action as a script sets it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Action {
+    /// The disposition.
+    pub handler: Disposition,
+    /// `sa_flags`; [`Action::record`] adds `SA_SIGINFO`.
+    pub flags: u64,
+    /// `sa_mask`.
+    pub mask: u64,
+}
+
+impl Action {
+    /// `SIG_DFL` with no flags.
+    pub const DEFAULT: Self = Self {
+        handler: Disposition::Default,
+        flags: 0,
+        mask: 0,
+    };
+    /// `SIG_IGN` with no flags.
+    pub const IGNORE: Self = Self {
+        handler: Disposition::Ignore,
+        flags: 0,
+        mask: 0,
+    };
+
+    /// A recording handler with `SA_SIGINFO` and `flags`.
+    #[must_use]
+    pub fn record(flags: u32) -> Self {
+        Self {
+            handler: Disposition::Record,
+            flags: u64::from(flags | sig::SA_SIGINFO),
+            mask: 0,
+        }
+    }
+
+    /// The same action with `sa_mask` set to `mask`.
+    #[must_use]
+    pub fn masking(self, mask: u64) -> Self {
+        Self { mask, ..self }
+    }
+
+    /// The `struct sigaction` bytes, with `record` as the address of a recording handler.
+    #[must_use]
+    pub fn encode(&self, record: u64) -> Vec<u8> {
+        let mut bytes = vec![0; Sigaction::SIZE];
+        Sigaction {
+            sa_handler: match self.handler {
+                Disposition::Default => 0,
+                Disposition::Ignore => 1,
+                Disposition::Record => record,
+            },
+            sa_flags: self.flags,
+            sa_restorer: 0,
+            sa_mask: self.mask,
+        }
+        .encode(&mut bytes);
+        bytes
+    }
+}
+
+/// A `posix_spawn` file action; descriptors are integer arguments.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FileAction {
+    /// `addclose`.
+    Close(Arg),
+    /// `adddup2`.
+    Dup2 {
+        /// Source descriptor.
+        from: Arg,
+        /// Target descriptor.
+        to: Arg,
+    },
+    /// `addopen`.
+    Open {
+        /// Target descriptor.
+        fd: Arg,
+        /// Path, relative to the child's working directory.
+        path: Vec<u8>,
+        /// Open flags.
+        flags: u32,
+        /// Creation mode.
+        mode: u32,
+    },
+    /// `addchdir_np`.
+    Chdir(Vec<u8>),
+    /// `addfchdir_np`.
+    Fchdir(Arg),
+}
+
+/// A child process a spawn step creates, which then runs the steps of `child`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Spawn {
+    /// The label of the new process.
+    pub child: TaskLabel,
+    /// `POSIX_SPAWN_SETPGROUP` with this process group.
+    pub pgroup: Option<Arg>,
+    /// `POSIX_SPAWN_SETSID`.
+    pub setsid: bool,
+    /// `POSIX_SPAWN_SETSIGMASK` with this mask.
+    pub sigmask: Option<u64>,
+    /// `POSIX_SPAWN_SETSIGDEF` with this set.
+    pub sigdefault: Option<u64>,
+    /// File actions, in order.
+    pub actions: Vec<FileAction>,
+}
+
+impl Spawn {
+    /// A child with the spawning task's attributes and descriptors.
+    #[must_use]
+    pub fn new(child: TaskLabel) -> Self {
+        Self {
+            child,
+            pgroup: None,
+            setsid: false,
+            sigmask: None,
+            sigdefault: None,
+            actions: Vec::new(),
+        }
+    }
+
+    /// Puts the child in process group `pgroup`; `Arg::Int(0)` makes it a leader.
+    #[must_use]
+    pub fn pgroup(mut self, pgroup: Arg) -> Self {
+        self.pgroup = Some(pgroup);
+        self
+    }
+
+    /// Starts a new session in the child.
+    #[must_use]
+    pub fn setsid(mut self) -> Self {
+        self.setsid = true;
+        self
+    }
+
+    /// Sets the child's signal mask.
+    #[must_use]
+    pub fn sigmask(mut self, mask: u64) -> Self {
+        self.sigmask = Some(mask);
+        self
+    }
+
+    /// Resets the signals in `set` to `SIG_DFL` in the child.
+    #[must_use]
+    pub fn sigdefault(mut self, set: u64) -> Self {
+        self.sigdefault = Some(set);
+        self
+    }
+
+    /// Appends a file action.
+    #[must_use]
+    pub fn action(mut self, action: FileAction) -> Self {
+        self.actions.push(action);
+        self
+    }
+}
+
+/// The signal set holding `signals`, as a mask word.
+#[must_use]
+pub fn sigset(signals: &[u32]) -> u64 {
+    signals
+        .iter()
+        .fold(0, |set, signal| set | 1 << (signal - 1))
 }
 
 impl Arg {
-    /// The register value of an integer argument, given the outcomes of earlier steps.
+    /// The register value of an integer argument.
     ///
     /// # Panics
     ///
-    /// Panics when the argument is a pointer or names a step that has not run.
+    /// Panics when the argument is a pointer or names a step or label that has not run.
     #[must_use]
-    pub fn scalar(&self, earlier: &[Option<crate::outcome::Outcome>]) -> i64 {
+    pub fn scalar(&self, resolver: &Resolver<'_>) -> i64 {
+        let id = |label: TaskLabel| {
+            resolver
+                .ids
+                .get(label)
+                .unwrap_or_else(|| panic!("{label:?} has no process yet"))
+        };
         let outcome = |step: usize| {
-            earlier[step]
+            resolver.earlier[step]
                 .as_ref()
                 .unwrap_or_else(|| panic!("step {step} has not returned"))
         };
@@ -68,6 +280,9 @@ impl Arg {
                     i64::from(i32::from_le_bytes(bytes.try_into().expect("4 bytes")))
                 })
             }
+            Self::Pid(label) => id(*label).pid,
+            Self::Group(label) => -id(*label).pid,
+            Self::Tid(label) => id(*label).tid,
             other => panic!("{other:?} is not an integer argument"),
         }
     }
@@ -78,14 +293,14 @@ impl Arg {
     ///
     /// Panics when `self` is not a template.
     #[must_use]
-    pub fn fill(&self, earlier: &[Option<crate::outcome::Outcome>]) -> Vec<u8> {
+    pub fn fill(&self, resolver: &Resolver<'_>) -> Vec<u8> {
         let Self::Template { bytes, fields, .. } = self else {
             panic!("{self:?} is not a template");
         };
         let mut bytes = bytes.clone();
         for (at, arg) in fields {
             let value =
-                u32::try_from(arg.scalar(earlier) & 0xffff_ffff).expect("masked to 32 bits");
+                u32::try_from(arg.scalar(resolver) & 0xffff_ffff).expect("masked to 32 bits");
             bytes[*at..*at + 4].copy_from_slice(&value.to_le_bytes());
         }
         bytes
@@ -781,6 +996,153 @@ pub mod sys {
     #[must_use]
     pub fn write_u64(fd: Arg, value: u64) -> Call {
         write(fd, &value.to_le_bytes())
+    }
+    /// `getppid`.
+    #[must_use]
+    pub fn getppid() -> Call {
+        call(nr::GETPPID, [])
+    }
+    /// `gettid`.
+    #[must_use]
+    pub fn gettid() -> Call {
+        call(nr::GETTID, [])
+    }
+    /// `getpgid`.
+    #[must_use]
+    pub fn getpgid(pid: Arg) -> Call {
+        call(nr::GETPGID, [pid])
+    }
+    /// `setpgid`.
+    #[must_use]
+    pub fn setpgid(pid: Arg, pgid: Arg) -> Call {
+        call(nr::SETPGID, [pid, pgid])
+    }
+    /// `getsid`.
+    #[must_use]
+    pub fn getsid(pid: Arg) -> Call {
+        call(nr::GETSID, [pid])
+    }
+    /// `setsid`.
+    #[must_use]
+    pub fn setsid() -> Call {
+        call(nr::SETSID, [])
+    }
+    /// `kill`.
+    #[must_use]
+    pub fn kill(pid: Arg, signal: u32) -> Call {
+        call(nr::KILL, [pid, int(signal)])
+    }
+    /// `tkill`.
+    #[must_use]
+    pub fn tkill(tid: Arg, signal: u32) -> Call {
+        call(nr::TKILL, [tid, int(signal)])
+    }
+    /// `tgkill`.
+    #[must_use]
+    pub fn tgkill(tgid: Arg, tid: Arg, signal: u32) -> Call {
+        call(nr::TGKILL, [tgid, tid, int(signal)])
+    }
+    /// `exit`, which ends the calling thread.
+    #[must_use]
+    pub fn exit(code: i64) -> Call {
+        call(nr::EXIT, [int(code)])
+    }
+    /// `exit_group`.
+    #[must_use]
+    pub fn exit_group(code: i64) -> Call {
+        call(nr::EXIT_GROUP, [int(code)])
+    }
+    /// `wait4` with room for the status word and no `rusage`.
+    #[must_use]
+    pub fn wait4(pid: Arg, options: u32) -> Call {
+        call(nr::WAIT4, [pid, Arg::Out(4), int(options), Arg::Null])
+    }
+    /// `waitid` with room for the `siginfo` and no `rusage`.
+    #[must_use]
+    pub fn waitid(idtype: u32, id: Arg, options: u32) -> Call {
+        call(
+            nr::WAITID,
+            [
+                int(idtype),
+                id,
+                Arg::Out(Siginfo::SIZE),
+                int(options),
+                Arg::Null,
+            ],
+        )
+    }
+    /// `rt_sigaction`; `act` of `None` and `old` of false pass null pointers.
+    #[must_use]
+    pub fn sigaction(signal: u32, act: Option<Action>, old: bool) -> Call {
+        let act = act.map_or(Arg::Null, Arg::Action);
+        let old = if old {
+            Arg::Out(Sigaction::SIZE)
+        } else {
+            Arg::Null
+        };
+        call(nr::RT_SIGACTION, [int(signal), act, old, int(8)])
+    }
+    /// `rt_sigprocmask`; `set` of `None` passes a null pointer.
+    #[must_use]
+    pub fn sigprocmask(how: u32, set: Option<u64>) -> Call {
+        let set = set.map_or(Arg::Null, |set| Arg::In(set.to_le_bytes().to_vec()));
+        call(nr::RT_SIGPROCMASK, [int(how), set, Arg::Out(8), int(8)])
+    }
+    /// `rt_sigpending`.
+    #[must_use]
+    pub fn sigpending() -> Call {
+        call(nr::RT_SIGPENDING, [Arg::Out(8), int(8)])
+    }
+    /// `rt_sigsuspend`.
+    #[must_use]
+    pub fn sigsuspend(mask: u64) -> Call {
+        call(
+            nr::RT_SIGSUSPEND,
+            [Arg::In(mask.to_le_bytes().to_vec()), int(8)],
+        )
+    }
+    /// `rt_sigtimedwait`; `timeout` of `None` waits forever.
+    #[must_use]
+    pub fn sigtimedwait(set: u64, timeout: Option<i64>) -> Call {
+        let timeout = timeout.map_or(Arg::Null, timespec);
+        call(
+            nr::RT_SIGTIMEDWAIT,
+            [
+                Arg::In(set.to_le_bytes().to_vec()),
+                Arg::Out(Siginfo::SIZE),
+                timeout,
+                int(8),
+            ],
+        )
+    }
+    /// `sigaltstack`; `ss` of `None` passes a null pointer.
+    #[must_use]
+    pub fn sigaltstack(ss: Option<StackT>) -> Call {
+        let ss = ss.map_or(Arg::Null, |ss| {
+            let mut bytes = vec![0; StackT::SIZE];
+            ss.encode(&mut bytes);
+            Arg::In(bytes)
+        });
+        call(nr::SIGALTSTACK, [ss, Arg::Out(StackT::SIZE)])
+    }
+    /// Creates a child process that runs the steps of `spawn.child`.
+    #[must_use]
+    pub fn spawn(spawn: Spawn) -> Call {
+        call(nr::NURITEO_SPAWN, [Arg::Spawn(Box::new(spawn))])
+    }
+    /// Reports and clears the handler runs the calling process recorded.
+    #[must_use]
+    pub fn deliveries() -> Call {
+        call(DELIVERIES, [])
+    }
+    /// An `int` passed by pointer, such as a `TIOCSPGRP` argument.
+    #[must_use]
+    pub fn int_ptr(value: Arg) -> Arg {
+        Arg::Template {
+            bytes: vec![0; 4],
+            fields: vec![(0, value)],
+            inout: false,
+        }
     }
     /// Any syscall by number with integer arguments.
     #[must_use]

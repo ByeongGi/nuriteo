@@ -3,6 +3,7 @@
 pub(crate) mod epoll;
 pub(crate) mod eventfd;
 pub(crate) mod pipe;
+pub(crate) mod pty;
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -13,6 +14,7 @@ use crate::wait::{Queues, WaitKey};
 use epoll::Epoll;
 use eventfd::EventFd;
 use pipe::{End, Pipe};
+use pty::Pty;
 
 /// What `poll` reports for files without a poll operation, as Linux `DEFAULT_POLLMASK`.
 const ALWAYS_READY: u32 = bits::EPOLLIN | bits::EPOLLOUT | bits::EPOLLRDNORM | bits::EPOLLWRNORM;
@@ -55,12 +57,19 @@ pub(crate) enum FileKind {
     PipeWrite(Rc<RefCell<Pipe>>),
     Epoll(Rc<RefCell<Epoll>>),
     EventFd(Rc<RefCell<EventFd>>),
+    /// A pty master, opened through the `/dev/ptmx` inode.
+    PtyMaster(Rc<RefCell<Pty>>, InodeId),
+    /// A pty slave, opened through `/dev/pts/N` or `/dev/tty`.
+    PtySlave(Rc<RefCell<Pty>>, InodeId),
 }
 
 impl FileKind {
     pub(crate) fn vnode(&self) -> Vnode {
         match self {
-            Self::Regular(id) | Self::Device(id, _) => Vnode::Inode(*id),
+            Self::Regular(id)
+            | Self::Device(id, _)
+            | Self::PtyMaster(_, id)
+            | Self::PtySlave(_, id) => Vnode::Inode(*id),
             Self::Directory(node) | Self::Path(node) => *node,
             Self::Proc(node, _) => Vnode::Proc(*node),
             Self::PipeRead(pipe) | Self::PipeWrite(pipe) => {
@@ -77,6 +86,8 @@ impl FileKind {
             Self::PipeRead(pipe) => pipe.borrow().poll(End::Read),
             Self::PipeWrite(pipe) => pipe.borrow().poll(End::Write),
             Self::EventFd(eventfd) => eventfd.borrow().poll(),
+            Self::PtyMaster(pty, _) => pty.borrow().master_poll(),
+            Self::PtySlave(pty, _) => pty.borrow().slave_poll(),
             Self::Epoll(epoll) if epoll.borrow().ready() => bits::EPOLLIN | bits::EPOLLRDNORM,
             Self::Epoll(_) => 0,
             Self::Regular(_)
@@ -115,6 +126,8 @@ impl FileKind {
             Self::PipeRead(pipe) | Self::PipeWrite(pipe) => Some(pipe.borrow().queues),
             Self::EventFd(eventfd) => Some(eventfd.borrow().queues),
             Self::Epoll(epoll) => Some(epoll.borrow().queues),
+            Self::PtyMaster(pty, _) => Some(pty.borrow().master_queues),
+            Self::PtySlave(pty, _) => Some(pty.borrow().slave_queues),
             Self::Regular(_)
             | Self::Directory(_)
             | Self::Device(..)
@@ -128,7 +141,12 @@ impl FileKind {
     pub(crate) fn seekable(&self) -> bool {
         !matches!(
             self,
-            Self::PipeRead(_) | Self::PipeWrite(_) | Self::Epoll(_) | Self::EventFd(_)
+            Self::PipeRead(_)
+                | Self::PipeWrite(_)
+                | Self::Epoll(_)
+                | Self::EventFd(_)
+                | Self::PtyMaster(..)
+                | Self::PtySlave(..)
         )
     }
 }
@@ -153,10 +171,17 @@ impl OpenFile {
 }
 
 /// Drops one reference to an open file description, closing it when it was the last.
-pub(crate) fn release(file: Rc<OpenFile>, vfs: &mut Vfs, woken: &mut Vec<WaitKey>) {
+///
+/// Returns the pty whose last master closed: its session must be hung up.
+pub(crate) fn release(
+    file: Rc<OpenFile>,
+    vfs: &mut Vfs,
+    woken: &mut Vec<WaitKey>,
+) -> Option<Rc<RefCell<Pty>>> {
     let Ok(file) = Rc::try_unwrap(file) else {
-        return;
+        return None;
     };
+    let mut hangup = None;
     match &file.kind {
         FileKind::PipeRead(pipe) => {
             let mut pipe = pipe.borrow_mut();
@@ -168,6 +193,24 @@ pub(crate) fn release(file: Rc<OpenFile>, vfs: &mut Vfs, woken: &mut Vec<WaitKey
             pipe.writers -= 1;
             pipe.queues.wake_all(woken);
         }
+        FileKind::PtyMaster(pty, _) => {
+            let mut inner = pty.borrow_mut();
+            inner.masters -= 1;
+            if inner.masters == 0 {
+                inner.hung_up = true;
+                inner.slave_queues.wake_all(woken);
+                vfs.remove_pty(inner.index);
+                hangup = Some(Rc::clone(pty));
+            }
+        }
+        FileKind::PtySlave(pty, _) => {
+            let mut inner = pty.borrow_mut();
+            inner.slaves -= 1;
+            if inner.slaves == 0 {
+                inner.slave_closed = true;
+                inner.master_queues.wake_all(woken);
+            }
+        }
         FileKind::Regular(_)
         | FileKind::Directory(_)
         | FileKind::Device(..)
@@ -177,6 +220,7 @@ pub(crate) fn release(file: Rc<OpenFile>, vfs: &mut Vfs, woken: &mut Vec<WaitKey
         | FileKind::EventFd(_) => {}
     }
     vfs.release(file.kind.vnode());
+    hangup
 }
 
 #[derive(Debug, Clone)]
@@ -186,7 +230,7 @@ pub(crate) struct FdEntry {
 }
 
 /// Descriptor slots; allocation always takes the lowest free number.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct FdTable {
     slots: Vec<Option<FdEntry>>,
 }
@@ -212,6 +256,18 @@ impl FdTable {
             let fd = Fd::new(u32::try_from(slot).expect("slots stay below RLIMIT_NOFILE"));
             entry.as_ref().map(|entry| (fd, entry))
         })
+    }
+
+    /// Every open descriptor with its entry, in ascending order, emptying the table.
+    pub(crate) fn into_entries(self) -> Vec<(Fd, FdEntry)> {
+        self.slots
+            .into_iter()
+            .enumerate()
+            .filter_map(|(slot, entry)| {
+                let fd = Fd::new(u32::try_from(slot).expect("slots stay below RLIMIT_NOFILE"));
+                entry.map(|entry| (fd, entry))
+            })
+            .collect()
     }
 
     /// Places `entry` at the lowest free descriptor not below `min` and below `limit`.

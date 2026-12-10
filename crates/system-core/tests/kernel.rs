@@ -6,19 +6,18 @@ mod common;
 
 use common::{call, errno, openat};
 use system_core::abi::{Errno, FrameBuilder, at, decode_request, nr, open};
-use system_core::host::TestHost;
-use system_core::{Kernel, ProcessImage, TaskId};
+use system_core::{Pid, ProcessImage};
 
 #[test]
 fn decode_ignores_unknown_open_flags_and_rejects_create_directory() {
-    let mut kernel = Kernel::new(TestHost::default());
+    let (mut kernel, task) = common::boot_first();
     let unknown = openat("/tmp/x", open::O_CREAT | open::O_RDWR | 0x8000_0000, 0o644);
-    let (fd, _) = call(&mut kernel, TaskId::INIT, &unknown);
+    let (fd, _) = call(&mut kernel, task, &unknown);
     assert_eq!(fd, 0, "Linux openat clears unknown bits");
     let mut getfl = FrameBuilder::new(nr::FCNTL, 1);
     getfl.arg(0, fd).arg(1, 3);
     assert_eq!(
-        call(&mut kernel, TaskId::INIT, &getfl).0,
+        call(&mut kernel, task, &getfl).0,
         i64::from(open::O_RDWR | open::O_LARGEFILE),
         "unknown bits are not kept on the open file"
     );
@@ -62,13 +61,13 @@ fn decode_rejects_a_frame_with_another_abi_version() {
 
 #[test]
 fn unimplemented_calls_return_enosys_and_are_counted() {
-    let mut kernel = Kernel::new(TestHost::default());
+    let (mut kernel, task) = common::boot_first();
     for _ in 0..3 {
-        let (ret, _) = call(&mut kernel, TaskId::INIT, &FrameBuilder::new(nr::ACCT, 1));
+        let (ret, _) = call(&mut kernel, task, &FrameBuilder::new(nr::ACCT, 1));
         assert_eq!(ret, errno(Errno::ENOSYS));
     }
     assert_eq!(
-        call(&mut kernel, TaskId::INIT, &FrameBuilder::new(9999, 1)).0,
+        call(&mut kernel, task, &FrameBuilder::new(9999, 1)).0,
         errno(Errno::ENOSYS)
     );
     let counts: Vec<(u32, u64)> = kernel.enosys_counts().collect();
@@ -77,13 +76,13 @@ fn unimplemented_calls_return_enosys_and_are_counted() {
 
 #[test]
 fn processes_have_separate_descriptor_tables_and_umasks() {
-    let mut kernel = Kernel::new(TestHost::default());
+    let (mut kernel, task) = common::boot_first();
     let child = kernel
-        .create_process(TaskId::INIT, ProcessImage::default())
+        .create_process(Pid::INIT, ProcessImage::default())
         .expect("init exists");
     let (fd, _) = call(
         &mut kernel,
-        TaskId::INIT,
+        task,
         &openat("/tmp/f", open::O_CREAT | open::O_WRONLY, 0o644),
     );
     assert_eq!(fd, 0);
@@ -94,37 +93,37 @@ fn processes_have_separate_descriptor_tables_and_umasks() {
     let mut umask = FrameBuilder::new(nr::UMASK, 1);
     umask.arg(0, 0o077);
     assert_eq!(call(&mut kernel, child, &umask).0, 0o022);
-    assert_eq!(call(&mut kernel, TaskId::INIT, &umask).0, 0o022);
+    assert_eq!(call(&mut kernel, task, &umask).0, 0o022);
     assert_eq!(call(&mut kernel, child, &umask).0, 0o077);
 
     let (pid, _) = call(&mut kernel, child, &FrameBuilder::new(nr::GETPID, 1));
     assert_eq!(pid, i64::from(child.as_u32()));
     assert!(
         kernel
-            .create_process(TaskId::INIT, ProcessImage::default())
+            .create_process(Pid::INIT, ProcessImage::default())
             .is_some()
     );
 }
 
 #[test]
 fn unlinked_file_stays_readable_until_the_last_descriptor_closes() {
-    let mut kernel = Kernel::new(TestHost::default());
+    let (mut kernel, task) = common::boot_first();
     let (fd, _) = call(
         &mut kernel,
-        TaskId::INIT,
+        task,
         &openat("/tmp/f", open::O_CREAT | open::O_RDWR, 0o644),
     );
     let mut write = FrameBuilder::new(nr::WRITE, 1);
     write.arg(0, fd).input(1, b"kept").arg(2, 4);
-    assert_eq!(call(&mut kernel, TaskId::INIT, &write).0, 4);
+    assert_eq!(call(&mut kernel, task, &write).0, 4);
     let mut unlink = FrameBuilder::new(nr::UNLINKAT, 1);
     unlink
         .arg(0, i64::from(at::AT_FDCWD))
         .input(1, b"/tmp/f\0")
         .arg(2, 0);
-    assert_eq!(call(&mut kernel, TaskId::INIT, &unlink).0, 0);
+    assert_eq!(call(&mut kernel, task, &unlink).0, 0);
     let mut pread = FrameBuilder::new(nr::PREAD64, 1);
     pread.arg(0, fd).output(1, 8).arg(2, 8).arg(3, 0);
-    let (n, out) = call(&mut kernel, TaskId::INIT, &pread);
+    let (n, out) = call(&mut kernel, task, &pread);
     assert_eq!((n, &out[..4]), (4, b"kept".as_slice()));
 }

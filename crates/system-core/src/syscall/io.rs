@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use super::{Cx, SysResult, count};
+use super::{CallResult, Cx, SysResult, count};
 use crate::abi::{Cloexec, Errno, Fd, IoctlRequest, OpenFlags, Whence, open};
 use crate::file::{Device, FileKind, OpenFile};
 use crate::vfs::{Backing, FileType, Fs, Node, Vnode};
@@ -72,6 +72,7 @@ impl Cx<'_> {
             FileKind::Directory(_) => return Err(Errno::EISDIR),
             FileKind::Path(_) => return Err(Errno::EBADF),
             FileKind::Epoll(_) => return Err(Errno::EINVAL),
+            FileKind::PtyMaster(..) | FileKind::PtySlave(..) => return Err(Errno::EAGAIN),
             FileKind::PipeRead(_) | FileKind::PipeWrite(_) | FileKind::EventFd(_) => {
                 unreachable!("pipes and eventfds read through read_blocking")
             }
@@ -137,7 +138,9 @@ impl Cx<'_> {
             | FileKind::Path(_)
             | FileKind::PipeRead(_)
             | FileKind::PipeWrite(_)
-            | FileKind::EventFd(_) => {
+            | FileKind::EventFd(_)
+            | FileKind::PtyMaster(..)
+            | FileKind::PtySlave(..) => {
                 unreachable!("only regular files, devices, and epoll reach write_at")
             }
         };
@@ -194,7 +197,9 @@ impl Cx<'_> {
                 FileKind::PipeRead(_)
                 | FileKind::PipeWrite(_)
                 | FileKind::Epoll(_)
-                | FileKind::EventFd(_),
+                | FileKind::EventFd(_)
+                | FileKind::PtyMaster(..)
+                | FileKind::PtySlave(..),
                 _,
             ) => unreachable!("checked by seekable"),
         };
@@ -216,6 +221,8 @@ impl Cx<'_> {
                     if !matches!(
                         file.kind,
                         FileKind::Device(_, Device::Random | Device::Urandom)
+                            | FileKind::PtyMaster(..)
+                            | FileKind::PtySlave(..)
                     ) {
                         return Err(Errno::ENOTTY);
                     }
@@ -239,7 +246,27 @@ impl Cx<'_> {
             {
                 out.copy_from_slice(&(attr.blocks * 512).to_le_bytes());
             }
-            IoctlRequest::Fionread(_) | IoctlRequest::Fioqsize(_) | IoctlRequest::Other { .. } => {
+            IoctlRequest::Fionread(_)
+            | IoctlRequest::Fioqsize(_)
+            | IoctlRequest::Other { .. }
+            | IoctlRequest::Tcgets(_)
+            | IoctlRequest::Tcsets(_)
+            | IoctlRequest::Tcsetsw(_)
+            | IoctlRequest::Tcsetsf(_)
+            | IoctlRequest::Tiocgwinsz(_)
+            | IoctlRequest::Tiocswinsz(_)
+            | IoctlRequest::Tiocgpgrp(_)
+            | IoctlRequest::Tiocspgrp(_)
+            | IoctlRequest::Tiocgsid(_)
+            | IoctlRequest::Tiocgptn(_)
+            | IoctlRequest::Tiocsptlck(_)
+            | IoctlRequest::Tiocoutq(_)
+            | IoctlRequest::Tiocsctty(_)
+            | IoctlRequest::Tiocnotty
+            | IoctlRequest::Tiocgptpeer(_)
+            | IoctlRequest::Tcflsh(_)
+            | IoctlRequest::Tcsbrk(_)
+            | IoctlRequest::Tcxonc(_) => {
                 return Err(
                     if matches!(
                         file.kind,
@@ -255,6 +282,22 @@ impl Cx<'_> {
         Ok(0)
     }
 
+    /// `ioctl`: terminal requests on a pty may wait for job control; the rest finish at once.
+    pub(super) fn ioctl_blocking(&mut self, fd: Fd, request: IoctlRequest<'_>) -> CallResult {
+        let file = self.file(fd)?;
+        let generic = matches!(
+            request,
+            IoctlRequest::Fioclex
+                | IoctlRequest::Fionclex
+                | IoctlRequest::Fionbio(_)
+                | IoctlRequest::Fioasync(_)
+        );
+        if !generic && matches!(file.kind, FileKind::PtyMaster(..) | FileKind::PtySlave(..)) {
+            return self.tty_ioctl(&file, request);
+        }
+        Ok(self.ioctl(fd, request)?)
+    }
+
     pub(super) fn fsync(&mut self, fd: Fd) -> SysResult {
         let file = self.file(fd)?;
         let node = match file.kind {
@@ -267,7 +310,9 @@ impl Cx<'_> {
             | FileKind::PipeRead(_)
             | FileKind::PipeWrite(_)
             | FileKind::Epoll(_)
-            | FileKind::EventFd(_) => return Err(Errno::EINVAL),
+            | FileKind::EventFd(_)
+            | FileKind::PtyMaster(..)
+            | FileKind::PtySlave(..) => return Err(Errno::EINVAL),
         };
         let mount = self.vfs.mount_of(node);
         if self.vfs.mount_entry(mount).fs == Fs::Memfs(Backing::Storage) {

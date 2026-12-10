@@ -6,20 +6,25 @@ mod path;
 mod pipe;
 mod poll;
 mod process;
+mod signal;
+mod spawn;
 mod stat;
 mod system;
 mod time;
+mod tty;
 
 use std::cell::Cell;
 use std::rc::Rc;
 
+use crate::abi::nr;
 use crate::abi::{Cloexec, DirFd, Errno, Fd, OpenFlags, Syscall, Timespec, open};
-use crate::file::{self, FdEntry, FileKind, OpenFile};
+use crate::file::{FdEntry, FileKind, OpenFile};
 use crate::host::Host;
 use crate::kernel::Kernel;
-use crate::task::{Cred, Pid, Process, TaskId, Tasks};
+use crate::task::control::Sys;
+use crate::task::{Cred, Pid, Process, Task, TaskId, Tasks};
 use crate::vfs::{Backing, Follow, Fs, Parent, SystemInfo, Vfs, Vnode, Walker};
-use crate::wait::{CallState, WaitKey};
+use crate::wait::{CallState, WaitKey, WaitQueues};
 
 /// The result of a handler that cannot block.
 type SysResult = Result<i64, Errno>;
@@ -56,6 +61,7 @@ pub(crate) fn dispatch(
         vfs,
         host,
         next_id,
+        waits,
         ..
     } = kernel;
     let pid = tasks.pid_of(task).ok_or(Errno::ESRCH)?;
@@ -65,6 +71,7 @@ pub(crate) fn dispatch(
         tasks,
         vfs,
         host: host.as_mut(),
+        waits,
         next_id,
         state,
         woken,
@@ -84,16 +91,25 @@ pub(crate) fn dispatch(
             }
             cx.write_blocking(a.fd, &a.iov)
         }
-        Syscall::EpollPwait(a) => {
-            cx.epoll_wait(a.epfd, a.events, a.maxevents, poll::millis(a.timeout))
-        }
+        Syscall::EpollPwait(a) => cx.epoll_wait(
+            a.epfd,
+            a.events,
+            a.maxevents,
+            poll::millis(a.timeout),
+            a.sigmask,
+        ),
         Syscall::EpollPwait2(a) => match a.timeout.map(crate::time::valid).transpose() {
-            Ok(timeout) => cx.epoll_wait(a.epfd, a.events, a.maxevents, timeout),
+            Ok(timeout) => cx.epoll_wait(a.epfd, a.events, a.maxevents, timeout, a.sigmask),
             Err(errno) => Err(Stop::Fail(errno)),
         },
-        Syscall::Ppoll(a) => cx.ppoll(a.fds, a.nfds, a.tmo_p),
+        Syscall::Ppoll(a) => cx.ppoll(a.fds, a.nfds, a.tmo_p, a.sigmask),
         Syscall::Nanosleep(a) => cx.nanosleep(a.req, a.rem),
         Syscall::ClockNanosleep(a) => cx.clock_nanosleep(a.clockid, a.flags, a.req, a.rem),
+        Syscall::Ioctl(a) => cx.ioctl_blocking(a.fd, a.request),
+        Syscall::Wait4(a) => cx.wait4(a.pid, a.wstatus, a.options, a.rusage),
+        Syscall::Waitid(a) => cx.waitid(a.idtype, a.id, a.infop, a.options, a.rusage),
+        Syscall::RtSigsuspend(a) => cx.sigsuspend(a.mask, a.sigsetsize),
+        Syscall::RtSigtimedwait(a) => cx.sigtimedwait(a.set, a.info, a.timeout, a.sigsetsize),
         call => cx.immediate(call).map_err(Stop::Fail),
     }
 }
@@ -111,7 +127,6 @@ impl Cx<'_> {
             Syscall::Pwrite64(a) => cx.writev(a.fd, &[a.buf], Some(a.offset)),
             Syscall::Pwritev(a) => cx.writev(a.fd, &a.iov, Some(a.offset)),
             Syscall::Lseek(a) => cx.lseek(a.fd, a.offset, a.whence),
-            Syscall::Ioctl(a) => cx.ioctl(a.fd, a.request),
             Syscall::Fsync(a) => cx.fsync(a.fd),
             Syscall::Fdatasync(a) => cx.fsync(a.fd),
             Syscall::Fstat(a) => cx.fstat(a.fd, a.statbuf),
@@ -163,8 +178,29 @@ impl Cx<'_> {
             Syscall::Eventfd2(a) => cx.eventfd2(a.initval, a.flags),
             Syscall::EpollCreate1(a) => cx.epoll_create1(a.flags),
             Syscall::EpollCtl(a) => cx.epoll_ctl(a.epfd, a.op, a.fd, a.event),
+            Syscall::Exit(a) => cx.exit_thread(a.status),
+            Syscall::ExitGroup(a) => cx.exit_group(a.status),
+            Syscall::SetTidAddress => Ok(i64::from(cx.task.as_u32())),
+            Syscall::Getpgid(a) => cx.getpgid(a.pid),
+            Syscall::Setpgid(a) => cx.setpgid(a.pid, a.pgid),
+            Syscall::Getsid(a) => cx.getsid(a.pid),
+            Syscall::Setsid => cx.setsid(),
+            Syscall::Kill(a) => cx.kill(a.pid, a.sig),
+            Syscall::Tkill(a) => cx.tgkill(None, a.tid, a.sig),
+            Syscall::Tgkill(a) => cx.tgkill(Some(a.tgid), a.tid, a.sig),
+            Syscall::RtSigaction(a) => cx.sigaction(a.sig, a.act, a.oact, a.sigsetsize),
+            Syscall::RtSigprocmask(a) => cx.sigprocmask(a.how, a.set, a.oset, a.sigsetsize),
+            Syscall::RtSigpending(a) => cx.sigpending(a.set, a.sigsetsize),
+            Syscall::Sigaltstack(a) => cx.sigaltstack(a.ss, a.old_ss),
+            Syscall::NuriteoSigtake(a) => cx.sigtake(a.info),
+            Syscall::NuriteoSpawn(a) => cx.spawn(a),
             Syscall::Unimplemented(_) => Err(Errno::ENOSYS),
-            Syscall::Read(_)
+            Syscall::Ioctl(_)
+            | Syscall::Wait4(_)
+            | Syscall::Waitid(_)
+            | Syscall::RtSigsuspend(_)
+            | Syscall::RtSigtimedwait(_)
+            | Syscall::Read(_)
             | Syscall::Readv(_)
             | Syscall::Write(_)
             | Syscall::Writev(_)
@@ -186,6 +222,7 @@ struct Cx<'k> {
     tasks: &'k mut Tasks,
     vfs: &'k mut Vfs,
     host: &'k mut dyn Host,
+    waits: &'k mut WaitQueues,
     next_id: &'k mut u64,
     state: &'k mut CallState,
     woken: &'k mut Vec<WaitKey>,
@@ -194,6 +231,25 @@ struct Cx<'k> {
 impl Cx<'_> {
     fn now(&self) -> Timespec {
         self.host.now()
+    }
+
+    fn sys(&mut self) -> Sys<'_> {
+        Sys {
+            tasks: self.tasks,
+            vfs: self.vfs,
+            host: self.host,
+            waits: self.waits,
+        }
+    }
+
+    fn me(&self) -> &Task {
+        self.tasks.task(self.task).expect("the calling task exists")
+    }
+
+    fn me_mut(&mut self) -> &mut Task {
+        self.tasks
+            .task_mut(self.task)
+            .expect("the calling task exists")
     }
 
     fn proc(&self) -> &Process {
@@ -353,7 +409,7 @@ impl Cx<'_> {
 
     /// Drops one descriptor's share of an open file, closing the file on the last share.
     fn release(&mut self, entry: FdEntry) {
-        file::release(entry.file, self.vfs, self.woken);
+        self.sys().release(entry.file);
     }
 
     fn set_cwd(&mut self, dir: Vnode) {
@@ -375,6 +431,16 @@ fn nonempty(path: &[u8]) -> Result<&[u8], Errno> {
     } else {
         Ok(path)
     }
+}
+
+/// Whether Linux restarts the call after a handler with `SA_RESTART`: it returns
+/// `-ERESTARTSYS` when interrupted. `ppoll`, `epoll_pwait`, the sleeps, and the signal waits
+/// return `EINTR` instead.
+pub(crate) fn restartable(number: u32) -> bool {
+    matches!(
+        number,
+        nr::READ | nr::READV | nr::WRITE | nr::WRITEV | nr::WAIT4 | nr::WAITID | nr::IOCTL
+    )
 }
 
 fn count(n: usize) -> i64 {

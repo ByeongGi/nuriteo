@@ -10,7 +10,7 @@ use system_core::abi::{
     Errno, FrameBuilder, Stat, Statfs, Statx, at, dirent, magic, nr, open, rename, statx,
 };
 use system_core::host::TestHost;
-use system_core::{ProcessImage, TaskId};
+use system_core::{Pid, ProcessImage};
 
 fn stat(session: &mut Session, path: &str, flags: u32) -> Result<Stat, i64> {
     let mut builder = FrameBuilder::new(nr::NEWFSTATAT, 1);
@@ -176,7 +176,11 @@ fn mounts_have_their_own_devices_and_cross_on_dotdot() {
     let mut getcwd = FrameBuilder::new(nr::GETCWD, 1);
     getcwd.output(0, 64).arg(1, 64);
     let (n, out) = session.run(&getcwd);
-    assert_eq!(&out[..usize::try_from(n).expect("positive")], b"/proc/1\0");
+    let expected = format!("/proc/{}\0", session.task.as_u32());
+    assert_eq!(
+        &out[..usize::try_from(n).expect("positive")],
+        expected.as_bytes()
+    );
 }
 
 #[test]
@@ -235,7 +239,7 @@ fn proc_lists_live_processes_and_self_names_the_caller() {
     let mut session = Session::new();
     let child = session
         .kernel
-        .create_process(TaskId::INIT, ProcessImage::default())
+        .create_process(Pid::INIT, ProcessImage::default())
         .expect("init exists");
     let names: Vec<String> = session
         .list("/proc")
@@ -247,15 +251,15 @@ fn proc_lists_live_processes_and_self_names_the_caller() {
     ] {
         assert!(names.contains(&name.to_string()), "{name} in {names:?}");
     }
-    assert_eq!(session.readlink("/proc/self"), Ok(b"1".to_vec()));
+    assert_eq!(session.readlink("/proc/self"), Ok(b"2".to_vec()));
     session.task = child;
     assert_eq!(
         session.readlink("/proc/self"),
-        Ok(b"2".to_vec()),
+        Ok(b"3".to_vec()),
         "self follows the caller"
     );
     assert_eq!(
-        stat(&mut session, "/proc/3", 0).map(|_| ()),
+        stat(&mut session, "/proc/4", 0).map(|_| ()),
         Err(errno(Errno::ENOENT))
     );
 }
@@ -264,12 +268,13 @@ fn proc_lists_live_processes_and_self_names_the_caller() {
 fn proc_pid_files_describe_the_process() {
     let mut session = Session::new();
     let image = ProcessImage {
-        exe: Some(b"/usr/bin/node".to_vec()),
+        path: b"/usr/bin/node".to_vec(),
         argv: vec![b"node".to_vec(), b"server.js".to_vec()],
+        ..ProcessImage::default()
     };
     let child = session
         .kernel
-        .create_process(TaskId::INIT, image)
+        .create_process(Pid::INIT, image)
         .expect("init exists");
     let pid = child.as_u32();
     assert_eq!(
@@ -293,7 +298,11 @@ fn proc_pid_files_describe_the_process() {
     .expect("utf8");
     let fields: Vec<&str> = stat.trim_end().split(' ').collect();
     assert_eq!(fields.len(), 52, "Linux /proc/<pid>/stat has 52 fields");
-    assert_eq!((fields[0], fields[1], fields[3]), ("2", "(node)", "1"));
+    let pid_text = pid.to_string();
+    assert_eq!(
+        (fields[0], fields[1], fields[3]),
+        (pid_text.as_str(), "(node)", "1")
+    );
     assert_eq!(
         session.readlink(&format!("/proc/{pid}/cwd")),
         Ok(b"/".to_vec())

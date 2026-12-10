@@ -137,9 +137,10 @@ impl Cx<'_> {
                 let info = self.system_info();
                 FileKind::Proc(proc, self.walker().proc_content(proc, &info).into())
             }
-            (FileType::CharDev, Vnode::Inode(id)) => {
-                FileKind::Device(id, Device::for_number(attr.rdev)?)
-            }
+            (FileType::CharDev, Vnode::Inode(id)) => match self.open_tty(id, attr.rdev, flags) {
+                Some(kind) => kind?,
+                None => FileKind::Device(id, Device::for_number(attr.rdev)?),
+            },
             (FileType::Fifo, Vnode::Anon(AnonNode::Pipe(ino))) => {
                 let pipe = self.vfs.pipe(ino);
                 match flags.access() {

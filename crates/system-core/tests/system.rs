@@ -13,7 +13,7 @@ use system_core::abi::{
     Errno, FrameBuilder, Rlimit, Sysinfo, Timespec, Utsname, clock, nr, open, random, rlimit,
 };
 use system_core::host::TestHost;
-use system_core::{ProcessImage, TaskId};
+use system_core::{Pid, ProcessImage};
 
 fn c_field(field: &[u8]) -> &str {
     let end = field
@@ -57,7 +57,7 @@ fn sysinfo_reports_host_memory_and_tmpfs_use() {
     let before = sysinfo(&mut session);
     assert_eq!(
         (before.totalram, before.mem_unit, before.procs),
-        (TestHost::MEMORY, 1, 1)
+        (TestHost::MEMORY, 1, 2)
     );
     assert!(before.freeram <= before.totalram);
     assert_eq!((before.totalswap, before.freeswap), (0, 0));
@@ -65,7 +65,7 @@ fn sysinfo_reports_host_memory_and_tmpfs_use() {
     session.write_file("/home/user/stored", &vec![1; 1 << 20]);
     session
         .kernel
-        .create_process(TaskId::INIT, ProcessImage::default())
+        .create_process(Pid::INIT, ProcessImage::default())
         .expect("init exists");
     let after = sysinfo(&mut session);
     assert_eq!(
@@ -74,7 +74,7 @@ fn sysinfo_reports_host_memory_and_tmpfs_use() {
         "only /tmp counts against memory"
     );
     assert_eq!(after.sharedram - before.sharedram, 1 << 20);
-    assert_eq!(after.procs, 2);
+    assert_eq!(after.procs, 3);
     assert!(after.uptime >= before.uptime);
 }
 
@@ -204,9 +204,10 @@ fn rlimits_start_at_linux_defaults_and_children_inherit_them() {
         .arg(0, i64::from(rlimit::RLIMIT_NOFILE))
         .input(1, &bytes);
     assert_eq!(session.ret(&lower), 0);
+    let parent = session.kernel.pid_of(session.task).expect("live");
     let child = session
         .kernel
-        .create_process(TaskId::INIT, ProcessImage::default())
+        .create_process(parent, ProcessImage::default())
         .expect("init exists");
     session.task = child;
     assert_eq!(
@@ -227,10 +228,10 @@ fn rlimits_start_at_linux_defaults_and_children_inherit_them() {
 fn process_ids_reflect_parent_and_task() {
     let mut session = Session::new();
     let ppid = session.ret(&FrameBuilder::new(nr::GETPPID, 1));
-    assert_eq!(ppid, 0, "pid 1 has no parent");
+    assert_eq!(ppid, 1, "the first process is a child of init");
     let child = session
         .kernel
-        .create_process(TaskId::INIT, ProcessImage::default())
+        .create_process(Pid::INIT, ProcessImage::default())
         .expect("init exists");
     session.task = child;
     assert_eq!(session.ret(&FrameBuilder::new(nr::GETPPID, 1)), 1);

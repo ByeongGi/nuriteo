@@ -10,7 +10,14 @@
     "open.O_LARGEFILE": "glibc defines 0 on 64-bit targets; the kernel bit is checked by the F_GETFL differential scripts",
     "rlimit.RLIM_NLIMITS": "libc deprecates RLIM_NLIMITS as unstable across OS versions; the kernel value 16 is checked by the getrlimit differential scripts",
     "magic.PIPEFS_MAGIC": "libc does not define it; the pipe fstatfs differential script checks f_type",
-    "magic.ANON_INODE_FS_MAGIC": "libc does not define it; the eventfd fstatfs differential script checks f_type"
+    "magic.ANON_INODE_FS_MAGIC": "libc does not define it; the eventfd fstatfs differential script checks f_type",
+    "signal.SA_RESTORER": "libc does not export SA_RESTORER for aarch64; the arm64 uapi value is checked by the rt_sigaction differential scripts",
+    "signal.ERESTARTSYS": "kernel-internal; a reply of -ERESTARTSYS tells the runner to take the signal, run its handler, and resubmit the same frame",
+    "spawn.SPAWN_CLOSE": "NURITEO spawn block action kinds; no libc value",
+    "spawn.SPAWN_DUP2": "NURITEO spawn block action kinds; no libc value",
+    "spawn.SPAWN_OPEN": "NURITEO spawn block action kinds; no libc value",
+    "spawn.SPAWN_CHDIR": "NURITEO spawn block action kinds; no libc value",
+    "spawn.SPAWN_FCHDIR": "NURITEO spawn block action kinds; no libc value"
   },
   "frame": {
     "magic": "CCON",
@@ -333,7 +340,23 @@
       "FIONCLEX": 21584,
       "FIOCLEX": 21585,
       "FIOASYNC": 21586,
-      "FIOQSIZE": 21600
+      "FIOQSIZE": 21600,
+      "TCSETS": 21506,
+      "TCSETSW": 21507,
+      "TCSETSF": 21508,
+      "TCSBRK": 21513,
+      "TCXONC": 21514,
+      "TCFLSH": 21515,
+      "TIOCSCTTY": 21518,
+      "TIOCGPGRP": 21519,
+      "TIOCSPGRP": 21520,
+      "TIOCOUTQ": 21521,
+      "TIOCSWINSZ": 21524,
+      "TIOCNOTTY": 21538,
+      "TIOCGSID": 21545,
+      "TIOCGPTN": 2147767344,
+      "TIOCSPTLCK": 1074025521,
+      "TIOCGPTPEER": 21569
     },
     "magic": {
       "TMPFS_MAGIC": 16914836,
@@ -389,6 +412,153 @@
     },
     "timer": {
       "TIMER_ABSTIME": 1
+    },
+    "wait": {
+      "WNOHANG": 1,
+      "WUNTRACED": 2,
+      "WSTOPPED": 2,
+      "WEXITED": 4,
+      "WCONTINUED": 8,
+      "WNOWAIT": 16777216,
+      "__WNOTHREAD": 536870912,
+      "__WALL": 1073741824,
+      "__WCLONE": -2147483648,
+      "P_ALL": 0,
+      "P_PID": 1,
+      "P_PGID": 2,
+      "P_PIDFD": 3
+    },
+    "signal": {
+      "SIGHUP": 1,
+      "SIGINT": 2,
+      "SIGQUIT": 3,
+      "SIGILL": 4,
+      "SIGTRAP": 5,
+      "SIGABRT": 6,
+      "SIGBUS": 7,
+      "SIGFPE": 8,
+      "SIGKILL": 9,
+      "SIGUSR1": 10,
+      "SIGSEGV": 11,
+      "SIGUSR2": 12,
+      "SIGPIPE": 13,
+      "SIGALRM": 14,
+      "SIGTERM": 15,
+      "SIGSTKFLT": 16,
+      "SIGCHLD": 17,
+      "SIGCONT": 18,
+      "SIGSTOP": 19,
+      "SIGTSTP": 20,
+      "SIGTTIN": 21,
+      "SIGTTOU": 22,
+      "SIGURG": 23,
+      "SIGXCPU": 24,
+      "SIGXFSZ": 25,
+      "SIGVTALRM": 26,
+      "SIGPROF": 27,
+      "SIGWINCH": 28,
+      "SIGIO": 29,
+      "SIGPWR": 30,
+      "SIGSYS": 31,
+      "SIG_BLOCK": 0,
+      "SIG_UNBLOCK": 1,
+      "SIG_SETMASK": 2,
+      "SA_NOCLDSTOP": 1,
+      "SA_NOCLDWAIT": 2,
+      "SA_SIGINFO": 4,
+      "SA_ONSTACK": 134217728,
+      "SA_RESTART": 268435456,
+      "SA_NODEFER": 1073741824,
+      "SA_RESETHAND": -2147483648,
+      "SA_RESTORER": 67108864,
+      "SI_USER": 0,
+      "SI_KERNEL": 128,
+      "SI_QUEUE": -1,
+      "SI_TKILL": -6,
+      "CLD_EXITED": 1,
+      "CLD_KILLED": 2,
+      "CLD_DUMPED": 3,
+      "CLD_TRAPPED": 4,
+      "CLD_STOPPED": 5,
+      "CLD_CONTINUED": 6,
+      "SS_ONSTACK": 1,
+      "SS_DISABLE": 2,
+      "MINSIGSTKSZ": 5120,
+      "ERESTARTSYS": 512
+    },
+    "spawn": {
+      "POSIX_SPAWN_RESETIDS": 1,
+      "POSIX_SPAWN_SETPGROUP": 2,
+      "POSIX_SPAWN_SETSIGDEF": 4,
+      "POSIX_SPAWN_SETSIGMASK": 8,
+      "POSIX_SPAWN_SETSID": 128,
+      "SPAWN_CLOSE": 1,
+      "SPAWN_DUP2": 2,
+      "SPAWN_OPEN": 3,
+      "SPAWN_CHDIR": 4,
+      "SPAWN_FCHDIR": 5
+    },
+    "termios": {
+      "IGNBRK": 1,
+      "BRKINT": 2,
+      "IGNPAR": 4,
+      "PARMRK": 8,
+      "INPCK": 16,
+      "ISTRIP": 32,
+      "INLCR": 64,
+      "IGNCR": 128,
+      "ICRNL": 256,
+      "IUCLC": 512,
+      "IXON": 1024,
+      "IXANY": 2048,
+      "IXOFF": 4096,
+      "IMAXBEL": 8192,
+      "IUTF8": 16384,
+      "OPOST": 1,
+      "OLCUC": 2,
+      "ONLCR": 4,
+      "OCRNL": 8,
+      "ONOCR": 16,
+      "ONLRET": 32,
+      "B38400": 15,
+      "CS8": 48,
+      "CREAD": 128,
+      "HUPCL": 1024,
+      "CLOCAL": 2048,
+      "ISIG": 1,
+      "ICANON": 2,
+      "ECHO": 8,
+      "ECHOE": 16,
+      "ECHOK": 32,
+      "ECHONL": 64,
+      "NOFLSH": 128,
+      "TOSTOP": 256,
+      "ECHOCTL": 512,
+      "ECHOPRT": 1024,
+      "ECHOKE": 2048,
+      "FLUSHO": 4096,
+      "PENDIN": 16384,
+      "IEXTEN": 32768,
+      "VINTR": 0,
+      "VQUIT": 1,
+      "VERASE": 2,
+      "VKILL": 3,
+      "VEOF": 4,
+      "VTIME": 5,
+      "VMIN": 6,
+      "VSWTC": 7,
+      "VSTART": 8,
+      "VSTOP": 9,
+      "VSUSP": 10,
+      "VEOL": 11,
+      "VREPRINT": 12,
+      "VDISCARD": 13,
+      "VWERASE": 14,
+      "VLNEXT": 15,
+      "VEOL2": 16,
+      "TCIFLUSH": 0,
+      "TCOFLUSH": 1,
+      "TCIOFLUSH": 2
     }
   },
   "structs": {
@@ -1034,6 +1204,357 @@
           "type": "i16"
         }
       ]
+    },
+    "rusage": {
+      "size": 144,
+      "align": 8,
+      "fields": [
+        {
+          "name": "ru_utime_sec",
+          "offset": 0,
+          "size": 8,
+          "type": "i64",
+          "libc": null
+        },
+        {
+          "name": "ru_utime_usec",
+          "offset": 8,
+          "size": 8,
+          "type": "i64",
+          "libc": null
+        },
+        {
+          "name": "ru_stime_sec",
+          "offset": 16,
+          "size": 8,
+          "type": "i64",
+          "libc": null
+        },
+        {
+          "name": "ru_stime_usec",
+          "offset": 24,
+          "size": 8,
+          "type": "i64",
+          "libc": null
+        },
+        {
+          "name": "ru_maxrss",
+          "offset": 32,
+          "size": 8,
+          "type": "i64"
+        }
+      ]
+    },
+    "siginfo": {
+      "size": 128,
+      "align": 8,
+      "libc": "siginfo_t",
+      "fields": [
+        {
+          "name": "si_signo",
+          "offset": 0,
+          "size": 4,
+          "type": "i32"
+        },
+        {
+          "name": "si_errno",
+          "offset": 4,
+          "size": 4,
+          "type": "i32"
+        },
+        {
+          "name": "si_code",
+          "offset": 8,
+          "size": 4,
+          "type": "i32"
+        },
+        {
+          "name": "si_pid",
+          "offset": 16,
+          "size": 4,
+          "type": "i32",
+          "libc": null
+        },
+        {
+          "name": "si_uid",
+          "offset": 20,
+          "size": 4,
+          "type": "u32",
+          "libc": null
+        },
+        {
+          "name": "si_status",
+          "offset": 24,
+          "size": 4,
+          "type": "i32",
+          "libc": null
+        },
+        {
+          "name": "si_utime",
+          "offset": 32,
+          "size": 8,
+          "type": "i64",
+          "libc": null
+        },
+        {
+          "name": "si_stime",
+          "offset": 40,
+          "size": 8,
+          "type": "i64",
+          "libc": null
+        }
+      ]
+    },
+    "sigaction": {
+      "size": 32,
+      "align": 8,
+      "libc": null,
+      "doc": "aarch64 kernel struct sigaction, not glibc's",
+      "fields": [
+        {
+          "name": "sa_handler",
+          "offset": 0,
+          "size": 8,
+          "type": "u64"
+        },
+        {
+          "name": "sa_flags",
+          "offset": 8,
+          "size": 8,
+          "type": "u64"
+        },
+        {
+          "name": "sa_restorer",
+          "offset": 16,
+          "size": 8,
+          "type": "u64"
+        },
+        {
+          "name": "sa_mask",
+          "offset": 24,
+          "size": 8,
+          "type": "u64"
+        }
+      ]
+    },
+    "stack_t": {
+      "size": 24,
+      "align": 8,
+      "fields": [
+        {
+          "name": "ss_sp",
+          "offset": 0,
+          "size": 8,
+          "type": "u64"
+        },
+        {
+          "name": "ss_flags",
+          "offset": 8,
+          "size": 4,
+          "type": "i32"
+        },
+        {
+          "name": "ss_size",
+          "offset": 16,
+          "size": 8,
+          "type": "u64"
+        }
+      ]
+    },
+    "nuriteo_signal": {
+      "size": 160,
+      "align": 8,
+      "libc": null,
+      "doc": "nuriteo_sigtake output: this header, then a siginfo at byte 32",
+      "fields": [
+        {
+          "name": "handler",
+          "offset": 0,
+          "size": 8,
+          "type": "u64"
+        },
+        {
+          "name": "flags",
+          "offset": 8,
+          "size": 8,
+          "type": "u64"
+        },
+        {
+          "name": "mask",
+          "offset": 16,
+          "size": 8,
+          "type": "u64"
+        },
+        {
+          "name": "restorer",
+          "offset": 24,
+          "size": 8,
+          "type": "u64"
+        }
+      ]
+    },
+    "nuriteo_spawn_attr": {
+      "size": 40,
+      "align": 8,
+      "libc": null,
+      "doc": "Head of the nuriteo_spawn block. It is followed by argc NUL-terminated argv strings, envc NUL-terminated envp strings, then nactions actions. Each action is a nuriteo_spawn_action; SPAWN_OPEN and SPAWN_CHDIR append a NUL-terminated path. Values are little-endian and unaligned.",
+      "fields": [
+        {
+          "name": "flags",
+          "offset": 0,
+          "size": 4,
+          "type": "u32"
+        },
+        {
+          "name": "pgroup",
+          "offset": 4,
+          "size": 4,
+          "type": "i32"
+        },
+        {
+          "name": "sigmask",
+          "offset": 8,
+          "size": 8,
+          "type": "u64"
+        },
+        {
+          "name": "sigdefault",
+          "offset": 16,
+          "size": 8,
+          "type": "u64"
+        },
+        {
+          "name": "argc",
+          "offset": 24,
+          "size": 4,
+          "type": "u32"
+        },
+        {
+          "name": "envc",
+          "offset": 28,
+          "size": 4,
+          "type": "u32"
+        },
+        {
+          "name": "nactions",
+          "offset": 32,
+          "size": 4,
+          "type": "u32"
+        }
+      ]
+    },
+    "nuriteo_spawn_action": {
+      "size": 20,
+      "align": 4,
+      "libc": null,
+      "doc": "One file action: kind is a SPAWN_* value; fd is the target descriptor, src the dup2 source, flags and mode the open arguments.",
+      "fields": [
+        {
+          "name": "kind",
+          "offset": 0,
+          "size": 4,
+          "type": "u32"
+        },
+        {
+          "name": "fd",
+          "offset": 4,
+          "size": 4,
+          "type": "i32"
+        },
+        {
+          "name": "src",
+          "offset": 8,
+          "size": 4,
+          "type": "i32"
+        },
+        {
+          "name": "flags",
+          "offset": 12,
+          "size": 4,
+          "type": "u32"
+        },
+        {
+          "name": "mode",
+          "offset": 16,
+          "size": 4,
+          "type": "u32"
+        }
+      ]
+    },
+    "termios": {
+      "size": 36,
+      "align": 4,
+      "libc": null,
+      "doc": "kernel struct termios with NCCS 19, as TCGETS copies it; not glibc's",
+      "fields": [
+        {
+          "name": "c_iflag",
+          "offset": 0,
+          "size": 4,
+          "type": "u32"
+        },
+        {
+          "name": "c_oflag",
+          "offset": 4,
+          "size": 4,
+          "type": "u32"
+        },
+        {
+          "name": "c_cflag",
+          "offset": 8,
+          "size": 4,
+          "type": "u32"
+        },
+        {
+          "name": "c_lflag",
+          "offset": 12,
+          "size": 4,
+          "type": "u32"
+        },
+        {
+          "name": "c_line",
+          "offset": 16,
+          "size": 1,
+          "type": "u8"
+        },
+        {
+          "name": "c_cc",
+          "offset": 17,
+          "size": 19,
+          "type": "u8[19]",
+          "encoding": "bytes"
+        }
+      ]
+    },
+    "winsize": {
+      "size": 8,
+      "align": 2,
+      "fields": [
+        {
+          "name": "ws_row",
+          "offset": 0,
+          "size": 2,
+          "type": "u16"
+        },
+        {
+          "name": "ws_col",
+          "offset": 2,
+          "size": 2,
+          "type": "u16"
+        },
+        {
+          "name": "ws_xpixel",
+          "offset": 4,
+          "size": 2,
+          "type": "u16"
+        },
+        {
+          "name": "ws_ypixel",
+          "offset": 6,
+          "size": 2,
+          "type": "u16"
+        }
+      ]
     }
   },
   "syscalls": [
@@ -1380,6 +1901,100 @@
                 "fixed": 8
               },
               "written": "all"
+            },
+            "TCGETS": {
+              "dir": "out",
+              "size": {
+                "struct": "termios"
+              },
+              "written": "all"
+            },
+            "TCSETS": {
+              "dir": "in",
+              "size": {
+                "struct": "termios"
+              }
+            },
+            "TCSETSW": {
+              "dir": "in",
+              "size": {
+                "struct": "termios"
+              }
+            },
+            "TCSETSF": {
+              "dir": "in",
+              "size": {
+                "struct": "termios"
+              }
+            },
+            "TIOCGWINSZ": {
+              "dir": "out",
+              "size": {
+                "struct": "winsize"
+              },
+              "written": "all"
+            },
+            "TIOCSWINSZ": {
+              "dir": "in",
+              "size": {
+                "struct": "winsize"
+              }
+            },
+            "TIOCGPGRP": {
+              "dir": "out",
+              "size": {
+                "fixed": 4
+              },
+              "written": "all"
+            },
+            "TIOCSPGRP": {
+              "dir": "in",
+              "size": {
+                "fixed": 4
+              }
+            },
+            "TIOCGSID": {
+              "dir": "out",
+              "size": {
+                "fixed": 4
+              },
+              "written": "all"
+            },
+            "TIOCGPTN": {
+              "dir": "out",
+              "size": {
+                "fixed": 4
+              },
+              "written": "all"
+            },
+            "TIOCSPTLCK": {
+              "dir": "in",
+              "size": {
+                "fixed": 4
+              }
+            },
+            "TIOCOUTQ": {
+              "dir": "out",
+              "size": {
+                "fixed": 4
+              },
+              "written": "all"
+            },
+            "TIOCSCTTY": {
+              "dir": "value"
+            },
+            "TIOCNOTTY": null,
+            "TIOCGPTPEER": {
+              "dir": "value"
+            },
+            "TCFLSH": {
+              "dir": "value"
+            },
+            "TCSBRK": {
+              "dir": "value"
+            },
+            "TCXONC": {
+              "dir": "value"
             }
           }
         },
@@ -2454,22 +3069,86 @@
     {
       "name": "exit",
       "nr": 93,
-      "status": "enosys"
+      "status": "implemented",
+      "args": [
+        {
+          "name": "status",
+          "type": "int",
+          "dir": "in"
+        }
+      ],
+      "ret": "none"
     },
     {
       "name": "exit_group",
       "nr": 94,
-      "status": "enosys"
+      "status": "implemented",
+      "args": [
+        {
+          "name": "status",
+          "type": "int",
+          "dir": "in"
+        }
+      ],
+      "ret": "none"
     },
     {
       "name": "waitid",
       "nr": 95,
-      "status": "enosys"
+      "status": "implemented",
+      "args": [
+        {
+          "name": "idtype",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "id",
+          "type": "pid",
+          "dir": "in"
+        },
+        {
+          "name": "infop",
+          "type": "struct",
+          "dir": "out",
+          "struct": "siginfo",
+          "size": {
+            "struct": "siginfo"
+          },
+          "written": "all",
+          "nullable": true
+        },
+        {
+          "name": "options",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "rusage",
+          "type": "struct",
+          "dir": "out",
+          "struct": "rusage",
+          "size": {
+            "struct": "rusage"
+          },
+          "written": "when a child is reported",
+          "nullable": true
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "set_tid_address",
       "nr": 96,
-      "status": "enosys"
+      "status": "implemented",
+      "args": [
+        {
+          "name": "tidptr",
+          "type": "ignored",
+          "dir": "in"
+        }
+      ],
+      "ret": "pid"
     },
     {
       "name": "unshare",
@@ -2750,47 +3429,255 @@
     {
       "name": "kill",
       "nr": 129,
-      "status": "enosys"
+      "status": "implemented",
+      "args": [
+        {
+          "name": "pid",
+          "type": "pid",
+          "dir": "in"
+        },
+        {
+          "name": "sig",
+          "type": "int",
+          "dir": "in"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "tkill",
       "nr": 130,
-      "status": "enosys"
+      "status": "implemented",
+      "args": [
+        {
+          "name": "tid",
+          "type": "pid",
+          "dir": "in"
+        },
+        {
+          "name": "sig",
+          "type": "int",
+          "dir": "in"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "tgkill",
       "nr": 131,
-      "status": "enosys"
+      "status": "implemented",
+      "args": [
+        {
+          "name": "tgid",
+          "type": "pid",
+          "dir": "in"
+        },
+        {
+          "name": "tid",
+          "type": "pid",
+          "dir": "in"
+        },
+        {
+          "name": "sig",
+          "type": "int",
+          "dir": "in"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "sigaltstack",
       "nr": 132,
-      "status": "enosys"
+      "status": "implemented",
+      "args": [
+        {
+          "name": "ss",
+          "type": "struct",
+          "dir": "in",
+          "struct": "stack_t",
+          "size": {
+            "struct": "stack_t"
+          },
+          "nullable": true
+        },
+        {
+          "name": "old_ss",
+          "type": "struct",
+          "dir": "out",
+          "struct": "stack_t",
+          "size": {
+            "struct": "stack_t"
+          },
+          "written": "all",
+          "nullable": true
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "rt_sigsuspend",
       "nr": 133,
-      "status": "enosys"
+      "status": "implemented",
+      "args": [
+        {
+          "name": "mask",
+          "type": "sigset",
+          "dir": "in",
+          "size": {
+            "arg": "sigsetsize"
+          }
+        },
+        {
+          "name": "sigsetsize",
+          "type": "uint",
+          "dir": "in"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "rt_sigaction",
       "nr": 134,
-      "status": "enosys"
+      "status": "implemented",
+      "args": [
+        {
+          "name": "sig",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "act",
+          "type": "struct",
+          "dir": "in",
+          "struct": "sigaction",
+          "size": {
+            "struct": "sigaction"
+          },
+          "nullable": true
+        },
+        {
+          "name": "oact",
+          "type": "struct",
+          "dir": "out",
+          "struct": "sigaction",
+          "size": {
+            "struct": "sigaction"
+          },
+          "written": "all",
+          "nullable": true
+        },
+        {
+          "name": "sigsetsize",
+          "type": "uint",
+          "dir": "in"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "rt_sigprocmask",
       "nr": 135,
-      "status": "enosys"
+      "status": "implemented",
+      "args": [
+        {
+          "name": "how",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "set",
+          "type": "sigset",
+          "dir": "in",
+          "size": {
+            "arg": "sigsetsize"
+          },
+          "nullable": true
+        },
+        {
+          "name": "oset",
+          "type": "bytes",
+          "dir": "out",
+          "size": {
+            "fixed": 8
+          },
+          "nullable": true,
+          "written": "all",
+          "records": "u64"
+        },
+        {
+          "name": "sigsetsize",
+          "type": "uint",
+          "dir": "in"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "rt_sigpending",
       "nr": 136,
-      "status": "enosys"
+      "status": "implemented",
+      "args": [
+        {
+          "name": "set",
+          "type": "bytes",
+          "dir": "out",
+          "size": {
+            "arg": "sigsetsize",
+            "max": 8
+          },
+          "written": "all",
+          "records": "u64"
+        },
+        {
+          "name": "sigsetsize",
+          "type": "uint",
+          "dir": "in"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "rt_sigtimedwait",
       "nr": 137,
-      "status": "enosys"
+      "status": "implemented",
+      "args": [
+        {
+          "name": "set",
+          "type": "sigset",
+          "dir": "in",
+          "size": {
+            "arg": "sigsetsize"
+          }
+        },
+        {
+          "name": "info",
+          "type": "struct",
+          "dir": "out",
+          "struct": "siginfo",
+          "size": {
+            "struct": "siginfo"
+          },
+          "written": "when ret > 0",
+          "nullable": true
+        },
+        {
+          "name": "timeout",
+          "type": "struct",
+          "dir": "in",
+          "struct": "timespec",
+          "size": {
+            "struct": "timespec"
+          },
+          "nullable": true
+        },
+        {
+          "name": "sigsetsize",
+          "type": "uint",
+          "dir": "in"
+        }
+      ],
+      "ret": "signal",
+      "retName": "sig"
     },
     {
       "name": "rt_sigqueueinfo",
@@ -2875,22 +3762,53 @@
     {
       "name": "setpgid",
       "nr": 154,
-      "status": "enosys"
+      "status": "implemented",
+      "args": [
+        {
+          "name": "pid",
+          "type": "pid",
+          "dir": "in"
+        },
+        {
+          "name": "pgid",
+          "type": "pid",
+          "dir": "in"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "getpgid",
       "nr": 155,
-      "status": "enosys"
+      "status": "implemented",
+      "args": [
+        {
+          "name": "pid",
+          "type": "pid",
+          "dir": "in"
+        }
+      ],
+      "ret": "pid"
     },
     {
       "name": "getsid",
       "nr": 156,
-      "status": "enosys"
+      "status": "implemented",
+      "args": [
+        {
+          "name": "pid",
+          "type": "pid",
+          "dir": "in"
+        }
+      ],
+      "ret": "pid"
     },
     {
       "name": "setsid",
       "nr": 157,
-      "status": "enosys"
+      "status": "implemented",
+      "args": [],
+      "ret": "pid"
     },
     {
       "name": "getgroups",
@@ -3433,7 +4351,43 @@
     {
       "name": "wait4",
       "nr": 260,
-      "status": "enosys"
+      "status": "implemented",
+      "args": [
+        {
+          "name": "pid",
+          "type": "pid",
+          "dir": "in"
+        },
+        {
+          "name": "wstatus",
+          "type": "bytes",
+          "dir": "out",
+          "size": {
+            "fixed": 4
+          },
+          "nullable": true,
+          "written": "when ret > 0",
+          "records": "i32"
+        },
+        {
+          "name": "options",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "rusage",
+          "type": "struct",
+          "dir": "out",
+          "struct": "rusage",
+          "size": {
+            "struct": "rusage"
+          },
+          "written": "when ret > 0",
+          "nullable": true
+        }
+      ],
+      "ret": "pid",
+      "retName": "pid"
     },
     {
       "name": "prlimit64",
@@ -4023,8 +4977,57 @@
       "name": "nuriteo_spawn",
       "nr": 32769,
       "extension": true,
-      "status": "enosys",
-      "doc": "posix_spawn-shaped process creation (design 8.2)"
+      "status": "implemented",
+      "doc": "posix_spawn of dirfd-relative path with the nuriteo_spawn_attr block: file actions, process group, session, signal mask and defaults; O_CLOEXEC descriptors close; returns the child pid (design 8.2)",
+      "args": [
+        {
+          "name": "dirfd",
+          "type": "dirfd",
+          "dir": "in"
+        },
+        {
+          "name": "path",
+          "type": "path",
+          "dir": "in",
+          "size": "nul"
+        },
+        {
+          "name": "block",
+          "type": "spawn_block",
+          "dir": "in",
+          "size": {
+            "arg": "block_len"
+          }
+        },
+        {
+          "name": "block_len",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "block"
+        }
+      ],
+      "ret": "pid"
+    },
+    {
+      "name": "nuriteo_sigtake",
+      "nr": 32770,
+      "extension": true,
+      "status": "implemented",
+      "doc": "dequeues the next signal the caller's handler must run: applies the handler mask and SA_RESETHAND, writes nuriteo_signal (the mask to restore after the handler, then the siginfo), and returns the signal number, or 0 when none is deliverable",
+      "args": [
+        {
+          "name": "info",
+          "type": "bytes",
+          "dir": "out",
+          "size": {
+            "fixed": 160
+          },
+          "written": "when ret > 0",
+          "records": "nuriteo_signal"
+        }
+      ],
+      "ret": "signal",
+      "retName": "sig"
     }
   ]
 }

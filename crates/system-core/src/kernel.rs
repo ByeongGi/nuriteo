@@ -2,11 +2,15 @@
 
 use std::collections::BTreeMap;
 
-use crate::abi::{Errno, Request, Syscall, decode_request, set_frame_ret};
-use crate::file;
+use std::rc::Rc;
+
+use crate::abi::{Errno, Fd, Request, Syscall, decode_request, set_frame_ret, signal};
+use crate::file::{FdTable, OpenFile};
 use crate::host::{Host, HostEvent};
 use crate::syscall::{self, Stop};
-use crate::task::{ProcessImage, TaskId, Tasks};
+use crate::task::control::{Started, Sys};
+use crate::task::signal::{Actions, SigSet};
+use crate::task::{Child, ExitStatus, Life, Pid, ProcessImage, TaskId, Tasks};
 use crate::vfs::Vfs;
 use crate::wait::{CallState, Reply, Resume, Slot, SysOutcome, WaitQueues};
 
@@ -19,7 +23,7 @@ pub struct Kernel {
     pub(crate) vfs: Vfs,
     pub(crate) host: Box<dyn Host>,
     pub(crate) next_id: u64,
-    waits: WaitQueues,
+    pub(crate) waits: WaitQueues,
     enosys: BTreeMap<u32, u64>,
 }
 
@@ -35,7 +39,8 @@ impl std::fmt::Debug for Kernel {
 
 impl Kernel {
     /// Boots a kernel with `/`, `/tmp`, `/dev`, `/proc`, the seeded `/etc`, home, and
-    /// `/workspace` directories, and the initial process (pid 1) whose cwd is `/`.
+    /// `/workspace` directories, and pid 1: an init without a runner that adopts orphans and
+    /// reaps them. The host creates the first process with [`Kernel::create_process`].
     pub fn new(host: impl Host + 'static) -> Self {
         let mut vfs = Vfs::new(host.now());
         let root = vfs.root();
@@ -63,8 +68,9 @@ impl Kernel {
             "{task:?} submitted to its busy {slot:?} slot"
         );
         let outcome = match self.run(task, slot, frame, CallState::fresh()) {
-            Some(reply) => SysOutcome::Done(reply),
-            None => SysOutcome::Blocked,
+            Ran::Reply(reply) => SysOutcome::Done(reply),
+            Ran::Parked => SysOutcome::Blocked,
+            Ran::Gone => SysOutcome::Exited,
         };
         self.settle();
         outcome
@@ -91,54 +97,55 @@ impl Kernel {
         let Some(parked) = self.waits.take(task, slot) else {
             return false;
         };
-        self.release_pins(parked.state);
+        self.finish_state(task, parked.state, None);
         self.settle();
         true
     }
 
-    /// Ends the waits of `task` as a signal would: each parked call returns `EINTR`, the bytes
-    /// it already transferred, or what its handler reports for an interrupted wait.
-    ///
-    /// Signals arrive in phase 2b; this is the hook their delivery uses.
-    pub fn interrupt(&mut self, task: TaskId) {
-        for slot in self.waits.slots_of(task) {
-            let parked = self
-                .waits
-                .take(task, slot)
-                .expect("listed slots are parked");
-            let mut state = parked.state;
-            state.interrupted = true;
-            let reply = self
-                .run(task, slot, parked.frame, state)
-                .expect("an interrupted call finishes");
-            self.waits.completions.push_back(reply);
+    /// Handles a completion the host reports after asynchronous work.
+    pub fn host_event(&mut self, event: HostEvent) {
+        match event {
+            HostEvent::StartFailed(pid) => {
+                self.sys()
+                    .exit_with(pid, ExitStatus::Exited(START_FAILED), Started::No);
+            }
         }
         self.settle();
     }
 
-    /// Handles a completion the host reports after asynchronous work.
-    pub fn host_event(&mut self, event: HostEvent) {
-        match event {}
-    }
-
-    /// Creates a child of `parent` running `image`, with the parent's cwd, umask, user, and
-    /// resource limits, and no open descriptors.
+    /// Creates a child of `parent` running `image`, with the parent's cwd, umask, user,
+    /// process group, session, and resource limits, and no open descriptors. The caller runs
+    /// it; the host is not asked to start it.
     ///
-    /// Returns `None` when `parent` does not exist.
-    pub fn create_process(&mut self, parent: TaskId, image: ProcessImage) -> Option<TaskId> {
-        let parent = self.tasks.pid_of(parent)?;
-        let task = self.tasks.spawn(parent, image, self.host.monotonic())?;
-        let cwd = self.tasks.get(parent)?.cwd;
+    /// Returns `None` when `parent` is not a live process.
+    pub fn create_process(&mut self, parent: Pid, image: ProcessImage) -> Option<TaskId> {
+        let cwd = self.tasks.live(parent)?.cwd;
+        let child = Child {
+            image,
+            fds: FdTable::default(),
+            actions: Actions::default(),
+            mask: SigSet::EMPTY,
+            start: self.host.monotonic(),
+        };
+        let task = self.tasks.spawn(parent, child);
         self.vfs.acquire(cwd);
         Some(task)
     }
 
-    /// Adds a task (thread) to the process of `sibling`; it shares the descriptor table.
+    /// Adds a task (thread) to the process of `sibling` with the sibling's signal mask; it
+    /// shares the descriptor table and signal handlers.
     ///
     /// Returns `None` when `sibling` does not exist.
     pub fn create_thread(&mut self, sibling: TaskId) -> Option<TaskId> {
-        let pid = self.tasks.pid_of(sibling)?;
-        Some(self.tasks.add_task(pid))
+        let entry = self.tasks.task(sibling)?;
+        let (pid, mask) = (entry.pid, entry.mask);
+        Some(self.tasks.add_task(pid, mask))
+    }
+
+    /// The process `task` belongs to, or `None` when the task has exited.
+    #[must_use]
+    pub fn pid_of(&self, task: TaskId) -> Option<Pid> {
+        self.tasks.pid_of(task)
     }
 
     /// Counts of `ENOSYS` calls by syscall number, in ascending number order.
@@ -146,28 +153,39 @@ impl Kernel {
         self.enosys.iter().map(|(number, count)| (*number, *count))
     }
 
-    /// Runs one attempt of a call; `None` means it parked.
-    fn run(
-        &mut self,
-        task: TaskId,
-        slot: Slot,
-        mut frame: Vec<u8>,
-        mut state: CallState,
-    ) -> Option<Reply> {
-        let mut woken = Vec::new();
-        let result = match decode_request(&mut frame) {
-            Err(errno) => Err(Stop::Fail(errno)),
-            Ok(Request {
-                call: Syscall::Unimplemented(number),
-                ..
-            }) => {
-                *self.enosys.entry(number).or_default() += 1;
-                Err(Stop::Fail(Errno::ENOSYS))
-            }
-            Ok(request) => syscall::dispatch(self, task, request.call, &mut state, &mut woken),
-        };
-        for key in woken {
-            self.waits.fire(key);
+    pub(crate) fn sys(&mut self) -> Sys<'_> {
+        Sys {
+            tasks: &mut self.tasks,
+            vfs: &mut self.vfs,
+            host: self.host.as_mut(),
+            waits: &mut self.waits,
+        }
+    }
+
+    /// Runs one attempt of a call.
+    ///
+    /// A call that would wait while its task has a signal for a handler runs once more as
+    /// interrupted; it then returns the bytes it moved, `EINTR`, or the restart marker when the
+    /// handler has `SA_RESTART` and Linux restarts the call.
+    fn run(&mut self, task: TaskId, slot: Slot, mut frame: Vec<u8>, mut state: CallState) -> Ran {
+        let stopped = self
+            .tasks
+            .pid_of(task)
+            .and_then(|pid| self.tasks.get(pid))
+            .is_some_and(|process| process.life == Life::Stopped);
+        if stopped {
+            self.waits.park(task, slot, frame, state, Vec::new());
+            return Ran::Parked;
+        }
+        let (mut result, number) = self.attempt(task, &mut frame, &mut state);
+        if matches!(result, Err(Stop::Block(_))) && self.sys().catchable(task).is_some() {
+            state.interrupted = true;
+            state.parked = true;
+            result = self.attempt(task, &mut frame, &mut state).0;
+        }
+        if self.tasks.task(task).is_none() {
+            self.release_pins(state.pins);
+            return Ran::Gone;
         }
         let ret = match result {
             Ok(value) => value,
@@ -177,27 +195,81 @@ impl Kernel {
                     i64::try_from(done).expect("byte counts fit in i64")
                 }
                 Resume::Fresh | Resume::Written { .. } | Resume::Connecting => {
-                    errno_ret(Errno::EINTR)
+                    let restarts = syscall::restartable(number)
+                        && self
+                            .sys()
+                            .commit(task)
+                            .is_some_and(|action| action.has(signal::SA_RESTART));
+                    if restarts {
+                        -i64::from(signal::ERESTARTSYS)
+                    } else {
+                        errno_ret(Errno::EINTR)
+                    }
                 }
             },
             Err(Stop::Block(keys)) => {
                 self.waits.park(task, slot, frame, state, keys);
-                return None;
+                return Ran::Parked;
             }
         };
-        self.release_pins(state);
+        self.finish_state(task, state, Some(ret));
         set_frame_ret(&mut frame, ret);
-        Some(Reply::new(task, slot, ret, frame))
+        Ran::Reply(Reply::new(task, slot, ret, frame))
+    }
+
+    /// Decodes and dispatches the frame once; returns the result and the syscall number.
+    fn attempt(
+        &mut self,
+        task: TaskId,
+        frame: &mut [u8],
+        state: &mut CallState,
+    ) -> (Result<i64, Stop>, u32) {
+        let mut woken = Vec::new();
+        let (result, number) = match decode_request(frame) {
+            Err(errno) => (Err(Stop::Fail(errno)), 0),
+            Ok(Request {
+                call: Syscall::Unimplemented(number),
+                ..
+            }) => {
+                *self.enosys.entry(number).or_default() += 1;
+                (Err(Stop::Fail(Errno::ENOSYS)), number)
+            }
+            Ok(request) => {
+                let number = request.call.nr();
+                (
+                    syscall::dispatch(self, task, request.call, state, &mut woken),
+                    number,
+                )
+            }
+        };
+        for key in woken {
+            self.waits.fire(key);
+        }
+        (result, number)
+    }
+
+    /// Releases what a finished or cancelled call held; a temporary signal mask is restored
+    /// unless the call was interrupted for a handler, which restores it on return.
+    fn finish_state(&mut self, task: TaskId, state: CallState, ret: Option<i64>) {
+        let interrupted = ret.is_some_and(|ret| {
+            ret == errno_ret(Errno::EINTR) || ret == -i64::from(signal::ERESTARTSYS)
+        });
+        if state.temp_mask
+            && !interrupted
+            && let Some(entry) = self.tasks.task_mut(task)
+            && let Some(saved) = entry.saved_mask.take()
+        {
+            entry.mask = saved;
+            let pid = entry.pid;
+            self.sys().settle(pid);
+        }
+        self.release_pins(state.pins);
     }
 
     /// Drops the file references a finished or cancelled call held.
-    fn release_pins(&mut self, state: CallState) {
-        let mut woken = Vec::new();
-        for (_, pinned) in state.pins {
-            file::release(pinned, &mut self.vfs, &mut woken);
-        }
-        for key in woken {
-            self.waits.fire(key);
+    fn release_pins(&mut self, pins: Vec<(Fd, Rc<OpenFile>)>) {
+        for (_, pinned) in pins {
+            self.sys().release(pinned);
         }
     }
 
@@ -208,7 +280,7 @@ impl Kernel {
                 .waits
                 .take(task, slot)
                 .expect("runnable calls are parked");
-            if let Some(reply) = self.run(task, slot, parked.frame, parked.state) {
+            if let Ran::Reply(reply) = self.run(task, slot, parked.frame, parked.state) {
                 self.waits.completions.push_back(reply);
             }
         }
@@ -221,6 +293,17 @@ impl Kernel {
         self.waits.armed = next;
     }
 }
+
+/// What one attempt of a call came to.
+enum Ran {
+    Reply(Reply),
+    Parked,
+    /// The caller's process exited during the call; no reply is written.
+    Gone,
+}
+
+/// Exit status of a process whose runner could not start, as shells report "not found".
+const START_FAILED: u8 = 127;
 
 fn errno_ret(errno: Errno) -> i64 {
     -i64::from(errno.as_raw())

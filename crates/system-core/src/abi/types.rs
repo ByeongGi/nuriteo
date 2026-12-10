@@ -1,8 +1,8 @@
 //! Typed syscall arguments, parsed once from raw frame values.
 
 use super::generated::{
-    Errno, Timespec, at, clock, close_range, epoll, eventfd, fcntl, open, random, rename, seek,
-    statx,
+    Errno, NuriteoSpawnAction, NuriteoSpawnAttr, Timespec, at, clock, close_range, epoll, eventfd,
+    fcntl, limits, open, random, rename, seek, spawn, statx,
 };
 
 fn low_u32(raw: i64) -> u32 {
@@ -651,5 +651,264 @@ impl StatxMask {
     #[must_use]
     pub fn bits(self) -> u32 {
         self.0
+    }
+}
+
+/// A decoded `nuriteo_spawn` block: what the child gets besides the executable path.
+#[derive(Debug)]
+pub struct SpawnRequest<'f> {
+    /// Process group: `None` keeps the parent's, `Some(0)` makes the child a group leader.
+    pub pgroup: Option<i32>,
+    /// `POSIX_SPAWN_SETSID`: the child starts a new session.
+    pub setsid: bool,
+    /// `POSIX_SPAWN_SETSIGMASK`: the child's signal mask; `None` inherits the caller's.
+    pub sigmask: Option<u64>,
+    /// `POSIX_SPAWN_SETSIGDEF`: signals reset to `SIG_DFL` in the child.
+    pub sigdefault: u64,
+    /// Argument strings without their terminators.
+    pub argv: Vec<&'f [u8]>,
+    /// Environment strings without their terminators.
+    pub envp: Vec<&'f [u8]>,
+    /// File actions, applied in order.
+    pub actions: Vec<FileAction<'f>>,
+}
+
+/// One `posix_spawn` file action.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileAction<'f> {
+    /// Close `fd`; a descriptor that is not open is skipped, as glibc does.
+    Close(Fd),
+    /// `dup2(from, to)`; equal descriptors clear close-on-exec.
+    Dup2 {
+        /// Source descriptor.
+        from: Fd,
+        /// Target descriptor.
+        to: Fd,
+    },
+    /// Open `path` and place the result at `fd`.
+    Open {
+        /// Target descriptor.
+        fd: Fd,
+        /// Path, relative to the child's working directory.
+        path: PathArg<'f>,
+        /// Open flags.
+        flags: OpenFlags,
+        /// Creation mode.
+        mode: Mode,
+    },
+    /// Change the child's working directory.
+    Chdir(PathArg<'f>),
+    /// Change the child's working directory to the directory `fd` refers to.
+    Fchdir(Fd),
+}
+
+impl<'f> SpawnRequest<'f> {
+    /// Parses a spawn block laid out as `nuriteo_spawn_attr` in the syscall table.
+    ///
+    /// # Errors
+    ///
+    /// `EINVAL` for unknown flags or action kinds, a truncated block, strings without a
+    /// terminator, or trailing bytes; `ENAMETOOLONG` for a path of `PATH_MAX` bytes or more.
+    pub fn decode(block: &'f [u8]) -> Result<Self, Errno> {
+        let head = block
+            .get(..NuriteoSpawnAttr::SIZE)
+            .map(NuriteoSpawnAttr::decode)
+            .ok_or(Errno::EINVAL)?;
+        let known = spawn::POSIX_SPAWN_RESETIDS
+            | spawn::POSIX_SPAWN_SETPGROUP
+            | spawn::POSIX_SPAWN_SETSIGDEF
+            | spawn::POSIX_SPAWN_SETSIGMASK
+            | spawn::POSIX_SPAWN_SETSID;
+        if head.flags & !known != 0 {
+            return Err(Errno::EINVAL);
+        }
+        let mut rest = &block[NuriteoSpawnAttr::SIZE..];
+        let mut strings = |count: u32| -> Result<Vec<&'f [u8]>, Errno> {
+            (0..count).map(|_| take_string(&mut rest)).collect()
+        };
+        let argv = strings(head.argc)?;
+        let envp = strings(head.envc)?;
+        let mut actions = Vec::new();
+        for _ in 0..head.nactions {
+            let action = rest
+                .get(..NuriteoSpawnAction::SIZE)
+                .map(NuriteoSpawnAction::decode)
+                .ok_or(Errno::EINVAL)?;
+            rest = &rest[NuriteoSpawnAction::SIZE..];
+            let fd = Fd::from_raw(i64::from(action.fd));
+            actions.push(match action.kind {
+                spawn::SPAWN_CLOSE => FileAction::Close(fd),
+                spawn::SPAWN_DUP2 => FileAction::Dup2 {
+                    from: Fd::from_raw(i64::from(action.src)),
+                    to: fd,
+                },
+                spawn::SPAWN_OPEN => FileAction::Open {
+                    fd,
+                    path: take_path(&mut rest)?,
+                    flags: OpenFlags::decode(i64::from(action.flags))?,
+                    mode: Mode::new(action.mode),
+                },
+                spawn::SPAWN_CHDIR => FileAction::Chdir(take_path(&mut rest)?),
+                spawn::SPAWN_FCHDIR => FileAction::Fchdir(fd),
+                _ => return Err(Errno::EINVAL),
+            });
+        }
+        if !rest.is_empty() {
+            return Err(Errno::EINVAL);
+        }
+        let has = |flag: u32| head.flags & flag != 0;
+        Ok(Self {
+            pgroup: has(spawn::POSIX_SPAWN_SETPGROUP).then_some(head.pgroup),
+            setsid: has(spawn::POSIX_SPAWN_SETSID),
+            sigmask: has(spawn::POSIX_SPAWN_SETSIGMASK).then_some(head.sigmask),
+            sigdefault: if has(spawn::POSIX_SPAWN_SETSIGDEF) {
+                head.sigdefault
+            } else {
+                0
+            },
+            argv,
+            envp,
+            actions,
+        })
+    }
+}
+
+/// Splits a NUL-terminated string off the front of `rest`.
+fn take_string<'f>(rest: &mut &'f [u8]) -> Result<&'f [u8], Errno> {
+    let end = rest
+        .iter()
+        .position(|byte| *byte == 0)
+        .ok_or(Errno::EINVAL)?;
+    let (string, tail) = rest.split_at(end);
+    *rest = &tail[1..];
+    Ok(string)
+}
+
+fn take_path<'f>(rest: &mut &'f [u8]) -> Result<PathArg<'f>, Errno> {
+    let path = take_string(rest)?;
+    if path.len() >= limits::PATH_MAX {
+        return Err(Errno::ENAMETOOLONG);
+    }
+    Ok(PathArg::new(path))
+}
+
+/// Encodes a `nuriteo_spawn` block for callers: the runner shims and tests.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SpawnBlock {
+    head: NuriteoSpawnAttr,
+    strings: Vec<u8>,
+    actions: Vec<u8>,
+}
+
+impl SpawnBlock {
+    /// A block with `argv`, an empty environment, and no attributes or actions.
+    #[must_use]
+    pub fn new(argv: &[&[u8]]) -> Self {
+        let mut block = Self::default();
+        for arg in argv {
+            block.strings.extend_from_slice(arg);
+            block.strings.push(0);
+        }
+        block.head.argc = u32::try_from(argv.len()).expect("argument counts fit in u32");
+        block
+    }
+
+    /// Appends environment strings after the argument strings.
+    pub fn env(&mut self, envp: &[&[u8]]) -> &mut Self {
+        for var in envp {
+            self.strings.extend_from_slice(var);
+            self.strings.push(0);
+        }
+        self.head.envc += u32::try_from(envp.len()).expect("environment counts fit in u32");
+        self
+    }
+
+    /// `POSIX_SPAWN_SETPGROUP` with `pgroup`; 0 makes the child a group leader.
+    pub fn pgroup(&mut self, pgroup: i32) -> &mut Self {
+        self.head.flags |= spawn::POSIX_SPAWN_SETPGROUP;
+        self.head.pgroup = pgroup;
+        self
+    }
+
+    /// `POSIX_SPAWN_SETSID`.
+    pub fn setsid(&mut self) -> &mut Self {
+        self.head.flags |= spawn::POSIX_SPAWN_SETSID;
+        self
+    }
+
+    /// `POSIX_SPAWN_SETSIGMASK` with `mask`.
+    pub fn sigmask(&mut self, mask: u64) -> &mut Self {
+        self.head.flags |= spawn::POSIX_SPAWN_SETSIGMASK;
+        self.head.sigmask = mask;
+        self
+    }
+
+    /// `POSIX_SPAWN_SETSIGDEF` with `set`.
+    pub fn sigdefault(&mut self, set: u64) -> &mut Self {
+        self.head.flags |= spawn::POSIX_SPAWN_SETSIGDEF;
+        self.head.sigdefault = set;
+        self
+    }
+
+    /// A close action.
+    pub fn close(&mut self, fd: i32) -> &mut Self {
+        self.action(spawn::SPAWN_CLOSE, fd, 0, 0, 0, None)
+    }
+
+    /// A `dup2(from, to)` action.
+    pub fn dup2(&mut self, from: i32, to: i32) -> &mut Self {
+        self.action(spawn::SPAWN_DUP2, to, from, 0, 0, None)
+    }
+
+    /// An open action placing `path` at `fd`.
+    pub fn open(&mut self, fd: i32, path: &[u8], flags: u32, mode: u32) -> &mut Self {
+        self.action(spawn::SPAWN_OPEN, fd, 0, flags, mode, Some(path))
+    }
+
+    /// A `chdir` action.
+    pub fn chdir(&mut self, path: &[u8]) -> &mut Self {
+        self.action(spawn::SPAWN_CHDIR, 0, 0, 0, 0, Some(path))
+    }
+
+    /// An `fchdir` action.
+    pub fn fchdir(&mut self, fd: i32) -> &mut Self {
+        self.action(spawn::SPAWN_FCHDIR, fd, 0, 0, 0, None)
+    }
+
+    fn action(
+        &mut self,
+        kind: u32,
+        fd: i32,
+        src: i32,
+        flags: u32,
+        mode: u32,
+        path: Option<&[u8]>,
+    ) -> &mut Self {
+        let mut bytes = [0; NuriteoSpawnAction::SIZE];
+        NuriteoSpawnAction {
+            kind,
+            fd,
+            src,
+            flags,
+            mode,
+        }
+        .encode(&mut bytes);
+        self.actions.extend_from_slice(&bytes);
+        if let Some(path) = path {
+            self.actions.extend_from_slice(path);
+            self.actions.push(0);
+        }
+        self.head.nactions += 1;
+        self
+    }
+
+    /// The block bytes.
+    #[must_use]
+    pub fn encode(&self) -> Vec<u8> {
+        let mut bytes = vec![0; NuriteoSpawnAttr::SIZE];
+        self.head.encode(&mut bytes);
+        bytes.extend_from_slice(&self.strings);
+        bytes.extend_from_slice(&self.actions);
+        bytes
     }
 }

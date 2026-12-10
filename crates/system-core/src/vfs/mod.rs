@@ -6,7 +6,11 @@ mod memfs;
 mod procfs;
 mod seed;
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::rc::{Rc, Weak};
+
+use crate::file::pty::Pty;
 
 pub(crate) use anon::{AnonClass, AnonNode};
 pub(crate) use memfs::{DevNumber, Dir, Inode, InodeId, Inodes, Node};
@@ -261,7 +265,14 @@ pub(crate) struct Vfs {
     anon: anon::AnonInodes,
     pipefs: MountId,
     anonfs: MountId,
+    /// Open ptys by index, for `/dev/pts/N`.
+    ptys: BTreeMap<u32, Weak<RefCell<Pty>>>,
 }
+
+/// Major number of pty slaves (`UNIX98_PTY_SLAVE_MAJOR`).
+pub(crate) const PTS_MAJOR: u32 = 136;
+/// The `tty` group devpts gives slave nodes.
+const TTY_GROUP: u32 = 5;
 
 impl Vfs {
     /// The mount every path starts from.
@@ -277,6 +288,7 @@ impl Vfs {
             anon: anon::AnonInodes::default(),
             pipefs: Self::ROOT_MOUNT,
             anonfs: Self::ROOT_MOUNT,
+            ptys: BTreeMap::new(),
         };
         let root = vfs.new_root(Fs::Memfs(Backing::Storage), 0o755, now);
         vfs.inodes.acquire(root);
@@ -330,6 +342,55 @@ impl Vfs {
         self.mounts[index(root)].mountpoint = Some(at);
         self.covered.insert(at, root);
         root
+    }
+
+    /// Creates a pty with the lowest free index and its `/dev/pts/N` node, owned by `cred`'s
+    /// user and the `tty` group with mode 0620, as devpts mounted with `gid=5,mode=620` does.
+    pub(crate) fn new_pty(
+        &mut self,
+        cred: Cred,
+        now: Timespec,
+        build: impl FnOnce(u32, InodeId) -> Pty,
+    ) -> Rc<RefCell<Pty>> {
+        let index = (0..)
+            .find(|index| !self.ptys.contains_key(index))
+            .expect("a free pty index");
+        let (dir, _) = seed::parent(self, "/dev/pts/x");
+        let owner = Cred {
+            uid: cred.uid,
+            gid: TTY_GROUP,
+        };
+        let number = DevNumber {
+            major: PTS_MAJOR,
+            minor: index,
+        };
+        let node = self.create(
+            dir,
+            index.to_string().into_bytes(),
+            Kind::CharDev(number),
+            0o620,
+            owner,
+            now,
+        );
+        let pty = Rc::new(RefCell::new(build(index, node)));
+        self.ptys.insert(index, Rc::downgrade(&pty));
+        pty
+    }
+
+    /// The open pty `index`.
+    pub(crate) fn pty(&self, index: u32) -> Option<Rc<RefCell<Pty>>> {
+        self.ptys.get(&index).and_then(Weak::upgrade)
+    }
+
+    /// Forgets pty `index` and removes `/dev/pts/N`, as devpts does when the master closes.
+    pub(crate) fn remove_pty(&mut self, index: u32) {
+        if self.ptys.remove(&index).is_some() {
+            let (dir, _) = seed::parent(self, "/dev/pts/x");
+            let name = index.to_string().into_bytes();
+            if self.entry(dir, &name).is_some() {
+                self.remove_entry(dir, &name, self.boot);
+            }
+        }
     }
 
     pub(crate) fn root(&self) -> Vnode {
