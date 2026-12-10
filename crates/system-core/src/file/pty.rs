@@ -479,8 +479,8 @@ impl Pty {
     }
 }
 
-/// Linux `tty_std_termios` for a pty slave: `ICRNL | IXON`, `OPOST | ONLCR`, 38400 8N1, and
-/// canonical mode with echo and signals.
+/// Linux `tty_std_termios` for a pty slave: `ICRNL | IXON`, `OPOST | ONLCR`, canonical mode
+/// with echo and signals, and the pty drivers' `B38400 | CS8 | CREAD` without `HUPCL`.
 fn std_termios() -> Termios {
     let mut c_cc = [0; 19];
     for (index, value) in [
@@ -503,7 +503,7 @@ fn std_termios() -> Termios {
     Termios {
         c_iflag: t::ICRNL | t::IXON,
         c_oflag: t::OPOST | t::ONLCR,
-        c_cflag: t::B38400 | t::CS8 | t::CREAD | t::HUPCL,
+        c_cflag: t::B38400 | t::CS8 | t::CREAD,
         c_lflag: t::ISIG
             | t::ICANON
             | t::ECHO
@@ -531,6 +531,11 @@ mod tests {
         let mut signals = Vec::new();
         assert_eq!(pty.master_write(data, &mut signals), data.len());
         signals
+    }
+
+    #[test]
+    fn a_new_slave_has_the_pty_driver_control_modes() {
+        assert_eq!(pty().termios.c_cflag, t::B38400 | t::CS8 | t::CREAD);
     }
 
     #[test]
