@@ -7,7 +7,7 @@
 | `vendor/es-module-lexer/` | es-module-lexer | 3.0.5 | MIT, Copyright (C) 2018-2022 Guy Bedford | `https://registry.npmjs.org/es-module-lexer/-/es-module-lexer-3.0.5.tgz`, integrity `sha512-RNq2lKJw53c7z9QRHeiKeA6Ez0oikOqiBGdmxQhKDxEiOX1g5QJR4IoFVwicn8uCZcRWNrXC3NZaJihgK7aEbg==` |
 | `vendor/cjs-module-lexer/` | cjs-module-lexer | 2.3.0 | MIT, Copyright (C) 2018-2020 Guy Bedford | `https://registry.npmjs.org/cjs-module-lexer/-/cjs-module-lexer-2.3.0.tgz`, integrity `sha512-lmNyBzi6iYiqyrExTctfmjd8tInx+dHu9PBomTfH5RXS53c27JMFJgzNv5TyAnm3PgGf+MLy0+Ws41/HlVxdKQ==` |
 
-Each directory holds the package's unmodified built file (`dist/lexer.js` and `dist/lexer.mjs`, both with the lexer's wasm inlined), its type declarations and its `LICENSE`. Node.js itself ships cjs-module-lexer for the same purpose.
+Each directory holds the package's unmodified built file (`dist/lexer.js` and `dist/lexer.mjs`, both with the lexer's wasm inlined), its type declarations and its `LICENSE`. cjs-module-lexer's `lexer.d.mts` only re-exports `lexer.d.ts`, so the vendored `lexer.d.mts` holds the content of `lexer.d.ts`. Node.js itself ships cjs-module-lexer for the same purpose.
 
 ## Code ported from Node.js
 

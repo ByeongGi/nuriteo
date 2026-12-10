@@ -4,19 +4,33 @@
  * a worker boundary; `toError` makes the thrown object at the end.
  */
 
-export type ResolutionCode =
-  | "ERR_MODULE_NOT_FOUND"
-  | "MODULE_NOT_FOUND"
-  | "ERR_PACKAGE_PATH_NOT_EXPORTED"
-  | "ERR_PACKAGE_IMPORT_NOT_DEFINED"
-  | "ERR_UNSUPPORTED_DIR_IMPORT"
-  | "ERR_INVALID_MODULE_SPECIFIER"
-  | "ERR_INVALID_PACKAGE_TARGET"
-  | "ERR_INVALID_PACKAGE_CONFIG"
-  | "ERR_UNSUPPORTED_RESOLVE_REQUEST"
-  | "ERR_INVALID_FILE_URL_PATH"
-  | "ERR_INVALID_URL_SCHEME"
-  | "ERR_VK_SUBSTITUTE_NOT_INSTALLED";
+const RESOLUTION_CODES = [
+  "ERR_MODULE_NOT_FOUND",
+  "MODULE_NOT_FOUND",
+  "ERR_PACKAGE_PATH_NOT_EXPORTED",
+  "ERR_PACKAGE_IMPORT_NOT_DEFINED",
+  "ERR_UNSUPPORTED_DIR_IMPORT",
+  "ERR_INVALID_MODULE_SPECIFIER",
+  "ERR_INVALID_PACKAGE_TARGET",
+  "ERR_INVALID_PACKAGE_CONFIG",
+  "ERR_UNSUPPORTED_RESOLVE_REQUEST",
+  "ERR_INVALID_FILE_URL_PATH",
+  "ERR_INVALID_URL_SCHEME",
+  "ERR_VK_SUBSTITUTE_NOT_INSTALLED",
+  // Raised while loading a resolved module rather than while resolving it; they travel the same way.
+  "ERR_UNKNOWN_BUILTIN_MODULE",
+  "ERR_UNKNOWN_FILE_EXTENSION",
+  "ERR_UNSUPPORTED_ESM_URL_SCHEME",
+  "ERR_IMPORT_ATTRIBUTE_MISSING",
+  "ERR_IMPORT_ATTRIBUTE_TYPE_INCOMPATIBLE",
+  "ERR_IMPORT_ATTRIBUTE_UNSUPPORTED"
+] as const;
+
+export type ResolutionCode = (typeof RESOLUTION_CODES)[number];
+
+export function isResolutionCode(value: unknown): value is ResolutionCode {
+  return RESOLUTION_CODES.some((code) => code === value);
+}
 
 export type ErrorClass = "Error" | "TypeError";
 

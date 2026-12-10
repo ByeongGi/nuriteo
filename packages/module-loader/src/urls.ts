@@ -1,0 +1,69 @@
+/**
+ * The virtual URL space a guest's module graph lives in. The service worker answers every
+ * path below; nothing else on the origin is part of it.
+ *
+ *   /__vfs/<realpath>[?query]          a module, transformed by format (ESM, CommonJS facade, JSON, wasm)
+ *   /__vfs-raw/<realpath>              the file's bytes, for wasm compilation and `import source`
+ *   /__node/<name>.js                  a built-in module's facade
+ *   /__vk_unresolved/<code>.js?f=...   a module that fails to link with a resolution error
+ */
+import { isResolutionCode } from "./resolver/errors.ts";
+import type { ResolutionFailure } from "./resolver/errors.ts";
+
+export const VFS_PREFIX = "/__vfs/";
+export const RAW_PREFIX = "/__vfs-raw/";
+export const NODE_PREFIX = "/__node/";
+export const UNRESOLVED_PREFIX = "/__vk_unresolved/";
+
+export type ModuleUrl =
+  | { readonly kind: "module"; readonly path: string; readonly search: string }
+  | { readonly kind: "raw"; readonly path: string }
+  | { readonly kind: "builtin"; readonly name: string }
+  | { readonly kind: "unresolved"; readonly failure: ResolutionFailure };
+
+function encodePath(path: string): string {
+  return path.split("/").map(encodeURIComponent).join("/");
+}
+
+/** A path-absolute URL (no origin) for the given target; safe inside a JS string literal. */
+export function moduleUrl(target: ModuleUrl): string {
+  switch (target.kind) {
+    case "module":
+      return `${VFS_PREFIX.slice(0, -1)}${encodePath(target.path)}${target.search}`;
+    case "raw":
+      return `${RAW_PREFIX.slice(0, -1)}${encodePath(target.path)}`;
+    case "builtin":
+      return `${NODE_PREFIX}${encodeURIComponent(target.name)}.js`;
+    case "unresolved":
+      return `${UNRESOLVED_PREFIX}${encodeURIComponent(target.failure.code)}.js?f=${encodeURIComponent(JSON.stringify(target.failure))}`;
+  }
+}
+
+function parseFailure(text: string | null): ResolutionFailure | null {
+  if (text === null) return null;
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (typeof value !== "object" || value === null) return null;
+  const code: unknown = Reflect.get(value, "code");
+  const message: unknown = Reflect.get(value, "message");
+  const errorClass: unknown = Reflect.get(value, "errorClass");
+  if (!isResolutionCode(code) || typeof message !== "string" || (errorClass !== "Error" && errorClass !== "TypeError")) return null;
+  return { code, message, errorClass };
+}
+
+/** Parses a request URL's pathname and search; null for anything outside the virtual space. */
+export function parseModuleUrl(pathname: string, search: string): ModuleUrl | null {
+  if (pathname.startsWith(VFS_PREFIX)) return { kind: "module", path: decodeURIComponent(pathname.slice(VFS_PREFIX.length - 1)), search };
+  if (pathname.startsWith(RAW_PREFIX)) return { kind: "raw", path: decodeURIComponent(pathname.slice(RAW_PREFIX.length - 1)) };
+  if (pathname.startsWith(NODE_PREFIX) && pathname.endsWith(".js")) return { kind: "builtin", name: decodeURIComponent(pathname.slice(NODE_PREFIX.length, -3)) };
+  if (pathname.startsWith(UNRESOLVED_PREFIX)) {
+    const failure = parseFailure(new URLSearchParams(search).get("f"));
+    return failure === null ? null : { kind: "unresolved", failure };
+  }
+  return null;
+}
+
