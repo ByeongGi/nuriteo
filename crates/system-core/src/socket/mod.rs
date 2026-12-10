@@ -334,15 +334,10 @@ impl Socket {
         mask | self.error_bits()
     }
 
-    /// Whether a stream send would find room now.
+    /// Whether a stream send to a kernel peer would find room now; other states never wait
+    /// for the peer's queue.
     fn stream_writable(&self) -> bool {
-        match &self.link {
-            Link::Peer(peer) => peer
-                .upgrade()
-                .is_none_or(|peer| self.room(&peer.borrow()) > 0),
-            Link::Remote(_) | Link::Closed => true,
-            Link::Listen(_) | Link::Pending(_) => false,
-        }
+        self.peer().is_none_or(|peer| self.room(&peer.borrow()) > 0)
     }
 
     /// Linux `datagram_poll`, for UDP.
