@@ -12,6 +12,7 @@ import type { CliOptionValue } from "../generated/node-data.ts";
 import type { BindingObject } from "../registry.ts";
 import type { Runtime } from "../runtime.ts";
 import { requireBuiltin } from "../runtime.ts";
+import { histogramClass } from "./histogram.ts";
 
 /** src/node_util.h `PropertyFilter` bits and promise states, src/node_errors.h, src/env.h. */
 export const UTIL_CONSTANTS = {
@@ -494,7 +495,8 @@ export function performanceBinding(rt: Runtime, startNow: number): BindingObject
     removeGarbageCollectionTracking() {},
     notify() {},
     loopIdleTime: () => 0,
-    uvMetricsInfo: () => [0, 0, 0]
+    uvMetricsInfo: () => [0, 0, 0],
+    Histogram: histogramClass(() => BigInt(Math.round(hrtimeNs(clock.now()))))
   };
 }
 
