@@ -65,6 +65,13 @@ function field(record: Message, key: string): Message {
   assert.equal(new TextDecoder().decode(back.buf), "from a worker", "main thread reads what a worker wrote");
   await assert.rejects(main.openat(AT.AT_FDCWD, "/workspace/none", O.O_RDONLY, 0), (error) => error instanceof SyscallError && error.errno === ERRNO.ENOENT);
   check("main-thread async client and a worker see the same file");
+
+  const overclaimer = new Guest("overclaim", await kernel.client.spawn());
+  const claimed = await overclaimer.result();
+  assert.equal(claimed["ret"], -ERRNO.EINVAL, "a header claiming more than the slot holds is rejected");
+  assert.equal(claimed["pidAfter"], overclaimer.task, "and the kernel keeps serving");
+  await overclaimer.terminate();
+  check("a frame whose header claims more than its slot is answered with EINVAL, not kernel death");
   await Promise.all([guest, reader, writer].map((done) => done.terminate()));
   await shutdown(kernel);
 }

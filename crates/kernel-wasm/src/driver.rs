@@ -41,13 +41,33 @@ pub fn slot_to_raw(slot: Slot) -> u32 {
     }
 }
 
+fn length_field(frame: &[u8], at: usize) -> usize {
+    frame
+        .get(at..at + 4)
+        .and_then(|bytes| bytes.try_into().ok())
+        .map_or(usize::MAX, |bytes| {
+            usize::try_from(u32::from_le_bytes(bytes)).unwrap_or(usize::MAX)
+        })
+}
+
+/// The output region the header names, or nothing when the header claims more than the frame
+/// holds: the kernel rejected such a frame, and its reply carries no output.
+fn output_region(frame: &[u8]) -> &[u8] {
+    let start = FRAME_HEADER_LENGTH.saturating_add(length_field(frame, FRAME_IN_LEN));
+    let end = start.saturating_add(length_field(frame, FRAME_OUT_LEN));
+    frame.get(start..end).unwrap_or_default()
+}
+
+const FRAME_IN_LEN: usize = 72;
+const FRAME_OUT_LEN: usize = 76;
+
 /// A finished call the host copies back into the caller's slot.
 #[derive(Debug)]
 struct Finished {
     task: u32,
     slot: u32,
     ret: i64,
-    frame: Option<Reply>,
+    frame: Option<Vec<u8>>,
 }
 
 impl Finished {
@@ -56,7 +76,7 @@ impl Finished {
             task: reply.task.as_u32(),
             slot: slot_to_raw(reply.slot),
             ret: reply.ret,
-            frame: Some(reply),
+            frame: Some(reply.into_frame()),
         }
     }
 
@@ -128,7 +148,7 @@ impl Driver {
                 .as_mut()
                 .and_then(|current| current.frame.take())
         {
-            self.request = reply.into_frame();
+            self.request = reply;
         }
         self.request.resize(len, 0);
         Some(&mut self.request)
@@ -171,7 +191,7 @@ impl Driver {
             task: finished.task,
             slot: finished.slot,
             ret: finished.ret,
-            output: finished.frame.as_ref().map_or(&[], Reply::output),
+            output: finished.frame.as_deref().map_or(&[], output_region),
         })
     }
 
