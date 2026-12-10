@@ -2,18 +2,21 @@
 
 use std::collections::BTreeMap;
 
+use std::cell::RefCell;
+use std::net::SocketAddr;
 use std::rc::Rc;
 
 use crate::abi::{Errno, Fd, Request, Syscall, decode_request, inotify, set_frame_ret, signal};
 use crate::file::{FdTable, OpenFile};
 use crate::host::{ConnId, Host, HostEvent, Outbound, PortEvent};
-use crate::socket::net::Net;
+use crate::socket::addr::SockAddr;
+use crate::socket::net::{Net, Proto};
 use crate::socket::queue::Record;
-use crate::socket::{Link, Pending, SHUTDOWN_MASK, Socket, conn};
+use crate::socket::{Link, Pending, Phase, SHUTDOWN_MASK, Socket, conn};
 use crate::syscall::{self, Stop};
 use crate::task::control::{Started, Sys};
 use crate::task::signal::{Actions, SigSet, Signal};
-use crate::task::{Child, ExitStatus, Life, Pid, ProcessImage, TaskId, Tasks};
+use crate::task::{Child, Cred, ExitStatus, Life, Pid, ProcessImage, TaskId, Tasks};
 use crate::vfs::watch::{Owner, WatchEvent, WatchId};
 use crate::vfs::{Follow, Update, Vfs, Walker};
 use crate::wait::WaitKey;
@@ -230,6 +233,56 @@ impl Kernel {
         }
         self.settle();
         n
+    }
+
+    /// Opens a connection from the host to the guest's TCP listener for `dest`, as a client at
+    /// `peer` would, and returns its id. The connection waits in the listener's backlog for
+    /// `accept`; bytes then move as on an outbound relay: [`Kernel::net_give`] in,
+    /// [`Kernel::net_take`] out, [`HostEvent::NetClosed`] or [`HostEvent::NetReset`] to end it.
+    ///
+    /// # Errors
+    ///
+    /// `ECONNREFUSED` when no TCP socket listens on `dest`, and `EAGAIN` when its backlog is
+    /// full, where Linux would drop the SYN for the client to retry.
+    pub fn net_accept(&mut self, dest: SocketAddr, peer: SocketAddr) -> Result<ConnId, Errno> {
+        let listener = self
+            .net
+            .find(Proto::Tcp, dest, Socket::listening)
+            .ok_or(Errno::ECONNREFUSED)?;
+        if matches!(&listener.borrow().link, Link::Listen(queue) if queue.full()) {
+            return Err(Errno::EAGAIN);
+        }
+        let id = crate::wait::FileId(self.next_id);
+        self.next_id += 1;
+        let server = {
+            let l = listener.borrow();
+            let cred = Cred {
+                uid: l.cred.uid,
+                gid: l.cred.gid,
+            };
+            let ino = self.vfs.new_socket_inode(cred, self.host.now());
+            let mut server = Socket::new(id, ino, l.domain, l.kind, l.protocol, l.cred);
+            server.opts = l.opts;
+            server.local = Some(SockAddr::Inet(dest));
+            server.remote = Some(SockAddr::Inet(peer));
+            server.phase = Phase::Connected;
+            Rc::new(RefCell::new(server))
+        };
+        let conn = self.net.new_relay(&server);
+        server.borrow_mut().link = Link::Remote(conn);
+        let mut woken = Vec::new();
+        {
+            let mut l = listener.borrow_mut();
+            if let Link::Listen(queue) = &mut l.link {
+                queue.ready.push_back(server);
+            }
+            l.queues.wake_readers(&mut woken);
+        }
+        for key in woken {
+            self.waits.fire(key);
+        }
+        self.settle();
+        Ok(conn)
     }
 
     /// Every TCP socket listening now, as the port events reported them.

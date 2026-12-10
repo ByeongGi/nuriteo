@@ -84,7 +84,11 @@ pub(crate) fn close(
                         c.queues.wake_all(woken);
                     }
                 }
-                child.borrow_mut().link = Link::Closed;
+                let link = std::mem::replace(&mut child.borrow_mut().link, Link::Closed);
+                if let Link::Remote(conn) = link {
+                    net.relays.remove(&conn);
+                    host.net_reset(conn);
+                }
                 orphans.extend(close(&child, net, host, woken));
             }
             for waiter in listener.waiting {

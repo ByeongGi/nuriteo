@@ -305,3 +305,133 @@ fn datagram_sockets_do_not_listen() {
     let unix = rig.socket(so::AF_UNIX, so::SOCK_DGRAM);
     assert_eq!(rig.listen(unix), errno(Errno::EOPNOTSUPP));
 }
+
+fn accept_from(rig: &mut Rig, listener: i64) -> (i64, Vec<u8>) {
+    let mut accept = FrameBuilder::new(nr::ACCEPT4, 1);
+    accept
+        .arg(0, listener)
+        .output(1, 16)
+        .inout(2, &16_u32.to_le_bytes())
+        .arg(3, 0);
+    let (fd, out) = call(&mut rig.kernel, rig.main, &accept);
+    (fd, out[..16].to_vec())
+}
+
+#[test]
+fn the_host_connects_to_a_guest_listener_and_moves_bytes_both_ways() {
+    let mut rig = Rig::new();
+    let listener = rig.socket(so::AF_INET, so::SOCK_STREAM);
+    assert_eq!(rig.addr_call(nr::BIND, listener, addr("0.0.0.0:3000")), 0);
+    assert_eq!(rig.listen(listener), 0);
+    let conn = rig
+        .kernel
+        .net_accept(addr("127.0.0.1:3000"), addr("10.0.2.2:50000"))
+        .expect("a listener takes the host's connection");
+    let (fd, peer) = accept_from(&mut rig, listener);
+    assert!(fd > 0, "accept returns the host's connection, got {fd}");
+    assert_eq!(
+        peer,
+        inet(addr("10.0.2.2:50000")),
+        "the guest sees the host's peer address"
+    );
+
+    assert_eq!(rig.kernel.net_give(conn, b"ping"), 4);
+    assert_eq!(rig.read(fd), (4, b"ping".to_vec()));
+    assert_eq!(rig.write(fd, b"pong"), 4);
+    let out = rig.kernel.net_take(conn, 64).expect("a live connection");
+    assert_eq!((out.data.as_slice(), out.fin), (&b"pong"[..], false));
+
+    rig.kernel
+        .host_event(system_core::host::HostEvent::NetClosed(conn));
+    assert_eq!(rig.read(fd), (0, Vec::new()), "the host ended its stream");
+    assert_eq!(rig.close(fd), 0);
+    let out = rig
+        .kernel
+        .net_take(conn, 64)
+        .expect("kept until the host sees the end");
+    assert!(
+        out.data.is_empty() && out.fin,
+        "the guest's close reaches the host as end of stream"
+    );
+    assert_eq!(
+        rig.kernel.net_take(conn, 64),
+        None,
+        "and the connection is gone after"
+    );
+}
+
+#[test]
+fn host_connections_find_only_tcp_listeners_with_room() {
+    let mut rig = Rig::new();
+    let peer = addr("10.0.2.2:1");
+    assert_eq!(
+        rig.kernel.net_accept(addr("127.0.0.1:4000"), peer),
+        Err(Errno::ECONNREFUSED),
+        "nothing listens"
+    );
+    let udp = rig.socket(so::AF_INET, so::SOCK_DGRAM);
+    assert_eq!(rig.addr_call(nr::BIND, udp, addr("127.0.0.1:4000")), 0);
+    assert_eq!(
+        rig.kernel.net_accept(addr("127.0.0.1:4000"), peer),
+        Err(Errno::ECONNREFUSED),
+        "a datagram socket does not accept connections"
+    );
+    let bound = rig.socket(so::AF_INET, so::SOCK_STREAM);
+    assert_eq!(rig.addr_call(nr::BIND, bound, addr("127.0.0.1:4001")), 0);
+    assert_eq!(
+        rig.kernel.net_accept(addr("127.0.0.1:4001"), peer),
+        Err(Errno::ECONNREFUSED),
+        "a bound socket that does not listen refuses"
+    );
+    let mut listen = FrameBuilder::new(nr::LISTEN, 1);
+    listen.arg(0, bound).arg(1, 0);
+    assert_eq!(rig.ret(&listen), 0);
+    assert!(rig.kernel.net_accept(addr("127.0.0.1:4001"), peer).is_ok());
+    assert_eq!(
+        rig.kernel.net_accept(addr("127.0.0.1:4001"), peer),
+        Err(Errno::EAGAIN),
+        "a full backlog asks the host to retry"
+    );
+    assert_eq!(
+        rig.kernel.net_accept(addr("127.0.0.2:4001"), peer),
+        Err(Errno::ECONNREFUSED),
+        "a listener on one address does not answer another"
+    );
+    let (fd, _) = accept_from(&mut rig, bound);
+    assert!(fd > 0);
+    assert!(
+        rig.kernel.net_accept(addr("127.0.0.1:4001"), peer).is_ok(),
+        "accept made room"
+    );
+}
+
+#[test]
+fn a_guest_closing_a_host_connection_with_unread_bytes_resets_it() {
+    let mut rig = Rig::new();
+    let listener = rig.socket(so::AF_INET, so::SOCK_STREAM);
+    assert_eq!(rig.addr_call(nr::BIND, listener, addr("127.0.0.1:3001")), 0);
+    assert_eq!(rig.listen(listener), 0);
+    let conn = rig
+        .kernel
+        .net_accept(addr("127.0.0.1:3001"), addr("10.0.2.2:2"))
+        .expect("accepted");
+    let (fd, _) = accept_from(&mut rig, listener);
+    assert_eq!(rig.kernel.net_give(conn, b"unread"), 6);
+    assert_eq!(rig.close(fd), 0);
+    assert_eq!(rig.notices.resets(), [conn]);
+    assert_eq!(rig.kernel.net_take(conn, 64), None);
+}
+
+#[test]
+fn closing_a_listener_resets_host_connections_it_never_accepted() {
+    let mut rig = Rig::new();
+    let listener = rig.socket(so::AF_INET6, so::SOCK_STREAM);
+    assert_eq!(rig.listen(listener), 0);
+    let port = rig.kernel.listeners()[0].addr.port();
+    let conn = rig
+        .kernel
+        .net_accept(SocketAddr::from(([127, 0, 0, 1], port)), addr("10.0.2.2:3"))
+        .expect("a dual-stack listener takes IPv4");
+    assert_eq!(rig.close(listener), 0);
+    assert_eq!(rig.notices.resets(), [conn]);
+}
