@@ -85,7 +85,7 @@ const codecs = new WeakMap<Runtime, MessageCodec>();
 function messageCodec(runtime: Runtime): MessageCodec | undefined {
   const cached = codecs.get(runtime);
   if (cached !== undefined || runtime.requireBuiltin === undefined) return cached;
-  type Serializer = { writeHeader(): void; writeValue(value: unknown): void; releaseBuffer(): Uint8Array };
+  type Serializer = { writeHeader(): void; writeValue(value: unknown): boolean; releaseBuffer(): Uint8Array };
   type Deserializer = { readHeader(): void; readValue(): unknown };
   const v8 = runtime.requireBuiltin("v8") as { Serializer: new () => Serializer; Deserializer: new (bytes: Uint8Array) => Deserializer };
   const codec: MessageCodec = {
@@ -93,8 +93,8 @@ function messageCodec(runtime: Runtime): MessageCodec | undefined {
       try {
         const serializer = new v8.Serializer();
         serializer.writeHeader();
-        serializer.writeValue(value);
-        return serializer.releaseBuffer();
+        // V8 reports a value it skipped (a WebAssembly.Module without a transfer id) as false.
+        return serializer.writeValue(value) === true ? serializer.releaseBuffer() : undefined;
       } catch {
         return undefined;
       }

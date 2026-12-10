@@ -123,17 +123,23 @@ function enginePorts(): HostPorts {
 }
 
 /**
- * Members a dedicated worker's global has and Node's does not, which guest code writes or sniffs
- * to tell a browser worker from Node: `Object.assign(globalThis, { self, postMessage })` throws on
- * the read-only `self`, and `onmessage` would hand the host's messages to guest code.
+ * A worker global's own members are the browser's API (WebIDL puts a global interface's members
+ * on the object itself); the enumerable ones are its attributes and operations, which Node's
+ * global does not have and guest code sniffs or writes: `Object.assign(globalThis, { self })`
+ * throws on the read-only `self`, a guest `onmessage` would take the host's messages, and Node's
+ * own tests count every unknown enumerable global as a leak. `postMessage` and `close` are the
+ * non-enumerable exceptions. Interface objects (constructors) stay; Node defines its globals after.
  */
-const WORKER_SCOPE_ONLY = ["self", "postMessage", "close", "importScripts", "onmessage", "onmessageerror"] as const;
+const WORKER_SCOPE_EXTRA = ["postMessage", "close", "importScripts"] as const;
 
-/** Removes WORKER_SCOPE_ONLY from the global's prototype chain; call after the runner captured what it posts with. */
+/** Removes the worker scope's own API from the global; call after the runner captured what it posts with. */
 export function hideWorkerScope(): void {
-  for (let owner: object | null = globalThis; owner !== null && owner !== Object.prototype; owner = Object.getPrototypeOf(owner)) {
-    for (const name of WORKER_SCOPE_ONLY) {
-      if (Object.getOwnPropertyDescriptor(owner, name)?.configurable === true) Reflect.deleteProperty(owner, name);
+  // The global, then WorkerGlobalScope's and DedicatedWorkerGlobalScope's prototypes (where `self` lives), up to EventTarget.
+  for (let owner: object | null = globalThis; owner !== null && owner !== EventTarget.prototype; owner = Object.getPrototypeOf(owner)) {
+    for (const name of Reflect.ownKeys(owner)) {
+      const descriptor = Object.getOwnPropertyDescriptor(owner, name);
+      const hidden = descriptor?.enumerable === true || (typeof name === "string" && (WORKER_SCOPE_EXTRA as readonly string[]).includes(name));
+      if (hidden && descriptor?.configurable === true) Reflect.deleteProperty(owner, name);
     }
   }
 }

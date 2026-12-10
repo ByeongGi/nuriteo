@@ -48,6 +48,9 @@ type PortState = {
   dispatchQueued: boolean;
 };
 
+/** Objects a message may hold and still go through an inbox; past this the engine clones it. */
+const PLAIN_SCAN_LIMIT = 10_000;
+
 const nodeError = (Base: ErrorConstructor, code: string, message: string): Error => Object.assign(new Base(message), { code });
 
 /**
@@ -331,15 +334,20 @@ export class PortHub {
     this.#schedule(port, state);
   }
 
-  /** One loop task per message, as node::MessagePort::OnMessage makes one callback per message. */
+  /**
+   * One loop task takes what is queued, as node::MessagePort::OnMessage does: up to the larger of
+   * the queue's length and 1000 messages, each its own callback, then yields to the loop.
+   */
   #schedule(port: object, state: PortState): void {
     if (state.dispatchQueued || !state.receiving || state.closed || state.queue.length === 0) return;
     state.dispatchQueued = true;
     this.#rt.loop.post(() => {
       state.dispatchQueued = false;
-      if (!state.receiving || state.closed) return;
-      const message = state.queue.shift();
-      if (message !== undefined) this.#dispatch(port, message);
+      for (let budget = Math.max(state.queue.length, 1000); budget > 0 && state.receiving && !state.closed; budget -= 1) {
+        const message = state.queue.shift();
+        if (message === undefined) break;
+        this.#dispatch(port, message);
+      }
       this.#schedule(port, state);
     });
   }
@@ -394,13 +402,38 @@ export class PortHub {
   #send(port: object, state: PortState, data: unknown, transfer: readonly object[], sent: readonly object[]): void {
     const outbox = state.boxes?.outbox;
     if (outbox === undefined) return this.#host.post(port, data, transfer);
-    const bytes = transfer.length === 0 ? this.#rt.codec()?.encode(data) : undefined;
+    const bytes = transfer.length === 0 && this.#plainData(data) ? this.#rt.codec()?.encode(data) : undefined;
     const seq = outbox.claim();
     if (bytes !== undefined && outbox.push(seq, bytes)) {
       if (outbox.ring()) this.#host.post(port, { [CONTROL]: "bell" }, []);
       return;
     }
     this.#host.post(port, { [CONTROL]: "msg", seq, data, boxes: sent.map((each) => this.boxesOf(each)) }, transfer);
+  }
+
+  /**
+   * Whether bytes can carry `value` as the engine's clone would: nothing shared (a SharedArrayBuffer
+   * or a view of one), no WebAssembly object, no port. Those go through the engine, which shares or
+   * refuses them as Node does. A very large graph goes through the engine too.
+   */
+  #plainData(value: unknown): boolean {
+    const pending: unknown[] = [value];
+    const seen = new Set<object>();
+    for (let item = pending.pop(); pending.length > 0 || item !== undefined; item = pending.pop()) {
+      if (typeof item !== "object" || item === null || seen.has(item)) continue;
+      if (seen.size > PLAIN_SCAN_LIMIT) return false;
+      seen.add(item);
+      if (item instanceof SharedArrayBuffer || this.#states.has(item) || this.#host.isPort(item)) return false;
+      if (ArrayBuffer.isView(item)) {
+        if (item.buffer instanceof SharedArrayBuffer) return false;
+        continue;
+      }
+      if (item instanceof WebAssembly.Module || item instanceof WebAssembly.Memory || item instanceof WebAssembly.Instance || item instanceof WebAssembly.Table || item instanceof WebAssembly.Global) return false;
+      if (item instanceof Map) for (const [key, entry] of item) pending.push(key, entry);
+      else if (item instanceof Set) for (const entry of item) pending.push(entry);
+      else for (const key of Object.keys(item)) pending.push((item as Record<string, unknown>)[key]);
+    }
+    return true;
   }
 
   /** The entangled end of `port` when it is open in this thread. */
