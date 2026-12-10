@@ -208,8 +208,7 @@ export function processMethodsBinding(rt: Runtime, probe: ResourceProbe, startNo
     _getActiveHandles: () => [],
     _getActiveRequests: () => [],
     getActiveResourcesInfo: () => [],
-    // No kill syscall in the kernel yet: report ENOSYS as a negative uv code, as the binding would.
-    _kill: () => -38,
+    _kill: (pid: number, signal: number) => negativeErrno(() => sys.kill(pid, signal)),
     reallyExit: (code: number) => rt.exit(code),
     setEmitWarningSync(emit: (message: string, type?: string) => void) {
       rt.emitWarningSync = emit;
@@ -235,31 +234,76 @@ export function processMethodsBinding(rt: Runtime, probe: ResourceProbe, startNo
   };
 }
 
-/** Signal handlers register but never fire until the kernel delivers signals (design 8.4). */
+/** Runs a syscall and answers as a libuv call does: 0, or a negative errno. */
+export function negativeErrno(call: () => unknown): number {
+  try {
+    call();
+    return 0;
+  } catch (error) {
+    if (error instanceof SyscallError) return -error.errno;
+    throw error;
+  }
+}
+
+/** uv_signal_t over the kernel's signals: `onsignal` runs as a loop callback per delivery. */
 export function signalWrapBinding(rt: Runtime): BindingObject {
   class Signal {
-    #ref = true;
     onsignal: unknown = undefined;
-    start(): number {
-      return 0;
+    #signal = 0;
+    #ref = true;
+    #closed = false;
+    readonly #listener = (signal: number): void => {
+      const onsignal = this.onsignal;
+      if (isCallable(onsignal)) rt.loop.callback(() => onsignal.call(this, signal));
+    };
+
+    start(signal: number): number {
+      if (this.#signal === signal) return 0;
+      this.stop();
+      const result = negativeErrno(() => rt.signals.listen(signal, this.#listener));
+      if (result === 0) {
+        this.#signal = signal;
+        this.#updateRef();
+      }
+      return result;
     }
+
     stop(): number {
+      if (this.#signal !== 0) rt.signals.unlisten(this.#signal, this.#listener);
+      this.#signal = 0;
+      this.#updateRef();
       return 0;
     }
+
     close(callback?: () => void): void {
+      if (this.#closed) return;
+      this.#closed = true;
+      this.stop();
       if (callback !== undefined) rt.loop.post(() => rt.loop.callback(callback));
     }
+
     ref(): void {
       this.#ref = true;
+      this.#updateRef();
     }
+
     unref(): void {
       this.#ref = false;
+      this.#updateRef();
     }
+
     hasRef(): boolean {
       return this.#ref;
     }
+
     getAsyncId(): number {
       return -1;
+    }
+
+    /** An active, referenced signal handle keeps the loop alive, as uv_signal_start does. */
+    #updateRef(): void {
+      if (this.#signal !== 0 && this.#ref && !this.#closed) rt.loop.ref(this);
+      else rt.loop.unref(this);
     }
   }
   return { Signal };

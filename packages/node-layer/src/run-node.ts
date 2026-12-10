@@ -12,14 +12,12 @@ import type { Kernel } from "./kernel.ts";
 import { Loop } from "./loop.ts";
 import { PROMISE_REJECT_EVENTS, UTIL_CONSTANTS } from "./bindings/core.ts";
 import { BindingRegistry } from "./registry.ts";
+import { SignalRouter } from "./signal-router.ts";
 import type { BindingUse } from "./registry.ts";
 import type { Runtime, SymbolTable } from "./runtime.ts";
 
 const SIG = SYSCALL_FLAGS.signal;
 const encoder = new TextEncoder();
-/** Signals node.cc's PlatformInit leaves ignored; every other one it resets to the default. */
-const IGNORED_AT_START = new Set<number>([SIG.SIGPIPE, SIG.SIGXFSZ]);
-const LAST_SIGNAL = 31;
 
 export type RunNodeOptions = {
   /** The kernel process Node runs as: its argv, environment, descriptors, and signals. */
@@ -120,13 +118,6 @@ export function runNode(options: RunNodeOptions): void {
     return context.exit(error.exitCode);
   }
 
-  for (let signal = 1; signal <= LAST_SIGNAL; signal += 1) {
-    if (signal === SIG.SIGKILL || signal === SIG.SIGSTOP) continue;
-    if (IGNORED_AT_START.has(signal)) context.signals.ignore(signal);
-    else context.signals.reset(signal);
-  }
-  sys.rt_sigprocmask(SIG.SIG_SETMASK, 0n);
-
   const builtins = new Builtins(options.lib);
   const privateSymbols = symbolTable(PRIVATE_SYMBOLS, "name");
   const perIsolateSymbols = symbolTable(PER_ISOLATE_SYMBOLS, "description");
@@ -179,6 +170,9 @@ export function runNode(options: RunNodeOptions): void {
   };
 
   const loop = new Loop({ host, kernel, onUncaught: (error) => onFatal(error, false), onIdle: () => onIdle() });
+  const signals = new SignalRouter(context.signals, loop);
+  signals.resetAll();
+  sys.rt_sigprocmask(SIG.SIG_SETMASK, 0n);
 
   const config: Runtime["config"] = {
     argv: command.argv,
@@ -191,7 +185,7 @@ export function runNode(options: RunNodeOptions): void {
   const runtime: Runtime = {
     host,
     kernel,
-    signals: context.signals,
+    signals,
     loop,
     config,
     privateSymbols,

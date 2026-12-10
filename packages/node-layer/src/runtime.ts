@@ -1,9 +1,8 @@
-import type { Signals } from "../../process-runtime/src/signals.ts";
-
 import type { CliOptionValue } from "./generated/node-data.ts";
 import type { Host } from "./host.ts";
 import type { Kernel } from "./kernel.ts";
 import type { Loop } from "./loop.ts";
+import type { SignalRouter } from "./signal-router.ts";
 
 export type SymbolTable = Readonly<Record<string, symbol>>;
 
@@ -26,8 +25,8 @@ export type ProcessConfig = {
 export type Runtime = {
   readonly host: Host;
   readonly kernel: Kernel;
-  /** The process's signal dispositions and the handlers the kernel hands back. */
-  readonly signals: Signals;
+  /** Signal listeners, multiplexed onto one kernel handler per signal. */
+  readonly signals: SignalRouter;
   readonly loop: Loop;
   readonly config: ProcessConfig;
   readonly privateSymbols: SymbolTable;

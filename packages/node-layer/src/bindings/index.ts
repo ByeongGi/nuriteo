@@ -22,6 +22,7 @@ import {
   utilBinding,
   workerBinding
 } from "./core.ts";
+import { childBindings } from "./child.ts";
 import { fsBinding, fsDirBinding } from "./fs.ts";
 import { contextifyBinding, moduleWrapBinding, modulesBinding } from "./modules.ts";
 import type { ResourceProbe } from "./process.ts";
@@ -37,7 +38,6 @@ export type BindingHooks = {
 };
 
 const LATER = {
-  spawn: "process spawning arrives with nuriteo_spawn (design 8.2)",
   net: "sockets arrive with the kernel's socket syscalls (design 9.1)",
   crypto: "crypto and TLS need a wasm OpenSSL or equivalent (design 8.5)",
   zlib: "zlib needs a wasm build of zlib, brotli, and zstd (design 8.5)",
@@ -63,6 +63,8 @@ export function bindingSpecs(rt: Runtime, hooks: BindingHooks): ReadonlyMap<stri
   const implemented = (create: () => BindingObject): BindingSpec => ({ kind: "implemented", create });
   let streams: ReturnType<typeof streamBindings> | undefined;
   const stream = (): ReturnType<typeof streamBindings> => (streams ??= streamBindings(rt));
+  let child: ReturnType<typeof childBindings> | undefined;
+  const children = (): ReturnType<typeof childBindings> => (child ??= childBindings(rt));
   const errors = errorsBinding(hooks.onFatal);
   errors["setEnhanceStackForFatalException"] = hooks.onStackEnhancers;
 
@@ -125,8 +127,8 @@ export function bindingSpecs(rt: Runtime, hooks: BindingHooks): ReadonlyMap<stri
         }
       }))
     ],
-    ["process_wrap", stub(LATER.spawn)],
-    ["spawn_sync", stub(LATER.spawn)],
+    ["process_wrap", implemented(() => children().process_wrap)],
+    ["spawn_sync", implemented(() => children().spawn_sync)],
     ["tcp_wrap", stub(LATER.net, () => ({ constants: { SOCKET: 0, SERVER: 1, UV_TCP_IPV6ONLY: 1, UV_TCP_REUSEPORT: 2 } }))],
     ["udp_wrap", stub(LATER.net, () => ({ constants: { UV_UDP_IPV6ONLY: 1, UV_UDP_REUSEADDR: 4, UV_UDP_REUSEPORT: 64 } }))],
     ["cares_wrap", stub(LATER.net, () => ({ AF_INET: 2, AF_INET6: 10, AF_UNSPEC: 0, AI_ADDRCONFIG: 0x20, AI_ALL: 0x10, AI_V4MAPPED: 0x8, DNS_ORDER_VERBATIM: 0, DNS_ORDER_IPV4_FIRST: 1, DNS_ORDER_IPV6_FIRST: 2 }))],
