@@ -243,10 +243,6 @@ pub(crate) struct Process {
     pub(crate) image: ProcessImage,
     /// Monotonic time the process was created.
     pub(crate) start: Timespec,
-    /// Monotonic time the process exited, which ends its CPU time.
-    pub(crate) exited: Option<Timespec>,
-    /// CPU time of the children it waited for, theirs included, as `cutime` and `cstime`.
-    pub(crate) reaped: CpuTimes,
     /// Children in the order they were created or adopted, as Linux lists them for `wait4`.
     pub(crate) children: Vec<Pid>,
     /// Live tasks, the main task first.
@@ -264,35 +260,7 @@ pub(crate) struct Process {
     pub(crate) children_cpu: Timespec,
 }
 
-/// CPU time in the four fields of `struct tms` and of `/proc/<pid>/stat`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct CpuTimes {
-    pub(crate) utime: Timespec,
-    pub(crate) stime: Timespec,
-    pub(crate) cutime: Timespec,
-    pub(crate) cstime: Timespec,
-}
-
 impl Process {
-    /// The process's CPU time at monotonic `now`. The kernel cannot see how long a guest runs
-    /// on a CPU, so user time is the process's age until it exits, as `CLOCK_PROCESS_CPUTIME_ID`
-    /// reports it, and system time is zero.
-    pub(crate) fn cpu_times(&self, now: Timespec) -> CpuTimes {
-        CpuTimes {
-            utime: crate::time::remaining(self.exited.unwrap_or(now), self.start),
-            stime: Timespec::default(),
-            ..self.reaped
-        }
-    }
-
-    /// Adds a waited-for child's own and reaped time to `cutime` and `cstime`, as Linux
-    /// `wait_task_zombie` does.
-    pub(crate) fn reap(&mut self, child: CpuTimes) {
-        let add = crate::time::add;
-        self.reaped.cutime = add(self.reaped.cutime, add(child.utime, child.cutime));
-        self.reaped.cstime = add(self.reaped.cstime, add(child.stime, child.cstime));
-    }
-
     /// The command name Linux keeps: the executable's base name, at most 15 bytes.
     pub(crate) fn comm(&self) -> Vec<u8> {
         let path = Some(self.image.path.as_slice())
@@ -373,8 +341,6 @@ impl Tasks {
                 limits: Limits::boot(),
                 image: ProcessImage::default(),
                 start,
-                exited: None,
-                reaped: CpuTimes::default(),
                 children: Vec::new(),
                 tasks: Vec::new(),
                 life: Life::Running,
@@ -417,8 +383,6 @@ impl Tasks {
             limits: from.limits,
             image: child.image,
             start: child.start,
-            exited: None,
-            reaped: CpuTimes::default(),
             children: Vec::new(),
             tasks: vec![TaskId(pid.0)],
             life: Life::Running,
