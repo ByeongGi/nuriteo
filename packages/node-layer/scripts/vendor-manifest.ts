@@ -86,6 +86,7 @@ export const TEST_SLICE: { readonly support: readonly string[]; readonly tests: 
     "test/fixtures/pss-vectors.json",
     "test/fixtures/sample.png",
     "test/fixtures/should_exit.js",
+    "test/fixtures/simple.wasm",
     "test/fixtures/test-fs-readfile-error.js",
     "test/fixtures/typescript/ts/test-get-callsites-explicit.ts",
     "test/fixtures/typescript/ts/test-get-callsites.ts",
@@ -95,8 +96,12 @@ export const TEST_SLICE: { readonly support: readonly string[]; readonly tests: 
     "test/fixtures/url-setter-tests-additional.js",
     "test/fixtures/url-tests-additional.js",
     "test/fixtures/utf8_test_text.txt",
+    "test/fixtures/wasi",
+    "test/fixtures/wasi-preview-1.js",
     "test/fixtures/wpt/url/resources/urltestdata.json",
-    "test/fixtures/x.txt"
+    "test/fixtures/x.txt",
+    // Node's WASI suite, run by test/wasi-suite.ts.
+    "test/wasi"
   ],
   tests: [
     "test-fs-access.js",
