@@ -210,12 +210,12 @@ export class KernelModule {
     return this.#bytes;
   }
 
+  /** Growing wasm memory detaches the old buffer, so an empty view is the only sign to re-read it. */
   #refresh(): DataView {
-    const buffer = this.#exports.memory.buffer;
-    if (buffer !== this.#buffer) {
-      this.#buffer = buffer;
-      this.#bytes = new Uint8Array(buffer);
-      this.#view = new DataView(buffer);
+    if (this.#bytes.byteLength === 0) {
+      this.#buffer = this.#exports.memory.buffer;
+      this.#bytes = new Uint8Array(this.#buffer);
+      this.#view = new DataView(this.#buffer);
     }
     return this.#view;
   }
