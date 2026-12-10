@@ -1,0 +1,72 @@
+import { createHash } from "node:crypto";
+import fs from "node:fs";
+
+/**
+ * One conformance case: a script run as `sh -c SCRIPT` in a fresh copy of the tree, with `stdin`
+ * on fd 0 (else /dev/null). Stdout and the exit status must match the reference exactly; stderr
+ * must match in class (empty or not), or exactly when `stderr` is `"exact"`.
+ */
+export type Case = {
+  readonly name: string;
+  readonly script: string;
+  readonly stdin?: string;
+  readonly stderr?: "exact";
+};
+
+/** A case the kernel side is known to answer differently, and why; kept honest by the runner. */
+export type Deviations = Readonly<Record<string, string>>;
+
+export type Group = { readonly name: string; readonly cases: readonly Case[]; readonly deviations: Deviations };
+
+/** What the reference printed. Stdout that is not valid UTF-8 is kept as base64. */
+export type Expected = {
+  readonly hash: string;
+  readonly stdout?: string;
+  readonly stdoutBase64?: string;
+  readonly stderr: string;
+  readonly status: number;
+};
+
+export type ExpectedFile = { readonly reference: string; readonly cases: Readonly<Record<string, Expected>> };
+
+const CASES_DIR = new URL("./cases/", import.meta.url);
+export const EXPECTED_DIR = new URL("./expected/", import.meta.url);
+
+export function caseHash(entry: Case): string {
+  return createHash("sha256").update(`${entry.script}\0${entry.stdin ?? ""}`).digest("hex").slice(0, 16);
+}
+
+/** The case's directory name: the same on both sides, so printed paths agree. */
+export function caseId(group: string, entry: Case): string {
+  return `${group}.${entry.name}`.replace(/[^A-Za-z0-9_.-]/g, "_");
+}
+
+/** Every group under `cases/`, or only the named ones. */
+export async function loadGroups(only: readonly string[] = []): Promise<Group[]> {
+  const names = fs
+    .readdirSync(CASES_DIR)
+    .filter((file) => file.endsWith(".ts"))
+    .map((file) => file.slice(0, -3))
+    .filter((name) => only.length === 0 || only.includes(name))
+    .sort();
+  const groups: Group[] = [];
+  for (const name of names) {
+    const module = (await import(new URL(`${name}.ts`, CASES_DIR).href)) as { CASES: readonly Case[]; DEVIATIONS?: Deviations };
+    const seen = new Set<string>();
+    for (const entry of module.CASES) {
+      if (seen.has(entry.name)) throw new Error(`case ${name}/${entry.name} is defined twice`);
+      seen.add(entry.name);
+    }
+    groups.push({ name, cases: module.CASES, deviations: module.DEVIATIONS ?? {} });
+  }
+  return groups;
+}
+
+export function readExpected(group: string): ExpectedFile | undefined {
+  const file = new URL(`${group}.json`, EXPECTED_DIR);
+  return fs.existsSync(file) ? (JSON.parse(fs.readFileSync(file, "utf8")) as ExpectedFile) : undefined;
+}
+
+export function expectedStdout(expected: Expected): Buffer {
+  return expected.stdoutBase64 === undefined ? Buffer.from(expected.stdout ?? "", "utf8") : Buffer.from(expected.stdoutBase64, "base64");
+}
