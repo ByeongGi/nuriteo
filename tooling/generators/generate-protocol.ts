@@ -113,6 +113,9 @@ const flagTypes = {
   signal: "u32",
   spawn: "u32",
   termios: "u32",
+  socket: "u32",
+  inotify: "u32",
+  futex: "u32",
 };
 
 function flagType(group, value) {

@@ -1914,6 +1914,8 @@ pub mod magic {
     pub const PIPEFS_MAGIC: i64 = 1346981957;
     /// `ANON_INODE_FS_MAGIC`.
     pub const ANON_INODE_FS_MAGIC: i64 = 151263540;
+    /// `SOCKFS_MAGIC`.
+    pub const SOCKFS_MAGIC: i64 = 1397703499;
 }
 
 /// `statfs` constants.
@@ -2306,6 +2308,228 @@ pub mod termios {
     pub const TCOFLUSH: u32 = 1;
     /// `TCIOFLUSH`.
     pub const TCIOFLUSH: u32 = 2;
+}
+
+/// `socket` constants.
+pub mod socket {
+    /// `AF_UNSPEC`.
+    pub const AF_UNSPEC: u32 = 0;
+    /// `AF_UNIX`.
+    pub const AF_UNIX: u32 = 1;
+    /// `AF_INET`.
+    pub const AF_INET: u32 = 2;
+    /// `AF_INET6`.
+    pub const AF_INET6: u32 = 10;
+    /// `AF_NETLINK`.
+    pub const AF_NETLINK: u32 = 16;
+    /// `AF_PACKET`.
+    pub const AF_PACKET: u32 = 17;
+    /// `SOCK_STREAM`.
+    pub const SOCK_STREAM: u32 = 1;
+    /// `SOCK_DGRAM`.
+    pub const SOCK_DGRAM: u32 = 2;
+    /// `SOCK_RAW`.
+    pub const SOCK_RAW: u32 = 3;
+    /// `SOCK_RDM`.
+    pub const SOCK_RDM: u32 = 4;
+    /// `SOCK_SEQPACKET`.
+    pub const SOCK_SEQPACKET: u32 = 5;
+    /// `SOCK_NONBLOCK`.
+    pub const SOCK_NONBLOCK: u32 = 2048;
+    /// `SOCK_CLOEXEC`.
+    pub const SOCK_CLOEXEC: u32 = 524288;
+    /// `SOL_SOCKET`.
+    pub const SOL_SOCKET: u32 = 1;
+    /// `IPPROTO_IP`.
+    pub const IPPROTO_IP: u32 = 0;
+    /// `IPPROTO_TCP`.
+    pub const IPPROTO_TCP: u32 = 6;
+    /// `IPPROTO_UDP`.
+    pub const IPPROTO_UDP: u32 = 17;
+    /// `IPPROTO_IPV6`.
+    pub const IPPROTO_IPV6: u32 = 41;
+    /// `SO_DEBUG`.
+    pub const SO_DEBUG: u32 = 1;
+    /// `SO_REUSEADDR`.
+    pub const SO_REUSEADDR: u32 = 2;
+    /// `SO_TYPE`.
+    pub const SO_TYPE: u32 = 3;
+    /// `SO_ERROR`.
+    pub const SO_ERROR: u32 = 4;
+    /// `SO_DONTROUTE`.
+    pub const SO_DONTROUTE: u32 = 5;
+    /// `SO_BROADCAST`.
+    pub const SO_BROADCAST: u32 = 6;
+    /// `SO_SNDBUF`.
+    pub const SO_SNDBUF: u32 = 7;
+    /// `SO_RCVBUF`.
+    pub const SO_RCVBUF: u32 = 8;
+    /// `SO_KEEPALIVE`.
+    pub const SO_KEEPALIVE: u32 = 9;
+    /// `SO_OOBINLINE`.
+    pub const SO_OOBINLINE: u32 = 10;
+    /// `SO_PRIORITY`.
+    pub const SO_PRIORITY: u32 = 12;
+    /// `SO_LINGER`.
+    pub const SO_LINGER: u32 = 13;
+    /// `SO_REUSEPORT`.
+    pub const SO_REUSEPORT: u32 = 15;
+    /// `SO_PASSCRED`.
+    pub const SO_PASSCRED: u32 = 16;
+    /// `SO_PEERCRED`.
+    pub const SO_PEERCRED: u32 = 17;
+    /// `SO_RCVLOWAT`.
+    pub const SO_RCVLOWAT: u32 = 18;
+    /// `SO_SNDLOWAT`.
+    pub const SO_SNDLOWAT: u32 = 19;
+    /// `SO_RCVTIMEO`.
+    pub const SO_RCVTIMEO: u32 = 20;
+    /// `SO_SNDTIMEO`.
+    pub const SO_SNDTIMEO: u32 = 21;
+    /// `SO_ACCEPTCONN`.
+    pub const SO_ACCEPTCONN: u32 = 30;
+    /// `SO_SNDBUFFORCE`.
+    pub const SO_SNDBUFFORCE: u32 = 32;
+    /// `SO_RCVBUFFORCE`.
+    pub const SO_RCVBUFFORCE: u32 = 33;
+    /// `SO_PROTOCOL`.
+    pub const SO_PROTOCOL: u32 = 38;
+    /// `SO_DOMAIN`.
+    pub const SO_DOMAIN: u32 = 39;
+    /// `TCP_NODELAY`.
+    pub const TCP_NODELAY: u32 = 1;
+    /// `TCP_MAXSEG`.
+    pub const TCP_MAXSEG: u32 = 2;
+    /// `TCP_CORK`.
+    pub const TCP_CORK: u32 = 3;
+    /// `TCP_KEEPIDLE`.
+    pub const TCP_KEEPIDLE: u32 = 4;
+    /// `TCP_KEEPINTVL`.
+    pub const TCP_KEEPINTVL: u32 = 5;
+    /// `TCP_KEEPCNT`.
+    pub const TCP_KEEPCNT: u32 = 6;
+    /// `IP_TOS`.
+    pub const IP_TOS: u32 = 1;
+    /// `IP_TTL`.
+    pub const IP_TTL: u32 = 2;
+    /// `IPV6_V6ONLY`.
+    pub const IPV6_V6ONLY: u32 = 26;
+    /// `MSG_OOB`.
+    pub const MSG_OOB: u32 = 1;
+    /// `MSG_PEEK`.
+    pub const MSG_PEEK: u32 = 2;
+    /// `MSG_DONTROUTE`.
+    pub const MSG_DONTROUTE: u32 = 4;
+    /// `MSG_CTRUNC`.
+    pub const MSG_CTRUNC: u32 = 8;
+    /// `MSG_TRUNC`.
+    pub const MSG_TRUNC: u32 = 32;
+    /// `MSG_DONTWAIT`.
+    pub const MSG_DONTWAIT: u32 = 64;
+    /// `MSG_EOR`.
+    pub const MSG_EOR: u32 = 128;
+    /// `MSG_WAITALL`.
+    pub const MSG_WAITALL: u32 = 256;
+    /// `MSG_NOSIGNAL`.
+    pub const MSG_NOSIGNAL: u32 = 16384;
+    /// `MSG_MORE`.
+    pub const MSG_MORE: u32 = 32768;
+    /// `MSG_CMSG_CLOEXEC`.
+    pub const MSG_CMSG_CLOEXEC: u32 = 1073741824;
+    /// `SCM_RIGHTS`.
+    pub const SCM_RIGHTS: u32 = 1;
+    /// `SCM_CREDENTIALS`.
+    pub const SCM_CREDENTIALS: u32 = 2;
+    /// `SHUT_RD`.
+    pub const SHUT_RD: u32 = 0;
+    /// `SHUT_WR`.
+    pub const SHUT_WR: u32 = 1;
+    /// `SHUT_RDWR`.
+    pub const SHUT_RDWR: u32 = 2;
+}
+
+/// `inotify` constants.
+pub mod inotify {
+    /// `IN_ACCESS`.
+    pub const IN_ACCESS: u32 = 1;
+    /// `IN_MODIFY`.
+    pub const IN_MODIFY: u32 = 2;
+    /// `IN_ATTRIB`.
+    pub const IN_ATTRIB: u32 = 4;
+    /// `IN_CLOSE_WRITE`.
+    pub const IN_CLOSE_WRITE: u32 = 8;
+    /// `IN_CLOSE_NOWRITE`.
+    pub const IN_CLOSE_NOWRITE: u32 = 16;
+    /// `IN_OPEN`.
+    pub const IN_OPEN: u32 = 32;
+    /// `IN_MOVED_FROM`.
+    pub const IN_MOVED_FROM: u32 = 64;
+    /// `IN_MOVED_TO`.
+    pub const IN_MOVED_TO: u32 = 128;
+    /// `IN_CREATE`.
+    pub const IN_CREATE: u32 = 256;
+    /// `IN_DELETE`.
+    pub const IN_DELETE: u32 = 512;
+    /// `IN_DELETE_SELF`.
+    pub const IN_DELETE_SELF: u32 = 1024;
+    /// `IN_MOVE_SELF`.
+    pub const IN_MOVE_SELF: u32 = 2048;
+    /// `IN_UNMOUNT`.
+    pub const IN_UNMOUNT: u32 = 8192;
+    /// `IN_Q_OVERFLOW`.
+    pub const IN_Q_OVERFLOW: u32 = 16384;
+    /// `IN_IGNORED`.
+    pub const IN_IGNORED: u32 = 32768;
+    /// `IN_ONLYDIR`.
+    pub const IN_ONLYDIR: u32 = 16777216;
+    /// `IN_DONT_FOLLOW`.
+    pub const IN_DONT_FOLLOW: u32 = 33554432;
+    /// `IN_EXCL_UNLINK`.
+    pub const IN_EXCL_UNLINK: u32 = 67108864;
+    /// `IN_MASK_CREATE`.
+    pub const IN_MASK_CREATE: u32 = 268435456;
+    /// `IN_MASK_ADD`.
+    pub const IN_MASK_ADD: u32 = 536870912;
+    /// `IN_ISDIR`.
+    pub const IN_ISDIR: u32 = 1073741824;
+    /// `IN_ONESHOT`.
+    pub const IN_ONESHOT: u32 = 2147483648;
+    /// `IN_ALL_EVENTS`.
+    pub const IN_ALL_EVENTS: u32 = 4095;
+    /// `IN_CLOEXEC`.
+    pub const IN_CLOEXEC: u32 = 524288;
+    /// `IN_NONBLOCK`.
+    pub const IN_NONBLOCK: u32 = 2048;
+}
+
+/// `futex` constants.
+pub mod futex {
+    /// `FUTEX_WAIT`.
+    pub const FUTEX_WAIT: u32 = 0;
+    /// `FUTEX_WAKE`.
+    pub const FUTEX_WAKE: u32 = 1;
+    /// `FUTEX_FD`.
+    pub const FUTEX_FD: u32 = 2;
+    /// `FUTEX_REQUEUE`.
+    pub const FUTEX_REQUEUE: u32 = 3;
+    /// `FUTEX_CMP_REQUEUE`.
+    pub const FUTEX_CMP_REQUEUE: u32 = 4;
+    /// `FUTEX_WAKE_OP`.
+    pub const FUTEX_WAKE_OP: u32 = 5;
+    /// `FUTEX_LOCK_PI`.
+    pub const FUTEX_LOCK_PI: u32 = 6;
+    /// `FUTEX_UNLOCK_PI`.
+    pub const FUTEX_UNLOCK_PI: u32 = 7;
+    /// `FUTEX_TRYLOCK_PI`.
+    pub const FUTEX_TRYLOCK_PI: u32 = 8;
+    /// `FUTEX_WAIT_BITSET`.
+    pub const FUTEX_WAIT_BITSET: u32 = 9;
+    /// `FUTEX_WAKE_BITSET`.
+    pub const FUTEX_WAKE_BITSET: u32 = 10;
+    /// `FUTEX_PRIVATE_FLAG`.
+    pub const FUTEX_PRIVATE_FLAG: u32 = 128;
+    /// `FUTEX_CLOCK_REALTIME`.
+    pub const FUTEX_CLOCK_REALTIME: u32 = 256;
 }
 
 /// aarch64 Linux `stat` with padding omitted.
@@ -3794,6 +4018,466 @@ impl Winsize {
             ws_col: u16::from_le_bytes(field(bytes, 2)),
             ws_xpixel: u16::from_le_bytes(field(bytes, 4)),
             ws_ypixel: u16::from_le_bytes(field(bytes, 6)),
+        }
+    }
+}
+
+/// aarch64 Linux `sockaddr_in` with padding omitted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct SockaddrIn {
+    /// `sin_family` field.
+    pub sin_family: u16,
+    /// `sin_port` field.
+    pub sin_port: [u8; 2],
+    /// `sin_addr` field.
+    pub sin_addr: [u8; 4],
+    /// `sin_zero` field.
+    pub sin_zero: [u8; 8],
+}
+
+impl SockaddrIn {
+    /// Byte size of the encoded struct.
+    pub const SIZE: usize = 16;
+    /// Byte offset of `sin_family`.
+    pub const OFFSET_SIN_FAMILY: usize = 0;
+    /// Byte offset of `sin_port`.
+    pub const OFFSET_SIN_PORT: usize = 2;
+    /// Byte offset of `sin_addr`.
+    pub const OFFSET_SIN_ADDR: usize = 4;
+    /// Byte offset of `sin_zero`.
+    pub const OFFSET_SIN_ZERO: usize = 8;
+
+    /// Writes the struct into the first `SIZE` bytes of `out`, zeroing padding.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `out` is shorter than `SIZE`.
+    pub fn encode(&self, out: &mut [u8]) {
+        out[..Self::SIZE].fill(0);
+        out[0..2].copy_from_slice(&self.sin_family.to_le_bytes());
+        out[2..4].copy_from_slice(&self.sin_port);
+        out[4..8].copy_from_slice(&self.sin_addr);
+        out[8..16].copy_from_slice(&self.sin_zero);
+    }
+
+    /// Reads the struct from the first `SIZE` bytes of `bytes`.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `bytes` is shorter than `SIZE`.
+    #[must_use]
+    pub fn decode(bytes: &[u8]) -> Self {
+        Self {
+            sin_family: u16::from_le_bytes(field(bytes, 0)),
+            sin_port: field(bytes, 2),
+            sin_addr: field(bytes, 4),
+            sin_zero: field(bytes, 8),
+        }
+    }
+}
+
+/// aarch64 Linux `sockaddr_in6` with padding omitted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct SockaddrIn6 {
+    /// `sin6_family` field.
+    pub sin6_family: u16,
+    /// `sin6_port` field.
+    pub sin6_port: [u8; 2],
+    /// `sin6_flowinfo` field.
+    pub sin6_flowinfo: [u8; 4],
+    /// `sin6_addr` field.
+    pub sin6_addr: [u8; 16],
+    /// `sin6_scope_id` field.
+    pub sin6_scope_id: u32,
+}
+
+impl SockaddrIn6 {
+    /// Byte size of the encoded struct.
+    pub const SIZE: usize = 28;
+    /// Byte offset of `sin6_family`.
+    pub const OFFSET_SIN6_FAMILY: usize = 0;
+    /// Byte offset of `sin6_port`.
+    pub const OFFSET_SIN6_PORT: usize = 2;
+    /// Byte offset of `sin6_flowinfo`.
+    pub const OFFSET_SIN6_FLOWINFO: usize = 4;
+    /// Byte offset of `sin6_addr`.
+    pub const OFFSET_SIN6_ADDR: usize = 8;
+    /// Byte offset of `sin6_scope_id`.
+    pub const OFFSET_SIN6_SCOPE_ID: usize = 24;
+
+    /// Writes the struct into the first `SIZE` bytes of `out`, zeroing padding.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `out` is shorter than `SIZE`.
+    pub fn encode(&self, out: &mut [u8]) {
+        out[..Self::SIZE].fill(0);
+        out[0..2].copy_from_slice(&self.sin6_family.to_le_bytes());
+        out[2..4].copy_from_slice(&self.sin6_port);
+        out[4..8].copy_from_slice(&self.sin6_flowinfo);
+        out[8..24].copy_from_slice(&self.sin6_addr);
+        out[24..28].copy_from_slice(&self.sin6_scope_id.to_le_bytes());
+    }
+
+    /// Reads the struct from the first `SIZE` bytes of `bytes`.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `bytes` is shorter than `SIZE`.
+    #[must_use]
+    pub fn decode(bytes: &[u8]) -> Self {
+        Self {
+            sin6_family: u16::from_le_bytes(field(bytes, 0)),
+            sin6_port: field(bytes, 2),
+            sin6_flowinfo: field(bytes, 4),
+            sin6_addr: field(bytes, 8),
+            sin6_scope_id: u32::from_le_bytes(field(bytes, 24)),
+        }
+    }
+}
+
+/// aarch64 Linux `sockaddr_un` with padding omitted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct SockaddrUn {
+    /// `sun_family` field.
+    pub sun_family: u16,
+}
+
+impl SockaddrUn {
+    /// Byte size of the fixed part before the trailing name.
+    pub const SIZE: usize = 2;
+    /// Byte offset of `sun_family`.
+    pub const OFFSET_SUN_FAMILY: usize = 0;
+    /// Byte offset of `sun_path`.
+    pub const OFFSET_SUN_PATH: usize = 2;
+
+    /// Writes the struct into the first `SIZE` bytes of `out`, zeroing padding.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `out` is shorter than `SIZE`.
+    pub fn encode(&self, out: &mut [u8]) {
+        out[..Self::SIZE].fill(0);
+        out[0..2].copy_from_slice(&self.sun_family.to_le_bytes());
+    }
+
+    /// Reads the struct from the first `SIZE` bytes of `bytes`.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `bytes` is shorter than `SIZE`.
+    #[must_use]
+    pub fn decode(bytes: &[u8]) -> Self {
+        Self {
+            sun_family: u16::from_le_bytes(field(bytes, 0)),
+        }
+    }
+}
+
+/// aarch64 Linux `msghdr` with padding omitted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct Msghdr {
+    /// `msg_name` field.
+    pub msg_name: i64,
+    /// `msg_namelen` field.
+    pub msg_namelen: u32,
+    /// `msg_iov` field.
+    pub msg_iov: i64,
+    /// `msg_iovlen` field.
+    pub msg_iovlen: u64,
+    /// `msg_control` field.
+    pub msg_control: i64,
+    /// `msg_controllen` field.
+    pub msg_controllen: u64,
+    /// `msg_flags` field.
+    pub msg_flags: i32,
+}
+
+impl Msghdr {
+    /// Byte size of the encoded struct.
+    pub const SIZE: usize = 56;
+    /// Byte offset of `msg_name`.
+    pub const OFFSET_MSG_NAME: usize = 0;
+    /// Byte offset of `msg_namelen`.
+    pub const OFFSET_MSG_NAMELEN: usize = 8;
+    /// Byte offset of `msg_iov`.
+    pub const OFFSET_MSG_IOV: usize = 16;
+    /// Byte offset of `msg_iovlen`.
+    pub const OFFSET_MSG_IOVLEN: usize = 24;
+    /// Byte offset of `msg_control`.
+    pub const OFFSET_MSG_CONTROL: usize = 32;
+    /// Byte offset of `msg_controllen`.
+    pub const OFFSET_MSG_CONTROLLEN: usize = 40;
+    /// Byte offset of `msg_flags`.
+    pub const OFFSET_MSG_FLAGS: usize = 48;
+
+    /// Writes the struct into the first `SIZE` bytes of `out`, zeroing padding.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `out` is shorter than `SIZE`.
+    pub fn encode(&self, out: &mut [u8]) {
+        out[..Self::SIZE].fill(0);
+        out[0..8].copy_from_slice(&self.msg_name.to_le_bytes());
+        out[8..12].copy_from_slice(&self.msg_namelen.to_le_bytes());
+        out[16..24].copy_from_slice(&self.msg_iov.to_le_bytes());
+        out[24..32].copy_from_slice(&self.msg_iovlen.to_le_bytes());
+        out[32..40].copy_from_slice(&self.msg_control.to_le_bytes());
+        out[40..48].copy_from_slice(&self.msg_controllen.to_le_bytes());
+        out[48..52].copy_from_slice(&self.msg_flags.to_le_bytes());
+    }
+
+    /// Reads the struct from the first `SIZE` bytes of `bytes`.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `bytes` is shorter than `SIZE`.
+    #[must_use]
+    pub fn decode(bytes: &[u8]) -> Self {
+        Self {
+            msg_name: i64::from_le_bytes(field(bytes, 0)),
+            msg_namelen: u32::from_le_bytes(field(bytes, 8)),
+            msg_iov: i64::from_le_bytes(field(bytes, 16)),
+            msg_iovlen: u64::from_le_bytes(field(bytes, 24)),
+            msg_control: i64::from_le_bytes(field(bytes, 32)),
+            msg_controllen: u64::from_le_bytes(field(bytes, 40)),
+            msg_flags: i32::from_le_bytes(field(bytes, 48)),
+        }
+    }
+}
+
+/// aarch64 Linux `cmsghdr` with padding omitted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct Cmsghdr {
+    /// `cmsg_len` field.
+    pub cmsg_len: u64,
+    /// `cmsg_level` field.
+    pub cmsg_level: i32,
+    /// `cmsg_type` field.
+    pub cmsg_type: i32,
+}
+
+impl Cmsghdr {
+    /// Byte size of the encoded struct.
+    pub const SIZE: usize = 16;
+    /// Byte offset of `cmsg_len`.
+    pub const OFFSET_CMSG_LEN: usize = 0;
+    /// Byte offset of `cmsg_level`.
+    pub const OFFSET_CMSG_LEVEL: usize = 8;
+    /// Byte offset of `cmsg_type`.
+    pub const OFFSET_CMSG_TYPE: usize = 12;
+
+    /// Writes the struct into the first `SIZE` bytes of `out`, zeroing padding.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `out` is shorter than `SIZE`.
+    pub fn encode(&self, out: &mut [u8]) {
+        out[..Self::SIZE].fill(0);
+        out[0..8].copy_from_slice(&self.cmsg_len.to_le_bytes());
+        out[8..12].copy_from_slice(&self.cmsg_level.to_le_bytes());
+        out[12..16].copy_from_slice(&self.cmsg_type.to_le_bytes());
+    }
+
+    /// Reads the struct from the first `SIZE` bytes of `bytes`.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `bytes` is shorter than `SIZE`.
+    #[must_use]
+    pub fn decode(bytes: &[u8]) -> Self {
+        Self {
+            cmsg_len: u64::from_le_bytes(field(bytes, 0)),
+            cmsg_level: i32::from_le_bytes(field(bytes, 8)),
+            cmsg_type: i32::from_le_bytes(field(bytes, 12)),
+        }
+    }
+}
+
+/// aarch64 Linux `linger` with padding omitted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct Linger {
+    /// `l_onoff` field.
+    pub l_onoff: i32,
+    /// `l_linger` field.
+    pub l_linger: i32,
+}
+
+impl Linger {
+    /// Byte size of the encoded struct.
+    pub const SIZE: usize = 8;
+    /// Byte offset of `l_onoff`.
+    pub const OFFSET_L_ONOFF: usize = 0;
+    /// Byte offset of `l_linger`.
+    pub const OFFSET_L_LINGER: usize = 4;
+
+    /// Writes the struct into the first `SIZE` bytes of `out`, zeroing padding.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `out` is shorter than `SIZE`.
+    pub fn encode(&self, out: &mut [u8]) {
+        out[..Self::SIZE].fill(0);
+        out[0..4].copy_from_slice(&self.l_onoff.to_le_bytes());
+        out[4..8].copy_from_slice(&self.l_linger.to_le_bytes());
+    }
+
+    /// Reads the struct from the first `SIZE` bytes of `bytes`.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `bytes` is shorter than `SIZE`.
+    #[must_use]
+    pub fn decode(bytes: &[u8]) -> Self {
+        Self {
+            l_onoff: i32::from_le_bytes(field(bytes, 0)),
+            l_linger: i32::from_le_bytes(field(bytes, 4)),
+        }
+    }
+}
+
+/// aarch64 Linux `ucred` with padding omitted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct Ucred {
+    /// `pid` field.
+    pub pid: i32,
+    /// `uid` field.
+    pub uid: u32,
+    /// `gid` field.
+    pub gid: u32,
+}
+
+impl Ucred {
+    /// Byte size of the encoded struct.
+    pub const SIZE: usize = 12;
+    /// Byte offset of `pid`.
+    pub const OFFSET_PID: usize = 0;
+    /// Byte offset of `uid`.
+    pub const OFFSET_UID: usize = 4;
+    /// Byte offset of `gid`.
+    pub const OFFSET_GID: usize = 8;
+
+    /// Writes the struct into the first `SIZE` bytes of `out`, zeroing padding.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `out` is shorter than `SIZE`.
+    pub fn encode(&self, out: &mut [u8]) {
+        out[..Self::SIZE].fill(0);
+        out[0..4].copy_from_slice(&self.pid.to_le_bytes());
+        out[4..8].copy_from_slice(&self.uid.to_le_bytes());
+        out[8..12].copy_from_slice(&self.gid.to_le_bytes());
+    }
+
+    /// Reads the struct from the first `SIZE` bytes of `bytes`.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `bytes` is shorter than `SIZE`.
+    #[must_use]
+    pub fn decode(bytes: &[u8]) -> Self {
+        Self {
+            pid: i32::from_le_bytes(field(bytes, 0)),
+            uid: u32::from_le_bytes(field(bytes, 4)),
+            gid: u32::from_le_bytes(field(bytes, 8)),
+        }
+    }
+}
+
+/// aarch64 Linux `inotify_event` with padding omitted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct InotifyEvent {
+    /// `wd` field.
+    pub wd: i32,
+    /// `mask` field.
+    pub mask: u32,
+    /// `cookie` field.
+    pub cookie: u32,
+    /// `len` field.
+    pub len: u32,
+}
+
+impl InotifyEvent {
+    /// Byte size of the fixed part before the trailing name.
+    pub const SIZE: usize = 16;
+    /// Byte offset of `wd`.
+    pub const OFFSET_WD: usize = 0;
+    /// Byte offset of `mask`.
+    pub const OFFSET_MASK: usize = 4;
+    /// Byte offset of `cookie`.
+    pub const OFFSET_COOKIE: usize = 8;
+    /// Byte offset of `len`.
+    pub const OFFSET_LEN: usize = 12;
+    /// Byte offset of `name`.
+    pub const OFFSET_NAME: usize = 16;
+
+    /// Writes the struct into the first `SIZE` bytes of `out`, zeroing padding.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `out` is shorter than `SIZE`.
+    pub fn encode(&self, out: &mut [u8]) {
+        out[..Self::SIZE].fill(0);
+        out[0..4].copy_from_slice(&self.wd.to_le_bytes());
+        out[4..8].copy_from_slice(&self.mask.to_le_bytes());
+        out[8..12].copy_from_slice(&self.cookie.to_le_bytes());
+        out[12..16].copy_from_slice(&self.len.to_le_bytes());
+    }
+
+    /// Reads the struct from the first `SIZE` bytes of `bytes`.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `bytes` is shorter than `SIZE`.
+    #[must_use]
+    pub fn decode(bytes: &[u8]) -> Self {
+        Self {
+            wd: i32::from_le_bytes(field(bytes, 0)),
+            mask: u32::from_le_bytes(field(bytes, 4)),
+            cookie: u32::from_le_bytes(field(bytes, 8)),
+            len: u32::from_le_bytes(field(bytes, 12)),
+        }
+    }
+}
+
+/// aarch64 Linux `nuriteo_futex_word` with padding omitted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct NuriteoFutexWord {
+    /// `addr` field.
+    pub addr: u64,
+    /// `value` field.
+    pub value: u32,
+}
+
+impl NuriteoFutexWord {
+    /// Byte size of the encoded struct.
+    pub const SIZE: usize = 16;
+    /// Byte offset of `addr`.
+    pub const OFFSET_ADDR: usize = 0;
+    /// Byte offset of `value`.
+    pub const OFFSET_VALUE: usize = 8;
+
+    /// Writes the struct into the first `SIZE` bytes of `out`, zeroing padding.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `out` is shorter than `SIZE`.
+    pub fn encode(&self, out: &mut [u8]) {
+        out[..Self::SIZE].fill(0);
+        out[0..8].copy_from_slice(&self.addr.to_le_bytes());
+        out[8..12].copy_from_slice(&self.value.to_le_bytes());
+    }
+
+    /// Reads the struct from the first `SIZE` bytes of `bytes`.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `bytes` is shorter than `SIZE`.
+    #[must_use]
+    pub fn decode(bytes: &[u8]) -> Self {
+        Self {
+            addr: u64::from_le_bytes(field(bytes, 0)),
+            value: u32::from_le_bytes(field(bytes, 8)),
         }
     }
 }
