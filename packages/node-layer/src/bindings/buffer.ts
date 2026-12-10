@@ -21,9 +21,12 @@ const utf8Decoder = new HostTextDecoder("utf-8", { ignoreBOM: true });
 const utf16Decoder = new HostTextDecoder("utf-16le", { ignoreBOM: true });
 const encoder = new TextEncoder();
 
-/** The bytes of any ArrayBufferView, without copying. */
+/**
+ * The bytes of any ArrayBufferView as a plain Uint8Array, without copying. A Buffer is not used
+ * directly: Node overrides indexOf, slice, toString, and friends to call back into this binding.
+ */
 export function bytesOf(view: ArrayBufferView): Uint8Array {
-  return view instanceof Uint8Array ? view : new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
+  return new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
 }
 
 function latin1(bytes: Uint8Array): string {

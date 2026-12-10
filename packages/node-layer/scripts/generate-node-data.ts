@@ -223,7 +223,7 @@ function symbolList(macro: string): [string, string][] {
   const source = read("src/env_properties.h");
   const start = source.indexOf(`#define ${macro}(V)`);
   const body = source.slice(start, source.indexOf("\n\n", start));
-  return [...body.matchAll(/V\((\w+),\s*"([^"]+)"\)/g)].map((m) => [m[1] ?? "", m[2] ?? ""]);
+  return [...body.matchAll(/V\((\w+),[\s\\]*"([^"]+)"\)/g)].map((m) => [m[1] ?? "", m[2] ?? ""]);
 }
 
 // ---- CLI options

@@ -179,6 +179,10 @@ export const PER_ISOLATE_SYMBOLS = [
     "vm_dynamic_import_default_internal"
   ],
   [
+    "vm_dynamic_import_main_context_default",
+    "vm_dynamic_import_main_context_default"
+  ],
+  [
     "vm_dynamic_import_missing_flag",
     "vm_dynamic_import_missing_flag"
   ],

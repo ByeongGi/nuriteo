@@ -35,6 +35,7 @@ jobs:
       - run: pnpm check:protocol
       - run: pnpm test:protocol
       - run: pnpm test:kernel-channel
+      - run: pnpm test:node-layer-constants
       - run: pnpm test:node-runtime
       - run: pnpm test:preview
       - run: pnpm test:service-backend
@@ -60,6 +61,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm build:kernel-wasm
       - run: pnpm test:kernel-host
+      - run: pnpm test:node-layer
 
   rust:
     name: Rust

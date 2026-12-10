@@ -67,12 +67,12 @@ function settler(rt: Runtime, kUsePromises: symbol): <T>(request: Request, run: 
     const errors = Object(requireBuiltin(rt, "internal/errors"));
     const UVException: unknown = Reflect.get(errors, "UVException");
     if (!isCallable(UVException)) return new Error(`${failure.syscall} failed: errno ${failure.errno}`);
-    const made: unknown = UVException({
+    const made: unknown = Reflect.construct(UVException, [{
       errno: -failure.errno,
       syscall: failure.syscall,
       path: failure.path === undefined ? undefined : pathText(failure.path),
       dest: failure.dest === undefined ? undefined : pathText(failure.dest)
-    });
+    }]);
     return made instanceof Error ? made : new Error(String(made));
   };
 

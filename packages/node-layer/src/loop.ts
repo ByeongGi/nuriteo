@@ -221,13 +221,20 @@ export class Loop {
     return true;
   }
 
+  /** As Environment::RunTimers: a timer that throws is reported, then the rest still run. */
   #runTimers(): void {
     const processTimers = this.callbacks.processTimers;
     if (processTimers === undefined) return;
     let next = 0;
-    this.callback(() => {
-      next = processTimers(this.updateTime());
-    });
+    for (let done = false; !done && !this.#stopped; ) {
+      try {
+        next = processTimers(this.updateTime());
+        done = true;
+      } catch (error) {
+        this.#onUncaught(error);
+      }
+    }
+    this.#runTicksIfScheduled();
     if (next === 0 || this.#stopped) return;
     const due = Math.abs(next);
     this.#timerRef = next > 0;

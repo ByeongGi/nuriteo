@@ -353,7 +353,8 @@ export function timersBinding(rt: Runtime): BindingObject {
       loop.callbacks.processImmediate = processImmediate;
       loop.callbacks.processTimers = processTimers;
     },
-    getLibuvNow: () => loop.now(),
+    // Environment::GetNowUint64 calls uv_update_time first.
+    getLibuvNow: () => loop.updateTime(),
     scheduleTimer: (ms: number) => loop.scheduleTimer(ms),
     toggleTimerRef: (ref: boolean) => loop.toggleTimerRef(ref),
     toggleImmediateRef: (ref: boolean) => loop.toggleImmediateRef(ref)

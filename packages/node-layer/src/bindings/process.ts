@@ -47,6 +47,8 @@ export function uvBinding(): BindingObject {
   const byCode = new Map(UV_ERRORS.map(([name, code, message]) => [code, [name, message] as const]));
   return {
     ...Object.fromEntries(UV_ERRORS.map(([name, code]) => [`UV_${name}`, code])),
+    // lib/internal/errors.js fills this lazily with `??=`; it must exist and start out undefined.
+    errmap: undefined,
     errname: (code: number) => byCode.get(code)?.[0] ?? `Unknown system error ${code}`,
     getErrorMap: () => new Map([...byCode].map(([code, entry]) => [code, [...entry]])),
     getErrorMessage: (code: number) => byCode.get(code)?.[1] ?? `Unknown system error ${code}`
@@ -142,7 +144,7 @@ export function processMethodsBinding(rt: Runtime, probe: ResourceProbe, startNo
 
   const uvException = (errno: number, syscall: string, path: string, dest?: string): Error => {
     const UVException: unknown = Reflect.get(Object(requireBuiltin(rt, "internal/errors")), "UVException");
-    const made: unknown = isCallable(UVException) ? UVException({ errno: -errno, syscall, path, dest }) : undefined;
+    const made: unknown = isCallable(UVException) ? Reflect.construct(UVException, [{ errno: -errno, syscall, path, dest }]) : undefined;
     return made instanceof Error ? made : new Error(`${syscall} failed`);
   };
 
