@@ -1,3 +1,4 @@
+import type { NodeEsm } from "./esm.ts";
 import type { CliOptionValue } from "./generated/node-data.ts";
 import type { Host } from "./host.ts";
 import type { Kernel } from "./kernel.ts";
@@ -45,6 +46,8 @@ export type Runtime = {
   /** Set by `errors.setPrepareStackTraceCallback` and friends. */
   emitWarningSync: ((message: string, type?: string) => void) | undefined;
   promiseRejectCallback: ((type: number, promise: Promise<unknown>, reason: unknown) => unknown) | undefined;
+  /** The ES module runtime, installed after bootstrap and before the entry point runs. */
+  esm: NodeEsm | undefined;
   /** Writes to fd 2, ignoring failure; `process._rawDebug` and fatal reports go here. */
   readonly writeStderr: (text: string) => void;
   /** Registers work to do as the process exits, such as restoring a terminal's mode. */

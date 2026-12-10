@@ -9,13 +9,13 @@ import { runAsync } from "../fs.ts";
 import type { Effect } from "../fs.ts";
 import type { AsyncFileStore } from "../kernel-fs.ts";
 import { pathToFileUrl } from "../paths.ts";
-import { extname, importFormat, startsWithWasmMagic } from "../resolver/format.ts";
+import { extname, importFormat, requireFormat, startsWithWasmMagic } from "../resolver/format.ts";
 import type { FormatDecision } from "../resolver/format.ts";
 import type { ResolutionFailure } from "../resolver/errors.ts";
 import type { FsChange, Resolver, ResolveOutcome } from "../resolver/resolver.ts";
 import { renderEsm, scanEsm } from "../transform/esm.ts";
 import type { EsmScan, StaticSite, StaticTarget } from "../transform/esm.ts";
-import { builtinFacade, commonJsFacade, jsonFacade, unresolvedModule, wasmFacade } from "../transform/facades.ts";
+import { builtinFacade, commonJsFacade, jsonFacade, prelinkModule, unresolvedModule, wasmFacade } from "../transform/facades.ts";
 import { initLexers, parseCjs, parseEsm } from "../transform/lexers.ts";
 import { readWasmInterface } from "../transform/wasm.ts";
 import { importTarget } from "../import-target.ts";
@@ -42,6 +42,17 @@ export type HostTimings = {
   readBytes: number;
   servedBytes: number;
 };
+
+/** What one file's literal `require` calls reach: ES modules, and CommonJS files to scan in turn. */
+type RequireScan = { readonly identity: string; readonly generation: number; readonly modules: readonly string[]; readonly commonJs: readonly string[] };
+
+/**
+ * A `require("literal")` call, also through an alias a bundler or `createRequire` made
+ * (`__require`, `require$1`, `module.require`). Over-matches (comments, strings, a shadowed
+ * name) cost only a resolution; a computed specifier is out of reach, and its require(esm) fails
+ * as documented.
+ */
+const REQUIRE_LITERAL = /require[\w$]*\s*\(\s*(["'])((?:(?!\1)[^\\\n])+)\1\s*\)/g;
 
 type CacheEntry = {
   readonly generation: number;
@@ -87,6 +98,7 @@ export class ModuleHost {
   readonly #files: AsyncFileStore;
   readonly #resolver: Resolver;
   readonly #cache = new Map<string, CacheEntry>();
+  readonly #requireScans = new Map<string, RequireScan>();
   readonly #ready = initLexers();
 
   constructor(options: ModuleHostOptions) {
@@ -125,6 +137,9 @@ export class ModuleHost {
         break;
       case "unresolved":
         response = javascript(unresolvedModule(target.failure));
+        break;
+      case "prelink":
+        response = javascript(prelinkModule(target.urls));
         break;
       case "raw":
         response = await this.#raw(target.path);
@@ -218,7 +233,10 @@ export class ModuleHost {
         response = javascript(jsonFacade(path));
         break;
       case "commonjs":
-        response = javascript(commonJsFacade(path, [...(await this.#commonJsNames(path, decoder.decode(bytes), inputs, new Set()))]));
+      {
+        const source = decoder.decode(bytes);
+        response = javascript(commonJsFacade(path, [...(await this.#commonJsNames(path, source, inputs, new Set()))], await this.#prelink(path, source)));
+      }
         break;
       case "wasm":
         response = await this.#wasm(path, bytes);
@@ -262,7 +280,7 @@ export class ModuleHost {
     // One at a time: the syscall client runs calls in order anyway, and this keeps phase timings exclusive.
     const targets: StaticTarget[] = [];
     for (const site of scan.statics) targets.push(await this.#staticTarget(site, path));
-    return javascript(renderEsm(source, scan, targets, { path, url: moduleUrl({ kind: "module", path, search }) }));
+    return javascript(renderEsm(source, scan, targets, { path, url: moduleUrl({ kind: "module", path, search }), prelink: await this.#prelink(path, source) }));
   }
 
   async #staticTarget(site: StaticSite, parent: string): Promise<StaticTarget> {
@@ -270,6 +288,64 @@ export class ModuleHost {
     if (!outcome.ok) return link({ kind: "unresolved", failure: outcome.failure });
     const target = importTarget(outcome.resolution, site.attributes ?? [], site.phase);
     return target.kind === "url" ? { url: target.url, blankAttributes: target.blankAttributes } : link({ kind: "unresolved", failure: target.failure });
+  }
+
+  /**
+   * Node 24 loads an ES module synchronously on `require`; the browser cannot. So a module that
+   * reaches `require` of an ES module through literal specifiers, directly or through the CommonJS
+   * files it requires, imports a prelink module first, which evaluates those ES modules before
+   * this one runs and registers them for `require`. Side effects run earlier than in Node, and a
+   * require that never runs still loads its module.
+   */
+  async #prelink(path: string, source: string): Promise<string | null> {
+    const modules = new Set<string>();
+    const pending = [path];
+    const seen = new Set(pending);
+    for (let at = 0; at < pending.length; at += 1) {
+      const file = pending[at] ?? "";
+      const scan = await this.#requireScan(file, at === 0 ? source : null);
+      if (scan === null) continue;
+      for (const module of scan.modules) if (module !== path) modules.add(module);
+      for (const next of scan.commonJs) if (!seen.has(next)) (seen.add(next), pending.push(next));
+    }
+    if (modules.size === 0) return null;
+    return moduleUrl({ kind: "prelink", urls: [...modules].sort().map((module) => moduleUrl({ kind: "module", path: module, search: "" })) });
+  }
+
+  async #requireScan(path: string, known: string | null): Promise<RequireScan | null> {
+    const cached = this.#requireScans.get(path);
+    if (cached !== undefined && cached.generation === this.#resolver.generation && (await this.#files.identity(path)) === cached.identity) return cached;
+    const file = await this.#files.read(path);
+    if (file === null) return null;
+    const source = known ?? decoder.decode(file.bytes);
+    const modules: string[] = [];
+    const commonJs: string[] = [];
+    if (source.includes("require")) {
+      for (const match of source.matchAll(REQUIRE_LITERAL)) {
+        const outcome = await this.#resolve(match[2] ?? "", path, "require");
+        if (!outcome.ok || outcome.resolution.kind !== "file") continue;
+        const target = outcome.resolution.path;
+        const kind = await this.#requiredFormat(target);
+        if (kind === "module") modules.push(target);
+        else if (kind === "commonjs") commonJs.push(target);
+      }
+    }
+    const scan: RequireScan = { identity: file.identity, generation: this.#resolver.generation, modules, commonJs };
+    this.#requireScans.set(path, scan);
+    return scan;
+  }
+
+  async #requiredFormat(path: string): Promise<"module" | "commonjs" | null> {
+    const decision = await runAsync(
+      requireFormat(path, () => this.#packageType(path)),
+      this.#files
+    );
+    if (decision.kind === "format") return decision.format === "module" || decision.format === "commonjs" ? decision.format : null;
+    if (decision.kind !== "detect") return null;
+    const file = await this.#files.read(path);
+    if (file === null) return null;
+    const parsed = parseEsm(decoder.decode(file.bytes), path);
+    return "error" in parsed || !parsed.hasModuleSyntax ? "commonjs" : "module";
   }
 
   /** Node's `cjsPreparseModuleExports`: the lexer's names plus, transitively, those of re-exported CommonJS files. */

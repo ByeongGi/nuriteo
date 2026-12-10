@@ -65,8 +65,10 @@ export type StaticTarget = {
 
 export type EsmSelf = {
   readonly path: string;
-  /** The URL this module was requested at, query included. */
-  readonly url: string;
+  /** The URL this module was requested at, query included; null for a module `require` never reaches (evaluated source). */
+  readonly url: string | null;
+  /** A prelink module to import before this one runs (helper/module-host.ts), if any. */
+  readonly prelink: string | null;
 };
 
 const DYNAMIC_HOOK = "__vkd_";
@@ -110,9 +112,8 @@ export function renderEsm(source: string, scan: EsmScan, targets: readonly Stati
   const hooks: string[] = [];
   if (scan.dynamics.length > 0) hooks.push(`function ${DYNAMIC_HOOK}(s,o){return __vk_rt.dynamicImport(s,o,${path})}`);
   if (scan.metas.length > 0) hooks.push(`function __vk_meta(){return __vk_rt.meta(${path})}`);
-  parts.push(
-    `\n;${hooks.join("")}import*as __vk_self from${JSON.stringify(self.url)};__vk_rt.register(${path},__vk_self);`,
-    `\n//# sourceURL=${pathToFileUrl(self.path).href}`
-  );
+  const prelink = self.prelink === null ? "" : `import${JSON.stringify(self.prelink)};`;
+  const register = self.url === null ? "" : `import*as __vk_self from${JSON.stringify(self.url)};__vk_rt.register(${path},__vk_self);`;
+  parts.push(`\n;${hooks.join("")}${prelink}${register}`, `\n//# sourceURL=${pathToFileUrl(self.path).href}`);
   return parts.join("");
 }

@@ -103,7 +103,7 @@ export function bindingSpecs(rt: Runtime, hooks: BindingHooks): ReadonlyMap<stri
     ["fs_dir", implemented(() => fsDirBinding(rt))],
     ["modules", implemented(() => modulesBinding(rt))],
     ["contextify", implemented(() => contextifyBinding(rt))],
-    ["module_wrap", implemented(moduleWrapBinding)],
+    ["module_wrap", implemented(() => moduleWrapBinding(rt))],
     ["stream_wrap", implemented(() => stream().stream_wrap)],
     ["pipe_wrap", implemented(() => stream().pipe_wrap)],
     ["tty_wrap", implemented(() => stream().tty_wrap)],
@@ -146,10 +146,20 @@ export function bindingSpecs(rt: Runtime, hooks: BindingHooks): ReadonlyMap<stri
     ["zlib", implemented(() => zlibBinding(rt, hooks.native))],
     ["http2", stub(LATER.net)],
     ["quic", stub(LATER.net)],
-    // node:test builds a DefaultSerializer at load; construction succeeds, every method is a stub.
+    // node:test builds a DefaultSerializer at load and takes the V8 header from it (version 15:
+    // 0xFF 0x0F); every other method is a stub.
     ["serdes", stub(LATER.engine, () => ({
         Serializer: class Serializer {
+          #bytes: number[] = [];
           _setTreatArrayBufferViewsAsHostObjects(): void {}
+          writeHeader(): void {
+            this.#bytes.push(0xff, 0x0f);
+          }
+          releaseBuffer(): Uint8Array {
+            const out = Uint8Array.from(this.#bytes);
+            this.#bytes = [];
+            return out;
+          }
         },
         Deserializer: class Deserializer {}
       }))],

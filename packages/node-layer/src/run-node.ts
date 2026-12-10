@@ -11,6 +11,9 @@ import type { Host } from "./host.ts";
 import type { Kernel } from "./kernel.ts";
 import { Loop } from "./loop.ts";
 import { PROMISE_REJECT_EVENTS, UTIL_CONSTANTS } from "./bindings/core.ts";
+import { installEsm } from "./esm.ts";
+import { defaultSubstitutionTable } from "../../module-loader/src/resolver/resolver.ts";
+import { substitutionEnvironment } from "../../module-loader/src/substitution/table.ts";
 import { BindingRegistry } from "./registry.ts";
 import { SignalRouter } from "./signal-router.ts";
 import type { BindingUse } from "./registry.ts";
@@ -180,7 +183,8 @@ export function runNode(options: RunNodeOptions): void {
     argv: command.argv,
     execArgv: command.execArgv,
     execPath: context.image.path,
-    env: context.env,
+    // The substitution table's variables are defaults the process's own environment overrides.
+    env: { ...substitutionEnvironment(defaultSubstitutionTable()), ...context.env },
     options: command.options
   };
   const process = processObject(config, exitInfo, privateSymbols, writeStderr);
@@ -201,6 +205,7 @@ export function runNode(options: RunNodeOptions): void {
     internalBinding: undefined,
     emitWarningSync: undefined,
     promiseRejectCallback: undefined,
+    esm: undefined,
     writeStderr,
     onExit: (hook) => onExitHooks.push(hook),
     exit
@@ -267,6 +272,9 @@ export function runNode(options: RunNodeOptions): void {
     builtins.compile(id)(process, requireBuiltin, internalBinding, primordials);
   }
   options.onBootstrapped?.();
-  loop.callback(() => builtins.compile(`internal/main/${command.main}`)(process, requireBuiltin, internalBinding, primordials));
+  loop.callback(() => {
+    runtime.esm = installEsm(runtime);
+    builtins.compile(`internal/main/${command.main}`)(process, requireBuiltin, internalBinding, primordials);
+  });
   loop.start();
 }

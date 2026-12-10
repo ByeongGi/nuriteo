@@ -1,0 +1,163 @@
+// ES modules for Node's lib/: the module loader's EsmRuntime stands in for Node's ESM loader,
+// and Node's own CommonJS loader is the CommonJsLoader it calls back. Linking is the browser's;
+// see packages/module-loader/src/runtime/contract.ts for the two directions.
+import { Resolver } from "../../module-loader/src/resolver/resolver.ts";
+import { EsmRuntime } from "../../module-loader/src/runtime/runtime.ts";
+import type { Filename } from "../../module-loader/src/runtime/contract.ts";
+import { syncKernelFs } from "../../module-loader/src/kernel-fs.ts";
+import { parseEsm } from "../../module-loader/src/transform/lexers.ts";
+
+import { isCallable } from "./builtins.ts";
+import type { Runtime } from "./runtime.ts";
+import { requireBuiltin } from "./runtime.ts";
+
+/** `import(specifier, options)` as code compiled for `parent` calls it after the rewrite below. */
+export type DynamicImport = (specifier: unknown, options?: unknown) => Promise<object>;
+
+export type NodeEsm = {
+  readonly loader: EsmRuntime;
+  /** The `import()` hook for code compiled from `parent`; `parent` undefined resolves from the working directory. */
+  readonly dynamicImport: (parent: Filename | undefined) => DynamicImport;
+};
+
+/** The name `import(` becomes: the same width, so columns do not move. */
+export const DYNAMIC_IMPORT_HOOK = "__vkd_";
+
+/**
+ * Rewrites each `import(` in script source to `__vkd_(`, or returns null when there is none. A
+ * worker's native `import()` resolves against the worker's own URL, which is neither Node's
+ * semantics nor the guest's filesystem.
+ */
+export function rewriteDynamicImports(source: string, name: string): string | null {
+  if (!source.includes("import")) return null;
+  const parsed = parseEsm(source, name);
+  if ("error" in parsed) return null;
+  const starts = parsed.imports.filter((entry) => entry.type === "dynamic" && entry.phase === null).map((entry) => entry.importStart);
+  if (starts.length === 0) return null;
+  let out = "";
+  let at = 0;
+  for (const start of starts) {
+    out += source.slice(at, start) + DYNAMIC_IMPORT_HOOK;
+    at = start + DYNAMIC_IMPORT_HOOK.length;
+  }
+  return out + source.slice(at);
+}
+
+/** The origin module URLs are fetched from: the worker's own in a browser; a placeholder a Node worker's hooks map back. */
+const ORIGIN = typeof location === "object" ? location.origin : "http://vk.invalid";
+
+type CjsModule = { readonly filename?: string | null };
+type ModuleClass = {
+  _resolveFilename: (request: string, parent: CjsModule | null | undefined, isMain: boolean, options?: { paths?: unknown }) => string;
+  _load: (request: string, parent: CjsModule | null, isMain: boolean) => unknown;
+  _extensions: Record<string, (module: unknown, filename: string) => unknown>;
+};
+
+function fileUrlPath(url: string): string {
+  return decodeURIComponent(new URL(url).pathname);
+}
+
+/**
+ * Wires the runtime into Node's lib/ once bootstrap has run and before the entry point does:
+ * `Module._resolveFilename` through the shared resolver, `.node` files through
+ * `nativeAddonError`, and Node's cascaded ESM loader through the runtime.
+ */
+export function installEsm(rt: Runtime): NodeEsm {
+  const process = rt.process;
+  const cwd = (): string => {
+    const fn = process["cwd"];
+    return isCallable(fn) ? String(fn.call(process)) : "/";
+  };
+  const evalParent = (): string => `${cwd().replace(/\/$/, "")}/[eval]`;
+  const getBuiltinModule = process["getBuiltinModule"];
+  const { Module } = Object(requireBuiltin(rt, "internal/modules/cjs/loader")) as { Module: ModuleClass };
+  const conditions = rt.config.options.get("--conditions");
+
+  /**
+   * A load holds the loop open until it settles, as Node's pending module reads do. A rejection
+   * holds it one host task longer: the browser reports an unhandled rejection in a task of its
+   * own, which must reach Node's rejection handling before the loop can find itself idle.
+   */
+  const onLoad = <T>(pending: Promise<T>): Promise<T> => {
+    const handle = {};
+    rt.loop.ref(handle);
+    const release = (): void => rt.loop.unref(handle);
+    return pending.then(
+      (value) => {
+        release();
+        return value;
+      },
+      (error: unknown) => {
+        rt.host.setTimer(release, 0);
+        throw error;
+      }
+    );
+  };
+
+  const loader = new EsmRuntime({
+    onLoad,
+    fs: syncKernelFs(rt.kernel.sys),
+    resolver: new Resolver({ cwd: cwd(), userConditions: Array.isArray(conditions) ? conditions : [] }),
+    origin: ORIGIN,
+    commonJs: {
+      requireFile: (filename) => Module._load(filename, null, false),
+      builtin: (name) => (isCallable(getBuiltinModule) ? getBuiltinModule.call(process, `node:${name}`) : undefined)
+    }
+  }).install();
+
+  const dynamicImport =
+    (parent: Filename | undefined): DynamicImport =>
+    (specifier, options) =>
+      loader.importModule(String(specifier), parent ?? evalParent(), options);
+
+  Object.defineProperty(globalThis, DYNAMIC_IMPORT_HOOK, { value: dynamicImport(undefined), configurable: true, writable: true });
+
+  const resolveFilename = Module._resolveFilename;
+  Module._resolveFilename = function (request, parent, isMain, options) {
+    const from = parent?.filename;
+    if (typeof request !== "string" || options?.paths !== undefined || (parent !== null && parent !== undefined && typeof from !== "string")) {
+      return resolveFilename.call(this, request, parent, isMain, options);
+    }
+    const outcome = loader.resolve({ specifier: request, parent: from ?? undefined, mode: "require" });
+    if (outcome.ok && outcome.resolution.kind === "file") return outcome.resolution.path;
+    if (!outcome.ok && outcome.failure.code.startsWith("ERR_VK_")) loader.throwFailure(outcome.failure);
+    // Builtins, and anything the resolver does not model (a mutated module.paths, extensions a
+    // program registered), take Node's own path, which also throws Node's error with its require stack.
+    return resolveFilename.call(this, request, parent, isMain, options);
+  };
+  Module._extensions[".node"] = (_module, filename) => {
+    throw loader.nativeAddonError(filename);
+  };
+
+  const parentOf = (url: unknown): Filename => {
+    if (typeof url !== "string" && !(url instanceof URL)) return evalParent();
+    const text = String(url);
+    if (!text.startsWith("file:")) return evalParent();
+    const path = fileUrlPath(text);
+    return path.endsWith("/") ? `${path}[eval]` : path;
+  };
+  const cascaded = {
+    kSourcePhase: 1,
+    kEvaluationPhase: 2,
+    import(specifier: unknown, parentURL: unknown, attributes: unknown, _phase: unknown, isEntryPoint: unknown): Promise<object> {
+      if (isEntryPoint === true) return loader.runMain(fileUrlPath(String(specifier)));
+      return loader.importModule(String(specifier), parentOf(parentURL), { with: attributes ?? {} });
+    },
+    eval(source: string, url: string): Promise<object> {
+      return loader.evalModule(source, fileUrlPath(url));
+    },
+    importSyncForRequire(_module: unknown, filename: string, _source: unknown, _isMain: unknown, parent: CjsModule | undefined) {
+      return { wrap: { url: `file://${filename}`, filename }, namespace: loader.requireNamespace(filename, parent?.filename ?? undefined) };
+    },
+    waitForAsyncLoaderHookInitialization(): void {},
+    register(): never {
+      const error = new Error("module.register() needs Node's off-thread loader hooks, which this layer does not run; module.registerHooks() works for require()");
+      throw Object.assign(error, { code: "ERR_VK_LOADER_HOOKS_UNSUPPORTED" });
+    }
+  };
+  const esmLoader = Object(requireBuiltin(rt, "internal/modules/esm/loader")) as Record<string, unknown>;
+  esmLoader["getOrInitializeCascadedLoader"] = () => cascaded;
+  esmLoader["isCascadedLoaderInitialized"] = () => true;
+
+  return { loader, dynamicImport };
+}
