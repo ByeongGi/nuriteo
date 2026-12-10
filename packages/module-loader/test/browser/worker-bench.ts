@@ -37,7 +37,11 @@ const SCRIPTS: Readonly<Record<string, string>> = {
     "});",
     "worker.postMessage(-1);"
   ].join("\n"),
-  "load-binding.cjs": [
+  // An ES module, as Rolldown and its wasi-worker.mjs load it: a CommonJS entry's require() of
+  // @emnapi/core (an ES module) is not preloaded (ERR_VK_REQUIRE_ESM_NOT_LOADED).
+  "load-binding.mjs": [
+    'import { createRequire } from "node:module";',
+    "const require = createRequire(import.meta.url);",
     "const started = performance.now();",
     'require("@rolldown/binding-wasm32-wasi");',
     "console.log(JSON.stringify({ bindingLoadMs: performance.now() - started }));"
@@ -81,8 +85,8 @@ try {
         };
         for (const [key, value] of Object.entries(parse((await guest(["first-message.mjs"])).stdout))) note(`chrome ${key}`, value);
         for (const [key, value] of Object.entries(parse((await guest(["ping-pong.mjs"])).stdout))) note(`chrome ${key}`, value);
-        note("chrome bindingLoadMs cold", parse((await guest(["load-binding.cjs"])).stdout)["bindingLoadMs"] ?? Number.NaN);
-        note("chrome bindingLoadMs warm", parse((await guest(["load-binding.cjs"])).stdout)["bindingLoadMs"] ?? Number.NaN);
+        note("chrome bindingLoadMs cold", parse((await guest(["load-binding.mjs"])).stdout)["bindingLoadMs"] ?? Number.NaN);
+        note("chrome bindingLoadMs warm", parse((await guest(["load-binding.mjs"])).stdout)["bindingLoadMs"] ?? Number.NaN);
         note("chrome vite build wall ms", (await guest(["-r", STANDINS, "node_modules/vite/bin/vite.js", "build"])).ms);
       } finally {
         await session.close();
@@ -91,7 +95,7 @@ try {
     const hostRound = (): void => {
       for (const [key, value] of Object.entries(parse(host(["first-message.mjs"]).stdout))) note(`host ${key}`, value);
       for (const [key, value] of Object.entries(parse(host(["ping-pong.mjs"]).stdout))) note(`host ${key}`, value);
-      note("host bindingLoadMs", parse(host(["load-binding.cjs"]).stdout)["bindingLoadMs"] ?? Number.NaN);
+      note("host bindingLoadMs", parse(host(["load-binding.mjs"]).stdout)["bindingLoadMs"] ?? Number.NaN);
       note("host vite build wall ms", host(["node_modules/vite/bin/vite.js", "build"]).ms);
     };
     if (round % 2 === 0) {
