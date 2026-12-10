@@ -92,14 +92,12 @@ impl Op {
         }
     }
 
+    /// Whether a successful run of the operation always ends with a commit; compaction commits
+    /// only when it finds a pack to rewrite.
     fn commits(&self) -> bool {
         matches!(
             self,
-            Self::Commit
-                | Self::Checkpoint
-                | Self::Compact
-                | Self::Snapshot(_)
-                | Self::DropSnapshot(_)
+            Self::Commit | Self::Checkpoint | Self::Snapshot(_) | Self::DropSnapshot(_)
         )
     }
 }

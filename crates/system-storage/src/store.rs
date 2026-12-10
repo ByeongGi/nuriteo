@@ -995,7 +995,6 @@ impl<D: Device> Store<D> {
     /// # Errors
     /// Storage errors.
     pub fn compact(&mut self) -> Result<usize, Error> {
-        self.commit()?;
         let pinned: BTreeSet<u32> = self
             .image
             .snapshots
@@ -1014,6 +1013,10 @@ impl<D: Device> Store<D> {
             })
             .map(|(id, _)| *id)
             .collect();
+        if victims.is_empty() {
+            return Ok(0);
+        }
+        self.commit()?;
         for &from in &victims {
             let mut ranges: Vec<(u64, u64)> = self
                 .image
@@ -1051,9 +1054,6 @@ impl<D: Device> Store<D> {
             let record = Record::MovePack { from, moves };
             self.image.apply(&record)?;
             self.log(&record);
-        }
-        if victims.is_empty() {
-            return Ok(0);
         }
         self.image.recompute_live();
         self.commit()?;
