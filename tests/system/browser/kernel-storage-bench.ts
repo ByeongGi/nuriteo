@@ -2,9 +2,10 @@
  * The persistent `/` on real OPFS against the memory one, in Chrome, on the same kernel worker:
  * unpack a `node_modules` tree through guest syscalls and commit it, walk it, time `newfstatat`
  * and open+read 4 KiB+close per call, then reboot on the store the unpack left. Backends
- * alternate within each run. `TREE` names the host tree, `RUNS` the run count. `PROFILE` is
- * `persistent` (default: a profile on disk, as a user's Chrome has) or `incognito`, where every
- * OPFS sync-handle call crosses to the browser process and costs about 80 µs whatever its size.
+ * alternate within each run. `TREE` names the host tree, `RUNS` the run count, `KERNEL_WASM` a
+ * kernel build other than the release one. `PROFILE` is `persistent` (default: a profile on
+ * disk, as a user's Chrome has) or `incognito`, where every OPFS sync-handle call crosses to the
+ * browser process and costs about 80 µs whatever its size.
  */
 import { chromium } from "@playwright/test";
 import { spawn } from "node:child_process";
@@ -12,9 +13,10 @@ import { once } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 
 const chromePath = process.env.CHROME_PATH || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
-const wasmPath = new URL("../../../target/wasm32-unknown-unknown/release/kernel_wasm.wasm", import.meta.url);
+const wasmPath = process.env.KERNEL_WASM ? pathToFileURL(path.resolve(process.env.KERNEL_WASM)) : new URL("../../../target/wasm32-unknown-unknown/release/kernel_wasm.wasm", import.meta.url);
 if (!fs.existsSync(wasmPath)) throw new Error(`${wasmPath.pathname} is missing; run pnpm build:kernel-wasm`);
 const TREE = process.env.TREE ?? "/private/tmp/claude-501/s/683499648818/scratchpad/unkernel-bench/vite/native/node_modules";
 const runs = Number(process.env.RUNS ?? 5);

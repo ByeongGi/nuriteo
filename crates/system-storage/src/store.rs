@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::cache::ReadCache;
 use crate::codec::{Reader, Writer, crc32c};
 use crate::data::FileData;
 use crate::device::{Device, read_file, read_full, write_all};
@@ -602,7 +603,7 @@ fn damage_is_committed(journal: &[u8], at: usize, last_seq: u64) -> bool {
 /// A log-structured store over a [`Device`].
 #[derive(Debug)]
 pub struct Store<D: Device> {
-    dev: D,
+    dev: ReadCache<D>,
     policy: Policy,
     image: Image,
     generation: u64,
@@ -678,7 +679,7 @@ impl<D: Device> Store<D> {
         }
         image.recompute_live();
         let mut store = Self {
-            dev,
+            dev: ReadCache::new(dev),
             policy,
             image,
             generation,
@@ -737,7 +738,7 @@ impl<D: Device> Store<D> {
         };
         write_super(&mut dev, sup)?;
         Ok(Self {
-            dev,
+            dev: ReadCache::new(dev),
             policy,
             image,
             generation: 1,
@@ -753,12 +754,12 @@ impl<D: Device> Store<D> {
 
     /// The device, for inspection.
     pub fn device(&self) -> &D {
-        &self.dev
+        self.dev.inner()
     }
 
     /// Returns the device, dropping uncommitted changes.
     pub fn into_device(self) -> D {
-        self.dev
+        self.dev.into_inner()
     }
 
     /// Sizes of the index, packs, and journal.
