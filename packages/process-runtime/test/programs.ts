@@ -145,6 +145,13 @@ const clock: Program = ({ sys }) => {
 
 const quit: Program = () => 0;
 
+/** Prints the global an earlier program in this worker would have left, then leaves one. */
+const residue: Program = ({ sys }) => {
+  writeAll(sys, 1, `${String(Reflect.get(globalThis, "__vkResidue"))}\n`);
+  Reflect.set(globalThis, "__vkResidue", sys.getpid());
+  return 0;
+};
+
 /** What the host's runner configuration shared with every process. */
 const shared: Program = ({ sys, shared: value }) => {
   writeAll(sys, 1, `${JSON.stringify(value ?? null)}\n`);
@@ -201,5 +208,5 @@ const tty: Program = ({ sys, argv, signals }: ProgramContext) => {
 
 /** Built-ins by the path the kernel resolves them to. */
 export const PROGRAMS: ReadonlyMap<string, Program> = systemPrograms(
-  new Map(Object.entries({ echo, cat, yes, sleep, args, fail, vanish, block, survive, interrupted, tree, orphan, clock, quit, shared, tty }).map(([name, program]) => [`${BIN}/${name}`, program]))
+  new Map(Object.entries({ echo, cat, yes, sleep, args, fail, vanish, block, survive, interrupted, tree, orphan, clock, quit, residue, shared, tty }).map(([name, program]) => [`${BIN}/${name}`, program]))
 );

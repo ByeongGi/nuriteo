@@ -9,7 +9,8 @@
  *   SIDES=before=<checkout>,after=<checkout> RUNS=5 SPAWNS=30 node tests/system/browser/spawn-cost-bench.ts
  *
  * Other knobs: CACHE=no-store (default immutable), ENTRY (a site path; default the marked
- * bundle), PROGRAMS (comma-separated workload names), COLD=0 to skip cold runs.
+ * bundle), PROGRAMS (comma-separated workload names), COLD=0 to skip cold runs, WARM (the
+ * runner's count of workers loaded ahead of demand), BURST (processes started at once; 0 skips).
  */
 import { chromium } from "@playwright/test";
 import type { Browser, Page } from "@playwright/test";
@@ -25,6 +26,10 @@ const SPAWNS = Number(process.env["SPAWNS"] ?? "30");
 const CACHE = process.env["CACHE"] === "no-store" ? "no-store" : "immutable";
 const ENTRY = process.env["ENTRY"] ?? "/packages/node-layer/dist/marked-process-worker.js";
 const COLD = process.env["COLD"] !== "0";
+/** The runner's warm worker count; unset leaves its default. */
+/** Processes started at once per burst run (`true` and `sh -c true`); 0 skips bursts. */
+const BURST = Number(process.env["BURST"] ?? "50");
+const WARM = process.env["WARM"] === undefined ? {} : { warm: Number(process.env["WARM"]) };
 const here = path.resolve(import.meta.dirname, "../../..");
 const SIDES: readonly (readonly [string, string])[] = (process.env["SIDES"] ?? `this=${here}`).split(",").map((side) => {
   const [name = "", root = ""] = side.split("=");
@@ -66,7 +71,7 @@ type Side = { readonly name: string; readonly session: Session };
 
 async function bootPage(page: Page): Promise<void> {
   await page.waitForFunction(() => Reflect.get(globalThis, "__vkPageReady") === true);
-  const booted = await page.evaluate((entry) => window.vk.boot({ processWorker: entry }), ENTRY);
+  const booted = await page.evaluate(({ entry, warm }) => window.vk.boot({ processWorker: entry, ...warm }), { entry: ENTRY, warm: WARM });
   if (!booted.isolated || !booted.controlled) throw new Error(`page not ready: ${JSON.stringify(booted)}`);
 }
 
@@ -138,7 +143,19 @@ try {
     }
     console.log(`run ${run + 1}/${RUNS}: ${[...warm].map(([name, runs]) => `${name} ${ms(quantile((runs.at(-1) ?? []).map(total), 0.5))}`).join(", ")}`);
   }
+  const bursts = new Map<string, number[]>();
+  for (let run = 0; BURST > 0 && run < RUNS; run += 1) {
+    for (const workload of WORKLOADS.filter((candidate) => candidate.path !== "/bin/node")) {
+      for (const side of run % 2 === 0 ? sides : [...sides].reverse()) {
+        const result = await side.session.page.evaluate(({ path: file, argv, count }) => window.vk.burst(file, argv, count), { path: workload.path, argv: workload.argv, count: BURST });
+        errors += result.errors;
+        spawned += result.reaped.length;
+        bursts.set(key(side, workload), [...(bursts.get(key(side, workload)) ?? []), Math.max(...result.reaped)]);
+      }
+    }
+  }
   console.log(`\nspawns ${spawned}, errors ${errors}`);
+  for (const [name, lasts] of bursts) console.log(`burst of ${BURST} | ${name}: last reaped at median ${ms(quantile(lasts, 0.5))} ms (${ms(Math.min(...lasts))}-${ms(Math.max(...lasts))}), ${ms(quantile(lasts, 0.5) / BURST)} ms per process`);
   for (const workload of WORKLOADS) {
     console.log(`\n${workload.name}`);
     for (const side of sides) {

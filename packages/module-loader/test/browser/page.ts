@@ -25,7 +25,8 @@ const { at: AT, open: O } = SYSCALL_FLAGS;
 /** Where the module helper runs: its own worker (the product's choice) or this page. */
 export type HelperPlacement = "worker" | "page";
 /** `serviceWorker` defaults to "/sw.js"; "/sw.js?cache=storage" is the code-cache experiment (server.ts). */
-export type BootOptions = { readonly helper?: HelperPlacement; readonly processWorker?: string; readonly serviceWorker?: string };
+/** `warm` is the runner's count of workers loaded ahead of demand; unset leaves the runner's default. */
+export type BootOptions = { readonly helper?: HelperPlacement; readonly processWorker?: string; readonly serviceWorker?: string; readonly warm?: number };
 export type NodeRun = {
   readonly status: ReturnType<typeof waitStatus>;
   readonly stdout: string;
@@ -144,7 +145,7 @@ const vk = {
     });
     const native = await WebAssembly.compileStreaming(fetch("/packages/node-layer/native/node-native.wasm"));
     const entry = new URL(options.processWorker ?? "/packages/node-layer/dist/test-process-worker.js", location.href).href;
-    await client.boot(await WebAssembly.compileStreaming(fetch("/kernel_wasm.wasm")), { runner: { entry, programs: [...PROGRAM_PATHS], shared: { native } } });
+    await client.boot(await WebAssembly.compileStreaming(fetch("/kernel_wasm.wasm")), { runner: { entry, programs: [...PROGRAM_PATHS], shared: { native }, ...(options.warm === undefined ? {} : { warm: options.warm }) } });
     kernel = client;
     const opened = await client.spawn();
     sys = asyncSys(new AsyncClient(attachChannel(opened.endpoint)));
@@ -239,6 +240,21 @@ const vk = {
       return marks === undefined ? { start, reaped } : { start, reaped, marks };
     });
     return firstError === undefined ? { samples, errors } : { samples, errors, firstError };
+  },
+
+  /** `count` spawns of `path` at once, on the page's /dev/null descriptors; ms from the first spawn to each reap, in pid order, and the failures. */
+  async burst(path: string, argv: readonly string[], count: number): Promise<{ readonly reaped: readonly number[]; readonly errors: number }> {
+    const { sys: main, readers: [waiter] } = booted();
+    const started = performance.now();
+    const pids = await Promise.all(Array.from({ length: count }, () => main.nuriteo_spawn(AT.AT_FDCWD, path, { argv: [...argv], envp: ["PATH=/usr/bin:/bin"] })));
+    const reaped: number[] = [];
+    let errors = 0;
+    for (const pid of pids) {
+      const status = waitStatus((await waiter.wait4(pid, 0)).wstatus ?? 0);
+      if (status.kind !== "exited" || status.code !== 0) errors += 1;
+      reaped.push(performance.now() - started);
+    }
+    return { reaped, errors };
   },
 
   async readText(path: string): Promise<string> {
