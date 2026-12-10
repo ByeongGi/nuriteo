@@ -57,7 +57,8 @@ export function cstring(path: Path): Uint8Array {
 /** Decodes UTF-8 up to the first NUL, or the whole slice when it has none. */
 export function cstr(bytes: Uint8Array): string {
   const end = bytes.indexOf(0);
-  return text.decode(end < 0 ? bytes : bytes.subarray(0, end));
+  // `slice` copies: replies are decoded in the shared slot, and browsers refuse to decode a shared view.
+  return text.decode(end < 0 ? bytes.slice() : bytes.slice(0, end));
 }
 
 export function fields(bytes: Uint8Array): DataView {
