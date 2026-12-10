@@ -9,7 +9,7 @@ use crate::file::{FdTable, OpenFile};
 use crate::host::{Host, HostEvent};
 use crate::syscall::{self, Stop};
 use crate::task::control::{Started, Sys};
-use crate::task::signal::{Actions, SigSet};
+use crate::task::signal::{Actions, SigSet, Signal};
 use crate::task::{Child, ExitStatus, Life, Pid, ProcessImage, TaskId, Tasks};
 use crate::vfs::Vfs;
 use crate::wait::{CallState, Reply, Resume, Slot, SysOutcome, WaitQueues};
@@ -108,6 +108,11 @@ impl Kernel {
             HostEvent::StartFailed(pid) => {
                 self.sys()
                     .exit_with(pid, ExitStatus::Exited(START_FAILED), Started::No);
+            }
+            HostEvent::RunnerLost(task) => {
+                if let Some(pid) = self.tasks.pid_of(task) {
+                    self.sys().exit(pid, ExitStatus::Signaled(Signal::KILL));
+                }
             }
         }
         self.settle();

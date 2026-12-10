@@ -43,6 +43,9 @@ pub trait Host {
 pub enum HostEvent {
     /// The runner of `pid` could not start; the process exits with status 127.
     StartFailed(Pid),
+    /// The runner of `task` stopped without `exit`, as when its worker crashed or was
+    /// terminated; its whole process ends as if killed by `SIGKILL`.
+    RunnerLost(TaskId),
 }
 
 /// Identifies one pack file in a storage backend.

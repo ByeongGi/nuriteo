@@ -183,3 +183,28 @@ fn a_runner_that_fails_to_start_exits_with_127() {
     ));
     assert_eq!(wait4(&mut session, pid), (pid, 127 << 8));
 }
+
+#[test]
+fn a_runner_that_vanishes_leaves_a_zombie_killed_by_sigkill() {
+    let (mut session, runners) = boot();
+    let pid = spawn(&mut session, "/tmp/tool.wasm", &SpawnBlock::new(&[b"tool"]));
+    let child = Pid::from_raw(u32::try_from(pid).expect("a pid"));
+    session.kernel.host_event(HostEvent::RunnerLost(task(pid)));
+    assert_eq!(
+        runners.stopped(),
+        vec![child],
+        "the host is told once to stop what is left of the process"
+    );
+    assert_eq!(session.kernel.pid_of(task(pid)), None, "the task is gone");
+    assert_eq!(
+        wait4(&mut session, pid),
+        (pid, 9),
+        "the parent reaps it as killed by SIGKILL"
+    );
+    session.kernel.host_event(HostEvent::RunnerLost(task(pid)));
+    assert_eq!(
+        runners.stopped(),
+        vec![child],
+        "a second report changes nothing"
+    );
+}
