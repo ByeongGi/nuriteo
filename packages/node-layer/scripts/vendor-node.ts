@@ -67,6 +67,8 @@ function provenance(files: readonly string[], tarballSha: string): string {
     "Each vendored dependency keeps its own license file beside it: acorn and acorn-walk (MIT), minimatch (BlueOak-1.0.0), undici (MIT),",
     "libuv headers (MIT), V8 version header (BSD-3-Clause), zlib header (zlib), brotli headers (MIT), zstd headers (BSD-3-Clause),",
     "OpenSSL version file (Apache-2.0).",
+    "The prebuilt `test/wasi/wasm/*.wasm` come from Node's tree, compiled from `test/wasi/c` with wasi-sdk and statically linked",
+    "with wasi-libc (Apache-2.0 WITH LLVM-exception, MIT, and CC0-1.0 for parts; see https://github.com/WebAssembly/wasi-libc).",
     ""
   ].join("\n");
 }

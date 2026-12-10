@@ -155,7 +155,8 @@ export class EsmRuntime implements EsmLoader {
 
   /** Makes the hooks reachable from transformed modules. Call once per worker, before the first import. */
   install(): this {
-    Reflect.set(globalThis, "__vk_rt", this.hooks());
+    // Not enumerable: Node's test/common reports every enumerable global it does not know as a leak.
+    Object.defineProperty(globalThis, "__vk_rt", { value: this.hooks(), configurable: true, writable: true, enumerable: false });
     return this;
   }
 
