@@ -132,3 +132,38 @@ fn unimplemented_calls_are_counted() {
     let counts: Vec<(u32, u64)> = driver.enosys_counts().collect();
     assert_eq!(counts, vec![(nr::EXECVE, 2)]);
 }
+
+#[test]
+fn a_call_can_park_and_finish_within_its_own_submit() {
+    let mut driver = Driver::new(TestHost::default());
+    let reader = driver.create_thread(1).expect("thread of init");
+    let (read_end, write_end) = pipe(&mut driver, 1);
+    let read = FrameBuilder::new(nr::READ, reader)
+        .arg(0, read_end)
+        .output(1, 1 << 17)
+        .arg(2, 1 << 17)
+        .build();
+    assert_eq!(submit(&mut driver, reader, SYNC, &read), Outcome::Blocked);
+
+    let bytes = vec![7; 65_536 + 1_277];
+    let write = FrameBuilder::new(nr::WRITE, 1)
+        .arg(0, write_end)
+        .input(1, &bytes)
+        .arg(2, i64::try_from(bytes.len()).expect("fits"))
+        .build();
+    assert_eq!(
+        submit(&mut driver, 1, SYNC, &write),
+        Outcome::Blocked,
+        "the write filled the pipe and parked"
+    );
+    let mut finished = Vec::new();
+    while driver.next_completion() {
+        let reply = driver.reply().expect("completion");
+        finished.push((reply.task, reply.ret));
+    }
+    assert_eq!(
+        finished,
+        vec![(reader, 65_536), (1, 66_813)],
+        "the parked read drained the pipe, so the write finished before submit returned"
+    );
+}

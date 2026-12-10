@@ -120,16 +120,21 @@ export class KernelHost implements KernelHandler<HostEvent> {
     if (this.#dead) return BLOCKED;
     try {
       const outcome = this.#module.submit(task, SLOT_NUMBER[slot], frame.subarray(0, frameLength(frame)));
-      let result: Outcome;
       if (outcome === SUBMIT_OUTCOME.done) {
         const reply = this.#module.reply();
         if (reply.output.byteLength > 0) frame.set(reply.output, outputStart(frame));
-        result = done(reply.ret);
-      } else {
-        result = outcome === SUBMIT_OUTCOME.blocked ? BLOCKED : EXITED;
+        if (this.#module.pending() > 0) this.#drain();
+        return done(reply.ret);
       }
-      if (this.#module.pending() > 0) this.#drain();
-      return result;
+      if (outcome === SUBMIT_OUTCOME.exited) {
+        if (this.#module.pending() > 0) this.#drain();
+        return EXITED;
+      }
+      // A call can park and finish inside its own submit: it fills a pipe, the parked reader it
+      // wakes drains the pipe, and the kernel reruns the write. Its reply is then among the
+      // completions, but the server only marks the slot blocked after `handle` returns.
+      const own = this.#module.pending() > 0 ? this.#drain({ task, slot: SLOT_NUMBER[slot], frame }) : undefined;
+      return own === undefined ? BLOCKED : done(own);
     } catch (error) {
       this.#die(error);
       return BLOCKED;
@@ -161,10 +166,18 @@ export class KernelHost implements KernelHandler<HostEvent> {
     return this.server.openChannel(undefined, task);
   }
 
-  #drain(): void {
+  /** Hands every queued reply to the server; returns the reply of `current` instead of completing it. */
+  #drain(current?: { readonly task: number; readonly slot: number; readonly frame: Uint8Array }): number | undefined {
+    let own: number | undefined;
     for (let reply = this.#module.nextCompletion(); reply !== undefined; reply = this.#module.nextCompletion()) {
-      this.#complete(reply);
+      if (current !== undefined && reply.task === current.task && reply.slot === current.slot) {
+        if (reply.output.byteLength > 0) current.frame.set(reply.output, outputStart(current.frame));
+        own = reply.ret;
+      } else {
+        this.#complete(reply);
+      }
     }
+    return own;
   }
 
   #complete(reply: Reply): void {
