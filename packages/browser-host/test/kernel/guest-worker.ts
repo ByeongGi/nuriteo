@@ -380,6 +380,14 @@ async function bench(): Promise<Message> {
   const op = str(params, "op");
   const file = str(params, "file");
   const size = num(params, "size");
+  const smallFile = str(params, "smallFile");
+  const smallSize = num(params, "smallSize");
+  const readSmall = (request: number) => {
+    const fd = sys.openat(AT.AT_FDCWD, smallFile, O.O_RDONLY, 0);
+    const ok = sys.read(fd, request).byteLength === smallSize;
+    sys.close(fd);
+    return ok;
+  };
   const operations: Readonly<Record<string, () => boolean>> = {
     getpid: () => sys.getpid() === channel.task,
     newfstatat: () => sys.newfstatat(AT.AT_FDCWD, file, 0).st_size === size,
@@ -389,7 +397,9 @@ async function bench(): Promise<Message> {
       sys.close(fd);
       return ok;
     },
-    readfile: () => sys.nuriteo_readfile(AT.AT_FDCWD, file, 0, size).buf.byteLength === size
+    readfile: () => sys.nuriteo_readfile(AT.AT_FDCWD, file, 0, size).buf.byteLength === size,
+    small4k: () => readSmall(4096),
+    small1m: () => readSmall(1 << 20)
   };
   const run = operations[op];
   if (run === undefined) throw new Error(`unknown bench op ${op}`);
