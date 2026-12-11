@@ -50,6 +50,11 @@ function parseAddress(family: Family, text: string, port: number): IpAddr | unde
   }
 }
 
+/** `Uint32Value`, as DoBind and DoConnect read their numbers: `bind(callback)` hands dgram's callback in as the port, which reads as 0. */
+const toUint32 = (value: unknown): number => Number(value) >>> 0;
+/** sockaddr_for_family keeps the low 16 bits of the port. */
+const toPort = (value: unknown): number => toUint32(value) & 0xffff;
+
 /** AddressToJS (src/tcp_wrap.cc): what rinfo, getsockname, and getpeername report. */
 function addressToJS(addr: SockAddr, into: Record<string, unknown> = {}): Record<string, unknown> {
   if (addr.family === "unix") return into;
@@ -79,6 +84,8 @@ function status(call: () => unknown): number {
 export function udpBinding(rt: Runtime): BindingObject {
   const { sys } = rt.kernel;
   const { loop } = rt;
+  /** Node's test-only `--test-udp-no-try-send`: every send queues, as UDPWrap::Send skips uv_udp_try_send. */
+  const trySend = rt.config.options.get("--test-udp-no-try-send") !== true;
   let fastBuffer: (new (buffer: ArrayBufferLike, offset: number, length: number) => Uint8Array) | undefined;
   const toBuffer = (bytes: Uint8Array): Uint8Array => {
     fastBuffer ??= Reflect.get(Object(requireBuiltin(rt, "internal/buffer")), "FastBuffer") as typeof fastBuffer;
@@ -126,20 +133,20 @@ export function udpBinding(rt: Runtime): BindingObject {
       return status(() => this.#nonblocking());
     }
 
-    bind(address: string, port: number, flags: number): number {
-      return this.#bind("inet", address, port, flags);
+    bind(address: string, port: unknown, flags: unknown): number {
+      return this.#bind("inet", address, toPort(port), toUint32(flags));
     }
 
-    bind6(address: string, port: number, flags: number): number {
-      return this.#bind("inet6", address, port, flags);
+    bind6(address: string, port: unknown, flags: unknown): number {
+      return this.#bind("inet6", address, toPort(port), toUint32(flags));
     }
 
-    connect(address: string, port: number): number {
-      return this.#connect("inet", address, port);
+    connect(address: string, port: unknown): number {
+      return this.#connect("inet", address, toPort(port));
     }
 
-    connect6(address: string, port: number): number {
-      return this.#connect("inet6", address, port);
+    connect6(address: string, port: unknown): number {
+      return this.#connect("inet6", address, toPort(port));
     }
 
     disconnect(): number {
@@ -379,7 +386,7 @@ export function udpBinding(rt: Runtime): BindingObject {
         if (this.#fd < 0) return uv("EDESTADDRREQ");
       }
       const send: PendingSend = { name, iov, size, request, wantsCallback };
-      if (this.#queue.length === 0) {
+      if (trySend && this.#queue.length === 0) {
         const err = this.#trySend(send);
         if (err === 0) return size + 1;
         if (err !== -EAGAIN) return err;
