@@ -26,13 +26,10 @@ const VITE = "node_modules/vite/bin/vite.js";
 const STANDINS = "/workspace/vk-standins.cjs";
 
 /**
- * Test setup only: node:dns and node:http2 load bindings the net unit implements (cares_wrap,
- * http2). Vite loads both at start and uses neither in a build; stand-ins that fail on use let it
- * load. Delete this once those bindings land.
+ * Test setup only: node:http2 loads a binding the net unit implements. Vite loads it at start and
+ * does not use it in a build; a stand-in that fails on use lets it load. Delete this once it lands.
  */
 const STANDIN_SOURCE = `
-const cares = process.binding("cares_wrap");
-cares.ChannelWrap = class ChannelWrap { getServers() { return []; } setServers() { return 0; } setLocalAddress() {} cancel() {} };
 const Module = require("node:module");
 const unavailable = () => { throw new Error("http2 is a stand-in in this test"); };
 const http2 = { constants: {}, createServer: unavailable, createSecureServer: unavailable, connect: unavailable };
