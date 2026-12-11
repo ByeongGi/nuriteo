@@ -141,7 +141,41 @@ export function osBinding(rt: Runtime): BindingObject {
 /** A best-effort memory and CPU report; the host supplies what the worker can see. */
 export type ResourceProbe = {
   readonly memoryUsage: () => { rss: number; heapTotal: number; heapUsed: number; external: number; arrayBuffers: number };
+  /** The engine's heap limit in bytes, as `v8.getHeapStatistics().heap_size_limit` reports it. */
+  readonly heapSizeLimit: () => number;
 };
+
+/** node_v8.cc's HEAP_STATISTICS_PROPERTIES, in buffer order. */
+const HEAP_STATISTICS = [
+  "kTotalHeapSizeIndex", "kTotalHeapSizeExecutableIndex", "kTotalPhysicalSizeIndex", "kTotalAvailableSize", "kUsedHeapSizeIndex",
+  "kHeapSizeLimitIndex", "kMallocedMemoryIndex", "kPeakMallocedMemoryIndex", "kDoesZapGarbageIndex", "kNumberOfNativeContextsIndex",
+  "kNumberOfDetachedContextsIndex", "kTotalGlobalHandlesSizeIndex", "kUsedGlobalHandlesSizeIndex", "kExternalMemoryIndex"
+] as const;
+
+/**
+ * `v8.getHeapStatistics()` from what a worker can see of its heap: used and total from the
+ * probe, the limit from the engine. npm sizes its packument cache from `heap_size_limit`.
+ */
+export function heapStatisticsMembers(probe: ResourceProbe): BindingObject {
+  const buffer = new Float64Array(HEAP_STATISTICS.length);
+  const at = Object.fromEntries(HEAP_STATISTICS.map((name, index) => [name, index])) as Record<(typeof HEAP_STATISTICS)[number], number>;
+  return {
+    ...at,
+    heapStatisticsBuffer: buffer,
+    updateHeapStatisticsBuffer(): void {
+      const usage = probe.memoryUsage();
+      const limit = probe.heapSizeLimit();
+      buffer.fill(0);
+      buffer[at.kTotalHeapSizeIndex] = usage.heapTotal;
+      buffer[at.kTotalPhysicalSizeIndex] = usage.heapTotal;
+      buffer[at.kUsedHeapSizeIndex] = usage.heapUsed;
+      buffer[at.kHeapSizeLimitIndex] = limit;
+      buffer[at.kTotalAvailableSize] = Math.max(0, limit - usage.heapUsed);
+      buffer[at.kExternalMemoryIndex] = usage.external;
+      buffer[at.kNumberOfNativeContextsIndex] = 1;
+    }
+  };
+}
 
 export function processMethodsBinding(rt: Runtime, probe: ResourceProbe, startNow: number): BindingObject {
   const { sys } = rt.kernel;
@@ -317,4 +351,62 @@ export function signalWrapBinding(rt: Runtime): BindingObject {
     }
   }
   return { Signal };
+}
+
+/**
+ * process.report as far as a worker can answer: settings are kept, and `getReport` gives the
+ * header with no `glibcVersionRuntime` and no shared objects, since the guest links no libc.
+ * npm reads exactly that to decide the libc family, so it installs no `-gnu` or `-musl` binary.
+ */
+export function reportBinding(rt: Runtime): BindingObject {
+  const { sys } = rt.kernel;
+  const settings = { directory: "", filename: "", compact: false, excludeNetwork: false, excludeEnv: false, signal: "SIGUSR2", onFatalError: false, onSignal: false, onUncaught: false };
+  const header = (): Record<string, unknown> => {
+    const uts = sys.uname();
+    const versions = Reflect.get(rt.process, "versions") as Record<string, string> | undefined;
+    return {
+      reportVersion: 5,
+      event: "JavaScript API",
+      trigger: "GetReport",
+      filename: null,
+      dumpEventTime: new Date().toISOString(),
+      processId: sys.getpid(),
+      threadId: 0,
+      cwd: sys.getcwd(4096),
+      commandLine: [...rt.config.argv],
+      nodejsVersion: `v${versions?.["node"] ?? ""}`,
+      wordSize: 32,
+      arch: Reflect.get(rt.process, "arch"),
+      platform: "linux",
+      componentVersions: { ...versions },
+      release: { name: "node" },
+      osName: uts.sysname,
+      osRelease: uts.release,
+      osVersion: uts.version,
+      osMachine: uts.machine,
+      host: uts.nodename
+    };
+  };
+  return {
+    getReport: (): string => JSON.stringify({ header: header(), javascriptStack: { message: "", stack: [] }, libuv: [], sharedObjects: [] }),
+    writeReport: (): string => "",
+    getDirectory: () => settings.directory,
+    setDirectory: (value: string) => void (settings.directory = value),
+    getFilename: () => settings.filename,
+    setFilename: (value: string) => void (settings.filename = value),
+    getCompact: () => settings.compact,
+    setCompact: (value: boolean) => void (settings.compact = value),
+    getExcludeNetwork: () => settings.excludeNetwork,
+    setExcludeNetwork: (value: boolean) => void (settings.excludeNetwork = value),
+    getExcludeEnv: () => settings.excludeEnv,
+    setExcludeEnv: (value: boolean) => void (settings.excludeEnv = value),
+    getSignal: () => settings.signal,
+    setSignal: (value: string) => void (settings.signal = value),
+    shouldReportOnFatalError: () => settings.onFatalError,
+    setReportOnFatalError: (value: boolean) => void (settings.onFatalError = value),
+    shouldReportOnSignal: () => settings.onSignal,
+    setReportOnSignal: (value: boolean) => void (settings.onSignal = value),
+    shouldReportOnUncaughtException: () => settings.onUncaught,
+    setReportOnUncaughtException: (value: boolean) => void (settings.onUncaught = value)
+  };
 }

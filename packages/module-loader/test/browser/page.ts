@@ -10,6 +10,8 @@ import { asyncSys, waitStatus } from "../../../protocol/src/sys/index.ts";
 import type { AsyncSys } from "../../../protocol/src/sys/index.ts";
 import { KernelWorkerClient } from "../../../browser-host/src/kernel/kernel-worker-client.ts";
 import type { ProcessSnapshot } from "../../../browser-host/src/kernel/process-host.ts";
+import type { RelayEvent } from "../../../browser-host/src/net/fetch-relay.ts";
+import type { RelayPolicy } from "../../../browser-host/src/net/relay-policy.ts";
 import { NODE_PATH } from "../../../process-runtime/src/exec.ts";
 import { shareLibTable } from "../../../node-layer/src/lib-table.ts";
 import { PROGRAM_PATHS } from "../../../node-layer/test/programs.ts";
@@ -28,7 +30,14 @@ const { at: AT, open: O } = SYSCALL_FLAGS;
 export type HelperPlacement = "worker" | "page";
 /** `serviceWorker` defaults to "/sw.js"; "/sw.js?cache=storage" is the code-cache experiment (server.ts). */
 /** `warm` is the runner's count of workers loaded ahead of demand; unset leaves the runner's default. */
-export type BootOptions = { readonly helper?: HelperPlacement; readonly processWorker?: string; readonly serviceWorker?: string; readonly warm?: number };
+/** `network` boots the kernel with the fetch relay under `policy` and tells Node it has a network. */
+export type BootOptions = {
+  readonly helper?: HelperPlacement;
+  readonly processWorker?: string;
+  readonly serviceWorker?: string;
+  readonly warm?: number;
+  readonly network?: { readonly policy?: Partial<RelayPolicy> };
+};
 export type NodeRun = {
   readonly status: ReturnType<typeof waitStatus>;
   readonly stdout: string;
@@ -46,6 +55,7 @@ type PackEntry = { readonly p: string; readonly k: "d" | "f" | "l"; readonly n?:
 
 let kernel: KernelWorkerClient | undefined;
 let sys: AsyncSys | undefined;
+const netEvents: RelayEvent[] = [];
 /** Records every request it answers, so a benchmark can replay the same list serially. */
 class RecordingHost extends ModuleHost {
   readonly requests: ModuleRequest[] = [];
@@ -148,7 +158,12 @@ const vk = {
     const native = await WebAssembly.compileStreaming(fetch("/packages/node-layer/native/node-native.wasm"));
     const lib = shareLibTable(new Uint8Array(await (await fetch("/packages/node-layer/dist/node-lib.bin")).arrayBuffer()));
     const entry = new URL(options.processWorker ?? "/packages/node-layer/dist/test-process-worker.js", location.href).href;
-    await client.boot(await WebAssembly.compileStreaming(fetch("/kernel_wasm.wasm")), { runner: { entry, programs: [...PROGRAM_PATHS], shared: { native, lib }, ...(options.warm === undefined ? {} : { warm: options.warm }) } });
+    const network = options.network === undefined ? undefined : { native, ...(options.network.policy === undefined ? {} : { policy: options.network.policy }) };
+    client.onNetEvent((event) => netEvents.push(event));
+    await client.boot(await WebAssembly.compileStreaming(fetch("/kernel_wasm.wasm")), {
+      runner: { entry, programs: [...PROGRAM_PATHS], shared: { native, lib, ...(network === undefined ? {} : { network: "bridge" }) }, ...(options.warm === undefined ? {} : { warm: options.warm }) },
+      ...(network === undefined ? {} : { network })
+    });
     kernel = client;
     const opened = await client.spawn();
     sys = asyncSys(new AsyncClient(attachChannel(opened.endpoint)));
@@ -349,6 +364,20 @@ const vk = {
 
   async mkdirs(path: string): Promise<void> {
     await mkdirs(booted().sys, path);
+  },
+
+  async symlink(target: string, path: string): Promise<void> {
+    await booted().sys.symlinkat(target, AT.AT_FDCWD, path);
+  },
+
+  /** What the relay did since the last call: every request it fetched or refused. */
+  takeNetEvents(): RelayEvent[] {
+    return netEvents.splice(0);
+  },
+
+  /** Kernel calls the server answered so far, for counting the calls a command makes. */
+  kernelStats() {
+    return booted().kernel.stats();
   },
 
   async write(path: string, text: string, change: FsChange["kind"] = "content", mode = 0o644): Promise<void> {

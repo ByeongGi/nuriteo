@@ -31,7 +31,7 @@ import { httpParserBinding } from "./http-parser.ts";
 import { messagingBinding } from "./messaging.ts";
 import { contextifyBinding, moduleWrapBinding, modulesBinding } from "./modules.ts";
 import type { ResourceProbe } from "./process.ts";
-import { constantsBinding, osBinding, processMethodsBinding, signalWrapBinding, uvBinding } from "./process.ts";
+import { constantsBinding, heapStatisticsMembers, osBinding, processMethodsBinding, reportBinding, signalWrapBinding, uvBinding } from "./process.ts";
 import { serdesBinding } from "./serdes.ts";
 import { streamBindings } from "./stream.ts";
 import { tcpBinding } from "./tcp.ts";
@@ -115,7 +115,7 @@ export function bindingSpecs(rt: Runtime, hooks: BindingHooks): ReadonlyMap<stri
     ["signal_wrap", implemented(() => signalWrapBinding(rt))],
     ["permission", implemented(() => ({ has: () => true }))],
     ["wasm_web_api", implemented(() => ({ setImplementation() {} }))],
-    ["report", implemented(() => ({ shouldReportOnUncaughtException: () => false }))],
+    ["report", implemented(() => reportBinding(rt))],
     ["inspector", implemented(() => ({ isEnabled: () => false, consoleCall: (_inspectorMethod: unknown, nodeMethod: (...args: unknown[]) => unknown, ...args: unknown[]) => nodeMethod(...args) }))],
     ["fs_event_wrap", implemented(() => fsEventBinding(rt))],
     ["process_wrap", implemented(() => children().process_wrap)],
@@ -131,11 +131,12 @@ export function bindingSpecs(rt: Runtime, hooks: BindingHooks): ReadonlyMap<stri
     ["tls_wrap", implemented(() => tlsWrapBinding(rt))],
     ["crypto", { kind: "implemented", create: () => cryptoBinding(rt, hooks.native), gaps: LATER.crypto }],
     ["zlib", implemented(() => zlibBinding(rt, hooks.native))],
-    ["http2", stub(LATER.http2)],
+    // undici, which npm bundles, loads node:http2 whether or not it speaks HTTP/2; loading registers callbacks and nothing more.
+    ["http2", stub(LATER.http2, () => ({ setCallbackFunctions() {} }))],
     ["quic", stub(LATER.http2)],
     ["serdes", implemented(() => serdesBinding((id) => requireBuiltin(rt, id)))],
     ["heap_utils", stub(LATER.engine)],
-    ["v8", stub(LATER.engine, () => ({ cachedDataVersionTag: () => 0, setFlagsFromString() {}, setHeapSnapshotNearHeapLimit() {} }))],
+    ["v8", stub(LATER.engine, () => ({ cachedDataVersionTag: () => 0, setFlagsFromString() {}, setHeapSnapshotNearHeapLimit() {}, ...heapStatisticsMembers(hooks.probe) }))],
     ["internal_only_v8", stub(LATER.engine)],
     ["profiler", stub(LATER.inspector)],
     ["watchdog", stub(LATER.engine)],
