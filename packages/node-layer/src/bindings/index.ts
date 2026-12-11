@@ -50,7 +50,8 @@ export type BindingHooks = {
 };
 
 const LATER = {
-  net: "sockets arrive with the kernel's socket syscalls (design 9.1)",
+  net: "the net unit gives Node TCP, Unix sockets, UDP, HTTP/1, and offline DNS; this binding is not part of it yet",
+  http2: "HTTP/2 and QUIC are outside the net unit; HTTP/1 over tcp_wrap is what exists",
   crypto: "ciphers, signatures, key objects, KDFs, X.509, and WebCrypto are the next crypto unit (design 8.5)",
   tls: "TLS needs a TLS stack bridged to the kernel's sockets (design 8.5)",
   worker: "worker_threads needs a kernel task and channel per thread (design 7.1)",
@@ -127,8 +128,8 @@ export function bindingSpecs(rt: Runtime, hooks: BindingHooks): ReadonlyMap<stri
     ["tls_wrap", stub(LATER.tls)],
     ["crypto", { kind: "implemented", create: () => cryptoBinding(rt, hooks.native), gaps: LATER.crypto }],
     ["zlib", implemented(() => zlibBinding(rt, hooks.native))],
-    ["http2", stub(LATER.net)],
-    ["quic", stub(LATER.net)],
+    ["http2", stub(LATER.http2)],
+    ["quic", stub(LATER.http2)],
     ["serdes", implemented(() => serdesBinding((id) => requireBuiltin(rt, id)))],
     ["heap_utils", stub(LATER.engine)],
     ["v8", stub(LATER.engine, () => ({ cachedDataVersionTag: () => 0, setFlagsFromString() {}, setHeapSnapshotNearHeapLimit() {} }))],
