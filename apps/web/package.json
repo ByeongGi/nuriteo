@@ -49,6 +49,7 @@
     "bench:kernel-terminal": "node --experimental-strip-types test/runtime/kernel-terminal-bench.ts",
     "test:kernel-sandbox-browser": "node --experimental-strip-types test/runtime/kernel-sandbox-browser.test.ts",
     "test:kernel-preview-browser": "node --experimental-strip-types test/runtime/kernel-preview-browser.test.ts",
+    "test:kernel-next-browser": "node --experimental-strip-types test/runtime/kernel-next-browser.test.ts",
     "test:kernel-preview-grant-browser": "node --experimental-strip-types test/runtime/kernel-preview-grant-browser.test.ts",
     "bench:kernel-preview": "node --experimental-strip-types test/runtime/kernel-preview-bench.ts",
     "test:kernel-terminal-off-browser": "node --experimental-strip-types test/runtime/kernel-terminal-off-browser.test.ts",

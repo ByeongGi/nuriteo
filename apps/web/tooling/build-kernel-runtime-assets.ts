@@ -67,6 +67,7 @@ async function bundle(entry: string): Promise<Uint8Array> {
 run("cargo", ["build", "-p", "kernel-wasm", "--release", "--target", "wasm32-unknown-unknown"]);
 run(process.execPath, ["packages/node-layer/scripts/build-lib.ts"]);
 run(process.execPath, ["packages/node-layer/scripts/build-worker.ts"]);
+run(process.execPath, ["packages/node-layer/scripts/build-npm-image.ts"]);
 
 const read = (relative: string): Uint8Array => fs.readFileSync(path.join(repositoryRoot, relative));
 const assets = new Map<string, Uint8Array>([
@@ -77,6 +78,7 @@ const assets = new Map<string, Uint8Array>([
   [KERNEL_RUNTIME_FILES.nodeNative, read("packages/node-layer/native/node-native.wasm")],
   [KERNEL_RUNTIME_FILES.moduleHelper, await bundle("packages/module-loader/src/helper/helper-worker.ts")],
   [KERNEL_RUNTIME_FILES.moduleServiceWorker, await bundle("packages/module-loader/src/service-worker/module-service-worker.ts")],
+  [KERNEL_RUNTIME_FILES.npmImage, read("packages/node-layer/dist/npm-image.bin")],
   [KERNEL_RUNTIME_FILES.kernelFrame, await bundle("apps/web/src/runtime/kernel/kernel-frame-main.ts")]
 ]);
 const previewAssets = new Map<string, Uint8Array>([

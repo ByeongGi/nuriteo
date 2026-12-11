@@ -13,7 +13,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
-import { buildFixture, followTerminal, kernelScreen, openTerminal, profileContext, SCRATCH, screen, seed, STANDINS, STANDINS_PATH, startServer, studioReady, waitForPrompt } from "./kernel-terminal-harness.ts";
+import { buildFixture, followTerminal, kernelScreen, openInStudio, openTerminal, paneFrame, profileContext, SCRATCH, screen, seed, STANDINS, STANDINS_PATH, startServer, studioReady, waitForPrompt, workspaceText } from "./kernel-terminal-harness.ts";
 
 
 const REACT_FIXTURE = process.env["VK_VITE_REACT"] ?? "/private/tmp/claude-501/s/683499648818/scratchpad/vk-node-wasi/vite-react";
@@ -21,7 +21,7 @@ if (!fs.existsSync(path.join(REACT_FIXTURE, "node_modules/@rolldown/binding-wasm
   console.log(`kernel preview browser test skipped: no node_modules with Rolldown's wasm binding under ${REACT_FIXTURE} (set VK_VITE_REACT; the vk/npm unit installs it in the kernel instead)`);
   process.exit(0);
 }
-const { appText, entry, entrySource, label, messagePath, openInStudio, paneFrame, PORT, PROJECT, REACT, startDevServer, workspaceText, writeSources } = await import("./kernel-preview-harness.ts");
+const { appText, entry, entrySource, label, messagePath, PORT, PROJECT, REACT, startDevServer, writeSources } = await import("./kernel-preview-harness.ts");
 
 let checks = 0;
 const check = (name: string): void => {

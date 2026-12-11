@@ -5,13 +5,14 @@
  * the terminal runs on the virtual kernel, in a frame on the project's runtime origin
  * (`k-<label>.runtime.localhost`), which this server routes as the middleware does, with a test key.
  */
+import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 
 import { chromium } from "@playwright/test";
-import type { BrowserContext, Page } from "@playwright/test";
+import type { BrowserContext, Frame, Page } from "@playwright/test";
 import { build } from "esbuild";
 
 import { kernelRuntimeHeaders } from "../../src/runtime/kernel/kernel-runtime-assets.ts";
@@ -429,6 +430,48 @@ export async function seed(page: Page, dir: string, mount: string): Promise<{ re
     return { files, ms: performance.now() - started };
   }, { dir, mount });
 }
+
+/** The pane's iframe, once the pane shows a preview origin. */
+export async function paneFrame(page: Page): Promise<Frame> {
+  const element = await page.locator('section[aria-label="미리보기"] iframe').elementHandle({ timeout: 120_000 });
+  const frame = await element?.contentFrame();
+  assert.ok(frame !== null && frame !== undefined, "the pane has an iframe");
+  return frame;
+}
+
+/** Opens `file` in the Studio editor and puts the keyboard in it. */
+export async function openInStudio(page: Page, file: string): Promise<void> {
+  const tree = page.getByRole("navigation", { name: "프로젝트 파일" });
+  const parts = file.split("/");
+  for (let attempt = 0; new URL(page.url()).searchParams.get("file") !== file; attempt += 1) {
+    assert.ok(attempt < 20, `the Studio never opened ${file}: ${page.url()}`);
+    const leaf = tree.getByRole("button", { name: parts.at(-1) ?? file, exact: true });
+    if (await leaf.isVisible()) await leaf.click();
+    else await tree.getByRole("button", { name: parts.at(-2) ?? "", exact: true }).click();
+    await page.waitForTimeout(150);
+  }
+  await page.locator(".monaco-editor .view-lines").first().waitFor();
+  // The fixture page has no app layout, so the editor is a sliver a click can miss: focus its input directly.
+  // Monaco reads keys through an EditContext on .native-edit-context where Chrome has one; its textarea is for IME only.
+  const input = page.locator(".monaco-editor .native-edit-context").first();
+  await ((await input.count()) > 0 ? input : page.locator(".monaco-editor textarea").first()).focus();
+}
+
+export async function workspaceText(page: Page, file: string, accept: (text: string) => boolean, timeout = 10_000): Promise<string> {
+  for (const started = Date.now(); ; await delay(50)) {
+    const text = (await page.evaluate((path) => {
+      try {
+        return window.__kernelJourney.adapter?.workspace.readText(path);
+      } catch {
+        return undefined;
+      }
+    }, file)) ?? "";
+    if (accept(text)) return text;
+    if (Date.now() - started > timeout) throw new Error(`${file} in the workspace is ${JSON.stringify(text)}`);
+  }
+}
+
+const delay = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 export function summarize(samples: readonly number[], unit = "ms"): string {
   const sorted = [...samples].sort((a, b) => a - b);

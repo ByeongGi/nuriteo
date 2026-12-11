@@ -1,0 +1,159 @@
+/**
+ * A Next.js 16 app in the Studio on the virtual kernel, as a person meets it: in the terminal,
+ * `npm install` and `npm run dev` (a plain `next dev`, which runs on webpack), the app in the
+ * preview pane, then an edit to a client component in the Studio editor that Fast Refresh applies
+ * with the component's state kept. A Playwright route stands in for registry.npmjs.org, serving the pinned tarballs from the
+ * local fake registry, so nothing reaches the internet. Skipped when the tarball cache
+ * (NURITEO_NEXT_TARBALLS) is incomplete.
+ */
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import https from "node:https";
+import path from "node:path";
+
+import { startFakeRegistry } from "../../../../packages/module-loader/test/browser/npm-registry.ts";
+import { missingTarballs, NEXT_FIXTURE, NEXT_TARBALLS, nextRegistryPackages } from "../../../../packages/module-loader/test/browser/next-tarballs.ts";
+import { buildFixture, followTerminal, kernelScreen, openInStudio, openTerminal, paneFrame, profileContext, SCRATCH, screen, startServer, studioReady, type, until, waitForPrompt, workspaceText } from "./kernel-terminal-harness.ts";
+
+const missing = missingTarballs();
+if (missing.length > 0) {
+  console.log(`kernel next browser test skipped: ${missing.length} pinned tarballs are missing from ${NEXT_TARBALLS} (set NURITEO_NEXT_TARBALLS)`);
+  process.exit(0);
+}
+
+const PROJECT = "0199ee6c-c777-7000-8000-00000000c0d3";
+const NPM = "https://registry.npmjs.org/";
+const SKIPPED = new Set([".tarballs", "tarballs.json", "README.md", ".gitignore", "node_modules", ".next"]);
+const COUNTER = "app/counter.tsx";
+
+let checks = 0;
+const check = (name: string): void => {
+  checks += 1;
+  console.log(`  ok ${name}`);
+};
+const delay = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+// eslint-disable-next-line no-control-regex
+const plain = (text: string): string => text.replace(/\x1b\[[0-9;?]*[A-Za-z]/gu, "");
+
+function fixtureFiles(dir = NEXT_FIXTURE, prefix = ""): [string, string][] {
+  return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry): [string, string][] => {
+    if (SKIPPED.has(entry.name)) return [];
+    const full = path.join(dir, entry.name);
+    return entry.isDirectory() ? fixtureFiles(full, `${prefix}${entry.name}/`) : [[`${prefix}${entry.name}`, fs.readFileSync(full, "utf8")]];
+  });
+}
+
+const registry = await startFakeRegistry("registry.localhost", nextRegistryPackages());
+
+/** The fake registry's answer for `pathname`, with its own origin in packuments replaced by npm's. */
+function fromRegistry(pathname: string): Promise<{ readonly status: number; readonly type: string; readonly body: Buffer }> {
+  return new Promise((resolve, reject) => {
+    https
+      .get(new URL(pathname.slice(1), registry.url), { rejectUnauthorized: false }, (response) => {
+        const chunks: Buffer[] = [];
+        response.on("data", (chunk: Buffer) => chunks.push(chunk));
+        response.on("end", () => {
+          const type = String(response.headers["content-type"] ?? "application/octet-stream");
+          const body = Buffer.concat(chunks);
+          resolve({ status: response.statusCode ?? 502, type, body: type.startsWith("application/json") ? Buffer.from(body.toString("utf8").replaceAll(registry.url, NPM)) : body });
+        });
+      })
+      .on("error", reject);
+  });
+}
+
+const fixtureRoot = await buildFixture();
+const server = await startServer(fixtureRoot);
+const profile = path.join(SCRATCH, "profiles", "next");
+fs.rmSync(profile, { recursive: true, force: true });
+const browser = await profileContext(profile);
+/** Every request that left for a host other than this machine's, as `METHOD url`. */
+const outbound: string[] = [];
+try {
+  await browser.context.route(/^https?:\/\/(?!127\.0\.0\.1[:/])(?![^/]*localhost[:/])/u, async (route) => {
+    const request = route.request();
+    outbound.push(`${request.method()} ${request.url()}`);
+    const url = new URL(request.url());
+    if (url.origin !== new URL(NPM).origin || request.method() !== "GET") return route.abort();
+    const answer = await fromRegistry(url.pathname);
+    await route.fulfill({ status: answer.status, headers: { "access-control-allow-origin": "*", "content-type": answer.type }, body: answer.body });
+  });
+  const page = await browser.context.newPage();
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  await page.goto(`${server.origin}/?preview=on&project=${PROJECT}`);
+  await studioReady(page);
+  await openTerminal(page);
+  await kernelScreen(page);
+  await followTerminal(page);
+  await waitForPrompt(page);
+  await page.evaluate(async (files) => {
+    const workbench = window.__kernelJourney.kernel?.workbench;
+    for (const stale of ["/workspace/index.html", "/workspace/src"]) await workbench?.remove(stale);
+    for (const [file, text] of files) await workbench?.writeFile(`/workspace/${file}`, new TextEncoder().encode(text));
+  }, fixtureFiles());
+  await workspaceText(page, COUNTER, (text) => text.includes('const label = "count";'));
+
+  const installing = await type(page, "npm install");
+  const installed = await until(page, installing, /added \d+ packages[^\r\n]*/u, 900_000);
+  assert.doesNotMatch(installed, /npm error/u, installed);
+  check(`npm install in the Studio terminal: ${/added \d+ packages[^\r\n]*/u.exec(installed)?.[0]}`);
+
+  const starting = await type(page, "npm run dev");
+  for (const started = Date.now(); !/Ready in/u.test(plain((await screen(page)).slice(starting))); await delay(250)) {
+    if (Date.now() - started > 600_000) throw new Error(`next dev never printed Ready: ${plain((await screen(page)).slice(starting)).slice(-1500)}`);
+  }
+  // The script has no --webpack; the kernel's Node defaults Next to webpack, and Next's banner names it.
+  assert.match(plain((await screen(page)).slice(starting)), /Next\.js [^\n]*\(webpack\)/u, "plain next dev runs on webpack");
+  check("npm run dev starts a plain next dev in the terminal, on webpack, and it prints Ready");
+
+  const frame = await paneFrame(page);
+  await frame.waitForFunction(() => document.querySelector("#title")?.textContent === "hello from next", undefined, { polling: 200, timeout: 600_000 }).catch(async (error: unknown) => {
+    throw new Error(`the pane never showed the page: ${await frame.evaluate(() => document.body?.innerText.slice(0, 600)).catch(String)}\n${plain(await screen(page)).slice(-1500)}`, { cause: error });
+  });
+  await frame.waitForFunction(() => {
+    document.querySelector<HTMLButtonElement>("#counter")?.click();
+    return /^count:[1-9]/u.test(document.querySelector("#counter")?.textContent ?? "");
+  }, undefined, { polling: 250, timeout: 180_000 });
+  const counted = (await frame.textContent("#counter")) ?? "";
+  check(`the preview pane shows the app and its client component hydrated ("${counted}")`);
+
+  await frame.evaluate(() => Reflect.set(globalThis, "__noReload", true));
+  const clicks = counted.split(":")[1] ?? "";
+  const refreshed = frame.waitForFunction((expected) => document.querySelector("#counter")?.textContent === expected, `clicks:${clicks}`, { polling: 100, timeout: 120_000 });
+  refreshed.catch(() => undefined);
+  const source = fs.readFileSync(path.join(NEXT_FIXTURE, COUNTER), "utf8");
+  const labelLine = source.split("\n").indexOf('const label = "count";');
+  assert.ok(labelLine >= 0, `${COUNTER} declares const label = "count"`);
+  await openInStudio(page, COUNTER);
+  await page.keyboard.press("ControlOrMeta+Home");
+  for (let line = 0; line < labelLine; line += 1) await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("End");
+  for (const key of ["ArrowLeft", "ArrowLeft", ...Array<string>("count".length).fill("Backspace")]) await page.keyboard.press(key);
+  await page.keyboard.type("clicks");
+  await workspaceText(page, COUNTER, (text) => text === source.replace('const label = "count";', 'const label = "clicks";'));
+  await refreshed.catch(async (error: unknown) => {
+    const kernel = await page.evaluate(async (file) => new TextDecoder().decode((await window.__kernelJourney.kernel?.workbench?.readFile(`/workspace/${file}`)) ?? new Uint8Array()), COUNTER);
+    const terminal = plain(await screen(page));
+    fs.writeFileSync(path.join(SCRATCH, "next-terminal.txt"), terminal);
+    throw new Error(`Fast Refresh never showed clicks:${clicks}: ${await frame.textContent("#counter").catch(String)}\nkernel ${COUNTER}: ${JSON.stringify(kernel)}\nterminal in ${path.join(SCRATCH, "next-terminal.txt")}`, { cause: error });
+  });
+  assert.equal(await frame.evaluate(() => Reflect.get(globalThis, "__noReload")), true, "Fast Refresh, not a reload");
+  check(`editing ${COUNTER} in the Studio editor Fast Refreshes the pane to "clicks:${clicks}", state kept and no reload`);
+
+  await page.locator('[data-terminal-backend="kernel"] .xterm-helper-textarea').focus();
+  await page.keyboard.press("Control+C");
+  await until(page, await type(page, "echo next dev stopped"), /\r\nnext dev stopped\r\n/u, 30_000);
+  check("Ctrl-C stops next dev and the shell takes commands again");
+
+  const elsewhere = outbound.filter((request) => !request.startsWith(`GET ${NPM}`));
+  assert.deepEqual(elsewhere, [], "only GETs to registry.npmjs.org left the kernel");
+  assert.ok(outbound.some((request) => request.includes("/@next/swc-wasm-nodejs/-/")), "Next fetched its wasm SWC from the registry");
+  check(`${outbound.length} requests left the kernel, all GETs to registry.npmjs.org (served by the test), Next's wasm SWC among them; no POST, no telemetry`);
+  assert.deepEqual(pageErrors, []);
+} finally {
+  await browser.close();
+  await server.close();
+  await registry.close();
+}
+console.log(`kernel next browser test ok (${checks} checks)`);

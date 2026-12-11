@@ -45,6 +45,10 @@ try {
   await until(page, mark, /node v24\.17\.0 42/u);
   check("node -e runs Node v24 in the kernel");
 
+  mark = await type(page, "npm --version");
+  await until(page, mark, /\r\n11\.13\.0\r\n/u);
+  check("npm is on the terminal's PATH: npm --version prints 11.13.0, the npm Node v24.17.0 ships");
+
   mark = await type(page, "echo made by the shell > from-shell.txt && mkdir -p gen/deep && echo deep > gen/deep/file.txt");
   await waitForPrompt(page, mark);
   await page.waitForFunction(() => {
@@ -109,6 +113,22 @@ const raw = (name) => { for (let o = Object.getPrototypeOf(globalThis); o; o = O
     await page.waitForTimeout(300);
     assert.deepEqual(await page.evaluate(() => (window as unknown as { __heard: unknown[] }).__heard), [], "a guest's BroadcastChannel does not reach the app's tabs");
     check("guest code cannot reach the app's origin over XHR or fetch, the origin's OPFS, IndexedDB or Cache Storage, the app's scripts, or its BroadcastChannels");
+  }
+
+  {
+    const outbound: string[] = [];
+    await context.route(/^https?:\/\/(?!127\.0\.0\.1[:/])(?![^/]*localhost[:/])/u, async (route) => {
+      outbound.push(`${route.request().method()} ${route.request().url()}`);
+      await route.fulfill({ status: 200, headers: { "access-control-allow-origin": "*", "content-type": "application/json" }, body: '{"name":"from-the-test"}' });
+    });
+    const fetchFrom = (url: string) => `node -e "fetch('${url}').then(async (r) => console.log('NET', r.status, (await r.text()).trim()))"`;
+    mark = await type(page, fetchFrom("https://registry.npmjs.org/left-pad"));
+    assert.match(await until(page, mark, /NET \d+ .*/u), /NET 200 \{"name":"from-the-test"\}/u);
+    mark = await type(page, fetchFrom("https://example.com/"));
+    assert.match(await until(page, mark, /NET \d+ .*/u), /NET 403 \{"error":"example\.com is not on the network allowlist \(allowed: registry\.npmjs\.org\)","from":"nuriteo fetch relay"\}/u);
+    assert.deepEqual(outbound, ["GET https://registry.npmjs.org/left-pad"], "only the allowed host reached the browser's network");
+    await context.unrouteAll();
+    check("guest fetches leave the kernel through the relay: registry.npmjs.org is reached, any other host gets the relay's 403");
   }
 
   await page.getByRole("navigation", { name: "프로젝트 파일" }).getByRole("button", { name: "notes.txt", exact: true }).click();

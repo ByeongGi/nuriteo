@@ -8,9 +8,12 @@ across an `await` (`app/request/page.tsx`), and a `middleware.ts` for the route 
 runs in the edge runtime's sandbox, a vm context. Next 16 prints a notice that the file name is
 deprecated in favour of `proxy.ts`; the fixture keeps it because it is the edge runtime's path.
 
-It differs from `create-next-app` in three ways, each on purpose:
+Its scripts are the plain `next dev` and `next build` that `create-next-app` writes. Turbopack has
+no build for this platform, so the kernel's Node starts with `IS_WEBPACK_TEST=1`, which Next reads
+as `--webpack`. The tests assert that webpack ran.
 
-- `dev` and `build` pass `--webpack`. Turbopack has no build for this platform.
+It differs from `create-next-app` in two ways, each on purpose:
+
 - The layout has no `next/font/google`. That module fetches fonts from Google at build and dev
   time, which the network allowlist does not permit.
 - There is no Tailwind. Its oxide and lightningcss native bindings are a separate step.

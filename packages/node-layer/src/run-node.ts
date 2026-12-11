@@ -27,6 +27,19 @@ import type { ThreadRole, Threads } from "./threads.ts";
 import type { BindingUse } from "./registry.ts";
 import type { Runtime, SymbolTable } from "./runtime.ts";
 
+/**
+ * Variables every Node process here starts with unless its own environment sets them, for tools
+ * that pick a native path by default and have a wasm-capable one behind a switch.
+ *
+ * IS_WEBPACK_TEST: Next.js 16 defaults to Turbopack, which needs native bindings (its wasm SWC has
+ * none), so plain `next dev` and `next build` would fail. Next's bundler choice
+ * (dist/lib/bundler.js parseBundlerArgs, and createServer for `require("next")`) reads this
+ * variable as if `--webpack` were given; nothing else in Next reads it. An explicit `--turbopack`
+ * still conflicts with it and Next exits with "Multiple bundler flags set". The Next tests assert
+ * that webpack ran, so an upgrade that drops the variable fails them.
+ */
+const PLATFORM_ENVIRONMENT: Readonly<Record<string, string>> = { IS_WEBPACK_TEST: "1" };
+
 const SIG = SYSCALL_FLAGS.signal;
 const ALL_SIGNALS = (1n << 64n) - 1n;
 const encoder = new TextEncoder();
@@ -248,8 +261,8 @@ export function runNode(options: RunNodeOptions): void {
     argv: worker === undefined ? command.argv : [command.argv[0] ?? "node"],
     execArgv: worker?.execArgv ?? command.execArgv,
     execPath: context.image.path,
-    // The substitution table's variables are defaults the process's own environment overrides.
-    env: worker === undefined ? { ...substitutionEnvironment(defaultSubstitutionTable()), ...context.env } : worker.env instanceof SharedArrayBuffer ? {} : worker.env,
+    // The substitution table's and the platform's variables are defaults the process's own environment overrides.
+    env: worker === undefined ? { ...substitutionEnvironment(defaultSubstitutionTable()), ...PLATFORM_ENVIRONMENT, ...context.env } : worker.env instanceof SharedArrayBuffer ? {} : worker.env,
     options: command.options
   };
   const env = new ProcessEnv(worker?.env instanceof SharedArrayBuffer ? new SharedEnv(worker.env) : new LocalEnv(config.env));
