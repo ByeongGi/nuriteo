@@ -167,6 +167,34 @@ try {
     const zlibRun = await runGuest(["/workspace/chrome/zlib.js"]);
     await write("/workspace/chrome/tool.js", "#!/usr/bin/env node\nconsole.log('and a #! script');\n", 0o755);
     const parent = await runGuest(["/workspace/chrome/parent.js"]);
+    await write(
+      "/workspace/chrome/http-server.js",
+      `const fs = require('fs'); const http = require('http');
+       const server = http.createServer((req, res) => {
+         if (req.url === '/big') return res.end(Buffer.alloc(256 * 1024, 'b'));
+         if (req.url === '/close') { res.end('bye'); return server.close(() => console.log('server closed')); }
+         let body = ''; req.on('data', (d) => (body += d)).on('end', () => res.end(req.method + ' ' + req.url + ' ' + body.length));
+       });
+       server.on('upgrade', (req, socket) => { socket.write('HTTP/1.1 101 Switching Protocols\\r\\nConnection: Upgrade\\r\\nUpgrade: raw\\r\\n\\r\\n'); socket.on('data', (d) => socket.end(String(d).toUpperCase())); });
+       server.listen(0, '127.0.0.1', () => { fs.writeFileSync('port.tmp', String(server.address().port)); fs.renameSync('port.tmp', 'port'); });`
+    );
+    await write(
+      "/workspace/chrome/http-client.js",
+      `const fs = require('fs'); const http = require('http');
+       const wait = () => (fs.existsSync('port') ? start(Number(fs.readFileSync('port', 'utf8'))) : setTimeout(wait, 5));
+       const get = (port, options, body) => new Promise((resolve) => { const req = http.request({ host: '127.0.0.1', port, ...options }, (res) => { let n = 0; let text = ''; res.on('data', (d) => { n += d.length; if (n < 100) text += d; }).on('end', () => resolve(res.statusCode + ':' + (n > 100 ? n : text) + ':' + (req.reusedSocket ? 'reused' : 'new'))); }); req.end(body); });
+       async function start(port) {
+         const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
+         const out = [await get(port, { path: '/a', agent }), await get(port, { path: '/big', agent }), await get(port, { path: '/p', method: 'POST', agent }, 'x'.repeat(100000))];
+         agent.destroy();
+         const raw = await new Promise((resolve) => http.request({ host: '127.0.0.1', port, headers: { connection: 'Upgrade', upgrade: 'raw' } }).on('upgrade', (res, socket) => { let t = ''; socket.on('data', (d) => (t += d)).on('end', () => resolve(res.statusCode + ' ' + t)); socket.write('ping'); }).end());
+         out.push(raw, await get(port, { path: '/close' }));
+         console.log(out.join(' | '));
+       }
+       wait();`
+    );
+    try { await main.unlinkat(AT.AT_FDCWD, "/workspace/chrome/port", 0); } catch {}
+    const [httpServer, httpClient] = await Promise.all([runGuest(["/workspace/chrome/http-server.js"]), runGuest(["/workspace/chrome/http-client.js"])]);
     const processes = await kernel.processes();
     kernelWorker.terminate();
     return {
@@ -176,6 +204,8 @@ try {
       fail: { status: fail.status, stdout: fail.stdout, stderr: fail.stderr },
       parent: { status: parent.status, stdout: parent.stdout, stderr: parent.stderr },
       zlib: { status: zlibRun.status, stdout: zlibRun.stdout, stderr: zlibRun.stderr },
+      httpServer: { status: httpServer.status, stdout: httpServer.stdout, stderr: httpServer.stderr },
+      httpClient: { status: httpClient.status, stdout: httpClient.stdout, stderr: httpClient.stderr },
       processes
     };
   }, runs);
@@ -195,6 +225,14 @@ try {
   assert.equal(result.zlib.stdout, "null true 167 4033d52d 26 30\n", "gzip, gunzip, brotli, and zstd through node-native.wasm in Chrome");
   assert.deepEqual(result.parent.status, { kind: "exited", code: 0 }, `parent exits 0: ${result.parent.stderr}`);
   assert.equal(result.parent.stdout, '"through a pipe" 0 null via sh\nand a #! script\n', "parent Node spawned child Node through a pipe, then sh | cat and a #!/usr/bin/env node script");
+  assert.deepEqual(result.httpServer.status, { kind: "exited", code: 0 }, `http server exits 0: ${result.httpServer.stderr}`);
+  assert.equal(result.httpServer.stdout, "server closed\n");
+  assert.deepEqual(result.httpClient.status, { kind: "exited", code: 0 }, `http client exits 0: ${result.httpClient.stderr}`);
+  assert.equal(
+    result.httpClient.stdout,
+    "200:GET /a 0:new | 200:262144:reused | 200:POST /p 100000:reused | 101 PING | 200:bye:new\n",
+    "an http server in one guest and a client in another: keep-alive, a 256 KiB body, a POST, and an upgrade to a raw socket"
+  );
   assert.deepEqual(result.processes.processes.map((process) => process.runner), [false], "only the page's own process is left");
   assert.equal(result.processes.runners, 0, "every process worker was terminated");
   const sorted = (values: number[]): number[] => [...values].sort((a, b) => a - b);
