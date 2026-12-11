@@ -76,6 +76,7 @@ jobs:
       - run: pnpm test:worker-threads-chrome
       - run: SOAK_PROCESSES=1000 pnpm test:spawn-soak-chrome
       - run: pnpm test:node-suite-chrome
+      - run: pnpm test:preview-chrome
 
   extended:
     name: Extended runtime evidence (serial)
