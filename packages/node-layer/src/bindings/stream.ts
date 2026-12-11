@@ -14,6 +14,13 @@ import { STREAM_STATE, StreamHandle, streamContext, uvResult } from "./stream-ha
 
 const { at: AT, fcntl: F, open: O, socket: SO, termios: T } = SYSCALL_FLAGS;
 const PTS = "/dev/pts/";
+/** `sizeof(sockaddr_un.sun_path)`, which holds the name and its NUL. */
+const SUN_PATH = 108;
+const utf8 = new TextEncoder();
+
+function fitsSunPath(name: string): boolean {
+  return utf8.encode(name).byteLength < SUN_PATH;
+}
 
 export { STREAM_STATE };
 
@@ -42,8 +49,9 @@ export function streamBindings(rt: Runtime): { stream_wrap: BindingObject; pipe_
       super(context);
     }
 
-    /** As uv_pipe_bind2: ENOENT becomes EACCES. */
+    /** As uv_pipe_bind2 with UV_PIPE_NO_TRUNCATE: a name sun_path cannot hold is EINVAL; ENOENT becomes EACCES. */
     bind(name: string): number {
+      if (!fitsSunPath(name)) return -ERRNO.EINVAL;
       const fd = this.socketOf(SO.AF_UNIX);
       if (fd < 0) return fd;
       const failed = this.bindTo(fd, { family: "unix", path: name }, false);
@@ -54,6 +62,7 @@ export function streamBindings(rt: Runtime): { stream_wrap: BindingObject; pipe_
 
     /** As uv_pipe_connect2: every error reaches the request's callback. */
     connect(request: StreamRequest, name: string): number {
+      if (!fitsSunPath(name)) return -ERRNO.EINVAL;
       const fd = this.socketOf(SO.AF_UNIX);
       if (fd < 0) return fd;
       return this.connectTo(request, fd, { family: "unix", path: name }, true);

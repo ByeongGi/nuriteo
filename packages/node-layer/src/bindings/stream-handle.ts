@@ -184,7 +184,7 @@ export class StreamHandle {
     const connecting = this.#phase.kind === "connecting" ? this.#phase.request : undefined;
     this.#phase = { kind: "closed" };
     this.#wantRead = false;
-    if (connecting !== undefined) this.#complete(connecting, -ERRNO.ECANCELED);
+    if (connecting !== undefined) this.#completeConnect(connecting, -ERRNO.ECANCELED);
     for (const write of this.#writes) this.#complete(write.request, -ERRNO.ECANCELED);
     this.#writes = [];
     this.writeQueueSize = 0;
@@ -366,12 +366,17 @@ export class StreamHandle {
     if (phase.kind !== "connecting") return;
     this.#phase = status === 0 ? { kind: "stream" } : { kind: "idle" };
     this.#update();
+    this.#completeConnect(phase.request, status);
+  }
+
+  /** ConnectionWrap::AfterConnect's arguments, which a connect cancelled by close gets too. */
+  #completeConnect(request: StreamRequest, status: number): void {
     const { loop } = this.ctx;
     const ok = status === 0;
     loop.post(() =>
       loop.callback(() => {
-        const oncomplete = phase.request.oncomplete;
-        if (isCallable(oncomplete)) Reflect.apply(oncomplete, phase.request, [status, this, phase.request, ok, ok]);
+        const oncomplete = request.oncomplete;
+        if (isCallable(oncomplete)) Reflect.apply(oncomplete, request, [status, this, request, ok, ok]);
       })
     );
   }
