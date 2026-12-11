@@ -9,7 +9,8 @@ import type { ProcessSnapshot } from "./process-host.ts";
 
 /** A browser `Worker` and a Node `worker_threads` `Worker` both adapt to this. */
 export type KernelWorkerPort = {
-  readonly postMessage: (command: KernelCommand) => void;
+  /** Must pass `transfer` on to the worker's `postMessage`; `netPort` transfers a MessagePort. */
+  readonly postMessage: (command: KernelCommand, transfer?: Transferable[]) => void;
   readonly onMessage: (listener: (data: unknown) => void) => void;
 };
 
@@ -168,16 +169,27 @@ export class KernelWorkerClient {
     };
   }
 
+  /**
+   * A control port for the inbound network service: wrap it in `KernelNetClient` (`net/connection.ts`)
+   * to connect to guest listeners. Transfer it to a service worker or another frame as needed;
+   * each call makes an independent port.
+   */
+  async netPort(): Promise<MessagePort> {
+    const channel = new MessageChannel();
+    await this.#request({ kind: "net", port: channel.port2 }, [channel.port2]);
+    return channel.port1;
+  }
+
   injectPanic(): void {
     this.#port.postMessage({ kind: "panic" });
   }
 
-  #request(command: DistributiveOmit<Exclude<KernelCommand, { kind: "panic" }>, "id">): Promise<unknown> {
+  #request(command: DistributiveOmit<Exclude<KernelCommand, { kind: "panic" }>, "id">, transfer: Transferable[] = []): Promise<unknown> {
     const id = this.#nextId;
     this.#nextId += 1;
     const reply = Promise.withResolvers<unknown>();
     this.#pending.set(id, reply);
-    this.#port.postMessage({ ...command, id });
+    this.#port.postMessage({ ...command, id }, transfer);
     return reply.promise;
   }
 }

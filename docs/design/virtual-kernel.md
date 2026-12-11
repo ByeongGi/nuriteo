@@ -614,6 +614,17 @@ Rolldown의 wasm 바인딩이 Chrome에서 로드되고 `vite build`가 호스�
 
 서비스 워커는 WebSocket을 가로챌 수 없다. Vite의 HMR은 WebSocket을 쓴다. 미리보기 페이지에 `WebSocket`을 감싸는 스크립트를 넣어 `MessagePort`로 커널 소켓에 연결한다. 미리보기 출처에는 이미 주입되는 스크립트가 있다(확인, `apps/web/public/runtime-preview/bootstrap.js`와 `hmr.js`). 다만 지금의 `hmr.js`는 서비스 워커 메시지를 듣는 방식이고 `WebSocket`을 감싸지 않는다(검토 에이전트의 보고). 감싸는 부분은 새로 만든다.
 
+#### 구현한 경로 (vk/preview)
+
+위 1단계의 "메인 스레드로 보낸다"는 바뀌었다. 서비스 워커가 커널 워커와 직접 말한다. 메인 스레드는 포트를 한 번 건네줄 뿐이다.
+
+- **전송.** 커널 워커의 `net` 명령이 제어용 `MessagePort`를 받는다(`packages/browser-host/src/net/inbound.ts`). 연결마다 `MessagePort`를 하나 따로 쓰고 바이트는 옮겨지는 `ArrayBuffer`로 간다. 흐름 제어는 바이트 단위 신용이다. 읽는 쪽은 4 MiB를, 커널 워커는 중계 버퍼와 같은 256 KiB를 내준다. 읽지 않는 쪽은 게스트의 `write`를 멈추고, 읽지 않는 게스트는 올리는 쪽을 멈춘다(확인, `pnpm test:node-layer-net`의 `inbound.test.ts`). 공유 링 버퍼는 택하지 않았다. 서비스 워커는 커널 워커와 같은 에이전트 클러스터에 있지 않다(추론). 또 이 방식은 작은 응답에서 호스트 Chrome이 호스트 Node를 부를 때와 차이가 측정되지 않았다(`pnpm bench:preview-chrome`).
+- **HTTP.** 서비스 워커가 HTTP/1.1을 직접 쓴다(`net/http1.ts`, `net/guest-http.ts`). 응답 문법만 해석하므로 1.4 MB인 `node-native.wasm`의 llhttp를 서비스 워커에 싣지 않았다. 포트마다 유휴 연결을 16개까지 재사용한다. 게스트가 본 `Host`는 `localhost:<port>`다. 안전하지 않은 메서드에는 `Origin: http://localhost:<port>`를 붙인다. 서비스 워커에는 `Origin`이 보이지 않기 때문이다. `Location`이 `localhost:<port>`를 가리키면 미리보기 출처로 되돌린다. `accept-encoding`은 떼고 `Set-Cookie`는 버린다.
+- **WebSocket.** 미리보기 문서에 넣는 `preview/client.ts`가 `WebSocket`을 바꾼다. 미리보기 출처나 `localhost:<port>`를 향한 소켓만 커널로 보내고 나머지는 원래 `WebSocket`이 연다(`net/guest-websocket.ts`). `pagehide`에서 브라우저처럼 1001로 닫는다. 닫지 않으면 다시 연 페이지의 오류를 Vite가 죽은 클라이언트로 보낸다(확인, 오버레이 테스트). 미리보기가 만든 워커 안의 소켓은 덮지 못한다.
+- **출처.** 포트마다 출처가 따로 있다. 실험실은 `p<port>.preview.localhost`, 제품은 `r-<서명>-p<port>`를 쓴다. 둘 다 `previewPortOf`가 읽는다. 커널 포트는 앱의 `servePreviewFrames`만 내주며, 받아들인 미리보기 출처에만 준다.
+- **수명.** 리스너가 없거나 답하기 전에 닫히면(Vite는 시작할 때 포트를 열었다 닫는다) 내비게이션은 "port N에서 듣는 서버가 없다" 페이지가 된다. 그 페이지는 포트 이벤트가 오면 다시 읽는다. 서비스 워커가 다시 시작되면 문서에 포트를 다시 요청한다. 문서가 없으면 연결 페이지가 포트를 건넨 뒤 다시 읽는다.
+- **측정** (Chrome, 6라운드 교대, 중앙값과 범위). 작은 응답의 초당 요청은 동시 1개에서 미리보기 1853(1704–2560), 호스트 2078(1743–2852)이다. 동시 16개에서는 7439(5796–8566)와 7071(5804–7367)이다. 100 MB 내려받기는 미리보기 182 ms(132–225), 게스트끼리 73 ms, 호스트 36 ms다. React 개발 페이지 첫 로드는 391 ms(369–887)와 74 ms이고, 다시 읽기는 112 ms와 29 ms다. HMR은 15 ms(8–26)와 130 ms다.
+
 ## 10. 스냅샷
 
 커널 상태 중 파일 시스템만 스냅샷 대상이다. 실행 중인 프로세스는 JS 힙을 저장할 수 없으므로 대상이 아니다.
@@ -781,6 +792,15 @@ packages/sdk/               비동기 클라이언트 위의 공개 API
 - 삭제: 시스템 워커의 JS 파일 시스템, 프로세스 워커별 커널 인스턴스. wasm 산출물 갱신
 
 통과 기준: 브라우저에서 터미널이 전과 같이 동작한다. `a | b`가 두 워커에서 파이프로 연결되어 동작한다. Ctrl+C가 포그라운드 그룹을 끝낸다. 커널을 강제로 죽이면 걸려 있던 호출이 `EIO`로 끝난다.
+
+#### 제품 연결 (구현, 스위치 뒤)
+
+- **스위치.** `NURITEO_VIRTUAL_KERNEL=1`을 빌드와 실행에 함께 준다. 빌드는 `public/kernel-runtime/<revision>/`을 만들고(`apps/web/tooling/build-kernel-runtime-assets.ts`, `--check`), Studio 페이지가 같은 값을 읽어 터미널을 커널로 바꾼다. 기본은 꺼짐이고, 꺼져 있으면 브라우저가 받는 런타임 자산이 바뀌지 않는다.
+- **조각.** `KernelWorkbench`(`packages/browser-host/src/kernel/workbench.ts`)가 커널 워커, OPFS 저장소, 모듈 서비스, 파일 접근, 재귀 감시, PTY 셸을 묶는다. `StudioKernel`(`apps/web/src/runtime/kernel/studio-kernel.ts`)이 Studio 작업 공간과 커널 `/workspace`를 맞춘다.
+- **파일 동기화.** 서로 다른 두 저장소를 쓰는 쪽은 하나다. 열 때 마지막 서버 기준(`/home/user/.local/state/nuriteo/studio-baseline.json`)으로 세 방향 비교를 하고, 둘 다 바뀐 경로는 커널 쪽을 남기고 알린다. 이후 편집기 쪽은 작업 공간 판 번호를 250 ms마다 보고 커널에 쓰고, Enter 직전에도 비운다. 커널 쪽은 inotify로 받아 120 ms 모은 뒤 작업 공간에 쓴다. `node_modules`와 `.git`은 커널에만 있다. 작업 공간이 담지 못하는 파일(이진, 1 MiB 초과, 파일 256개 또는 8 MiB 초과)은 커널에만 남고 알린다.
+- **서비스 워커.** 모듈 서비스 워커는 프로세스 워커 URL(`...process-worker.js?project=<id>`)을 범위로 등록한다. 앱의 `/` 범위 서비스 워커(미리보기)를 바꾸지 않고, 프로젝트마다 범위가 달라 다른 탭의 게스트에게 파일을 주지 않는다.
+- **안전하지 않다.** 게스트 워커가 앱과 같은 출처, 같은 렌더러 프로세스에서 돈다. 지금 막는 것은 두 겹이다. 프로세스 워커의 CSP가 연결을 막고 스크립트를 모듈 서비스 경로로 묶는다. Node 계층이 워커의 웹 API(OPFS, IndexedDB, Cache Storage)를 감춘다. 시험에서 XHR, `fetch`, 프로토타입으로 찾은 OPFS와 IndexedDB와 Cache Storage, 앱 스크립트 가져오기가 모두 거부되었고 BroadcastChannel은 앱 탭에 닿지 않았다(확인, `kernel-terminal-browser.test.ts`). 그러나 Node 계층은 샌드박스로 만든 것이 아니고, 같은 프로세스의 코드는 시간 부채널로 앱의 메모리를 읽을 수 있다(추론). 별도 샌드박스 출처가 필요하다. 바깥 연결 중계가 생기면 앱 출처로 가는 요청과 쿠키를 막아야 한다.
+- **미리보기 자리.** 커널 포트로 미리보기를 붙이는 일은 `vk/preview`가 한다. 붙일 자리는 `StudioKernel.workbench`(커널 클라이언트)와 Studio의 `startPreview`다.
 
 ### 단계 3. Node 계층을 커널 위로
 

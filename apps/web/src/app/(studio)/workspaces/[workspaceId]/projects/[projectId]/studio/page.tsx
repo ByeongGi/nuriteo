@@ -31,6 +31,7 @@ export default async function WorkspaceProjectStudioPage({ params }: Props) {
     return (
       <ProjectStudioScreen
         {...runtimeAssetRevisionProps()}
+        {...virtualKernelProps()}
         previewConfiguration={previewOriginConfiguration()}
         project={project.data}
         projectEtag={project.etag}
@@ -50,6 +51,15 @@ export default async function WorkspaceProjectStudioPage({ params }: Props) {
       />
     );
   }
+}
+
+/**
+ * NURITEO_VIRTUAL_KERNEL=1 runs the Studio terminal on the virtual kernel; the build must have
+ * run with the same setting so public/kernel-runtime/ exists. Off by default: guest code then
+ * runs on the app's origin (see studio-kernel-terminal.tsx).
+ */
+function virtualKernelProps(): { readonly virtualKernel?: Record<string, never> } {
+  return process.env.NURITEO_VIRTUAL_KERNEL === "1" ? { virtualKernel: {} } : {};
 }
 
 function runtimeAssetRevisionProps(): { readonly runtimeAssetRevision?: string } {

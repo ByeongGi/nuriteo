@@ -160,7 +160,7 @@ const vk = {
   async boot(options: BootOptions = {}): Promise<{ readonly isolated: boolean; readonly controlled: boolean }> {
     const worker = new Worker("/packages/browser-host/src/kernel/kernel-worker.ts", { type: "module" });
     const client = new KernelWorkerClient({
-      postMessage: (command) => worker.postMessage(command),
+      postMessage: (command, transfer) => worker.postMessage(command, transfer ?? []),
       onMessage: (listener) => worker.addEventListener("message", (event) => listener(event.data))
     });
     const native = await WebAssembly.compileStreaming(fetch("/packages/node-layer/native/node-native.wasm"));
@@ -426,6 +426,35 @@ const vk = {
   /** The host's processes, threads, channels and runners, for leak checks. */
   processes(): Promise<ProcessSnapshot> {
     return booted().kernel.processes();
+  },
+
+  /** A kernel net control port, for the preview (browser-host/src/preview). */
+  netPort(): Promise<MessagePort> {
+    return booted().kernel.netPort();
+  },
+
+  /** `node ...argv` left running, its stdout and stderr appended to `log`; resolves to its pid. */
+  async spawnNode(argv: readonly string[], options: { readonly cwd?: string; readonly env?: readonly string[]; readonly log: string }): Promise<number> {
+    const { sys: main } = booted();
+    const log = await main.openat(AT.AT_FDCWD, options.log, O.O_WRONLY | O.O_CREAT | O.O_APPEND | O.O_CLOEXEC, 0o644);
+    const pid = await main.nuriteo_spawn(AT.AT_FDCWD, NODE_PATH, {
+      argv: ["node", ...argv],
+      envp: ["HOME=/home/user", "PATH=/usr/local/bin:/usr/bin:/bin", ...(options.env ?? [])],
+      actions: [
+        { kind: "dup2", from: log, to: 1 },
+        { kind: "dup2", from: log, to: 2 },
+        { kind: "chdir", path: options.cwd ?? "/workspace" }
+      ]
+    });
+    await main.close(log);
+    return pid;
+  },
+
+  /** Sends `signal` (default SIGKILL) to `pid` and reaps it. */
+  async kill(pid: number, signal = 9): Promise<void> {
+    const { sys: main } = booted();
+    await main.kill(pid, signal);
+    await main.wait4(pid, 0);
   },
 
   async mkdirs(path: string): Promise<void> {

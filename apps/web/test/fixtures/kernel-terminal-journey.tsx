@@ -1,0 +1,99 @@
+import React from "react";
+import { createRoot } from "react-dom/client";
+
+import { ProjectIdeShell } from "../../src/projects/_components/project-ide-shell.tsx";
+import { createRuntimeAdapter as createBrowserRuntimeAdapter } from "../../src/runtime/runtime-adapter.ts";
+import { StudioKernel } from "../../src/runtime/kernel/studio-kernel.ts";
+
+import "../runtime/kernel-terminal-harness-globals.ts";
+
+window.__kernelJourney = { StudioKernel, workers: [], serviceWorkers: [] };
+const NativeWorker = globalThis.Worker;
+class TrackingWorker extends NativeWorker {
+  constructor(scriptURL: string | URL, options?: WorkerOptions) {
+    super(scriptURL, options);
+    window.__kernelJourney.workers.push(new URL(String(scriptURL), location.href).pathname);
+  }
+}
+Object.defineProperty(globalThis, "Worker", { configurable: true, value: TrackingWorker });
+const register = navigator.serviceWorker.register.bind(navigator.serviceWorker);
+navigator.serviceWorker.register = (url, options) => {
+  window.__kernelJourney.serviceWorkers.push(new URL(String(url), location.href).pathname);
+  return register(url, options);
+};
+
+const query = new URL(location.href).searchParams;
+const project = {
+  id: query.get("project") ?? "0199ee6c-c777-7000-8000-00000000c002",
+  ownerType: "user" as const,
+  ownerId: "0199ee6c-c777-7000-8000-00000000c001",
+  storageScopeId: "0199ee6c-c777-7000-8000-00000000c001",
+  slug: "kernel-terminal",
+  name: "Kernel Terminal",
+  templateId: "vite-react" as const,
+  state: "active" as const,
+  createdAt: "2026-12-11T00:00:00Z",
+  updatedAt: "2026-12-11T00:00:00Z",
+  archivedAt: null,
+  version: 1
+};
+
+const SAVED: Readonly<Record<string, string>> = {
+  "package.json": `${JSON.stringify({ name: "vite-smallest", private: true, type: "module", devDependencies: { vite: "8.3.0", "@rolldown/binding-wasm32-wasi": "1.2.19" } }, null, 2)}\n`,
+  "index.html": '<!doctype html>\n<html><head><title>kernel</title></head><body><div id="app"></div><script type="module" src="/src/main.js"></script></body></html>\n',
+  "src/main.js": "document.querySelector('#app').textContent = 'built by vite in the kernel';\n",
+  "notes.txt": "first draft\n"
+};
+
+const previewConfiguration = { status: "disabled" as const, code: "PREVIEW_WILDCARD_NOT_READY" as const, message: "fixture" };
+
+function Fixture() {
+  return <ProjectIdeShell
+      previewConfiguration={previewConfiguration}
+      project={project}
+      projectEtag='"kernel-v1"'
+      resumeProjectContentLoader={loadResumeFeature}
+      runtimeFeatureLoader={loadRuntimeFeature}
+      {...(query.get("kernel") === "off" ? {} : { virtualKernel: { onKernel: (kernel: StudioKernel) => { window.__kernelJourney.kernel = kernel; } } })}
+      workspaceScope={project.ownerId}
+    />;
+}
+
+async function loadRuntimeFeature() {
+  return {
+    createRuntimeAdapter() {
+      const adapter = createBrowserRuntimeAdapter();
+      window.__kernelJourney.adapter = adapter;
+      return adapter;
+    }
+  };
+}
+
+async function loadResumeFeature() {
+  return {
+    async resumeProjectContent() {
+      const encoder = new TextEncoder();
+      // A saved bundle lists its paths in UTF-8 order.
+      const files = Object.entries(SAVED).sort(([left], [right]) => (left < right ? -1 : 1)).map(([path, text]) => ({ path, kind: "text" as const, executable: false, bytes: encoder.encode(text) }));
+      const bytes = files.reduce((total, file) => total + file.bytes.byteLength, 0);
+      return {
+        descriptor: {
+          projectId: project.id,
+          projectVersion: 3,
+          bundleId: "0199ee6c-c777-7000-8000-00000000c005",
+          etag: `"content-v3-${"a".repeat(43)}"`,
+          checksumAlgorithm: "sha-256" as const,
+          checksum: "a".repeat(43),
+          physicalBytes: bytes,
+          logicalBytes: bytes,
+          fileCount: files.length,
+          format: "project-bundle-v1" as const,
+          downloadUrl: "/fixture/content"
+        },
+        files
+      };
+    }
+  };
+}
+
+createRoot(document.getElementById("root")!).render(<Fixture />);

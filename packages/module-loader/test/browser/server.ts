@@ -74,6 +74,20 @@ self.addEventListener("message", (event) => {
 });
 `;
 
+/**
+ * A preview origin (`p<port>.preview.localhost`, browser-host/src/preview): its service worker
+ * and scripts under `/__vk_preview/`, and for any other path the bootstrap page that installs the
+ * worker. Once installed, the worker answers everything else from the guest.
+ */
+const PREVIEW_HOST = /^p\d+\.preview\.localhost(?::\d+)?$/;
+const PREVIEW_ASSETS = "/__vk_preview";
+const PREVIEW_CLIENT = `${PREVIEW_ASSETS}/packages/browser-host/src/preview/client.ts`;
+const PREVIEW_WORKER = `import { servePreview } from "${PREVIEW_ASSETS}/packages/browser-host/src/preview/service-worker.ts";
+self.__vkPreviewStats = servePreview(self, { clientScript: "${PREVIEW_CLIENT}" });
+`;
+const PREVIEW_BOOTSTRAP = `<!doctype html><meta charset="utf-8"><title>preview</title><script type="module" src="${PREVIEW_CLIENT}" data-vk-preview="bootstrap" data-sw="${PREVIEW_ASSETS}/sw.js"></script><p id="vk-preview-status">Starting the preview</p>`;
+const PREVIEW_HEADERS = { "Cross-Origin-Resource-Policy": "cross-origin" };
+
 type PackEntry = { readonly p: string; readonly k: "d" | "f" | "l"; readonly n?: number; readonly t?: string };
 
 /** A directory tree as one body: a u32 manifest length, the JSON manifest, then every file's bytes in order. */
@@ -131,6 +145,13 @@ export async function startServer(options: ServerOptions = {}): Promise<TestServ
       response.writeHead(status, { ...ISOLATION, "Content-Type": type, "Cache-Control": "no-store", ...extra });
       response.end(body);
     };
+    if (PREVIEW_HOST.test(request.headers.host ?? "")) {
+      if (url.pathname === `${PREVIEW_ASSETS}/sw.js`) return send(200, JS, PREVIEW_WORKER, { ...PREVIEW_HEADERS, "Service-Worker-Allowed": "/" });
+      if (!url.pathname.startsWith(`${PREVIEW_ASSETS}/packages/`)) return send(200, "text/html; charset=utf-8", PREVIEW_BOOTSTRAP, PREVIEW_HEADERS);
+      const file = path.join(repoRoot, decodeURIComponent(url.pathname.slice(PREVIEW_ASSETS.length)));
+      if (!file.startsWith(`${repoRoot}/packages/`) || !file.endsWith(".ts") || !fs.existsSync(file)) return send(404, "text/plain", "not found", PREVIEW_HEADERS);
+      return send(200, JS, transpile(file), PREVIEW_HEADERS);
+    }
     if (MODULE_PREFIXES.some((prefix) => url.pathname.startsWith(prefix))) {
       moduleRequests += 1;
       send(599, "text/plain", "a virtual module request reached the network");
