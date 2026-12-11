@@ -122,6 +122,7 @@
     "test:node-suite-chrome": "node packages/module-loader/test/browser/node-suite.test.ts",
     "test:worker-threads-chrome": "node packages/module-loader/test/browser/worker-threads.test.ts",
     "bench:module-loader": "node packages/module-loader/test/browser/bench.ts",
+    "bench:spawn-cost": "node tests/system/browser/spawn-cost-bench.ts",
     "bench:node-startup": "node packages/module-loader/test/browser/startup-bench.ts",
     "check:module-loader-builtins": "node packages/module-loader/scripts/generate-builtins.ts --check",
     "bench:kernel-host": "node packages/browser-host/test/kernel/bench.ts",

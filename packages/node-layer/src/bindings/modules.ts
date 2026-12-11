@@ -123,6 +123,9 @@ export function modulesBinding(rt: Runtime): BindingObject {
 
 const CJS_PARAMETERS = ["exports", "require", "module", "__filename", "__dirname"] as const;
 
+/** Taken when the worker loads, before guest code can replace the global. */
+const FunctionConstructor = Function;
+
 export function contextifyBinding(rt: Runtime): BindingObject {
   const acorn = (): { parse: (source: string, options: object) => unknown } => {
     const module = Object(requireBuiltin(rt, "internal/deps/acorn/acorn/dist/acorn"));
@@ -142,6 +145,21 @@ export function contextifyBinding(rt: Runtime): BindingObject {
 
   /** A hashbang line is legal only at the start of a script; the wrapper puts it mid-function. */
   const withoutHashbang = (source: string): string => (source.startsWith("#!") ? `//${source.slice(2)}` : source);
+
+  /**
+   * Whether the engine compiles `source` as a CommonJS module body, as node_contextify.cc decides;
+   * the body is compiled, never run. Code it accepts acorn accepts as a script too, so only code
+   * it refuses needs acorn's two parses.
+   */
+  const compilesAsScript = (source: string): boolean => {
+    try {
+      FunctionConstructor(...CJS_PARAMETERS, withoutHashbang(source));
+      return true;
+    } catch (error) {
+      if (error instanceof SyntaxError) return false;
+      throw error;
+    }
+  };
 
   /** The module function, with `import(` bound to this file's own `import()` when the source has one. */
   const compileModuleFunction = (source: string, filename: string): unknown => {
@@ -192,7 +210,7 @@ export function contextifyBinding(rt: Runtime): BindingObject {
 
   return {
     constants: { measureMemory: { mode: { SUMMARY: 0, DETAILED: 1 }, execution: { DEFAULT: 0, EAGER: 1 } } },
-    containsModuleSyntax: (code: string) => !parses(code, "script") && parses(code, "module"),
+    containsModuleSyntax: (code: string) => !compilesAsScript(code) && !parses(code, "script") && parses(code, "module"),
     compileFunctionForCJSLoader: (content: string, filename: string, _isSeaMain: boolean, shouldDetectModule: boolean) =>
       compileCommonJS(content, filename, shouldDetectModule),
     compileFunction(code: string, filename: string, _lineOffset: number, _columnOffset: number, _cachedData: unknown, _produce: boolean, context: unknown, extensions: unknown, params: readonly string[] | undefined) {

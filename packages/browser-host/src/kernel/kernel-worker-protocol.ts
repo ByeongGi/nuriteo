@@ -12,7 +12,13 @@ export type KernelWasmSource = WebAssembly.Module | ArrayBuffer | Uint8Array<Arr
  * placeholder at each. `shared` is one structured-cloneable value every runner receives with its
  * launch, such as a WebAssembly.Module compiled once.
  */
-export type RunnerConfig = { readonly entry: string; readonly programs: readonly string[]; readonly shared?: unknown };
+export type RunnerConfig = {
+  readonly entry: string;
+  readonly programs: readonly string[];
+  readonly shared?: unknown;
+  /** Workers kept loaded ahead of demand, each for one process or thread; see worker-runner.ts. */
+  readonly warm?: number;
+};
 
 /**
  * Where `/` persists: the OPFS store of `project`, which one worker at a time may hold (browsers);
@@ -152,10 +158,11 @@ function bootFailure(value: unknown): BootFailure | undefined {
 
 function runnerConfig(value: unknown): RunnerConfig {
   const record = fields(value);
-  const { entry, programs } = record;
+  const { entry, programs, shared } = record;
   if (typeof entry !== "string") throw new TypeError("runner needs an entry module URL");
   if (!Array.isArray(programs) || !programs.every((path) => typeof path === "string")) throw new TypeError("runner programs must be paths");
-  return { entry, programs };
+  const warm = optionalInteger(record, "warm");
+  return { entry, programs, ...(shared === undefined ? {} : { shared }), ...(warm === undefined ? {} : { warm }) };
 }
 
 export function parseSnapshot(value: unknown): ProcessSnapshot {

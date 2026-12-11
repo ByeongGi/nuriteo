@@ -5,6 +5,7 @@ import { EsmNotSupportedError } from "./bindings/modules.ts";
 import type { ResourceProbe } from "./bindings/process.ts";
 import type { BuiltinSources } from "./builtins.ts";
 import { captureHost } from "./host.ts";
+import { libSources } from "./lib-table.ts";
 import { runNode } from "./run-node.ts";
 import type { LayerUsage } from "./run-node.ts";
 
@@ -27,16 +28,10 @@ export type NodeLayerReport = {
 
 const isNodeWorker = typeof process === "object" && typeof process.versions?.node === "string";
 
-/** Fetches (or, in a Node worker, reads) the module-id to source table build-lib.ts writes. */
+/** Fetches (or, in a Node worker, reads) the lib table build-lib.ts writes; sources decode as modules compile. */
 export function libLoader(url: URL): () => Promise<BuiltinSources> {
-  return async () => {
-    const text = url.protocol === "file:" ? (await import("node:fs")).readFileSync(url, "utf8") : await (await fetch(url)).text();
-    const table: unknown = JSON.parse(text);
-    if (typeof table !== "object" || table === null || !Object.values(table).every((source) => typeof source === "string")) {
-      throw new TypeError(`${url.href} is not a module source table`);
-    }
-    return table as BuiltinSources;
-  };
+  return async () =>
+    libSources(url.protocol === "file:" ? (await import("node:fs")).readFileSync(url) : new Uint8Array(await (await fetch(url)).arrayBuffer()));
 }
 
 /** Compiles node-native.wasm from `url`; for a host that sends no compiled module in its shared data. */
@@ -45,10 +40,20 @@ export function nativeLoader(url: URL): () => Promise<WebAssembly.Module> {
     WebAssembly.compile(url.protocol === "file:" ? (await import("node:fs")).readFileSync(url) : await (await fetch(url)).arrayBuffer());
 }
 
+function sharedField(shared: unknown, name: string): unknown {
+  return typeof shared === "object" && shared !== null ? Reflect.get(shared, name) : undefined;
+}
+
 /** The compiled node-native.wasm a host shares with every runner as `{ native }`, if it does. */
 function sharedNative(shared: unknown): WebAssembly.Module | undefined {
-  const native: unknown = typeof shared === "object" && shared !== null ? Reflect.get(shared, "native") : undefined;
+  const native = sharedField(shared, "native");
   return native instanceof WebAssembly.Module ? native : undefined;
+}
+
+/** The lib table a host shares with every runner as `{ lib }` (see lib-table.ts `shareLibTable`), if it does. */
+function sharedLib(shared: unknown): BuiltinSources | undefined {
+  const lib = sharedField(shared, "lib");
+  return lib instanceof SharedArrayBuffer ? libSources(new Uint8Array(lib)) : undefined;
 }
 
 /** The worker's heap numbers: Node's `process.memoryUsage`, or Chrome's non-standard `performance.memory`. */
@@ -95,8 +100,8 @@ const plain = (map: ReadonlyMap<string, ReadonlySet<string>>): Record<string, st
 
 /**
  * The `node` program: Node's lib/ booted against the kernel process it runs as. Call it when the
- * worker loads, before any guest code: it captures the web APIs Node's bootstrap replaces. `native`
- * runs only when the host's shared data carries no compiled node-native.wasm.
+ * worker loads, before any guest code: it captures the web APIs Node's bootstrap replaces. `lib`
+ * and `native` run only when the host's shared data carries no lib table or compiled node-native.wasm.
  */
 export function nodeProgram(lib: () => Promise<BuiltinSources>, native: () => Promise<WebAssembly.Module>): Program {
   const host = captureHost();
@@ -104,7 +109,7 @@ export function nodeProgram(lib: () => Promise<BuiltinSources>, native: () => Pr
   const now = host.clock.now;
   return async (context) => {
     const started = now();
-    const sources = await lib();
+    const sources = sharedLib(context.shared) ?? (await lib());
     const module = sharedNative(context.shared) ?? (await native());
     const loaded = now();
     await sealHostLoader();

@@ -38,8 +38,8 @@ export function parseLaunch(value: unknown): Launch {
 }
 
 /**
- * The entry of a process worker: receives the launch (Node `workerData`, or in a browser the
- * message that answers its request for it), reports uncaught errors as exit status 1, and runs the program from `programs`.
+ * The entry of a process worker: receives the launch (Node `workerData` or first message, or in a
+ * browser the message that answers its request for it), reports uncaught errors as exit status 1, and runs the program from `programs`.
  */
 export async function runWorker(programs: Programs): Promise<never> {
   let attached: Process | undefined;
@@ -57,12 +57,14 @@ export async function runWorker(programs: Programs): Promise<never> {
     process.on("uncaughtException", (error) => faults.error(error));
     process.on("unhandledRejection", (reason, promise) => faults.unhandledRejection(promise, reason));
     process.on("rejectionHandled", (promise: Promise<unknown>) => faults.rejectionHandled(promise));
+    // A pooled worker starts before its process exists and gets the launch as its first message.
+    const launch: unknown = workerData ?? (await new Promise((resolve) => parentPort.once("message", resolve)));
     const host: HostLink = {
       post: (message, transfer = []) => parentPort.postMessage(message, [...transfer] as never[]),
       listen: (listener) => parentPort.on("message", (data: unknown) => listener(data))
     };
     return runProcess(
-      parseLaunch(workerData),
+      parseLaunch(launch),
       host,
       programs,
       (running) => {

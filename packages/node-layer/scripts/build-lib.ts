@@ -1,11 +1,13 @@
-// Builds dist/node-lib.json, the module id to source table runNode loads, from third_party/node.
+// Builds dist/node-lib.bin, the module id to source table runNode loads (src/lib-table.ts), from third_party/node.
 // Usage: node packages/node-layer/scripts/build-lib.ts
 import fs from "node:fs";
 import path from "node:path";
 
+import { encodeLibTable } from "../src/lib-table.ts";
+
 const packageRoot = path.resolve(import.meta.dirname, "..");
 const nodeRoot = path.join(packageRoot, "third_party/node");
-const outPath = path.join(packageRoot, "dist/node-lib.json");
+const outPath = path.join(packageRoot, "dist/node-lib.bin");
 
 /** Dependencies js2c embeds under internal/deps (node.gyp `deps_files`) that this layer ships. */
 const DEPS: Readonly<Record<string, string>> = {
@@ -28,6 +30,6 @@ collect(path.join(nodeRoot, "lib"), "", sources);
 for (const [id, rel] of Object.entries(DEPS)) sources[id] = fs.readFileSync(path.join(nodeRoot, rel), "utf8");
 
 fs.mkdirSync(path.dirname(outPath), { recursive: true });
-fs.writeFileSync(outPath, JSON.stringify(sources));
+fs.writeFileSync(outPath, encodeLibTable(sources));
 const bytes = fs.statSync(outPath).size;
 console.log(`wrote ${path.relative(process.cwd(), outPath)}: ${Object.keys(sources).length} modules, ${(bytes / 1e6).toFixed(2)} MB`);
