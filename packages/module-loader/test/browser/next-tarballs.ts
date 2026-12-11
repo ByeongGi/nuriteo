@@ -54,10 +54,11 @@ function npmCli(args: readonly string[], cwd: string): void {
   fs.writeFileSync(userconfig, "");
   const npm = path.join(path.dirname(process.execPath), "../lib/node_modules/npm/bin/npm-cli.js");
   try {
+    // Without NODE_ENV, which Next's ProcessEnv type requires where apps/web imports this file.
     execFileSync(process.execPath, [npm, ...args], {
       cwd,
       stdio: "inherit",
-      env: { PATH: process.env["PATH"] ?? "", HOME: scratch, npm_config_userconfig: userconfig, npm_config_cache: path.join(scratch, "cache"), npm_config_registry: "https://registry.npmjs.org/" }
+      env: { PATH: process.env["PATH"] ?? "", HOME: scratch, npm_config_userconfig: userconfig, npm_config_cache: path.join(scratch, "cache"), npm_config_registry: "https://registry.npmjs.org/" } as unknown as NodeJS.ProcessEnv
     });
   } finally {
     fs.rmSync(scratch, { recursive: true, force: true });

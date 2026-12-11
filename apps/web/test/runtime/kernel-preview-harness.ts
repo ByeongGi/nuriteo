@@ -46,44 +46,10 @@ export async function writeSources(page: Page): Promise<void> {
   }, files);
 }
 
-/** The pane's iframe, once the pane shows a preview origin. */
-export async function paneFrame(page: Page): Promise<Frame> {
-  const element = await page.locator('section[aria-label="미리보기"] iframe').elementHandle({ timeout: 120_000 });
-  const frame = await element?.contentFrame();
-  assert.ok(frame !== null && frame !== undefined, "the pane has an iframe");
-  return frame;
-}
-
 export async function appText(frame: Frame, expected: string, timeout = 120_000): Promise<void> {
   await frame.waitForFunction((text) => document.querySelector("#app")?.textContent === text, expected, { polling: 50, timeout }).catch(async (error: unknown) => {
     throw new Error(`the pane never showed ${JSON.stringify(expected)}: ${await frame.evaluate(() => document.body?.innerText.slice(0, 400)).catch(String)}`, { cause: error });
   });
-}
-
-/** Opens `file` in the Studio editor and puts the keyboard in it. */
-export async function openInStudio(page: Page, file: string): Promise<void> {
-  const tree = page.getByRole("navigation", { name: "프로젝트 파일" });
-  const parts = file.split("/");
-  for (let attempt = 0; new URL(page.url()).searchParams.get("file") !== file; attempt += 1) {
-    assert.ok(attempt < 20, `the Studio never opened ${file}: ${page.url()}`);
-    const leaf = tree.getByRole("button", { name: parts.at(-1) ?? file, exact: true });
-    if (await leaf.isVisible()) await leaf.click();
-    else await tree.getByRole("button", { name: parts.at(-2) ?? "", exact: true }).click();
-    await page.waitForTimeout(150);
-  }
-  await page.locator(".monaco-editor .view-lines").first().waitFor();
-  // The fixture page has no app layout, so the editor is a sliver a click can miss: focus its input directly.
-  // Monaco reads keys through an EditContext on .native-edit-context where Chrome has one; its textarea is for IME only.
-  const input = page.locator(".monaco-editor .native-edit-context").first();
-  await ((await input.count()) > 0 ? input : page.locator(".monaco-editor textarea").first()).focus();
-}
-
-export async function workspaceText(page: Page, file: string, accept: (text: string) => boolean, timeout = 10_000): Promise<string> {
-  for (const started = Date.now(); ; await delay(50)) {
-    const text = (await page.evaluate((path) => window.__kernelJourney.adapter?.workspace.readText(path), file)) ?? "";
-    if (accept(text)) return text;
-    if (Date.now() - started > timeout) throw new Error(`${file} in the workspace is ${JSON.stringify(text)}`);
-  }
 }
 
 /** Types the dev server's command into the terminal and waits for Vite to print its address. */

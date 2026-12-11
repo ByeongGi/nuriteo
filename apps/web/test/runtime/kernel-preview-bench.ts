@@ -9,14 +9,14 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { buildFixture, followTerminal, kernelScreen, openTerminal, profileContext, SCRATCH, seed, STANDINS, STANDINS_PATH, startServer, studioReady, summarize, waitForPrompt } from "./kernel-terminal-harness.ts";
+import { buildFixture, followTerminal, kernelScreen, openInStudio, openTerminal, paneFrame, profileContext, SCRATCH, seed, STANDINS, STANDINS_PATH, startServer, studioReady, summarize, waitForPrompt, workspaceText } from "./kernel-terminal-harness.ts";
 
 const REACT_FIXTURE = process.env["VK_VITE_REACT"] ?? "/private/tmp/claude-501/s/683499648818/scratchpad/vk-node-wasi/vite-react";
 if (!fs.existsSync(path.join(REACT_FIXTURE, "node_modules/@rolldown/binding-wasm32-wasi/package.json"))) {
   console.log(`kernel preview bench skipped: no React fixture with node_modules under ${REACT_FIXTURE}`);
   process.exit(0);
 }
-const { appText, label, messagePath, openInStudio, paneFrame, PROJECT, REACT, startDevServer, workspaceText, writeSources } = await import("./kernel-preview-harness.ts");
+const { appText, label, messagePath, PROJECT, REACT, startDevServer, writeSources } = await import("./kernel-preview-harness.ts");
 
 const RUNS = Number(process.env["RUNS"] ?? "5");
 const EDITS = 5;
