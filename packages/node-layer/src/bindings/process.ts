@@ -66,7 +66,7 @@ export function uvBinding(): BindingObject {
 /** A user record from the kernel's /etc/passwd. */
 type Passwd = { readonly username: string; readonly uid: number; readonly gid: number; readonly homedir: string; readonly shell: string };
 
-function readText(rt: Runtime, path: string): string | undefined {
+export function readText(rt: Runtime, path: string): string | undefined {
   try {
     return text.decode(readWholeFile(rt.kernel.sys, path));
   } catch (error) {
@@ -119,7 +119,11 @@ export function osBinding(rt: Runtime): BindingObject {
       const mhz = Number(/^cpu MHz\s*:\s*([\d.]+)$/m.exec(info)?.[1] ?? 0);
       return Array.from({ length: cpuCount() }, () => [model, Math.floor(mhz), 0, 0, 0, 0, 0]).flat();
     },
-    getInterfaceAddresses: () => [],
+    // The kernel has no AF_NETLINK for libuv to list interfaces with; its one interface is `lo`.
+    getInterfaceAddresses: () => [
+      ...["lo", "127.0.0.1", "255.0.0.0", "IPv4", "00:00:00:00:00:00", true, -1],
+      ...["lo", "::1", "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", "IPv6", "00:00:00:00:00:00", true, 0]
+    ],
     getUserInfo(_options: unknown, context: Record<string, unknown>): object | undefined {
       const uid = sys.getuid();
       const entry = passwdEntry(rt, uid);

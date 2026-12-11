@@ -3,6 +3,7 @@ import type { BindingObject, BindingSpec } from "../registry.ts";
 import { requireBuiltin } from "../runtime.ts";
 import type { Runtime } from "../runtime.ts";
 import { bufferBinding, encodingBinding, stringDecoderBinding } from "./buffer.ts";
+import { caresBinding } from "./cares.ts";
 import {
   asyncContextFrameBinding,
   asyncWrapBinding,
@@ -33,6 +34,7 @@ import { constantsBinding, osBinding, processMethodsBinding, signalWrapBinding, 
 import { serdesBinding } from "./serdes.ts";
 import { streamBindings } from "./stream.ts";
 import { tcpBinding } from "./tcp.ts";
+import { udpBinding } from "./udp.ts";
 import { urlBinding } from "./url.ts";
 import { wasiBinding } from "./wasi.ts";
 import { workerBinding } from "./worker.ts";
@@ -115,8 +117,8 @@ export function bindingSpecs(rt: Runtime, hooks: BindingHooks): ReadonlyMap<stri
     ["process_wrap", implemented(() => children().process_wrap)],
     ["spawn_sync", implemented(() => children().spawn_sync)],
     ["tcp_wrap", implemented(() => tcpBinding(rt))],
-    ["udp_wrap", stub(LATER.net, () => ({ constants: { UV_UDP_IPV6ONLY: 1, UV_UDP_REUSEADDR: 4, UV_UDP_REUSEPORT: 64 } }))],
-    ["cares_wrap", stub(LATER.net, () => ({ ChannelWrap: class ChannelWrap {}, GetAddrInfoReqWrap: class GetAddrInfoReqWrap {}, GetNameInfoReqWrap: class GetNameInfoReqWrap {}, QueryReqWrap: class QueryReqWrap {}, AF_INET: 2, AF_INET6: 10, AF_UNSPEC: 0, AI_ADDRCONFIG: 0x20, AI_ALL: 0x10, AI_V4MAPPED: 0x8, DNS_ORDER_VERBATIM: 0, DNS_ORDER_IPV4_FIRST: 1, DNS_ORDER_IPV6_FIRST: 2 }))],
+    ["udp_wrap", implemented(() => udpBinding(rt))],
+    ["cares_wrap", implemented(() => caresBinding(rt))],
     ["http_parser", implemented(() => httpParserBinding(rt, hooks.native))],
     ["js_stream", stub(LATER.net)],
     ["js_udp_wrap", stub(LATER.net)],
