@@ -656,5 +656,25 @@ const hex = (buffer) => Buffer.from(buffer).toString('hex');
 `
     }
   },
+  {
+    name: "promise-hooks",
+    main: "main.js",
+    compare: "stdout",
+    divergence: "V8 reports promise lifecycle events to Node's promise hooks; a worker's engine reports them to no one, so the hooks are accepted and never called",
+    files: {
+      "main.js": `
+const { createHook } = require('async_hooks');
+const { promiseHooks } = require('v8');
+let promises = 0;
+const hook = createHook({ init(id, type) { if (type === 'PROMISE') promises += 1; }, promiseResolve() {} }).enable();
+const stop = promiseHooks.onInit(() => {});
+Promise.resolve(1).then(() => {
+  hook.disable();
+  stop();
+  console.log('enabled and disabled', promises > 0 ? 'saw promises' : 'saw none');
+});
+`
+    }
+  },
   ...NATIVE_SCENARIOS
 ];

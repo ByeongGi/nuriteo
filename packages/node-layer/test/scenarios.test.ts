@@ -30,6 +30,7 @@ const LAYER_EXPECTATIONS: Readonly<Record<string, (run: GuestRun) => void>> = {
     assert.match(run.stdout, /^eval import\(\) ERR_NODE_LAYER_ESM_NOT_SUPPORTED$/m, "nor can code built by eval");
     assert.doesNotMatch(run.stdout, /HOST MODULE LOADED/);
   },
+  "promise-hooks": (run) => assert.equal(run.stdout, "enabled and disabled saw none\n", "promise hooks register; the engine reports no promise events"),
   "microtask-drain-divergence": (run) => assert.equal(run.stdout, "after tickCallback,micro,t1,t2,p1,i1,i2,ip1\n", "the documented ordering divergence"),
   "fs-watch": (run) => assert.equal(run.stdout, "rename a\nclosed\n", "Node 24.17.0 on Linux prints this"),
   "fs-linux-errors": (run) =>

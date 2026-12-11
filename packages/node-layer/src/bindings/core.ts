@@ -306,6 +306,10 @@ export function asyncWrapBinding(): BindingObject {
     Providers: Object.fromEntries(ASYNC_PROVIDERS.map((name, index) => [name, index])),
     setupHooks() {},
     setCallbackTrampoline() {},
+    // V8 reports promise lifecycle events to these; a worker's engine reports them to no one, so
+    // they are accepted and never called. React's development server build enables a promise hook
+    // for its async debug info, which then records no promises (design 8.5).
+    setPromiseHooks() {},
     pushAsyncContext(asyncId: number, triggerAsyncId: number) {
       const offset = hookFields[ASYNC_CONSTANTS.kStackLength] ?? 0;
       if (offset * 2 >= stack.length) {
