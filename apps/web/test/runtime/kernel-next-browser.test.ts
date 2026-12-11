@@ -1,8 +1,8 @@
 /**
  * A Next.js 16 app in the Studio on the virtual kernel, as a person meets it: in the terminal,
- * `npm install` and `npm run dev` (`next dev --webpack`), the app in the preview pane, then an edit
- * to a client component in the Studio editor that Fast Refresh applies with the component's state
- * kept. A Playwright route stands in for registry.npmjs.org, serving the pinned tarballs from the
+ * `npm install` and `npm run dev` (a plain `next dev`, which runs on webpack), the app in the
+ * preview pane, then an edit to a client component in the Studio editor that Fast Refresh applies
+ * with the component's state kept. A Playwright route stands in for registry.npmjs.org, serving the pinned tarballs from the
  * local fake registry, so nothing reaches the internet. Skipped when the tarball cache
  * (NURITEO_NEXT_TARBALLS) is incomplete.
  */
@@ -103,7 +103,9 @@ try {
   for (const started = Date.now(); !/Ready in/u.test(plain((await screen(page)).slice(starting))); await delay(250)) {
     if (Date.now() - started > 600_000) throw new Error(`next dev never printed Ready: ${plain((await screen(page)).slice(starting)).slice(-1500)}`);
   }
-  check("npm run dev starts next dev --webpack in the terminal and it prints Ready");
+  // The script has no --webpack; the kernel's Node defaults Next to webpack, and Next's banner names it.
+  assert.match(plain((await screen(page)).slice(starting)), /Next\.js [^\n]*\(webpack\)/u, "plain next dev runs on webpack");
+  check("npm run dev starts a plain next dev in the terminal, on webpack, and it prints Ready");
 
   const frame = await paneFrame(page);
   await frame.waitForFunction(() => document.querySelector("#title")?.textContent === "hello from next", undefined, { polling: 200, timeout: 600_000 }).catch(async (error: unknown) => {

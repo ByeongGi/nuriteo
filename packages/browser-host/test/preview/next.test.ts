@@ -4,8 +4,9 @@
  * --webpack` renders it in a preview iframe, where the client component hydrates, a Server Action
  * and the route handler answer, a dynamic page reads headers() and cookies() after awaits, an edit
  * Fast Refreshes with state kept, a server component edit re-renders, and a syntax error shows the
- * overlay. Then `next build --webpack` and `next start` serve the same app. Skipped with a message
- * when the tarball cache is incomplete.
+ * overlay. `next build --turbopack` is refused, then a plain `next build`, which the kernel runs
+ * with webpack, and `next start` serve the same app. Skipped with a message when the tarball cache
+ * is incomplete.
  *
  * VK_NEXT_STOP_AFTER=install|version|ready|dev|edits|build stops early; VK_NEXT_TRACE=1 streams the
  * server's log; VK_PROFILE runs Chrome on a persistent profile; VK_NEXT_TIMINGS writes step timings.
@@ -34,6 +35,8 @@ const PORT = Number(process.env["VK_NEXT_PORT"] ?? 4310);
 const STOP_AFTER = process.env["VK_NEXT_STOP_AFTER"] ?? "";
 const TRACE = process.env["VK_NEXT_TRACE"] === "1";
 const ENV = ["HOME=/home/user", "PATH=/home/user/.local/bin:/usr/bin:/bin", "TERM=dumb", "NEXT_TELEMETRY_DISABLED=1"];
+/** The bundler Next names after its version when dev or build starts: `▲ Next.js 16.5.1 (webpack)`. */
+const WEBPACK_BANNER = /Next\.js [^\n]*\(webpack\)/;
 const SKIPPED = new Set([".tarballs", "tarballs.json", "README.md", ".gitignore", "node_modules", ".next"]);
 
 function fixtureFiles(dir = NEXT_FIXTURE, prefix = ""): [string, string][] {
@@ -174,9 +177,10 @@ async function journey(): Promise<void> {
     [PORT, APP, ENV, registry.url, devLog] as const
   );
   const started = Date.now();
-  await waitForLog(devLog, /Ready in/, dev);
+  const ready = await waitForLog(devLog, /Ready in/, dev);
   timings["devReady"] = Date.now() - started;
-  check(`next dev printed Ready ${timings["devReady"]} ms after spawn`);
+  assert.match(ready, WEBPACK_BANNER, "next dev --webpack names webpack in its banner");
+  check(`next dev --webpack printed Ready ${timings["devReady"]} ms after spawn, on webpack`);
   if (done("ready")) return;
 
   await page.evaluate((port) => window.preview.open(port), PORT);
@@ -216,11 +220,19 @@ async function journey(): Promise<void> {
   await page.evaluate((pid) => window.vk.kill(pid, 15), dev);
   if (done("edits")) return;
 
-  const build = await sh("npx next build --webpack");
+  // Turbopack needs native bindings. Asked for explicitly, Next refuses before it builds anything.
+  const turbopack = await sh("npx next build --turbopack");
+  assert.notDeepEqual(turbopack.status, { kind: "exited", code: 0 }, "next build --turbopack fails");
+  assert.match(`${turbopack.stdout}${turbopack.stderr}`, /Multiple bundler flags set: --turbopack \(CLI flag\), IS_WEBPACK_TEST=1/);
+  check("next build --turbopack is refused with Next's bundler conflict, not silently run on webpack");
+
+  // No --webpack: the kernel's Node defaults Next to webpack, and the banner says which bundler ran.
+  const build = await sh("npx next build");
   ok(build, "next build");
   timings["build"] = build.ms;
+  assert.match(build.stdout, WEBPACK_BANNER, "plain next build runs on webpack");
   assert.match(build.stdout, /Route \(app\)/);
-  check(`next build --webpack in ${build.ms.toFixed(0)} ms:\n${build.stdout.slice(build.stdout.indexOf("Route (app)")).trim()}`);
+  check(`next build (no flag) on webpack in ${build.ms.toFixed(0)} ms:\n${build.stdout.slice(build.stdout.indexOf("Route (app)")).trim()}`);
   if (done("build")) return;
 
   const startLog = "/tmp/next-start.log";
