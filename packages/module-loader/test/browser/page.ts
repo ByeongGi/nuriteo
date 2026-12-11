@@ -260,6 +260,13 @@ const vk = {
     return { reaped, errors };
   },
 
+  /** What a long session could accumulate: the kernel's heap and what the host holds for processes. */
+  async counters(): Promise<{ readonly kernelHeap: number; readonly processes: number; readonly channels: number; readonly runners: number; readonly threads: number }> {
+    const { kernel: client } = booted();
+    const [storage, snapshot] = await Promise.all([client.storageStats(), client.processes()]);
+    return { kernelHeap: storage.heapBytes, processes: snapshot.processes.length, channels: snapshot.channels, runners: snapshot.runners, threads: snapshot.threads };
+  },
+
   async readText(path: string): Promise<string> {
     const { sys: target } = booted();
     const fd = await target.openat(AT.AT_FDCWD, path, O.O_RDONLY, 0);
