@@ -7,6 +7,7 @@ import type { Filename } from "../../module-loader/src/runtime/contract.ts";
 import { syncKernelFs } from "../../module-loader/src/kernel-fs.ts";
 import { parseEsm } from "../../module-loader/src/transform/lexers.ts";
 
+import { scriptAwaitRewriter } from "./async-context.ts";
 import { isCallable } from "./builtins.ts";
 import type { Runtime } from "./runtime.ts";
 import { requireBuiltin } from "./runtime.ts";
@@ -62,12 +63,13 @@ function callerFile(stack: string | undefined): Filename | undefined {
  * entry this way. The body is compiled inside a function that binds the hook to the caller's
  * file; `this`, `arguments`, the name and the parameters stay the engine's own.
  */
-function installFunctionImports(dynamicImport: (parent: Filename | undefined) => DynamicImport): void {
+function installFunctionImports(dynamicImport: (parent: Filename | undefined) => DynamicImport, awaits: (source: string) => string | null): void {
   const NativeFunction = Function;
   const compile = (args: readonly unknown[], caller: Filename | undefined): unknown => {
-    const body = args.length === 0 ? "" : String(args[args.length - 1]);
+    const original = args.length === 0 ? "" : String(args[args.length - 1]);
+    const body = awaits(original) ?? original;
     const rewritten = rewriteDynamicImports(body, caller ?? "[function]");
-    if (rewritten === null) return Reflect.construct(NativeFunction, args);
+    if (rewritten === null) return Reflect.construct(NativeFunction, body === original ? args : [...args.slice(0, -1), body]);
     const parameters = args.slice(0, -1).map(String).join(",");
     const outer = Reflect.construct(NativeFunction, [DYNAMIC_IMPORT_HOOK, `return function anonymous(${parameters}\n) {\n${rewritten}\n}`]) as (hook: DynamicImport) => unknown;
     return outer(dynamicImport(caller));
@@ -164,7 +166,9 @@ export function installEsm(rt: Runtime): NodeEsm {
       loader.importModule(String(specifier), parent ?? evalParent(), options);
 
   Object.defineProperty(globalThis, DYNAMIC_IMPORT_HOOK, { value: dynamicImport(undefined), configurable: true, writable: true });
-  installFunctionImports(dynamicImport);
+  const awaits = scriptAwaitRewriter((id) => requireBuiltin(rt, id));
+
+  installFunctionImports(dynamicImport, awaits);
 
   const resolveFilename = Module._resolveFilename;
   Module._resolveFilename = function (request, parent, isMain, options) {

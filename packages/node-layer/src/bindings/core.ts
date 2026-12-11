@@ -1,5 +1,6 @@
 // Bindings that glue Node's bootstrap to the engine: builtins, errors, symbols, types, util,
 // async_wrap, task_queue, timers, and the small configuration bindings.
+import { asyncContextFrame } from "../async-context.ts";
 import { SYSCALL_FLAGS } from "../../../protocol/src/syscall-abi.ts";
 import { readIntOption } from "../../../protocol/src/sys/index.ts";
 
@@ -549,13 +550,9 @@ export function inspectorBinding(): BindingObject {
 }
 
 export function asyncContextFrameBinding(): BindingObject {
-  // V8 keeps this per continuation; a JS variable follows only synchronous code (design 8.5).
-  let frame: unknown;
   return {
-    getContinuationPreservedEmbedderData: () => frame,
-    setContinuationPreservedEmbedderData(value: unknown) {
-      frame = value;
-    }
+    getContinuationPreservedEmbedderData: asyncContextFrame.get,
+    setContinuationPreservedEmbedderData: asyncContextFrame.set
   };
 }
 

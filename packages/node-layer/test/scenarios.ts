@@ -500,5 +500,68 @@ try { vm.runInContext('(', context); } catch (error) { console.log(error.name); 
 `
     }
   },
+  {
+    name: "async-local-storage",
+    main: "main.js",
+    files: {
+      "main.js": `
+const { AsyncLocalStorage } = require("node:async_hooks");
+const { Readable } = require("node:stream");
+const { setTimeout: sleep } = require("node:timers/promises");
+const als = new AsyncLocalStorage();
+const out = [];
+const seen = (label) => out.push(\`\${label}=\${als.getStore() ?? "-"}\`);
+
+async function* gen() {
+  seen("gen-start");
+  await null;
+  seen("gen-after-await");
+  yield 1;
+  seen("gen-after-yield");
+  yield 2;
+}
+
+async function request(id) {
+  seen(\`\${id}:sync\`);
+  await null;
+  seen(\`\${id}:await-null\`);
+  await new Promise((resolve) => setTimeout(resolve, id === "a" ? 5 : 1));
+  seen(\`\${id}:await-timer\`);
+  await Promise.all([sleep(1), Promise.resolve(1)]);
+  seen(\`\${id}:promise-all\`);
+  await { then: (resolve) => resolve(1) };
+  seen(\`\${id}:thenable\`);
+  await new Promise((resolve) => process.nextTick(() => { seen(\`\${id}:nextTick\`); resolve(); }));
+  await new Promise((resolve) => queueMicrotask(() => { seen(\`\${id}:queueMicrotask\`); resolve(); }));
+  await new Promise((resolve) => setImmediate(() => { seen(\`\${id}:setImmediate\`); resolve(); }));
+  for await (const chunk of Readable.from(["x", "y"])) seen(\`\${id}:stream-\${chunk}\`);
+  seen(\`\${id}:after-stream\`);
+  for await (const value of gen()) seen(\`\${id}:gen-\${value}\`);
+  seen(\`\${id}:after-gen\`);
+  await Promise.resolve().then(() => seen(\`\${id}:then\`));
+  await Promise.reject(new Error("x")).catch(() => seen(\`\${id}:catch\`)).finally(() => seen(\`\${id}:finally\`));
+  try {
+    await Promise.reject(new Error("y"));
+  } catch {
+    seen(\`\${id}:try-catch\`);
+  }
+  const inner = async () => { await sleep(1); seen(\`\${id}:inner\`); return 1; };
+  await inner();
+  seen(\`\${id}:end\`);
+}
+
+als.run("a", () => request("a"));
+als.run("b", () => request("b"));
+seen("outside");
+setTimeout(() => {
+  seen("later");
+  const sorted = (prefix) => out.filter((line) => line.startsWith(prefix)).join(" ");
+  console.log(sorted("a:"));
+  console.log(sorted("b:"));
+  console.log(out.filter((line) => !/^[ab]:/.test(line)).sort().join(" "));
+}, 100);
+`
+    }
+  },
   ...NATIVE_SCENARIOS
 ];
