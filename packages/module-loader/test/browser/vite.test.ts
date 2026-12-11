@@ -37,6 +37,38 @@ const load = Module._load;
 Module._load = function (request, ...rest) { return request === "node:http2" || request === "http2" ? http2 : Reflect.apply(load, this, [request, ...rest]); };
 `;
 
+/**
+ * The dev server in a guest: it listens, serves the page, a transformed module, and its client, and
+ * after main.js changes on disk its HMR socket carries the reload that fs.watch set off.
+ */
+const DEV_PROBE = `
+import fs from 'node:fs';
+import http from 'node:http';
+import { createServer } from 'vite';
+setTimeout(() => { console.log('timed out'); process.exit(3); }, 30000).unref();
+const get = (path) => new Promise((resolve) => http.get({ host: '127.0.0.1', port: 5173, path }, (res) => {
+  let body = '';
+  res.setEncoding('utf8').on('data', (d) => (body += d)).on('end', () => resolve(res.statusCode + ' ' + res.headers['content-type'] + ' ' + (body.includes('edited') ? 'edited' : 'original')));
+}));
+const server = await createServer({ configFile: false, root: process.cwd(), logLevel: 'silent', server: { host: '127.0.0.1', port: 5173, strictPort: true } });
+await server.listen();
+console.log(server.resolvedUrls.local.join(','));
+for (const path of ['/', '/main.js', '/@vite/client']) console.log(path, await get(path));
+const reload = await new Promise((resolve) => {
+  const ws = new WebSocket('ws://127.0.0.1:5173/', 'vite-hmr');
+  const seen = [];
+  ws.onmessage = (message) => {
+    const { type } = JSON.parse(String(message.data));
+    seen.push(type);
+    if (type === 'connected') setTimeout(() => fs.appendFileSync('main.js', ';console.log("edited");'), 200);
+    if (type === 'full-reload' || type === 'update') { ws.close(); resolve(seen.join(' ')); }
+  };
+});
+console.log('hmr', reload);
+console.log('/main.js', await get('/main.js'));
+await server.close();
+`;
+
 type Digests = Record<string, { readonly sha256: string; readonly size: number }>;
 
 function hostDigests(dir: string, relative = ""): Digests {
@@ -85,6 +117,26 @@ if (present.length > 0) {
       assert.deepEqual(ours, expected, "every emitted file equals host Node's");
       const files = Object.keys(expected).length;
       check(`${project.name}: vite build in ${run.ms.toFixed(0)} ms emits ${files} files byte for byte as host Node with the wasm binding: ${Object.keys(expected).sort().join(", ")}`);
+
+      if (project === PROJECTS[0]) {
+        await page.evaluate(([file, text]) => window.vk.write(file, text, "entries"), [`${mount}/dev-probe.mjs`, DEV_PROBE] as const);
+        const dev = await runNode(page, ["-r", STANDINS, "dev-probe.mjs"], { cwd: mount });
+        assert.deepEqual(dev.status, { kind: "exited", code: 0 }, `vite dev server in Chrome:\n${dev.stdout}${dev.stderr}`);
+        assert.equal(
+          dev.stdout,
+          [
+            "http://127.0.0.1:5173/",
+            "/ 200 text/html original",
+            "/main.js 200 text/javascript original",
+            "/@vite/client 200 text/javascript original",
+            "hmr connected full-reload",
+            "/main.js 200 text/javascript edited",
+            ""
+          ].join("\n"),
+          "the dev server serves, transforms, and reloads over its HMR WebSocket after an edit"
+        );
+        check(`${project.name}: vite's dev server listens, serves /, /main.js, and /@vite/client, and an edit to main.js reaches its HMR socket as full-reload (${dev.ms.toFixed(0)} ms)`);
+      }
     }
   } finally {
     await session.close();
