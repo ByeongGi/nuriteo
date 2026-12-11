@@ -42,9 +42,23 @@ async function timeOpening(page: Page): Promise<Opening> {
 
 type Memory = { readonly page: number; readonly kernelWorker: number; readonly processWorkers: number; readonly moduleHelper: number; readonly other: number; readonly kernelHeap: number };
 
+/**
+ * Idle memory of the page and of the kernel's frame. With the kernel on a runtime origin its
+ * workers live in another site's process, which the page's own measurement cannot attribute, so
+ * the frame is measured from inside and both are summed.
+ */
 async function idleMemory(page: Page): Promise<Memory> {
   await page.waitForTimeout(3_000);
-  return page.evaluate(async () => {
+  const runtime = page.frames().find((frame) => frame.url().includes("/kernel-runtime/frame.html"));
+  const inFrame = runtime === undefined ? undefined : await runtime.evaluate(measure);
+  const inPage = await page.evaluate(measure);
+  const kernelHeap = (await page.evaluate(async () => window.__kernelJourney.kernel?.workbench?.kernelHeapBytes())) ?? 0;
+  const add = (key: keyof Omit<Memory, "kernelHeap">) => inPage[key] + (inFrame?.[key] ?? 0);
+  return { page: inPage.page, kernelWorker: add("kernelWorker"), processWorkers: add("processWorkers"), moduleHelper: add("moduleHelper"), other: add("other") + (inFrame?.page ?? 0), kernelHeap };
+}
+
+function measure(): Promise<Omit<Memory, "kernelHeap">> {
+  return (async () => {
     type Breakdown = { bytes: number; attribution: { url: string; scope: string }[] };
     const measured = (await (performance as unknown as { measureUserAgentSpecificMemory(): Promise<{ breakdown: Breakdown[] }> }).measureUserAgentSpecificMemory()).breakdown;
     const sum = (test: (url: string, scope: string) => boolean) => measured.filter((entry) => entry.attribution.some((owner) => test(owner.url, owner.scope))).reduce((total, entry) => total + entry.bytes, 0);
@@ -53,8 +67,39 @@ async function idleMemory(page: Page): Promise<Memory> {
     const moduleHelper = sum((url) => url.includes("/module-helper.js"));
     const page = sum((_url, scope) => scope === "Window");
     const all = measured.reduce((total, entry) => total + entry.bytes, 0);
-    return { page, kernelWorker, processWorkers, moduleHelper, other: all - page - kernelWorker - processWorkers - moduleHelper, kernelHeap: (await window.__kernelJourney.kernel?.workbench?.kernelHeapBytes()) ?? 0 };
-  });
+    return { page, kernelWorker, processWorkers, moduleHelper, other: all - page - kernelWorker - processWorkers - moduleHelper };
+  })();
+}
+
+/** Key down in xterm's textarea to the echoed character painted in its rows, per keystroke. */
+async function echoLatencies(page: Page, count = 20): Promise<number[]> {
+  await followTerminal(page);
+  await page.locator('[data-terminal-backend="kernel"] .xterm-helper-textarea').focus();
+  const samples: number[] = [];
+  for (let index = 0; index < count; index += 1) {
+    const char = "abcdefghijklmnopqrstuvwxyz"[index % 26] ?? "a";
+    const waiting = page.evaluate(
+      (expected) =>
+        new Promise<number>((resolve) => {
+          const rows = document.querySelector('[data-terminal-backend="kernel"] .xterm-rows');
+          const textarea = document.querySelector<HTMLTextAreaElement>('[data-terminal-backend="kernel"] .xterm-helper-textarea');
+          const before = (rows?.textContent ?? "").split(expected).length;
+          let down = 0;
+          textarea?.addEventListener("keydown", () => { down = performance.now(); }, { once: true, capture: true });
+          const tick = () => {
+            if (down > 0 && (rows?.textContent ?? "").split(expected).length > before) requestAnimationFrame(() => resolve(performance.now() - down));
+            else requestAnimationFrame(tick);
+          };
+          tick();
+        }),
+      char
+    );
+    await page.waitForTimeout(30);
+    await page.keyboard.press(char);
+    samples.push(await waiting);
+  }
+  await page.keyboard.press("Control+U");
+  return samples;
 }
 
 const mb = (bytes: number) => bytes / 1e6;
@@ -64,6 +109,7 @@ const cold: Opening[] = [];
 const reloaded: Opening[] = [];
 const memory: Memory[] = [];
 const builds: number[] = [];
+const echoes: number[] = [];
 const hasVite = fs.existsSync(path.join(VITE_PROJECT, "node_modules/@rolldown/binding-wasm32-wasi/package.json"));
 try {
   for (let run = 0; run < RUNS; run += 1) {
@@ -78,6 +124,7 @@ try {
       await page.evaluate(() => window.__kernelJourney.kernel?.workbench?.sync());
       await page.reload();
       reloaded.push(await timeOpening(page));
+      echoes.push(...(await echoLatencies(page)));
       if (hasVite) {
         await followTerminal(page);
         await seed(page, path.join(VITE_PROJECT, "node_modules"), "/workspace/node_modules");
@@ -100,4 +147,5 @@ console.log(`terminal open to first prompt, after reload: ${summarize(reloaded.m
 for (const key of ["page", "kernelWorker", "processWorkers", "moduleHelper", "other", "kernelHeap"] as const) {
   console.log(`idle memory ${key}: ${summarize(memory.map((sample) => mb(sample[key])), "MB")}`);
 }
+console.log(`keystroke to echo painted: ${summarize(echoes)}`);
 if (builds.length > 0) console.log(`vite build, Enter to prompt: ${summarize(builds)}`);

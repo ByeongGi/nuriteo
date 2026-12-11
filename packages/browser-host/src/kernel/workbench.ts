@@ -13,7 +13,7 @@ import { startModuleService } from "../../../module-loader/src/helper/service.ts
 import type { ModuleService } from "../../../module-loader/src/helper/service.ts";
 import type { FsChange } from "../../../module-loader/src/resolver/resolver.ts";
 import { KernelBootError } from "./kernel-module.ts";
-import type { BootFailure } from "./kernel-module.ts";
+import type { BootFailure, PortEvent } from "./kernel-module.ts";
 import { KernelTerminal } from "./kernel-terminal.ts";
 import type { TerminalOptions } from "./kernel-terminal.ts";
 import { KernelWorkerClient } from "./kernel-worker-client.ts";
@@ -22,6 +22,7 @@ import type { StorageConfig } from "./kernel-worker-protocol.ts";
 export { KernelTerminal } from "./kernel-terminal.ts";
 export type { TerminalOptions, TerminalSize } from "./kernel-terminal.ts";
 export type { WaitStatus } from "../../../protocol/src/sys/index.ts";
+export type { PortEvent } from "./kernel-module.ts";
 
 const { at: AT, open: O, mode: MODE, inotify: IN } = SYSCALL_FLAGS;
 
@@ -126,7 +127,7 @@ export class KernelWorkbench {
     const { assets } = options;
     const worker = new Worker(assets.kernelWorker, { type: "module", name: "nuriteo-kernel" });
     const client = new KernelWorkerClient({
-      postMessage: (command) => worker.postMessage(command),
+      postMessage: (command, transfer = []) => worker.postMessage(command, transfer),
       onMessage: (listener) => worker.addEventListener("message", (event) => listener(event.data))
     });
     const died = Promise.race([client.died, workerFailure(worker)]);
@@ -331,9 +332,24 @@ export class KernelWorkbench {
     return this.#client.watch(path, IN.IN_CREATE | IN.IN_DELETE | IN.IN_MOVED_FROM | IN.IN_MOVED_TO, () => onChange());
   }
 
+  /** Calls `listener` whenever a guest TCP listener starts or stops; returns the function that stops listening. */
+  onPortEvent(listener: (event: PortEvent) => void): () => void {
+    return this.#client.onPortEvent(listener);
+  }
+
+  /** A kernel net control port (`net/connection.ts`) that sees and reaches guest port `only` alone. */
+  netPort(only: number): Promise<MessagePort> {
+    return this.#client.netPort(only);
+  }
+
   /** The module service caches resolutions until it is told a directory's entries or a package.json changed. */
   invalidateModules(change: FsChange): void {
     this.#parts.modules?.invalidate(change);
+  }
+
+  /** `kill(pid, sig)` from the page's own process, as a person stopping a server from a ports list does. */
+  async signal(pid: number, sig: number): Promise<void> {
+    await this.#sys.kill(pid, sig);
   }
 
   /** Memory the kernel's wasm heap holds now. */

@@ -7,6 +7,9 @@
   "exports": {
     ".": "./src/index.ts",
     "./kernel": "./src/kernel/workbench.ts",
+    "./preview/protocol": "./src/preview/protocol.ts",
+    "./preview/client": "./src/preview/client.ts",
+    "./preview/service-worker": "./src/preview/service-worker.ts",
     "./process": "./src/process/index.ts",
     "./redaction": "./src/observability/support-bundle.ts",
     "./supervisor": "./src/supervisor.ts"

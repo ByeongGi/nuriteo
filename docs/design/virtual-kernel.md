@@ -806,8 +806,107 @@ packages/sdk/               비동기 클라이언트 위의 공개 API
 - **조각.** `KernelWorkbench`(`packages/browser-host/src/kernel/workbench.ts`)가 커널 워커, OPFS 저장소, 모듈 서비스, 파일 접근, 재귀 감시, PTY 셸을 묶는다. `StudioKernel`(`apps/web/src/runtime/kernel/studio-kernel.ts`)이 Studio 작업 공간과 커널 `/workspace`를 맞춘다.
 - **파일 동기화.** 서로 다른 두 저장소를 쓰는 쪽은 하나다. 열 때 마지막 서버 기준(`/home/user/.local/state/nuriteo/studio-baseline.json`)으로 세 방향 비교를 하고, 둘 다 바뀐 경로는 커널 쪽을 남기고 알린다. 이후 편집기 쪽은 작업 공간 판 번호를 250 ms마다 보고 커널에 쓰고, Enter 직전에도 비운다. 커널 쪽은 inotify로 받아 120 ms 모은 뒤 작업 공간에 쓴다. `node_modules`와 `.git`은 커널에만 있다. 작업 공간이 담지 못하는 파일(이진, 1 MiB 초과, 파일 256개 또는 8 MiB 초과)은 커널에만 남고 알린다.
 - **서비스 워커.** 모듈 서비스 워커는 프로세스 워커 URL(`...process-worker.js?project=<id>`)을 범위로 등록한다. 앱의 `/` 범위 서비스 워커(미리보기)를 바꾸지 않고, 프로젝트마다 범위가 달라 다른 탭의 게스트에게 파일을 주지 않는다.
-- **안전하지 않다.** 게스트 워커가 앱과 같은 출처, 같은 렌더러 프로세스에서 돈다. 지금 막는 것은 두 겹이다. 프로세스 워커의 CSP가 연결을 막고 스크립트를 모듈 서비스 경로로 묶는다. Node 계층이 워커의 웹 API(OPFS, IndexedDB, Cache Storage)를 감춘다. 시험에서 XHR, `fetch`, 프로토타입으로 찾은 OPFS와 IndexedDB와 Cache Storage, 앱 스크립트 가져오기가 모두 거부되었고 BroadcastChannel은 앱 탭에 닿지 않았다(확인, `kernel-terminal-browser.test.ts`). 그러나 Node 계층은 샌드박스로 만든 것이 아니고, 같은 프로세스의 코드는 시간 부채널로 앱의 메모리를 읽을 수 있다(추론). 별도 샌드박스 출처가 필요하다. 바깥 연결 중계가 생기면 앱 출처로 가는 요청과 쿠키를 막아야 한다.
+- **안전하지 않았다(바뀜).** 아래 "샌드박스 출처"가 이 상태를 닫았다. 바꾸기 전에는 게스트 워커가 앱과 같은 출처, 같은 렌더러 프로세스에서 돌았다. 지금 막는 것은 두 겹이다. 프로세스 워커의 CSP가 연결을 막고 스크립트를 모듈 서비스 경로로 묶는다. Node 계층이 워커의 웹 API(OPFS, IndexedDB, Cache Storage)를 감춘다. 시험에서 XHR, `fetch`, 프로토타입으로 찾은 OPFS와 IndexedDB와 Cache Storage, 앱 스크립트 가져오기가 모두 거부되었고 BroadcastChannel은 앱 탭에 닿지 않았다(확인, `kernel-terminal-browser.test.ts`). 그러나 Node 계층은 샌드박스로 만든 것이 아니고, 같은 프로세스의 코드는 시간 부채널로 앱의 메모리를 읽을 수 있다(추론). 별도 샌드박스 출처가 필요하다. 바깥 연결 중계가 생기면 앱 출처로 가는 요청과 쿠키를 막아야 한다.
 - **미리보기 자리.** 커널 포트로 미리보기를 붙이는 일은 `vk/preview`가 한다. 붙일 자리는 `StudioKernel.workbench`(커널 클라이언트)와 Studio의 `startPreview`다.
+
+#### 샌드박스 출처 (설계, vk/sandbox)
+
+위의 "안전하지 않다"를 닫는다. 커널 전체를 앱과 다른 사이트의 출처로 옮긴다. 같은 출처 호스팅은 지운다. 스위치는 그대로 `NURITEO_VIRTUAL_KERNEL=1`이다.
+
+**배치.**
+
+| 조각 | 도는 곳 | 이유 |
+|---|---|---|
+| Studio, 편집기, 작업 공간, `StudioKernel`의 동기화 | 앱 출처의 페이지 | 세션 쿠키와 API를 쓰는 쪽은 여기뿐이다 |
+| 커널 워커, 프로세스 워커, 모듈 서비스 워커와 도우미, OPFS 저장소 | 런타임 출처의 보이지 않는 iframe | 게스트 코드가 닿는 모든 것을 앱과 다른 사이트에 둔다 |
+| 미리보기 문서와 미리보기 서비스 워커 | 포트마다 서명된 미리보기 출처의 iframe | 게스트가 만든 페이지는 그 포트 하나만 본다 |
+
+**런타임 출처.** `k-<42자 base32>.<NURITEO_RUNTIME_BASE_DOMAIN>`이다. 사용자와 프로젝트마다 하나이고 바뀌지 않는다. 바뀌면 OPFS에 저장한 파일을 잃기 때문이다. 그래서 미리보기 바인딩처럼 만료나 난수를 이름에 넣지 않는다.
+
+- **이름.** `id`는 HMAC-SHA256(키, `nuriteo/kernel-runtime/v1\0` ‖ 사용자 ID ‖ `\0` ‖ 프로젝트 ID)의 앞 16바이트다. `mac`은 HMAC-SHA256(키, `nuriteo/kernel-runtime-host/v1\0` ‖ `id`)의 앞 10바이트다. 이름표는 `k-` ‖ base32(`id` ‖ `mac`)다. 키는 미리보기 서명 키(`NURITEO_PREVIEW_SIGNING_KEY_FILE`)를 쓰고 접두어로 용도를 가른다. 미리보기 바인딩의 서명 입력(16바이트 ‖ 포트 2바이트)과 길이와 접두어가 달라 서로 대신할 수 없다.
+- **누가 만드나.** Studio 페이지의 서버 컴포넌트다. 이미 세션으로 프로젝트를 읽었고(`loadProjectContext`) 현재 사용자를 API에서 받는다. 브라우저는 이름만 받는다.
+- **누가 확인하나.** 미들웨어가 이름표의 `mac`을 확인한다. 틀리면 404다. 사용자와 프로젝트는 이름에 드러나지 않는다(DNS 질의에 남지 않는다).
+- **바인딩이 강제하지 않는 것.** 이름은 비밀이 아니어도 된다. 런타임 문서는 `frame-ancestors <앱 출처>`라서 앱 페이지만 넣을 수 있다. 앱 밖의 최상위로 열거나 다른 사이트가 넣으면 저장소 분할 열쇠가 달라 그 프로젝트의 OPFS가 보이지 않는다(아래 증거).
+- **사이트.** 런타임 도메인은 앱과 다른 사이트여야 한다. 출처만 다르면 SameSite 쿠키, 저장소 분할, Chrome의 사이트 격리가 앱과 같은 묶음으로 본다. 설정은 앱 호스트와 같거나, 그 하위이거나, 마지막 두 이름표가 같으면 거절한다. 등록 가능 도메인을 보수적으로 어림한 규칙이다. `co.uk` 같은 다단 접미사에서는 다른 사이트도 거절할 수 있지만, 같은 사이트를 받아들이지는 않는다.
+
+**앱과 프레임 사이의 프로토콜.** 처음 한 번만 창 메시지를 쓴다. 이후는 `MessagePort` 하나로 주고받는다. 양쪽이 경계에서 모든 메시지를 해석한다. 앱은 프레임을 믿지 않는다. 프레임이 탈출한 게스트에게 넘어갔다고 가정한다.
+
+1. 프레임이 부모에게 `{kind: "vk-runtime-ready", version: 1}`를 보낸다. 대상 출처는 `?app=`이고, `location.ancestorOrigins[0]`과 같아야 한다. 부모가 없으면(최상위) 부팅하지 않는다.
+2. 앱은 `event.source`가 자기 iframe이고 `event.origin`이 런타임 출처일 때만 `{kind: "vk-runtime-connect", version: 1}`와 포트를 보낸다. 대상 출처를 런타임 출처로 지정한다. 프레임은 `event.origin`이 앱 출처인 첫 연결 하나만 받는다. ready 전에 보낸 메시지는 사라지므로 앱은 ready를 기다린다.
+3. 포트 위의 요청(앱에서 프레임으로)은 `{id, op, ...}`다. 응답은 `{kind: "reply", id, ok, value | failure}`다.
+
+| op | 인자 | 답 |
+|---|---|---|
+| `boot` | `storage: "persistent" \| "memory"`, `project` | 없음, 또는 `WorkbenchFailure` |
+| `read` | `path` | 바이트 또는 `null` |
+| `write` | `path`, 바이트, `mode?` | 없음 |
+| `mkdir`, `remove` | `path` | 없음 |
+| `symlink` | `target`, `path` | 없음 |
+| `list` | `root` | `{path, kind}[]`, `node_modules`와 `.git`은 건너뜀 |
+| `watch-tree`, `watch-entries` | `root` 또는 `path` | 감시 번호 |
+| `unwatch` | 감시 번호 | 없음 |
+| `invalidate` | `FsChange` | 답 없음 |
+| `terminal-open` | `cols`, `rows`, `cwd`, `env` | 터미널 번호 |
+| `terminal-input`, `terminal-resize` | 터미널 번호와 내용 | 답 없음 |
+| `terminal-close` | 터미널 번호 | 없음 |
+| `net` | 게스트 포트 하나 | 그 포트에만 묶인 커널 넷 포트(옮겨짐) |
+| `sync`, `stats`, `panic`, `close` | 없음 | 커밋, 측정값, 오류 주입, 종료 |
+
+4. 프레임이 먼저 보내는 사건은 다섯 가지다. `output {terminal, bytes}`, `exit {terminal, status}`, `changed {watch, path?}`, `port {listening, addr}`, `died {message}`.
+5. 앱 쪽 해석 규칙. 경로는 길이 4096 이하에 `..`, 빈 조각, NUL이 없어야 한다. 바이트는 `Uint8Array`이고 크기 상한이 있다(출력 조각 1 MiB, 파일 64 MiB). 번호는 앱이 연 것이어야 한다. 어긋난 메시지는 버리고 센다. 앱은 프레임에 쿠키, CSRF 토큰, 세션 정보를 주지 않는다. 주는 것은 프로젝트 파일, 터미널 입력, 창 크기뿐이다.
+
+**교차 출처 격리와 저장소.** 앱 페이지는 이미 COOP `same-origin`, COEP `require-corp`다. iframe은 `allow="cross-origin-isolated"`와 `sandbox="allow-scripts allow-same-origin"`을 단다. `sandbox`는 최상위 탐색, 팝업, 폼을 막는다. 프레임과 워커 문서는 COEP `require-corp`, CORP `cross-origin`으로 응답한다. `credentialless` iframe은 쓰지 않는다. 그 iframe은 일회용 저장소 분할을 받아 OPFS가 페이지와 함께 사라진다(추론, 사양). 이 프로젝트는 응답 헤더를 직접 정하므로 필요도 없다.
+
+Chrome 158 실험 결과(확인, 원형 서버, 앱 `127.0.0.1`, 런타임 `k-….runtime.localhost`):
+- `crossOriginIsolated`는 프레임과 그 워커에서 `true`다. `SharedArrayBuffer`가 있다. 워커에서 OPFS `createSyncAccessHandle`이 된다. 프레임에서 서비스 워커를 등록할 수 있다. `sandbox`가 있어도 같다.
+- 프레임이 앱에 보낸 요청은 `Sec-Fetch-Site: cross-site`이고 `SameSite=Lax` 쿠키가 실리지 않는다. 응답은 앱의 CORP `same-origin` 때문에 읽히지 않는다.
+- Chrome 기본값(저장소 분할 켜짐)에서 프레임의 저장소 열쇠는 (앱 사이트, 런타임 출처)다. 같은 프로필에서 브라우저를 다시 켜도 OPFS 값이 남는다(1, 2, 3으로 증가). 같은 런타임 출처를 최상위로 열면 다른 저장소다(1부터). 다른 프로젝트의 런타임 출처도 다른 저장소다.
+- 서드파티 쿠키를 막은 프로필에서도 분할된 OPFS, localStorage, 서비스 워커가 동작하고 남는다. 쿠키만 막힌다.
+- 비공개 창(기록 없는 컨텍스트)에서는 같은 컨텍스트 안에서만 남는다. 컨텍스트를 닫으면 사라진다.
+- **함정.** Playwright는 `ThirdPartyStoragePartitioning`을 끈다. 끈 상태에서 서드파티 쿠키를 막으면 프레임의 OPFS가 `SecurityError`, 서비스 워커 등록이 거부된다. 실제 사용자 브라우저와 다르므로 시험 하네스는 이 기능을 다시 켠다.
+- 결론. 분할은 오히려 원하는 성질이다. 프로젝트 저장소는 앱 페이지 아래에서만 열린다. Storage Access API나 최상위 팝업은 필요 없다.
+
+**런타임 출처가 제공하는 것.** 같은 Next 앱이 호스트 이름으로 나눠 제공한다(미리보기 호스트와 같은 방식). 정적 버킷으로 옮기려면 아래 헤더를 그대로 붙이면 된다.
+
+| 경로 | 헤더 |
+|---|---|
+| `/kernel-runtime/frame.html` | CSP `default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; worker-src 'self'; frame-ancestors <앱 출처>; base-uri 'none'`, `no-store` |
+| `/kernel-runtime/manifest.json` | `no-store` |
+| `/kernel-runtime/<revision>/*` | `immutable`. `module-sw.js`만 `no-cache` |
+| `/kernel-runtime/<revision>/process-worker.js` | CSP `default-src 'none'; script-src 'self' data: 'unsafe-eval' 'wasm-unsafe-eval'; connect-src 'none'` |
+
+모두 COEP `require-corp`, CORP `cross-origin`이다. 프로세스 워커의 CSP는 이제 `'self'`라서 요청의 `Host`에 기대지 않는다. 그래서 `immutable` 캐시에 다른 호스트의 CSP가 섞일 일이 없다. 런타임 출처에는 앱의 번들도 자격 증명도 없으므로 `'self'`로 넓혀도 잃는 것이 없다. 앱 호스트의 `/kernel-runtime/`은 404다.
+
+**미리보기.** 미리보기 출처는 지금처럼 서명된 `r-<id>-p<port>`이고, 바인딩은 기존 `POST /api/runtime-preview/bindings`가 만든다. 스위치가 켜지면 미들웨어가 미리보기 호스트에서 `/__vk_preview/sw.js`와 `client.js`를 주고, 서비스 워커가 아직 없는 내비게이션에는 부트스트랩 문서를 준다. 서비스 워커는 `servePreview`다.
+
+- **포트 하나.** 미리보기 문서가 앱에 커널 포트를 청하면, 앱은 자기가 만든 미리보기 출처인지 표에서 찾고 그 출처의 포트로 프레임에 `net {port}`를 보낸다. 커널 워커의 `net` 명령은 `only` 포트를 받는다. 그 넷 포트는 그 포트의 리스너에만 연결되고, 그 포트의 포트 사건만 받는다. 그래서 한 미리보기가 같은 프로젝트의 다른 리스너(데이터베이스, 다른 개발 서버)에 닿지 못한다.
+- **HMR.** Vite 자신의 클라이언트가 주입된 WebSocket 덮개를 거쳐 커널 안의 Vite에 붙는다. 편집기의 변경은 `StudioKernel`의 동기화로 커널 파일이 되고 Vite의 감시가 받는다. 그래서 이 경로에서는 `runtime-preview/hmr.js`와 앱의 `hotUpdatePreviews` 다리를 쓰지 않는다.
+- **패널.** 포트 사건이 패널을 움직인다. 리스너가 생기면 그 포트를 보이고, 닫히면 잠시 기다렸다가(다시 시작) 비운다. 같은 페이지 안에서는 포트마다 미리보기 출처를 다시 쓴다. 서비스 워커가 이미 등록되어 있으므로 만료된 바인딩도 내비게이션은 서비스 워커가 받는다.
+
+**위협 모델.** 악성 npm 패키지를 기준으로 쓴다.
+
+| | 바꾸기 전(같은 출처) | 바꾼 뒤(런타임 출처) |
+|---|---|---|
+| 자기 프로젝트 파일 | 읽고 쓴다 | 읽고 쓴다. 동기화로 편집기와 다음 저장에 실린다 |
+| 바깥 네트워크 | CSP가 막음, 중계 정책을 따름 | 같음 |
+| 앱의 세션 쿠키, API | Node 계층이 뚫리면 CSP 한 겹 | 다른 사이트라 쿠키가 없고, CORP와 CORS가 응답을 막는다 |
+| 앱의 localStorage, IndexedDB, OPFS, Cache Storage | Node 계층이 감출 뿐 같은 출처 | 다른 출처이고 다른 분할이다 |
+| 다른 프로젝트의 파일 | 같은 출처 OPFS 안의 다른 디렉터리 | 다른 출처의 저장소 |
+| 앱 탭, BroadcastChannel, 앱 문서 | 같은 출처라 닿을 수 있음 | 앱에는 위의 프로토콜로만 말한다 |
+| 시간 부채널로 앱 메모리 읽기 | 같은 렌더러 프로세스 | 다른 사이트라 사이트 격리로 다른 프로세스다(아래에서 확인) |
+
+- **Node 계층을 완전히 뚫으면.** 런타임 출처 하나를 얻는다. 그 프로젝트의 파일, 그 프로젝트의 커널, 그 프로젝트의 프로토콜 포트다. 프로토콜로 앱에 보낼 수 있는 것은 파일 내용, 터미널 출력, 포트 사건뿐이고 앱이 해석해서 받는다.
+- **남는 위험.** 같은 런타임 도메인 아래의 프로젝트들은 운영 도메인에서 같은 사이트라 한 렌더러 프로세스를 나눌 수 있다. 저장소는 출처마다 따로지만 시간 부채널은 막지 못한다. 도메인을 Public Suffix List에 올리면 프로젝트마다 다른 사이트가 된다. 개발용 `*.localhost`는 이미 이름마다 다른 사이트다(추론, Chrome의 등록 도메인 규칙). 탭의 CPU와 메모리를 다 쓰는 서비스 거부는 막지 않는다. 바깥 연결 중계의 남용은 중계 정책 몫이다(`vk/npm`). 미리보기 출처는 자기 포트에만 닿는다.
+- **임베더의 몫.** 런타임 도메인의 와일드카드 DNS와 TLS, 앱과 다른 사이트인 도메인 선택, 서명 키 보관, CSP와 COEP를 지우지 않는 프록시다.
+
+**서버가 더할 것.** 이름을 만드는 데는 Rust 서버의 변경이 필요 없다. 서명은 Next가 하고, 접근 확인은 이미 하는 `getProject` 호출이다. 운영에서는 다음이 필요하다. 설정 스키마가 `NURITEO_RUNTIME_BASE_DOMAIN`을 받아 앱과 같은 사이트를 거절해야 한다(미리보기 도메인을 검사하는 `crates/nuriteo-server/src/config/load.rs`와 같은 자리). Helm과 compose의 인그레스가 `*.<런타임 도메인>`의 TLS와 규칙을 가져야 한다. 시험 환경은 `*.localhost`와 시험용 키로 이를 대신한다.
+
+**구현한 것 (vk/sandbox).**
+
+- **조각.** `apps/web/src/runtime/kernel/`의 `runtime-origin.ts`(설정, 이름표, 헤더), `kernel-frame-protocol.ts`(메시지와 양쪽 해석기), `kernel-frame.ts`(앱 쪽 `FramedWorkbench`), `kernel-frame-main.ts`(프레임 쪽, `kernel-frame.js`로 묶음), `kernel-preview-origin.ts`, `kernel-preview-state.ts`(창의 상태 기계), `preview-worker-main.ts`와 `preview-client-main.ts`(미리보기 출처의 서비스 워커와 클라이언트)다. 창은 `apps/web/src/projects/studio/_components/studio-kernel-preview.tsx`가 움직인다.
+- **설계와 달라진 것.** 프레임 문서의 CSP가 `connect-src 'self'`라서, 탈출한 프레임은 앱으로 `fetch`조차 못 한다(no-cors 포함). 앱으로 요청을 보내는 유일한 길은 자기 자신을 앱 URL로 탐색시키는 것이고, 그 요청에도 세션 쿠키가 실리지 않는다(확인, `kernel-sandbox-browser.test.ts`). `localhost` 앱과 `*.runtime.localhost`는 Chrome에서 서로 다른 사이트다(확인, `Sec-Fetch-Site: cross-site`).
+- **함정.** 커널 워커에 보내는 메시지의 옮김 목록을 `KernelWorkbench.open`이 버리고 있었다. `netPort`가 `DataCloneError`로 실패했다. 고쳤다. 실행 중인 게스트의 프로세스 워커는 `Atomics.wait`에 멈춰 있어 개발자 도구가 그 안에서 코드를 돌리지 못한다. 탈출 시험은 다음 게스트를 기다리는 워커(같은 출처, 같은 CSP, 같은 전역)를 쓴다.
+- **스위치가 켜졌을 때 바뀌는 것.** 출시된 런타임이 작업 공간을 열 때 스스로 미리보기를 시작하던 것을 멈춘다. 미리보기 창은 커널이 맡는다. 실행 버튼은 활성 터미널에 `npm run dev`를 입력한다(`npm`은 `vk/npm`이 넣는다).
 
 ### 단계 3. Node 계층을 커널 위로
 

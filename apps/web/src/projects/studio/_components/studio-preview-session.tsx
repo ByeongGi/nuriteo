@@ -16,6 +16,7 @@ import { hotUpdatePreviewBridges } from "#src/runtime/preview-hot-update.ts";
 import { createPreviewWindowUrl } from "#src/runtime/preview-origin-contract.ts";
 import type { RuntimeAdapter } from "#src/runtime/runtime-adapter.ts";
 import { createSubdomainPreviewBridge } from "#src/runtime/subdomain-preview-bridge.ts";
+import type { KernelPreviewPane } from "#src/runtime/kernel/kernel-preview-state.ts";
 import type { PreviewChangeKind, SubdomainPreviewBridge } from "#src/runtime/subdomain-preview-bridge.ts";
 
 export function useStudioPreview(session: StudioShellSession): void {
@@ -414,10 +415,11 @@ export function useStudioPreview(session: StudioShellSession): void {
 }
 
 function PreviewPlaceholder({ session }: { readonly session: StudioShellSession }) {
-  const { css, isRunningPreview, previewConfiguration, runtime } = session;
+  const { css, isRunningPreview, kernelPreview, previewConfiguration, runtime } = session;
   if (previewConfiguration.status === "disabled") {
     return <div className={css.empty()} role="status"><strong>미리보기를 사용할 수 없습니다.</strong><p>{previewConfiguration.message} 동일 출처 미리보기는 보안을 위해 비활성화되어 있습니다.</p></div>;
   }
+  if (kernelPreview !== undefined) return <KernelPreviewPlaceholder className={css.empty()} pane={kernelPreview.pane} />;
   if (isRunningPreview) {
     return <div className={css.empty()} role="status"><strong>미리보기를 준비하고 있습니다</strong><p>의존성을 설치하고 개발 서버를 시작하는 중입니다. 진행 상황은 하단 터미널에 나옵니다.</p></div>;
   }
@@ -425,6 +427,19 @@ function PreviewPlaceholder({ session }: { readonly session: StudioShellSession 
     return <div className={css.empty()} role="status"><strong>미리보기에 연결하고 있습니다</strong><p>연결되지 않으면 위의 실행 버튼을 다시 누르세요.</p></div>;
   }
   return <div className={css.empty()}><strong>미리보기가 꺼져 있습니다</strong><p>위의 실행 버튼을 누르면 의존성을 설치하고 개발 서버를 시작합니다.</p></div>;
+}
+
+function KernelPreviewPlaceholder({ className, pane }: { readonly className: string; readonly pane: KernelPreviewPane }) {
+  switch (pane.status) {
+    case "connecting":
+      return <div className={className} role="status"><strong>미리보기에 연결하고 있습니다</strong><p>포트 {pane.port}의 개발 서버에 연결하는 중입니다.</p></div>;
+    case "stopped":
+      return <div className={className} role="status"><strong>개발 서버가 중지되었습니다</strong><p>포트 {pane.port}에서 실행 중인 서버가 없습니다. 터미널에서 개발 서버를 다시 실행하면 미리보기가 돌아옵니다.</p></div>;
+    case "failed":
+      return <div className={className} role="alert"><strong>미리보기를 열지 못했습니다</strong><p>포트 {pane.port}의 미리보기 주소를 만들지 못했습니다. 개발 서버를 다시 실행하면 다시 시도합니다.</p></div>;
+    default:
+      return <div className={className} role="status"><strong>실행 중인 개발 서버가 없습니다</strong><p>터미널에서 개발 서버를 실행하면(예: npm run dev) 여기에 미리보기가 나옵니다.</p></div>;
+  }
 }
 
 export function StudioPreviewPanel({ session }: { readonly session: StudioShellSession }) {
@@ -436,6 +451,7 @@ export function StudioPreviewPanel({ session }: { readonly session: StudioShellS
     hasIsolatedPreview,
     isRunningPreview,
     isolatedPreviewUrl,
+    kernelPreview,
     movePreview,
     openPreviewWindow,
     previewAddress,
@@ -480,6 +496,12 @@ export function StudioPreviewPanel({ session }: { readonly session: StudioShellS
         {hasIsolatedPreview && (
           <div className={css.previewFrame()}>
             <iframe className="block size-full border-0 bg-white" ref={attachPreviewFrame} title={`${project.name} 미리보기`} src={isolatedPreviewUrl} sandbox="allow-scripts allow-same-origin" allow="cross-origin-isolated" referrerPolicy="no-referrer" />
+            {kernelPreview?.pane.status === "restarting" && (
+              <div className={css.previewStopped()} role="status">
+                <strong>개발 서버가 다시 시작되는 중입니다</strong>
+                <p>포트 {kernelPreview.pane.port}의 서버가 잠시 멈췄습니다. 곧 돌아오지 않으면 미리보기를 비웁니다.</p>
+              </div>
+            )}
             {previewRefreshFailed && (
               <div className={css.previewStopped()} role="alert">
                 <strong>개발 서버가 중지되었습니다.</strong>
@@ -526,8 +548,26 @@ export function StudioPreviewConsoleActions({ session }: { readonly session: Stu
 }
 
 export function StudioPreviewPorts({ session }: { readonly session: StudioShellSession }) {
-  const { bottomPanel, css, openPreviewWindow, runtime, stopPreviewPort } = session;
+  const { bottomPanel, css, kernelPreview, openKernelPreviewWindow, openPreviewWindow, runtime, stopPreviewPort } = session;
   if (bottomPanel !== "ports") return null;
+  if (kernelPreview !== undefined) {
+    if (kernelPreview.ports.length === 0) return <div className={css.panelBody()}><p className={css.panelEmpty()}>열린 개발 서버 포트가 없습니다.</p></div>;
+    return (
+      <div className={css.panelBody()}>
+        <ul className={css.runtimeList()} aria-label="열린 포트">
+          {kernelPreview.ports.map((port) => (
+            <li key={port}>
+              <div className="grid min-w-0"><strong>개발 서버 · localhost:{port}</strong><span>켜짐</span></div>
+              <div className="flex shrink-0 gap-1">
+                <Button className={css.runtimeAction()} type="button" size="sm" variant="ghost" onClick={() => openKernelPreviewWindow(port)}>브라우저에서 열기</Button>
+                <Button className={css.runtimeAction()} type="button" size="sm" aria-label={`포트 ${port} 중지`} onClick={() => void stopPreviewPort(port)}>중지</Button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      </div>
+    );
+  }
   if (runtime.ports.length === 0) return <div className={css.panelBody()}><p className={css.panelEmpty()}>열린 개발 서버 포트가 없습니다.</p></div>;
   return (
     <div className={css.panelBody()}>

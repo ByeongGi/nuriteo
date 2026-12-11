@@ -484,7 +484,7 @@ function randomNonce(): string {
   return btoa(String.fromCharCode(...value)).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
 }
 
-async function issueProjectBinding(
+export async function issueProjectBinding(
   options: {
     configuration: EnabledPreviewOriginConfiguration;
     ownerId: string;

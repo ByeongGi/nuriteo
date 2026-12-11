@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 
-import { MODULE_PREFIXES } from "../../../../packages/module-loader/src/service-worker/endpoint.ts";
-import { kernelRuntimeHeaders, parseKernelRuntimeManifest, processWorkerCsp } from "../../src/runtime/kernel/kernel-runtime-assets.ts";
+import { kernelRuntimeHeaders, parseKernelRuntimeManifest, PROCESS_WORKER_CSP } from "../../src/runtime/kernel/kernel-runtime-assets.ts";
 import { asText, decodeBaseline, encodeBaseline, isSyncedPath, reconcile } from "../../src/runtime/kernel/workspace-sync.ts";
 
 const map = (entries: Record<string, string>) => new Map(Object.entries(entries));
@@ -41,17 +40,15 @@ assert.deepEqual(decodeBaseline(new TextEncoder().encode("not json")), new Map()
 assert.deepEqual(decodeBaseline(null), new Map());
 
 const revision = "a".repeat(64);
-const origin = "https://studio.example";
-assert.deepEqual(kernelRuntimeHeaders("/kernel-runtime/manifest.json", origin), { "Cache-Control": "no-store" });
-assert.equal(kernelRuntimeHeaders(`/kernel-runtime/${revision}/process-worker.js`, origin)?.["Content-Security-Policy"], processWorkerCsp(origin));
-assert.equal(kernelRuntimeHeaders(`/kernel-runtime/${revision}/kernel-worker.js`, origin)?.["Content-Security-Policy"], undefined, "only guest code is restricted");
-assert.equal(kernelRuntimeHeaders(`/kernel-runtime/${revision}/module-sw.js`, origin)?.["Cache-Control"], "no-cache");
-assert.equal(kernelRuntimeHeaders("/runtime/manifest.json", origin), undefined, "the shipped runtime's paths are untouched");
-assert.equal(kernelRuntimeHeaders(`/kernel-runtime/${revision}/../secret`, origin), undefined);
-const cspWords = processWorkerCsp(origin).split(/[\s;]+/u);
-for (const prefix of MODULE_PREFIXES) assert.ok(cspWords.includes(`${origin}${prefix}`), `the process worker may load ${prefix}`);
-assert.match(processWorkerCsp(origin), /connect-src 'none'/u);
-assert.equal(processWorkerCsp(origin).split(" ").filter((word) => word.startsWith(origin)).length, MODULE_PREFIXES.length, "every module path and no other path on the origin");
+assert.deepEqual(kernelRuntimeHeaders("/kernel-runtime/manifest.json"), { "Cache-Control": "no-store" });
+assert.equal(kernelRuntimeHeaders(`/kernel-runtime/${revision}/process-worker.js`)?.["Content-Security-Policy"], PROCESS_WORKER_CSP);
+assert.equal(kernelRuntimeHeaders(`/kernel-runtime/${revision}/kernel-worker.js`)?.["Content-Security-Policy"], undefined, "only guest code is restricted");
+assert.equal(kernelRuntimeHeaders(`/kernel-runtime/${revision}/module-sw.js`)?.["Cache-Control"], "no-cache");
+assert.equal(kernelRuntimeHeaders("/runtime/manifest.json"), undefined, "the shipped runtime's paths are untouched");
+assert.equal(kernelRuntimeHeaders(`/kernel-runtime/${revision}/../secret`), undefined);
+assert.match(PROCESS_WORKER_CSP, /connect-src 'none'/u);
+assert.match(PROCESS_WORKER_CSP, /script-src 'self' data: /u);
+assert.doesNotMatch(PROCESS_WORKER_CSP, /https?:/u, "the policy names no host, so it is the same for every runtime origin");
 
 assert.equal(parseKernelRuntimeManifest({ schemaVersion: 1, revision, files: [], programs: ["/bin/sh"] })?.revision, revision);
 assert.equal(parseKernelRuntimeManifest({ schemaVersion: 1, revision: "nope", files: [], programs: [] }), null);

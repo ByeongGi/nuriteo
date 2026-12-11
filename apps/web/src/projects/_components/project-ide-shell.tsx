@@ -32,6 +32,7 @@ import { StudioPreviewConsole, StudioPreviewConsoleActions, StudioPreviewPanel, 
 import { StudioNotices, StudioWorkspaceRecovery, bindStudioServerSave } from "@/projects/studio/_components/studio-server-save.tsx";
 import { StudioTerminalDock, bindStudioTerminal } from "@/projects/studio/_components/studio-terminal-session.tsx";
 import { useStudioKernel } from "@/projects/studio/_components/studio-kernel-terminal.tsx";
+import { useKernelPreview } from "@/projects/studio/_components/studio-kernel-preview.tsx";
 import type { VirtualKernelConfiguration } from "@/projects/studio/_components/studio-kernel-terminal.tsx";
 import type { StudioKernel } from "#src/runtime/kernel/studio-kernel.ts";
 import { StudioWorkspaceStart, bindStudioWorkspace } from "@/projects/studio/_components/studio-workspace-session.tsx";
@@ -404,6 +405,7 @@ export function ProjectIdeShell({ assetRevision, onProjectCommit, onProjectReloa
   bindStudioServerSave(session);
   bindStudioWorkspace(session);
   session.kernel = useStudioKernel(session);
+  useKernelPreview(session);
 
   function startWorkspace(): Promise<void> {
     return session.startWorkspace();

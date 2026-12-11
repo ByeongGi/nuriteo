@@ -172,11 +172,11 @@ export class KernelWorkerClient {
   /**
    * A control port for the inbound network service: wrap it in `KernelNetClient` (`net/connection.ts`)
    * to connect to guest listeners. Transfer it to a service worker or another frame as needed;
-   * each call makes an independent port.
+   * each call makes an independent port. With `only`, the port sees and reaches that guest port alone.
    */
-  async netPort(): Promise<MessagePort> {
+  async netPort(only?: number): Promise<MessagePort> {
     const channel = new MessageChannel();
-    await this.#request({ kind: "net", port: channel.port2 }, [channel.port2]);
+    await this.#request({ kind: "net", port: channel.port2, ...(only === undefined ? {} : { only }) }, [channel.port2]);
     return channel.port1;
   }
 

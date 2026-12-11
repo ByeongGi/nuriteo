@@ -1,7 +1,10 @@
 // Builds the virtual kernel's runtime assets into public/kernel-runtime/<revision>/ with a
-// manifest, from source every time: the kernel wasm (cargo), Node's lib table and the bundled
-// process worker (packages/node-layer/scripts), and the kernel, module helper and module service
-// workers (esbuild). Nothing here is checked in.
+// manifest and the kernel frame's document, from source every time: the kernel wasm (cargo),
+// Node's lib table and the bundled process worker (packages/node-layer/scripts), and the kernel
+// frame, kernel, module helper and module service workers (esbuild). A runtime origin serves them
+// (src/runtime/kernel/runtime-origin.ts). The preview's service worker and client go to
+// public/__vk_preview/, which preview origins serve (src/runtime/kernel/kernel-preview-origin.ts).
+// Nothing here is checked in.
 //
 //   NURITEO_VIRTUAL_KERNEL=1 node tooling/build-kernel-runtime-assets.ts   build (without the flag: remove)
 //   node tooling/build-kernel-runtime-assets.ts --check                     fail unless the output on disk is what the sources build
@@ -15,16 +18,20 @@ import { build } from "esbuild";
 import { NODE_PATH } from "../../../packages/process-runtime/src/exec.ts";
 import { systemPrograms } from "../../../packages/process-runtime/src/system-programs.ts";
 import { KERNEL_RUNTIME_FILES, parseKernelRuntimeManifest } from "../src/runtime/kernel/kernel-runtime-assets.ts";
+import { RUNTIME_FRAME_PATH } from "../src/runtime/kernel/runtime-origin.ts";
+import { KERNEL_PREVIEW_FILES, KERNEL_PREVIEW_ROOT } from "../src/runtime/kernel/kernel-preview-origin.ts";
 import type { KernelRuntimeManifest } from "../src/runtime/kernel/kernel-runtime-assets.ts";
 
 const webRoot = path.resolve(import.meta.dirname, "..");
 const repositoryRoot = path.resolve(webRoot, "../..");
 const outputRoot = path.join(webRoot, "public/kernel-runtime");
+const previewRoot = path.join(webRoot, "public", KERNEL_PREVIEW_ROOT);
 const check = process.argv.includes("--check");
 const enabled = process.env["NURITEO_VIRTUAL_KERNEL"] === "1";
 
 if (!check && !enabled) {
   fs.rmSync(outputRoot, { force: true, recursive: true });
+  fs.rmSync(previewRoot, { force: true, recursive: true });
   console.log("kernel runtime assets skipped: NURITEO_VIRTUAL_KERNEL is not 1");
   process.exit(0);
 }
@@ -69,7 +76,12 @@ const assets = new Map<string, Uint8Array>([
   [KERNEL_RUNTIME_FILES.nodeLib, read("packages/node-layer/dist/node-lib.bin")],
   [KERNEL_RUNTIME_FILES.nodeNative, read("packages/node-layer/native/node-native.wasm")],
   [KERNEL_RUNTIME_FILES.moduleHelper, await bundle("packages/module-loader/src/helper/helper-worker.ts")],
-  [KERNEL_RUNTIME_FILES.moduleServiceWorker, await bundle("packages/module-loader/src/service-worker/module-service-worker.ts")]
+  [KERNEL_RUNTIME_FILES.moduleServiceWorker, await bundle("packages/module-loader/src/service-worker/module-service-worker.ts")],
+  [KERNEL_RUNTIME_FILES.kernelFrame, await bundle("apps/web/src/runtime/kernel/kernel-frame-main.ts")]
+]);
+const previewAssets = new Map<string, Uint8Array>([
+  [KERNEL_PREVIEW_FILES.serviceWorker, await bundle("apps/web/src/runtime/kernel/preview-worker-main.ts")],
+  [KERNEL_PREVIEW_FILES.client, await bundle("apps/web/src/runtime/kernel/preview-client-main.ts")]
 ]);
 // The paths only: a stand-in for Node, since the list is all the page needs.
 const programs = [...systemPrograms(new Map([[NODE_PATH, () => 0]])).keys()].sort();
@@ -81,12 +93,19 @@ const files = [...assets]
 const revision = sha256(Buffer.from(JSON.stringify({ files, programs })));
 const manifest: KernelRuntimeManifest = { schemaVersion: 1, revision, files, programs };
 const manifestText = `${JSON.stringify(manifest, null, 2)}\n`;
+const frameDocument = `<!doctype html>\n<meta charset="utf-8">\n<title>nuriteo kernel</title>\n<script type="module" src="/kernel-runtime/${revision}/${KERNEL_RUNTIME_FILES.kernelFrame}"></script>\n`;
+const framePath = path.join(webRoot, "public", RUNTIME_FRAME_PATH);
 
 if (check) {
   const onDisk = fs.existsSync(path.join(outputRoot, "manifest.json")) ? parseKernelRuntimeManifest(JSON.parse(fs.readFileSync(path.join(outputRoot, "manifest.json"), "utf8"))) : null;
   const stale: string[] = [];
   if (onDisk === null) stale.push("manifest.json is missing or invalid");
   else if (onDisk.revision !== revision) stale.push(`manifest revision ${onDisk.revision} is not ${revision}`);
+  if (!fs.existsSync(framePath) || fs.readFileSync(framePath, "utf8") !== frameDocument) stale.push(RUNTIME_FRAME_PATH);
+  for (const [file, bytes] of previewAssets) {
+    const target = path.join(previewRoot, file);
+    if (!fs.existsSync(target) || sha256(fs.readFileSync(target)) !== sha256(bytes)) stale.push(`${KERNEL_PREVIEW_ROOT}/${file}`);
+  }
   for (const file of files) {
     const target = path.join(outputRoot, revision, file.path);
     if (!fs.existsSync(target) || sha256(fs.readFileSync(target)) !== file.sha256) stale.push(`${revision}/${file.path}`);
@@ -105,4 +124,8 @@ for (const [assetPath, bytes] of assets) {
   fs.writeFileSync(path.join(outputRoot, revision, assetPath), bytes);
 }
 fs.writeFileSync(path.join(outputRoot, "manifest.json"), manifestText);
+fs.writeFileSync(framePath, frameDocument);
+fs.rmSync(previewRoot, { force: true, recursive: true });
+fs.mkdirSync(previewRoot, { recursive: true });
+for (const [file, bytes] of previewAssets) fs.writeFileSync(path.join(previewRoot, file), bytes);
 console.log(`kernel runtime assets ${revision} (${files.length} files, ${programs.length} programs)`);

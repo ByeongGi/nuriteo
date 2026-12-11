@@ -179,7 +179,7 @@ async function execute(command: Exclude<KernelCommand, { kind: "panic" }>): Prom
     }
     case "net":
       running();
-      inbound.serve(command.port);
+      inbound.serve(command.port, command.only);
       return null;
     case "unwatch": {
       const stop = watches.get(command.watch);

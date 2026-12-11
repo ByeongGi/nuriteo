@@ -11,16 +11,13 @@ import type { StudioShellSession } from "@/projects/studio/_utils/studio-shell-s
 import type { StudioKernel, StudioKernelFailure, StudioKernelNotice, StudioKernelStorage, StudioTerminal } from "#src/runtime/kernel/studio-kernel.ts";
 
 /**
- * Turns the Studio terminal into a shell on the virtual kernel (NURITEO_VIRTUAL_KERNEL=1).
- *
- * Not safe for untrusted code yet. Guest processes run as workers on the app's own origin, in the
- * app's renderer process. Two layers keep a package away from the person's session: the process
- * worker's CSP (no connections; scripts only from the module service) and the Node layer hiding
- * the worker's own web APIs (OPFS, IndexedDB, Cache Storage). The Node layer is not built as a
- * sandbox, and code in the app's process can read its memory through timing side channels. Host
- * the kernel on a separate sandbox origin, as previews are, before calling this safe.
+ * Turns the Studio terminal into a shell on the virtual kernel (NURITEO_VIRTUAL_KERNEL=1). The
+ * kernel and every guest process run in a frame on the project's runtime origin, another site than
+ * the app's, which reaches the app only through kernel-frame-protocol.ts.
  */
 export type VirtualKernelConfiguration = {
+  /** The project's runtime origin, from the server; absent when the deployment has no runtime domain. */
+  readonly runtimeOrigin?: string;
   /** Called with each kernel the Studio creates, for test fixtures and measurements. */
   readonly onKernel?: (kernel: StudioKernel) => void;
 };
@@ -47,6 +44,7 @@ export function useStudioKernel(session: StudioShellSession): StudioKernel | und
       if (cancelled) return;
       created = new StudioKernel({
         projectKey,
+        runtimeOrigin: latest.current.virtualKernel?.runtimeOrigin,
         workspace: () => latest.current.adapterRef.current?.workspace,
         onWorkspaceChanged: (changes) => {
           const current = latest.current;
