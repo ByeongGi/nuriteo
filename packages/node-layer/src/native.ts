@@ -1,4 +1,4 @@
-/** native/node-native.wasm's exports: compression contexts (`nz_*`) and message digests (`hash_*`). */
+/** native/node-native.wasm's exports: compression contexts (`nz_*`), message digests (`hash_*`), and HTTP parsers (`hp_*`). */
 export type NativeExports = {
   readonly memory: WebAssembly.Memory;
   readonly _initialize: () => void;
@@ -31,7 +31,24 @@ export type NativeExports = {
   readonly hash_digest_size: (algorithm: number) => number;
   readonly hash_block_size: (algorithm: number) => number;
   readonly hash_is_xof: (algorithm: number) => number;
+  readonly hp_create: () => number;
+  readonly hp_table: (parser: number) => number;
+  readonly hp_destroy: (parser: number) => void;
+  readonly hp_init: (parser: number, type: number, maxHeaderSize: number, lenient: number) => void;
+  readonly hp_execute: (parser: number, data: number, length: number) => number;
+  readonly hp_errno_name: (errno: number) => number;
+  readonly hp_error_reason: (parser: number) => number;
+  readonly hp_pause: (parser: number) => void;
+  readonly hp_resume: (parser: number) => void;
+  readonly hp_remove: (parser: number) => void;
+  readonly hp_methods: () => number;
+  readonly hp_methods_len: () => number;
+  readonly hp_all_methods: () => number;
+  readonly hp_all_methods_len: () => number;
 };
+
+/** Functions the module calls back into, by import module and name; native/http_parser.c imports `http_parser.*`. */
+export type NativeImports = Readonly<Record<string, Readonly<Record<string, (...args: never[]) => unknown>>>>;
 
 /** A heap region in the instance's memory, grown on demand and reused across calls. */
 export class NativeBuffer {
@@ -60,18 +77,29 @@ export class NativeBuffer {
   }
 }
 
-/** One instance of node-native.wasm with its own memory, as one binding uses it. */
+/**
+ * One instance of node-native.wasm with its own memory, as one binding uses it. An import the binding
+ * does not pass throws when called: the http_parser callbacks in a zlib instance, or the stdio calls
+ * libc's exit() keeps for brotli's out-of-memory path, which ends in proc_exit anyway.
+ */
 export class Native {
   readonly exports: NativeExports;
 
-  constructor(module: WebAssembly.Module) {
-    const instance = new WebAssembly.Instance(module, {
-      wasi_snapshot_preview1: {
-        proc_exit: (code: number) => {
-          throw new Error(`node-native.wasm aborted (${code})`);
-        }
-      }
-    });
+  constructor(module: WebAssembly.Module, imports: NativeImports = {}) {
+    const linked: Record<string, Record<string, unknown>> = {};
+    for (const { module: from, name, kind } of WebAssembly.Module.imports(module)) {
+      if (kind !== "function") continue;
+      (linked[from] ??= {})[name] =
+        imports[from]?.[name] ??
+        (from === "wasi_snapshot_preview1" && name === "proc_exit"
+          ? (code: number) => {
+              throw new Error(`node-native.wasm aborted (${code})`);
+            }
+          : () => {
+              throw new Error(`node-native.wasm called ${from}.${name}, which this binding does not provide`);
+            });
+    }
+    const instance = new WebAssembly.Instance(module, linked as WebAssembly.Imports);
     this.exports = instance.exports as unknown as NativeExports;
     this.exports._initialize();
   }

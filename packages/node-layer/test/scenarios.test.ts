@@ -31,7 +31,7 @@ const LAYER_EXPECTATIONS: Readonly<Record<string, (run: GuestRun) => void>> = {
     assert.doesNotMatch(run.stdout, /HOST MODULE LOADED/);
   },
   "microtask-drain-divergence": (run) => assert.equal(run.stdout, "after tickCallback,micro,t1,t2,p1,i1,i2,ip1\n", "the documented ordering divergence"),
-  "fs-watch-enosys": (run) => assert.equal(run.stdout.trim(), "ENOSYS watch"),
+  "fs-watch": (run) => assert.equal(run.stdout, "rename a\nclosed\n", "Node 24.17.0 on Linux prints this"),
   "fs-linux-errors": (run) =>
     assert.equal(run.stdout, "EISDIR -21 unlink\nENOTEMPTY -39 rmdir\nENOTDIR -20 scandir\nEISDIR -21 open\n11 64 16384 17\n", "Linux errno and flags from the syscall table")
 };

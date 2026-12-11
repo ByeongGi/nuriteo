@@ -1,0 +1,6 @@
+// Needs the kernel wasm (pnpm build:kernel-wasm) and the lib table (pnpm build:node-layer).
+await import("./http-parser.test.ts");
+await import("./tcp.test.ts");
+await import("./http.test.ts");
+await import("./preview.test.ts");
+export {};

@@ -15,7 +15,11 @@ export const AREAS = [
   { area: "tty", pattern: /^test-(tty|ttywrap)-/, cap: 20 },
   { area: "zlib", pattern: /^test-zlib/, cap: 100 },
   { area: "crypto", pattern: /^test-crypto-(hash|hmac|oneshot-hash|default-shake|random)/, cap: 40 },
-  { area: "worker", pattern: /^test-(worker|broadcastchannel|message-?(channel|port))/, cap: 120 }
+  { area: "worker", pattern: /^test-(worker|broadcastchannel|message-?(channel|port))/, cap: 120 },
+  { area: "net", pattern: /^test-net-/, cap: 80 },
+  { area: "http", pattern: /^test-http-/, cap: 100 },
+  { area: "dgram", pattern: /^test-dgram-/, cap: 40 },
+  { area: "dns", pattern: /^test-dns/, cap: 20 }
 ] as const;
 export type Area = (typeof AREAS)[number]["area"];
 
@@ -27,14 +31,14 @@ const mod = (names: string): RegExp => new RegExp(`require\\(['"](node:)?(${name
  */
 const PREFILTER: readonly { readonly reason: string; readonly pattern: RegExp; readonly except?: readonly Area[] }[] = [
   { reason: "needs CLI flags or env (// Flags: / // Env: header)", pattern: /^\/\/ (Flags|Env):/m },
-  { reason: "needs sockets/net/http/dns", pattern: /require\(['"](node:)?(net|http|https|http2|tls|dgram|dns)['"]\)|common\/(net|dns|udp|http2|tls)/ },
+  { reason: "needs TLS, HTTPS, or HTTP/2", pattern: /require\(['"](node:)?(https|http2|tls)['"]\)|common\/(http2|tls)/ },
+  { reason: "needs sockets/net/http/dns", pattern: /require\(['"](node:)?(net|http|dgram|dns)['"]\)|common\/(net|dns|udp)/, except: ["net", "http", "dgram", "dns"] },
   { reason: "needs crypto beyond digests and random", pattern: /require\(['"](node:)?crypto['"]\)|common\/crypto|\bcrypto\.\w|globalThis\.crypto|webcrypto/, except: ["crypto", "zlib"] },
   { reason: "needs worker_threads", pattern: /new Worker\(/, except: ["worker"] },
   { reason: "needs internals", pattern: /require\(['"]internal\/|internalBinding\(/ },
   { reason: "needs ESM", pattern: /\bimport\(|\.mjs['"`]/ },
   { reason: "needs inspector", pattern: mod("inspector") },
   { reason: "needs vm contexts", pattern: mod("vm") },
-  { reason: "needs fs.watch", pattern: /\.(watch|watchFile|unwatchFile)\(/ },
   { reason: "needs process.binding", pattern: /process\.binding\(/ },
   { reason: "needs cluster", pattern: mod("cluster") },
   { reason: "needs fixtures outside the slice", pattern: /fixtures\.(path|readSync|fileURL|readKey)\(\s*[^'"\s)]|fixturesDir/ }

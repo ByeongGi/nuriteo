@@ -7,7 +7,7 @@ Regenerate with `node packages/node-layer/scripts/vendor-node.ts`; `--check` fai
 - Upstream commit: 413e874773eef1e27a8397ddc949dbbe19cadb31
 - Tarball: https://nodejs.org/dist/v24.17.0/node-v24.17.0.tar.gz
 - Tarball sha256: 66a10e05fa7875ff1d7d669de405ea6ce8725f2352bd07550f520dea2f880825
-- Files: 1313, 9502760 bytes
+- Files: 1553, 9882515 bytes
 - Patches: none. A change to a vendored file must be a patch under `packages/node-layer/patches/` applied by the script.
 
 Licenses: Node.js is MIT (`LICENSE`, which also carries the notices of the bundled dependencies).

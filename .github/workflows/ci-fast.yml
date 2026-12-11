@@ -78,6 +78,7 @@ jobs:
       - run: pnpm test:node-layer-serdes-guest
       - run: pnpm test:node-layer-wasi
       - run: pnpm test:node-layer-histogram
+      - run: pnpm test:node-layer-net
 
   rust:
     name: Rust
