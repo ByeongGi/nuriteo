@@ -33,7 +33,52 @@ export type WorkerRunnerOptions = {
   readonly programs: ReadonlySet<string>;
   /** Sent with every launch. */
   readonly shared?: unknown;
+  /** Workers kept loaded ahead of demand; see `WarmPool`. Browsers default to `BROWSER_WARM`, Node to 0. */
+  readonly warm?: number;
 };
+
+/**
+ * In Chrome a worker loads in about 15 ms and an idle one holds about 2.4 MB of heap; with four,
+ * back-to-back short processes (a script's `true`, `test`, `sh -c`) rarely wait for one to load.
+ */
+export const BROWSER_WARM = 4;
+
+/**
+ * Workers loaded ahead of demand. Each serves exactly one task, a process's main thread or one of
+ * its threads, and never returns to the pool, so a program shares its worker only with the runner
+ * module's own top-level code, never with another program or thread. `take` hands out the oldest,
+ * loaded or still loading, and refills the pool after the current call; a pooled worker that fails
+ * to load ends the pooling, since every other would fail the same way.
+ */
+class WarmPool<Slot> {
+  readonly #slots: Slot[] = [];
+  readonly #warm: number;
+  readonly #create: (failedUnclaimed: () => void) => Slot;
+  #failing = false;
+
+  constructor(warm: number, create: (failedUnclaimed: () => void) => Slot) {
+    this.#warm = warm;
+    this.#create = create;
+    this.#refill();
+  }
+
+  take(): Slot | undefined {
+    const slot = this.#slots.shift();
+    if (this.#warm > 0) setTimeout(() => this.#refill(), 0);
+    return slot;
+  }
+
+  #refill(): void {
+    while (!this.#failing && this.#slots.length < this.#warm) {
+      const slot = this.#create(() => {
+        this.#failing = true;
+        const at = this.#slots.indexOf(slot);
+        if (at >= 0) this.#slots.splice(at, 1);
+      });
+      this.#slots.push(slot);
+    }
+  }
+}
 
 function refuseUnknown(options: WorkerRunnerOptions, launch: Launch): void {
   if (launch.image.kind !== "script" || !options.programs.has(launch.image.path)) {
@@ -135,14 +180,44 @@ class ProcessWorkers {
   }
 }
 
-/** Runs each process in its own `worker_threads` worker with the launch as `workerData`. */
+type NodeWorker = import("node:worker_threads").Worker;
+
+/** A Node worker for one task: a new one gets its launch as `workerData`, a pooled one as its first message. */
+type NodeSlot = { readonly start: (message: object, transfer: readonly Transferable[]) => NodeWorker };
+
+/** Node workers, pooled when `warm` opts in; a pooled worker does not keep the thread alive until it has a launch. */
+function nodeSlots(WorkerClass: typeof import("node:worker_threads").Worker, options: WorkerRunnerOptions): () => NodeSlot {
+  const entry = new URL(options.entry);
+  const pool = new WarmPool<NodeSlot>(options.warm ?? 0, (failedUnclaimed) => {
+    const worker = new WorkerClass(entry);
+    worker.unref();
+    let claimed = false;
+    worker.on("error", () => undefined);
+    worker.once("exit", () => {
+      if (!claimed) failedUnclaimed();
+    });
+    return {
+      start: (message, transfer) => {
+        claimed = true;
+        worker.ref();
+        worker.postMessage(message, [...transfer] as never[]);
+        return worker;
+      }
+    };
+  });
+  const fresh: NodeSlot = { start: (message, transfer) => new WorkerClass(entry, { workerData: message, transferList: [...transfer] as never[] }) };
+  return () => pool.take() ?? fresh;
+}
+
+/** Runs each process and thread in its own `worker_threads` worker. */
 export async function nodeWorkerRunners(options: WorkerRunnerOptions): Promise<RunnerFactory> {
   const { Worker } = await import("node:worker_threads");
+  const slot = nodeSlots(Worker, options);
   return (launch, hooks) => {
     refuseUnknown(options, launch);
-    const worker = new Worker(new URL(options.entry), { workerData: { ...launch, shared: options.shared } });
+    const worker = slot().start({ ...launch, shared: options.shared }, []);
     const self: HostedWorker = { post: (message, list) => worker.postMessage(message, [...list] as never[]), terminate: () => void worker.terminate() };
-    const threads = new ProcessWorkers(launch, hooks, nodeThreadStarter(Worker, options));
+    const threads = new ProcessWorkers(launch, hooks, nodeThreadStarter(slot, options));
     let running = false;
     worker.on("message", (data: unknown) => {
       if (isKind(data, RUNNER_RUNNING)) running = true;
@@ -167,17 +242,17 @@ export async function nodeWorkerRunners(options: WorkerRunnerOptions): Promise<R
 }
 
 /**
- * A Node worker reads its launch from `workerData`, so the thread's launch must exist when the
- * worker is constructed: the starter posts nothing and answers no `RUNNER_WAITING`.
+ * A new Node worker reads its launch from `workerData`, so the thread's launch must exist when the
+ * worker starts: the first post starts it, and no `RUNNER_WAITING` comes from it.
  */
-function nodeThreadStarter(WorkerClass: typeof import("node:worker_threads").Worker, options: WorkerRunnerOptions): StartWorker {
+function nodeThreadStarter(slot: () => NodeSlot, options: WorkerRunnerOptions): StartWorker {
   return (onMessage, onFailed) => {
-    let worker: import("node:worker_threads").Worker | undefined;
+    let worker: NodeWorker | undefined;
     let running = false;
     const hosted: HostedWorker = {
       post: (message, list) => {
         if (worker === undefined) {
-          worker = new WorkerClass(new URL(options.entry), { workerData: { ...(message as object), shared: options.shared }, transferList: [...list] as never[] });
+          worker = slot().start({ ...(message as object), shared: options.shared }, list);
           worker.on("message", (data: unknown) => {
             if (isKind(data, RUNNER_RUNNING)) running = true;
             onMessage(data, transferablesIn(data));
@@ -204,26 +279,44 @@ function transferablesIn(data: unknown): readonly Transferable[] {
   return Array.isArray(ports) ? (ports as Transferable[]) : [];
 }
 
+/** A module worker started before its task is known; `claim` binds it to one, replaying a `RUNNER_WAITING` it already sent. */
+type BrowserSlot = { readonly claim: StartWorker };
+
+function browserSlot(entry: string, failedUnclaimed: () => void): BrowserSlot {
+  const worker = new Worker(entry, { type: "module" });
+  let owner: { readonly onMessage: (data: unknown, ports: readonly Transferable[]) => void; readonly onFailed: (message: string) => void } | undefined;
+  let waiting = false;
+  let running = false;
+  worker.addEventListener("message", (event: MessageEvent<unknown>) => {
+    if (isKind(event.data, RUNNER_RUNNING)) running = true;
+    if (owner === undefined) waiting ||= isKind(event.data, RUNNER_WAITING);
+    else owner.onMessage(event.data, event.ports);
+  });
+  worker.addEventListener("error", (event) => {
+    if (running) return;
+    worker.terminate();
+    if (owner === undefined) failedUnclaimed();
+    else owner.onFailed(event.message || "the worker failed to load");
+  });
+  return {
+    claim: (onMessage, onFailed) => {
+      owner = { onMessage, onFailed };
+      // The caller keeps the returned worker before it can answer, as a fresh worker's first message arrives later too.
+      if (waiting) queueMicrotask(() => onMessage({ kind: RUNNER_WAITING }, []));
+      return { post: (message, transfer) => worker.postMessage(message, [...transfer]), terminate: () => worker.terminate() };
+    }
+  };
+}
+
 /**
- * Runs each process in its own module `Worker`, posting the launch when the worker asks for it. A
- * browser reports no worker exit, so `gone` settles only when the worker fails to load before its
- * program runs or when the host terminates it; the runner turns every other failure into an exit.
+ * Runs each process and thread in its own module `Worker`, posting the launch when the worker asks
+ * for it. A browser reports no worker exit, so `gone` settles only when the worker fails to load
+ * before its program runs or when the host terminates it; the runner turns every other failure
+ * into an exit.
  */
 export function browserWorkerRunners(options: WorkerRunnerOptions): RunnerFactory {
-  const startWorker: StartWorker = (onMessage, onFailed) => {
-    const worker = new Worker(options.entry, { type: "module" });
-    let running = false;
-    worker.addEventListener("message", (event: MessageEvent<unknown>) => {
-      if (isKind(event.data, RUNNER_RUNNING)) running = true;
-      onMessage(event.data, event.ports);
-    });
-    worker.addEventListener("error", (event) => {
-      if (running) return;
-      worker.terminate();
-      onFailed(event.message || "the worker failed to load");
-    });
-    return { post: (message, transfer) => worker.postMessage(message, [...transfer]), terminate: () => worker.terminate() };
-  };
+  const pool = new WarmPool<BrowserSlot>(options.warm ?? BROWSER_WARM, (failedUnclaimed) => browserSlot(options.entry, failedUnclaimed));
+  const startWorker: StartWorker = (onMessage, onFailed) => (pool.take() ?? browserSlot(options.entry, () => undefined)).claim(onMessage, onFailed);
   return (launch, hooks): Runner => {
     refuseUnknown(options, launch);
     const gone = Promise.withResolvers<RunnerEnd>();

@@ -11,6 +11,7 @@ import type { AsyncSys } from "../../../protocol/src/sys/index.ts";
 import { KernelWorkerClient } from "../../../browser-host/src/kernel/kernel-worker-client.ts";
 import type { ProcessSnapshot } from "../../../browser-host/src/kernel/process-host.ts";
 import { NODE_PATH } from "../../../process-runtime/src/exec.ts";
+import { shareLibTable } from "../../../node-layer/src/lib-table.ts";
 import { PROGRAM_PATHS } from "../../../node-layer/test/programs.ts";
 import { connectServiceWorker, servePort } from "../../src/helper/bridge.ts";
 import { ModuleHost } from "../../src/helper/module-host.ts";
@@ -26,7 +27,8 @@ const { at: AT, open: O } = SYSCALL_FLAGS;
 /** Where the module helper runs: its own worker (the product's choice) or this page. */
 export type HelperPlacement = "worker" | "page";
 /** `serviceWorker` defaults to "/sw.js"; "/sw.js?cache=storage" is the code-cache experiment (server.ts). */
-export type BootOptions = { readonly helper?: HelperPlacement; readonly processWorker?: string; readonly serviceWorker?: string };
+/** `warm` is the runner's count of workers loaded ahead of demand; unset leaves the runner's default. */
+export type BootOptions = { readonly helper?: HelperPlacement; readonly processWorker?: string; readonly serviceWorker?: string; readonly warm?: number };
 export type NodeRun = {
   readonly status: ReturnType<typeof waitStatus>;
   readonly stdout: string;
@@ -34,6 +36,11 @@ export type NodeRun = {
   readonly ms: number;
   readonly page: { readonly lateMs: number; readonly longestMs: number };
 };
+/** Wall-clock marks a process of the marked runner posts (node-layer/test/marked-process-worker.ts). */
+export type SpawnMarks = { readonly begun: number; readonly loaded: number; readonly entered: number; readonly exited: number };
+/** One spawn: from the `nuriteo_spawn` call to `wait4`'s return, and the marks between, on the shared wall clock. */
+export type SpawnSample = { readonly start: number; readonly reaped: number; readonly marks?: SpawnMarks };
+export type SpawnBatch = { readonly samples: readonly SpawnSample[]; readonly errors: number; readonly firstError?: string };
 export type HostStats = HostTimings & { readonly served: Record<string, number>; readonly cacheEntries: number; readonly cacheBytes: number };
 type PackEntry = { readonly p: string; readonly k: "d" | "f" | "l"; readonly n?: number; readonly t?: string };
 
@@ -77,6 +84,12 @@ function watchPageThread(): () => { readonly lateMs: number; readonly longestMs:
   };
 }
 let disconnect: (() => void) | undefined;
+const spawnMarks = new Map<string, SpawnMarks>();
+new BroadcastChannel("vk-spawn-marks").addEventListener("message", (event: MessageEvent<SpawnMarks & { readonly id: string }>) => {
+  const { id, ...marks } = event.data;
+  spawnMarks.set(id, marks);
+});
+let lastMark = 0;
 /** Two threads of the page's process, so stdout and stderr drain at once without one blocking read queuing behind the other. */
 let readers: readonly [AsyncSys, AsyncSys] | undefined;
 
@@ -133,8 +146,9 @@ const vk = {
       onMessage: (listener) => worker.addEventListener("message", (event) => listener(event.data))
     });
     const native = await WebAssembly.compileStreaming(fetch("/packages/node-layer/native/node-native.wasm"));
+    const lib = shareLibTable(new Uint8Array(await (await fetch("/packages/node-layer/dist/node-lib.bin")).arrayBuffer()));
     const entry = new URL(options.processWorker ?? "/packages/node-layer/dist/test-process-worker.js", location.href).href;
-    await client.boot(await WebAssembly.compileStreaming(fetch("/kernel_wasm.wasm")), { runner: { entry, programs: [...PROGRAM_PATHS], shared: { native } } });
+    await client.boot(await WebAssembly.compileStreaming(fetch("/kernel_wasm.wasm")), { runner: { entry, programs: [...PROGRAM_PATHS], shared: { native, lib }, ...(options.warm === undefined ? {} : { warm: options.warm }) } });
     kernel = client;
     const opened = await client.spawn();
     sys = asyncSys(new AsyncClient(attachChannel(opened.endpoint)));
@@ -179,6 +193,91 @@ const vk = {
     const status = waitStatus((await outSide.wait4(pid, 0)).wstatus ?? 0);
     const ms = performance.now() - started;
     return { status, stdout, stderr, ms, page: watch() };
+  },
+
+  /**
+   * `count` sequential spawns of `path` with `argv`, stdout and stderr piped and drained. A spawn
+   * counts as an error unless it exits 0 with `stdout` as given.
+   */
+  async spawnBatch(
+    path: string,
+    argv: readonly string[],
+    count: number,
+    options: { readonly cwd?: string; readonly env?: readonly string[]; readonly stdout?: string } = {}
+  ): Promise<SpawnBatch> {
+    const { sys: main, readers: [outSide, errSide] } = booted();
+    const timed: { readonly id: string; readonly start: number; readonly reaped: number }[] = [];
+    let errors = 0;
+    let firstError: string | undefined;
+    for (let index = 0; index < count; index += 1) {
+      lastMark += 1;
+      const id = String(lastMark);
+      const [outRead, outWrite] = await main.pipe2(O.O_CLOEXEC);
+      const [errRead, errWrite] = await main.pipe2(O.O_CLOEXEC);
+      const start = performance.timeOrigin + performance.now();
+      const pid = await main.nuriteo_spawn(AT.AT_FDCWD, path, {
+        argv: [...argv],
+        envp: ["HOME=/home/user", "PATH=/usr/local/bin:/usr/bin:/bin", `VK_SPAWN_MARK=${id}`, ...(options.env ?? [])],
+        actions: [
+          { kind: "dup2", from: outWrite, to: 1 },
+          { kind: "dup2", from: errWrite, to: 2 },
+          { kind: "chdir", path: options.cwd ?? "/workspace" }
+        ]
+      });
+      await main.close(outWrite);
+      await main.close(errWrite);
+      const [stdout, stderr] = await Promise.all([drain(outSide, main, outRead), drain(errSide, main, errRead)]);
+      const status = waitStatus((await outSide.wait4(pid, 0)).wstatus ?? 0);
+      const reaped = performance.timeOrigin + performance.now();
+      if (status.kind !== "exited" || status.code !== 0 || (options.stdout !== undefined && stdout !== options.stdout)) {
+        errors += 1;
+        firstError ??= `${argv.join(" ")}: ${JSON.stringify(status)} stdout ${JSON.stringify(stdout.slice(0, 200))} stderr ${JSON.stringify(stderr.slice(0, 400))}`;
+      }
+      timed.push({ id, start, reaped });
+    }
+    // A broadcast posted just before exit_group can arrive after the reap.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const samples = timed.map(({ id, start, reaped }): SpawnSample => {
+      const marks = spawnMarks.get(id);
+      spawnMarks.delete(id);
+      return marks === undefined ? { start, reaped } : { start, reaped, marks };
+    });
+    return firstError === undefined ? { samples, errors } : { samples, errors, firstError };
+  },
+
+  /** `count` spawns of `path` at once, on the page's /dev/null descriptors; ms from the first spawn to each reap, in pid order, and the failures. */
+  async burst(path: string, argv: readonly string[], count: number): Promise<{ readonly reaped: readonly number[]; readonly errors: number }> {
+    const { sys: main, readers: [waiter] } = booted();
+    const started = performance.now();
+    const pids = await Promise.all(Array.from({ length: count }, () => main.nuriteo_spawn(AT.AT_FDCWD, path, { argv: [...argv], envp: ["PATH=/usr/bin:/bin"] })));
+    const reaped: number[] = [];
+    let errors = 0;
+    for (const pid of pids) {
+      const status = waitStatus((await waiter.wait4(pid, 0)).wstatus ?? 0);
+      if (status.kind !== "exited" || status.code !== 0) errors += 1;
+      reaped.push(performance.now() - started);
+    }
+    return { reaped, errors };
+  },
+
+  /** What a long session could accumulate: the kernel's heap and what the host holds for processes. */
+  async counters(): Promise<{ readonly kernelHeap: number; readonly processes: number; readonly channels: number; readonly runners: number; readonly threads: number }> {
+    const { kernel: client } = booted();
+    const [storage, snapshot] = await Promise.all([client.storageStats(), client.processes()]);
+    return { kernelHeap: storage.heapBytes, processes: snapshot.processes.length, channels: snapshot.channels, runners: snapshot.runners, threads: snapshot.threads };
+  },
+
+  async readText(path: string): Promise<string> {
+    const { sys: target } = booted();
+    const fd = await target.openat(AT.AT_FDCWD, path, O.O_RDONLY, 0);
+    const decoder = new TextDecoder();
+    let text = "";
+    try {
+      for (let part = await target.read(fd, 65536); part.byteLength > 0; part = await target.read(fd, 65536)) text += decoder.decode(part.slice(), { stream: true });
+    } finally {
+      await target.close(fd);
+    }
+    return text + decoder.decode();
   },
 
   /** Copies a host directory (served packed by the test server) to `mount` in the kernel. */

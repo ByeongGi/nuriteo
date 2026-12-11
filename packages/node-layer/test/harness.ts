@@ -11,11 +11,11 @@ import type { AsyncSys, WaitStatus } from "../../protocol/src/sys/index.ts";
 import { message } from "../../protocol/test/kernel-channel/harness.ts";
 import type { Message } from "../../protocol/test/kernel-channel/harness.ts";
 import { NODE_PATH } from "../../process-runtime/src/index.ts";
+import { TEST_WARM } from "../../process-runtime/test/harness.ts";
 import { REPORT_ENV } from "../src/program.ts";
 import type { NodeLayerReport } from "../src/program.ts";
 import { PROGRAM_PATHS } from "./programs.ts";
 
-export const LIB_PATH = path.resolve(import.meta.dirname, "../dist/node-lib.json");
 /** The process worker module; RUNNER_ENTRY (a file URL) swaps in another, such as a bundle. */
 export const RUNNER_ENTRY = new URL(process.env["RUNNER_ENTRY"] ?? "./process-worker.ts", import.meta.url);
 const { signal: SIG } = SYSCALL_FLAGS;
@@ -151,7 +151,7 @@ function parseReport(bytes: Uint8Array | undefined): NodeLayerReport | undefined
 }
 
 export async function openSession(): Promise<Session> {
-  const kernel = await bootKernel({ runner: { entry: RUNNER_ENTRY.href, programs: [...PROGRAM_PATHS], shared: { native: nativeModule } } });
+  const kernel = await bootKernel({ runner: { entry: RUNNER_ENTRY.href, programs: [...PROGRAM_PATHS], shared: { native: nativeModule }, warm: TEST_WARM } });
   const { plumber, pid } = await Plumber.start(kernel);
   const control = asyncSys(new AsyncClient(attachChannel((await kernel.client.spawn()).endpoint)));
   let runs = 0;

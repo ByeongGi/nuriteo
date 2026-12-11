@@ -207,6 +207,39 @@ async function sleeping(pid: number): Promise<void> {
 }
 
 {
+  const configured = await bootMachine(undefined, undefined, { native: "compiled once", sizes: [1, 2] });
+  const child = await spawn(configured, ["shared"]);
+  assert.equal(await drain(configured, child.stdoutFd), '{"native":"compiled once","sizes":[1,2]}\n');
+  assert.deepEqual(await wait(configured, child.pid), { kind: "exited", code: 0 });
+  await shutdown(configured);
+  check("every process receives the runner configuration's shared value");
+}
+
+{
+  const pooled = await bootMachine(undefined, undefined, undefined, 2);
+  for (let round = 0; round < 3; round += 1) {
+    const child = await spawn(pooled, ["residue"]);
+    assert.equal(await drain(pooled, child.stdoutFd), "undefined\n", "no program ran in this worker before");
+    assert.deepEqual(await wait(pooled, child.pid), { kind: "exited", code: 0 });
+  }
+  const burst = await Promise.all(Array.from({ length: 50 }, () => spawn(pooled, ["residue"])));
+  for (const child of burst) {
+    assert.equal(await drain(pooled, child.stdoutFd), "undefined\n");
+    assert.deepEqual(await wait(pooled, child.pid), { kind: "exited", code: 0 });
+  }
+  await shutdown(pooled);
+  check("pooled workers each run one process: none sees a global another left, alone or in a burst of 50");
+}
+
+{
+  const pooledBroken = await bootMachine(BROKEN_WORKER, undefined, undefined, 2);
+  const child = await spawn(pooledBroken, ["echo", "never"]);
+  assert.deepEqual(await wait(pooledBroken, child.pid), { kind: "exited", code: 127 }, "a pooled runner that failed to load counts as a failed start");
+  await shutdown(pooledBroken);
+  check("a pool whose runner cannot load still makes the child exit with status 127");
+}
+
+{
   const broken = await bootMachine(BROKEN_WORKER);
   const child = await spawn(broken, ["echo", "never"]);
   assert.deepEqual(await wait(broken, child.pid), { kind: "exited", code: 127 }, "a runner that failed to load counts as a failed start");

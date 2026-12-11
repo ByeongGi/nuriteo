@@ -102,6 +102,17 @@ try {
       await shell.close(treeWrite);
       const treeCount = (await drain(reader, treeRead)).trim();
       await reader.wait4(tree, 0);
+      const residue = async () => {
+        const [read, write] = await shell.pipe2(O.O_CLOEXEC);
+        const pid = await shell.nuriteo_spawn(AT.AT_FDCWD, `${BIN}/residue`, { argv: ["residue"], actions: [{ kind: "dup2", from: write, to: 1 }] });
+        await shell.close(write);
+        const text = await drain(reader, read);
+        await shell.close(read);
+        return { text, status: waitStatus((await reader.wait4(pid, 0)).wstatus) };
+      };
+      const residues = [];
+      for (let round = 0; round < 3; round += 1) residues.push(await residue());
+      residues.push(...(await Promise.all(Array.from({ length: 50 }, residue))));
       const snapshot = await client.processes();
       kernelWorker.terminate();
 
@@ -112,7 +123,7 @@ try {
         bench.push(summarize(await sampleSpawns(machine.shell, machine.reader, spawns)));
         machine.kernelWorker.terminate();
       }
-      return { isolated: globalThis.crossOriginIsolated, piped, statuses, seen, survived, treeCount, snapshot, bench };
+      return { isolated: globalThis.crossOriginIsolated, piped, statuses, seen, survived, treeCount, residues, snapshot, bench };
     },
     { runs: RUNS, spawns: SPAWNS, entry: RUNNER_ENTRY }
   );
@@ -123,9 +134,14 @@ try {
   assert.ok(result.seen.includes("caught 15\n") && result.seen.includes("read bye\n"), `the SIGTERM handler ran and the process went on: ${JSON.stringify(result.seen)}`);
   assert.deepEqual(result.survived, { kind: "exited", code: 0 });
   assert.equal(result.treeCount, "21", "a tree of 21 processes");
+  assert.equal(result.residues.length, 53);
+  for (const { text, status } of result.residues) {
+    assert.equal(text, "undefined\n", "a pooled worker runs one process: none sees a global another left");
+    assert.deepEqual(status, { kind: "exited", code: 0 });
+  }
   assert.deepEqual(result.snapshot.processes.map((process) => process.runner), [false], "only the shell is left");
   assert.equal(result.snapshot.runners, 0, "every worker was terminated");
-  console.log("processes browser smoke ok: pipeline, SIGTERM handler, 21-process tree, no worker left");
+  console.log("processes browser smoke ok: pipeline, SIGTERM handler, 21-process tree, no global left between pooled workers alone or in a burst of 50, no worker left");
   result.bench.forEach((summary, index) => {
     const fields = Object.entries(summary).map(([key, { median, p99 }]) => `${key} ${median.toFixed(2)}/${p99.toFixed(2)}`);
     console.log(`chrome run ${index + 1} (${SPAWNS} spawns, median/p99 ms): ${fields.join(", ")}`);

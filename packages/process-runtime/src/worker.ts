@@ -3,7 +3,7 @@ import type { Launch } from "../../browser-host/src/kernel/process-host.ts";
 import { IMAGE_KINDS } from "../../browser-host/src/kernel/process-image.ts";
 import type { ImageKind } from "../../browser-host/src/kernel/process-image.ts";
 import { RUNNER_RUNNING, RUNNER_WAITING } from "../../browser-host/src/kernel/worker-runner.ts";
-import { runProcess } from "./runner.ts";
+import { ProcessGone, runProcess } from "./runner.ts";
 import type { Faults, HostLink, Process, Programs } from "./runner.ts";
 
 function strings(value: unknown, what: string): string[] {
@@ -38,8 +38,8 @@ export function parseLaunch(value: unknown): Launch {
 }
 
 /**
- * The entry of a process worker: receives the launch (Node `workerData`, or in a browser the
- * message that answers its request for it), reports uncaught errors as exit status 1, and runs the program from `programs`.
+ * The entry of a process worker: receives the launch (Node `workerData` or first message, or in a
+ * browser the message that answers its request for it), reports uncaught errors as exit status 1, and runs the program from `programs`.
  */
 export async function runWorker(programs: Programs): Promise<never> {
   let attached: Process | undefined;
@@ -54,15 +54,21 @@ export async function runWorker(programs: Programs): Promise<never> {
   if (typeof process === "object" && typeof process.versions?.node === "string") {
     const { parentPort, workerData } = await import("node:worker_threads");
     if (parentPort === null) throw new Error("a process runner must run in a worker thread");
-    process.on("uncaughtException", (error) => faults.error(error));
-    process.on("unhandledRejection", (reason, promise) => faults.unhandledRejection(promise, reason));
+    process.on("uncaughtException", (error) => {
+      if (!(error instanceof ProcessGone)) faults.error(error);
+    });
+    process.on("unhandledRejection", (reason, promise) => {
+      if (!(reason instanceof ProcessGone)) faults.unhandledRejection(promise, reason);
+    });
     process.on("rejectionHandled", (promise: Promise<unknown>) => faults.rejectionHandled(promise));
+    // A pooled worker starts before its process exists and gets the launch as its first message.
+    const launch: unknown = workerData ?? (await new Promise((resolve) => parentPort.once("message", resolve)));
     const host: HostLink = {
       post: (message, transfer = []) => parentPort.postMessage(message, [...transfer] as never[]),
       listen: (listener) => parentPort.on("message", (data: unknown) => listener(data))
     };
     return runProcess(
-      parseLaunch(workerData),
+      parseLaunch(launch),
       host,
       programs,
       (running) => {
@@ -74,11 +80,11 @@ export async function runWorker(programs: Programs): Promise<never> {
   }
   addEventListener("error", (event: ErrorEvent) => {
     event.preventDefault();
-    faults.error(event.error);
+    if (!(event.error instanceof ProcessGone)) faults.error(event.error);
   });
   addEventListener("unhandledrejection", (event: PromiseRejectionEvent) => {
     event.preventDefault();
-    faults.unhandledRejection(event.promise, event.reason);
+    if (!(event.reason instanceof ProcessGone)) faults.unhandledRejection(event.promise, event.reason);
   });
   addEventListener("rejectionhandled", (event: PromiseRejectionEvent) => faults.rejectionHandled(event.promise));
   const launch = await new Promise<Launch>((resolve) => {

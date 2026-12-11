@@ -1,6 +1,8 @@
 import { attachChannel, ParkClient, SyncClient, SyscallError } from "../../protocol/src/kernel-channel/index.ts";
 import type { FrameArg } from "../../protocol/src/kernel-channel/index.ts";
 import type { Decode } from "../../protocol/src/kernel-channel/client-slot.ts";
+import { CHANNEL_FATAL, CHANNEL_WORD } from "../../protocol/src/kernel-channel/layout.ts";
+import type { Channel } from "../../protocol/src/kernel-channel/layout.ts";
 import { SYSCALL_FLAGS } from "../../protocol/src/syscall-abi.ts";
 import { parkSys, syncSys } from "../../protocol/src/sys/index.ts";
 import type { AsyncSys, Sys } from "../../protocol/src/sys/index.ts";
@@ -92,10 +94,30 @@ function describe(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-/** Blocks the thread until the host terminates it, for a process whose exit was already sent. */
-function hang(): never {
-  const word = new Int32Array(new SharedArrayBuffer(4));
-  for (;;) Atomics.wait(word, 0, 0);
+/**
+ * Thrown in a process's worker once the host closed the channel of a process that exited, so the
+ * stack unwinds to the event loop: Chrome ends a terminated worker at once there, but lets one still
+ * inside a script run for seconds first, holding its whole heap. Code a guest's `catch` or `finally`
+ * runs on the way out reaches nothing: every system call fails with `ChannelClosedError`, as for a
+ * process killed in a call. The worker's error handlers discard it.
+ */
+export class ProcessGone extends Error {
+  constructor() {
+    super("the process has exited");
+    this.name = "ProcessGone";
+  }
+}
+
+/** Blocks until the host closes `channel`, as it does right after the kernel ends the process, then unwinds. */
+function waitForClose(channel: Channel): never {
+  const { words } = channel;
+  const index = channel.slots.sync.stateIndex;
+  for (;;) {
+    // State first: a close between the two loads changes it, so the wait returns at once.
+    const state = Atomics.load(words, index);
+    if (Atomics.load(words, CHANNEL_WORD.fatal) !== CHANNEL_FATAL.none) throw new ProcessGone();
+    Atomics.wait(words, index, state);
+  }
 }
 
 /** A process attached to its channel: the signal-aware syscalls, exit, and failure reporting. */
@@ -107,11 +129,13 @@ export class Process {
   readonly #name: string;
   readonly #thread: boolean;
   readonly #host: HostLink;
+  readonly #channel: Channel;
 
   constructor(launch: Launch, host: HostLink) {
     this.#thread = launch.thread !== undefined;
     this.#host = host;
     const channel = attachChannel(launch.endpoint);
+    this.#channel = channel;
     const client = new SyncClient(channel);
     const parkClient = new ParkClient(channel);
     this.#raw = syncSys(client);
@@ -175,7 +199,7 @@ export class Process {
     } catch {
       // The host closes the channel when the kernel ends the process; it terminates this thread next.
     }
-    return hang();
+    return waitForClose(this.#channel);
   }
 
   /** Ends by `signal`'s default action; exits 128 plus it should the signal be blocked. */
@@ -243,6 +267,7 @@ export async function runProcess(
   try {
     code = await program(context);
   } catch (error) {
+    if (error instanceof ProcessGone) throw error;
     if (error instanceof Killed) return process.die(error.signal);
     return process.fail(error);
   }

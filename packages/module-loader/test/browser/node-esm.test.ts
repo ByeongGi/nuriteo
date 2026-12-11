@@ -108,6 +108,9 @@ const SCENARIOS: readonly Scenario[] = [
     }
   },
   { name: "--input-type=module -e", argv: ["--input-type=module", "-e", 'import { sep } from "node:path"; console.log(sep, import.meta.url.endsWith("/[eval1]"));'] },
+  { name: "-e with import syntax is detected as a module", argv: ["-e", 'import { sep } from "node:path"; console.log("detected", sep);'] },
+  { name: "-e with top-level await is detected as a module", argv: ["-e", 'await Promise.resolve(); console.log("awaited");'] },
+  { name: "-e with a top-level return runs as a script and fails", argv: ["-e", 'console.log("before"); return;'], stderr: /SyntaxError: Illegal return statement/ },
   { name: "--import and -r preload", argv: ["--import", "./pre.mjs", "-r", "./pre.cjs", "use-pre.mjs"] },
   { name: "top-level await in the entry", argv: ["tla.mjs"] },
   { name: "rejected top-level await exits 1", argv: ["tla-reject.mjs"], stderr: /Error: tla boom/ },
