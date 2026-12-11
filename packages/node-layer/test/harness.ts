@@ -73,6 +73,11 @@ export class Plumber {
     });
   }
 
+  /** Creates each directory and its parents. */
+  async mkdir(paths: readonly string[]): Promise<void> {
+    await this.request({ kind: "mkdir", paths: [...paths] });
+  }
+
   async readFile(file: string): Promise<Uint8Array> {
     const data = (await this.request({ kind: "read", path: file }))["data"];
     if (!(data instanceof Uint8Array)) throw new Error(`no data for ${file}`);

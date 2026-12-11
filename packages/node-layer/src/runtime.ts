@@ -4,6 +4,7 @@ import type { Host } from "./host.ts";
 import type { Kernel } from "./kernel.ts";
 import type { Loop } from "./loop.ts";
 import type { SignalRouter } from "./signal-router.ts";
+import type { Threads } from "./threads.ts";
 
 export type SymbolTable = Readonly<Record<string, symbol>>;
 
@@ -30,6 +31,8 @@ export type Runtime = {
   readonly signals: SignalRouter;
   readonly loop: Loop;
   readonly config: ProcessConfig;
+  /** Which thread this is, and what the process's threads share. */
+  readonly threads: Threads;
   readonly privateSymbols: SymbolTable;
   readonly perIsolateSymbols: SymbolTable;
   readonly builtinIds: readonly string[];

@@ -8,6 +8,7 @@ type Mutant = { readonly name: string; readonly edits: readonly Edit[] };
 const store = `${import.meta.dirname}/src/store.rs`;
 const record = `${import.meta.dirname}/src/record.rs`;
 const tree = `${import.meta.dirname}/src/tree.rs`;
+const cache = `${import.meta.dirname}/src/cache.rs`;
 const core = `${import.meta.dirname}/../system-core/src`;
 
 const mutants: readonly Mutant[] = [
@@ -148,6 +149,18 @@ const mutants: readonly Mutant[] = [
         replace: ""
       }
     ]
+  },
+  {
+    name: "a write keeps the read windows it overlaps",
+    edits: [{ file: cache, find: "        self.forget(name, off, off.saturating_add(data.len() as u64));\n", replace: "" }]
+  },
+  {
+    name: "a truncate keeps the read windows past the new end",
+    edits: [{ file: cache, find: "        self.forget(name, len, u64::MAX);\n", replace: "" }]
+  },
+  {
+    name: "read-ahead keeps doubling after a read jumps elsewhere",
+    edits: [{ file: cache, find: "            Some(a) if a.name == name && a.next == at => a.size * 2,\n            _ => FIRST_WINDOW,", replace: "            Some(a) => a.size * 2,\n            None => FIRST_WINDOW," }]
   },
   {
     name: "a process exit does not commit",

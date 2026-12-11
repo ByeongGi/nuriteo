@@ -24,7 +24,7 @@ use crate::task::{Child, Cred, ExitStatus, Life, Pid, ProcessImage, TaskId, Task
 use crate::vfs::watch::{Owner, WatchEvent, WatchId};
 use crate::vfs::{FileType, Follow, Kind, SeedError, Update, Vfs, Vnode, Walker};
 use crate::wait::WaitKey;
-use crate::wait::{CallState, Reply, Resume, Slot, SysOutcome, WaitQueues};
+use crate::wait::{CallState, Parked, Reply, Resume, Slot, SysOutcome, WaitQueues};
 
 /// A built-in program's bytes: no `#!`, ELF, or wasm magic, so `nuriteo_spawn` resolves it as
 /// a script image by its own path and the host picks the program.
@@ -183,7 +183,7 @@ impl Kernel {
     ///
     /// Returns whether a call was parked there.
     pub fn cancel(&mut self, task: TaskId, slot: Slot) -> bool {
-        let Some(parked) = self.waits.take(task, slot) else {
+        let Some(parked) = self.unpark(task, slot) else {
             return false;
         };
         self.finish_state(task, parked.state, None);
@@ -333,6 +333,7 @@ impl Kernel {
             let cred = Cred {
                 uid: l.cred.uid,
                 gid: l.cred.gid,
+                groups: &[],
             };
             let ino = self.vfs.new_socket_inode(cred, self.host.now());
             let mut server = Socket::new(id, ino, l.domain, l.kind, l.protocol, l.cred);
@@ -398,7 +399,8 @@ impl Kernel {
     pub fn create_thread(&mut self, sibling: TaskId) -> Option<TaskId> {
         let entry = self.tasks.task(sibling)?;
         let (pid, mask) = (entry.pid, entry.mask);
-        Some(self.tasks.add_task(pid, mask))
+        let now = self.host.monotonic();
+        Some(self.tasks.add_task(pid, mask, now))
     }
 
     /// The process `task` belongs to, or `None` when the task has exited.
@@ -532,7 +534,7 @@ impl Kernel {
             .and_then(|pid| self.tasks.get(pid))
             .is_some_and(|process| process.life == Life::Stopped);
         if stopped {
-            self.waits.park(task, slot, frame, state, Vec::new());
+            self.park(task, slot, frame, state, Vec::new());
             return Ran::Parked;
         }
         let (mut result, number) = self.attempt(task, &mut frame, &mut state);
@@ -566,13 +568,43 @@ impl Kernel {
                 }
             },
             Err(Stop::Block(keys)) => {
-                self.waits.park(task, slot, frame, state, keys);
+                self.park(task, slot, frame, state, keys);
                 return Ran::Parked;
             }
         };
         self.finish_state(task, state, Some(ret));
         set_frame_ret(&mut frame, ret);
         Ran::Reply(Reply::new(task, slot, ret, frame))
+    }
+
+    /// Parks a call; a call parked in the sync slot holds its runner, which stops using CPU.
+    fn park(
+        &mut self,
+        task: TaskId,
+        slot: Slot,
+        frame: Vec<u8>,
+        state: CallState,
+        keys: Vec<WaitKey>,
+    ) {
+        if slot == Slot::Sync {
+            let now = self.host.monotonic();
+            if let Some(entry) = self.tasks.task_mut(task) {
+                entry.cpu.park(now);
+            }
+        }
+        self.waits.park(task, slot, frame, state, keys);
+    }
+
+    /// Takes a parked call back to run or drop it; its runner uses CPU again.
+    fn unpark(&mut self, task: TaskId, slot: Slot) -> Option<Parked> {
+        let parked = self.waits.take(task, slot)?;
+        if slot == Slot::Sync {
+            let now = self.host.monotonic();
+            if let Some(entry) = self.tasks.task_mut(task) {
+                entry.cpu.resume(now);
+            }
+        }
+        Some(parked)
     }
 
     /// Decodes and dispatches the frame once; returns the result and the syscall number.
@@ -640,10 +672,7 @@ impl Kernel {
             let Some((task, slot)) = self.waits.next_runnable() else {
                 break;
             };
-            let parked = self
-                .waits
-                .take(task, slot)
-                .expect("runnable calls are parked");
+            let parked = self.unpark(task, slot).expect("runnable calls are parked");
             if let Ran::Reply(reply) = self.run(task, slot, parked.frame, parked.state) {
                 self.waits.completions.push_back(reply);
             }

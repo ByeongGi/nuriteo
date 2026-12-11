@@ -12,6 +12,7 @@ import type { CliOptionValue } from "../generated/node-data.ts";
 import type { BindingObject } from "../registry.ts";
 import type { Runtime } from "../runtime.ts";
 import { requireBuiltin } from "../runtime.ts";
+import { histogramClass } from "./histogram.ts";
 
 /** src/node_util.h `PropertyFilter` bits and promise states, src/node_errors.h, src/env.h. */
 export const UTIL_CONSTANTS = {
@@ -494,24 +495,8 @@ export function performanceBinding(rt: Runtime, startNow: number): BindingObject
     removeGarbageCollectionTracking() {},
     notify() {},
     loopIdleTime: () => 0,
-    uvMetricsInfo: () => [0, 0, 0]
-  };
-}
-
-export function workerBinding(): BindingObject {
-  return {
-    isMainThread: true,
-    isInternalThread: false,
-    ownsProcessState: true,
-    threadId: 0,
-    threadName: "main",
-    resourceLimits: new Float64Array(4),
-    kMaxYoungGenerationSizeMb: 0,
-    kMaxOldGenerationSizeMb: 1,
-    kCodeRangeSizeMb: 2,
-    kStackSizeMb: 3,
-    kTotalResourceLimitCount: 4,
-    getEnvMessagePort: () => undefined
+    uvMetricsInfo: () => [0, 0, 0],
+    Histogram: histogramClass(() => BigInt(Math.round(hrtimeNs(clock.now()))))
   };
 }
 
@@ -528,26 +513,6 @@ export function asyncContextFrameBinding(): BindingObject {
 
 export function diagnosticsChannelBinding(): BindingObject {
   return { subscribers: new Uint32Array(1024), getOrCreateChannelIndex: () => 0, linkNativeChannel() {} };
-}
-
-export function messagingBinding(rt: Runtime): BindingObject {
-  const domException = (): unknown => Reflect.get(rt.perContextExports, "DOMException");
-  const binding: BindingObject = {
-    MessagePort: class MessagePort {},
-    JSTransferable: class JSTransferable {},
-    setDeserializerCreateObjectFunction() {},
-    structuredClone: (value: unknown, options?: StructuredSerializeOptions) => rt.host.structuredClone(value, options),
-    exposeLazyDOMExceptionProperty(target: object) {
-      Object.defineProperty(target, "DOMException", { configurable: true, writable: true, enumerable: false, value: domException() });
-    },
-    stopMessagePort() {},
-    checkMessagePort: () => false,
-    drainMessagePort() {},
-    moveMessagePortToContext() {},
-    receiveMessageOnPort() {}
-  };
-  Object.defineProperty(binding, "DOMException", { get: domException, enumerable: true });
-  return binding;
 }
 
 export function credentialsBinding(rt: Runtime): BindingObject {

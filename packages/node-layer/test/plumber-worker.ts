@@ -132,6 +132,13 @@ port.on("message", (value: unknown) => {
         port.postMessage({ id });
         break;
       }
+      case "mkdir": {
+        const paths = request["paths"];
+        if (!Array.isArray(paths)) throw new TypeError("paths must be an array");
+        for (const dir of paths) mkdirp(String(dir));
+        port.postMessage({ id });
+        break;
+      }
       case "read":
         port.postMessage({ id, data: readFile(String(request["path"])) });
         break;

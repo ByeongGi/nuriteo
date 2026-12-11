@@ -16,7 +16,7 @@ export type RunnerConfig = {
   readonly entry: string;
   readonly programs: readonly string[];
   readonly shared?: unknown;
-  /** Workers kept loaded ahead of demand, each for one process; see worker-runner.ts. */
+  /** Workers kept loaded ahead of demand, each for one process or thread; see worker-runner.ts. */
   readonly warm?: number;
 };
 
@@ -172,6 +172,7 @@ export function parseSnapshot(value: unknown): ProcessSnapshot {
   return {
     channels: integer(record, "channels"),
     runners: integer(record, "runners"),
+    threads: integer(record, "threads"),
     processes: processes.map((entry: unknown) => {
       const process = fields(entry);
       const { tasks } = process;
@@ -191,9 +192,14 @@ function sockAddr(value: unknown): SockAddr {
   throw new TypeError("port event needs a socket address");
 }
 
+function nameBytes(value: unknown): Uint8Array {
+  if (!(value instanceof Uint8Array)) throw new TypeError("an inotify event's name_bytes must be a Uint8Array");
+  return value;
+}
+
 function inotifyEvent(value: unknown): InotifyEvent {
   const record = fields(value);
-  return { wd: integer(record, "wd"), mask: integer(record, "mask"), cookie: integer(record, "cookie"), name: String(record["name"]) };
+  return { wd: integer(record, "wd"), mask: integer(record, "mask"), cookie: integer(record, "cookie"), name: String(record["name"]), name_bytes: nameBytes(record["name_bytes"]) };
 }
 
 export function parseEvent(value: unknown): KernelEvent {

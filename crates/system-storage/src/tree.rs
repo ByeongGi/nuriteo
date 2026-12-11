@@ -97,6 +97,9 @@ pub(crate) struct Inode<C> {
     /// subdirectory still held, whose `..` keeps this directory alive.
     pub(crate) refs: u32,
     pub(crate) parents: Parents,
+    /// An `O_TMPFILE` inode without `O_EXCL` that no entry has named yet, which
+    /// [`Tree::link`] may name although its `nlink` is zero.
+    pub(crate) linkable: bool,
 }
 
 impl<C> Inode<C> {
@@ -106,6 +109,7 @@ impl<C> Inode<C> {
             body,
             refs: 0,
             parents: Parents::None,
+            linkable: false,
         }
     }
 }
@@ -375,6 +379,43 @@ impl<C: Content> Tree<C> {
         }
     }
 
+    /// Makes an unnamed regular file numbered `ino` on `dir`'s filesystem, held once, with
+    /// `nlink` zero; `dir` and its times stay unchanged, as Linux `vfs_tmpfile` leaves them.
+    pub(crate) fn tmpfile(
+        &mut self,
+        dir: Ino,
+        ino: Ino,
+        node: &NewInode,
+        linkable: bool,
+        now: Timespec,
+    ) -> Result<(), Error> {
+        self.get(dir)?.dir()?;
+        if node.kind != NodeKind::Regular {
+            return Err(Error::Invalid);
+        }
+        if self.inodes.contains_key(&ino) {
+            return Err(Error::Invalid);
+        }
+        let mut inode = Inode::new(
+            Meta {
+                perm: node.perm & 0o7777,
+                uid: node.uid,
+                gid: node.gid,
+                nlink: 0,
+                atime: now,
+                mtime: now,
+                ctime: now,
+                btime: now,
+            },
+            Body::File(C::default()),
+        );
+        inode.refs = 1;
+        inode.linkable = linkable;
+        self.inodes.insert(ino, inode);
+        self.next_ino = self.next_ino.max(ino.0 + 1);
+        Ok(())
+    }
+
     pub(crate) fn retain(&mut self, ino: Ino) -> Result<(), Error> {
         self.get_mut(ino)?.refs += 1;
         Ok(())
@@ -499,7 +540,8 @@ impl<C: Content> Tree<C> {
         if self.live_dir(parent)?.entries.contains_key(name) {
             return Err(Error::Exists);
         }
-        if ino.0 < self.next_ino || self.inodes.contains_key(&ino) {
+        // A tmpfile named after later creates is logged with the lower number it got unnamed.
+        if self.inodes.contains_key(&ino) {
             return Err(Error::Invalid);
         }
         let body = match &node.kind {
@@ -532,7 +574,7 @@ impl<C: Content> Tree<C> {
             inode.parents.add(parent);
         }
         self.inodes.insert(ino, inode);
-        self.next_ino = ino.0 + 1;
+        self.next_ino = self.next_ino.max(ino.0 + 1);
         let dir = self.get_mut(parent)?;
         if is_dir {
             dir.meta.nlink += 1;
@@ -548,13 +590,14 @@ impl<C: Content> Tree<C> {
         if matches!(target.body, Body::Dir(_)) {
             return Err(Error::NotPermitted);
         }
-        if target.meta.nlink == 0 {
+        if target.meta.nlink == 0 && !target.linkable {
             return Err(Error::NotFound);
         }
         if self.live_dir(parent)?.entries.contains_key(name) {
             return Err(Error::Exists);
         }
         let target = self.get_mut(ino)?;
+        target.linkable = false;
         target.meta.nlink += 1;
         target.meta.ctime = now;
         target.parents.add(parent);

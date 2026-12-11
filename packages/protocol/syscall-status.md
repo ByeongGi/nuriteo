@@ -6,8 +6,8 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 
 | Status | Count |
 |---|---|
-| implemented | 111 |
-| enosys | 183 |
+| implemented | 113 |
+| enosys | 181 |
 | not_planned | 15 |
 
 ## Extension calls
@@ -175,12 +175,12 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 150 | `getresgid` | enosys |
 | 151 | `setfsuid` | enosys |
 | 152 | `setfsgid` | enosys |
-| 153 | `times` | enosys |
+| 153 | `times` | implemented |
 | 154 | `setpgid` | implemented |
 | 155 | `getpgid` | implemented |
 | 156 | `getsid` | implemented |
 | 157 | `setsid` | implemented |
-| 158 | `getgroups` | enosys |
+| 158 | `getgroups` | implemented |
 | 159 | `setgroups` | enosys |
 | 160 | `uname` | implemented |
 | 161 | `sethostname` | enosys |

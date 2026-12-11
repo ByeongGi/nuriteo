@@ -13,7 +13,8 @@ const outPath = path.join(packageRoot, "dist/node-lib.bin");
 const DEPS: Readonly<Record<string, string>> = {
   "internal/deps/acorn/acorn/dist/acorn": "deps/acorn/acorn/dist/acorn.js",
   "internal/deps/acorn/acorn-walk/dist/walk": "deps/acorn/acorn-walk/dist/walk.js",
-  "internal/deps/minimatch/index": "deps/minimatch/index.js"
+  "internal/deps/minimatch/index": "deps/minimatch/index.js",
+  "internal/deps/undici/undici": "deps/undici/undici.js"
 };
 
 function collect(dir: string, prefix: string, into: Record<string, string>): void {

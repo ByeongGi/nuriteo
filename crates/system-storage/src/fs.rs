@@ -297,11 +297,26 @@ pub trait FileStore {
         now: Timespec,
     ) -> Result<Ino, Error>;
 
+    /// Makes an unnamed regular file on `dir`'s filesystem, as `O_TMPFILE` does: `nlink` zero,
+    /// held once by the caller, who drops that hold with [`FileStore::release`]. Unless
+    /// [`FileStore::link`] names it first, its last release frees it, and a reopened store never
+    /// holds it. `linkable` false refuses that link, as `O_EXCL` asks.
+    ///
+    /// # Errors
+    /// [`Error::NotFound`], [`Error::NotDir`], or [`Error::Invalid`] for a non-regular `node`.
+    fn tmpfile(
+        &mut self,
+        dir: Ino,
+        node: NewInode,
+        linkable: bool,
+        now: Timespec,
+    ) -> Result<Ino, Error>;
+
     /// Adds a hard link `name` in `parent` to the non-directory `ino`.
     ///
     /// # Errors
-    /// [`Error::NotPermitted`] for a directory, [`Error::NotFound`] for an unlinked inode,
-    /// [`Error::Exists`].
+    /// [`Error::NotPermitted`] for a directory, [`Error::NotFound`] for an unlinked inode other
+    /// than a linkable [`FileStore::tmpfile`], [`Error::Exists`].
     fn link(&mut self, parent: Ino, name: &[u8], ino: Ino, now: Timespec) -> Result<(), Error>;
 
     /// Removes the non-directory entry `name`; returns the inodes that freed.

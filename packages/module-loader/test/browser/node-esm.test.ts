@@ -167,7 +167,8 @@ try {
   // The engine's own import(): AsyncFunction and indirect eval are not rewritten, so only the CSP stands between them and the page's modules.
   const escape = [
     "const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;",
-    'const page = (path) => new URL(path, location.href).href;',
+    // Guests have no location, as in Node: the test hands the script the page's origin.
+    `const page = (path) => new URL(path, ${JSON.stringify(session.server.url)}).href;`,
     "const keepAlive = setInterval(() => {}, 1000);",
     "const tries = {",
     '  "AsyncFunction import() of a page module": () => new AsyncFunction("return import(\\"/packages/module-loader/src/urls.ts\\")")(),',

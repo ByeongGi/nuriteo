@@ -3,9 +3,9 @@
 use super::{Cx, Require, SysResult, follow_unless};
 use crate::abi::{
     DirFd, Errno, Mode, NewfstatatArgs, Stat, Statfs, Statx, StatxArgs, Timespec, at, inotify,
-    magic, mode, statfs, statx,
+    mode, statx,
 };
-use crate::vfs::{AnonNode, Backing, Follow, Fs, Vnode};
+use crate::vfs::{AnonNode, Follow, Fs, Vnode};
 
 /// Ownership and mode of a node, as `chmod` and `chown` check them.
 #[derive(Clone, Copy)]
@@ -128,20 +128,7 @@ impl Cx<'_> {
             i32::try_from(mount.dev.encode()).expect("small device numbers"),
             0,
         ];
-        let (f_type, f_flags) = match mount.fs {
-            Fs::Proc => (
-                magic::PROC_SUPER_MAGIC,
-                statfs::ST_NOSUID | statfs::ST_NODEV | statfs::ST_NOEXEC | statfs::ST_RELATIME,
-            ),
-            Fs::Memfs(Backing::Storage) => (magic::TMPFS_MAGIC, statfs::ST_RELATIME),
-            Fs::Memfs(Backing::Memory) | Fs::Devtmpfs => (
-                magic::TMPFS_MAGIC,
-                statfs::ST_NOSUID | statfs::ST_NODEV | statfs::ST_RELATIME,
-            ),
-            Fs::Pipefs => (magic::PIPEFS_MAGIC, 0),
-            Fs::AnonInodefs => (magic::ANON_INODE_FS_MAGIC, 0),
-            Fs::Sockfs => (magic::SOCKFS_MAGIC, 0),
-        };
+        let (f_type, f_flags) = mount.fs.statfs_kind();
         let (blocks, used_blocks, files, used_files) = match mount.fs {
             Fs::Proc | Fs::Pipefs | Fs::AnonInodefs | Fs::Sockfs => (0, 0, 0, 0),
             Fs::Memfs(_) | Fs::Devtmpfs => {

@@ -83,6 +83,16 @@ fn etc_and_home_are_seeded() {
             .expect("readable")
             .starts_with(b"NAME=")
     );
+    assert_eq!(
+        session.readlink("/etc/localtime"),
+        Ok(b"/usr/share/zoneinfo/UTC".to_vec()),
+        "the system time zone is UTC"
+    );
+    let utc = session.read_file("/etc/localtime").expect("readable");
+    assert!(
+        utc.starts_with(b"TZif2") && utc.ends_with(b"\nUTC0\n"),
+        "UTC is a TZif v2 file whose footer is the POSIX rule UTC0"
+    );
     let home = stat(&mut session, "/home/user", 0).expect("home exists");
     assert_eq!(
         (home.st_uid, home.st_gid, home.st_mode & 0o7777),
@@ -416,21 +426,51 @@ fn proc_refuses_changes_and_writes() {
     assert_eq!(session.ret(&unlink), errno(Errno::EPERM));
 }
 
+fn used_inodes(session: &mut Session, path: &str) -> u64 {
+    let mut builder = FrameBuilder::new(nr::STATFS, 1);
+    builder.input(0, &cstr(path)).output(1, Statfs::SIZE);
+    let (ret, out) = session.run(&builder);
+    assert_eq!(ret, 0, "statfs {path}");
+    let fs = Statfs::decode(&out);
+    fs.f_files - fs.f_ffree
+}
+
 #[test]
-fn o_tmpfile_is_refused_after_the_directory_checks() {
+fn o_tmpfile_holds_an_unnamed_inode_until_the_last_close() {
     let mut session = Session::new();
-    assert_eq!(
-        session.open("/tmp", open::O_TMPFILE | open::O_RDWR),
-        errno(Errno::EOPNOTSUPP)
+    let before = used_inodes(&mut session, "/tmp");
+    let fd = session.open("/tmp", open::O_TMPFILE | open::O_RDWR);
+    assert!(fd >= 0, "O_TMPFILE on /tmp: {fd}");
+    assert_eq!(used_inodes(&mut session, "/tmp"), before + 1);
+    assert!(
+        session
+            .list("/tmp")
+            .iter()
+            .all(|(name, _)| name == "." || name == "..")
     );
+    session.close(fd);
     assert_eq!(
-        session.open("/missing", open::O_TMPFILE | open::O_RDWR),
-        errno(Errno::ENOENT)
+        used_inodes(&mut session, "/tmp"),
+        before,
+        "the last close frees it"
     );
-    assert_eq!(
-        session.open("/etc", open::O_TMPFILE | open::O_RDWR),
-        errno(Errno::EACCES)
-    );
+}
+
+#[test]
+fn o_tmpfile_checks_the_directory_first() {
+    let mut session = Session::new();
+    for (path, err) in [
+        ("/missing", Errno::ENOENT),
+        ("/etc/hostname", Errno::ENOTDIR),
+        ("/etc", Errno::EACCES),
+        ("/proc", Errno::EACCES),
+    ] {
+        assert_eq!(
+            session.open(path, open::O_TMPFILE | open::O_RDWR),
+            errno(err),
+            "{path}"
+        );
+    }
 }
 
 /// The state field of `/proc/<pid>/stat`, read by `session`.
@@ -494,4 +534,37 @@ fn proc_stat_reports_a_process_blocked_in_a_syscall_as_sleeping() {
         "R",
         "a call held on the park slot leaves the thread running"
     );
+}
+
+#[test]
+fn o_tmpfile_works_in_a_removed_directory_that_linkat_cannot_name_into() {
+    let mut session = Session::new();
+    let mut mkdir = FrameBuilder::new(nr::MKDIRAT, 1);
+    mkdir
+        .arg(0, i64::from(at::AT_FDCWD))
+        .input(1, &cstr("/tmp/removed"))
+        .arg(2, 0o755);
+    assert_eq!(session.ret(&mkdir), 0);
+    let dir = session.open("/tmp/removed", open::O_RDONLY | open::O_DIRECTORY);
+    let mut rmdir = FrameBuilder::new(nr::UNLINKAT, 1);
+    rmdir
+        .arg(0, i64::from(at::AT_FDCWD))
+        .input(1, &cstr("/tmp/removed"))
+        .arg(2, i64::from(at::AT_REMOVEDIR));
+    assert_eq!(session.ret(&rmdir), 0);
+    let mut tmpfile = FrameBuilder::new(nr::OPENAT, 1);
+    tmpfile
+        .arg(0, dir)
+        .input(1, &cstr("."))
+        .arg(2, i64::from(open::O_TMPFILE | open::O_RDWR))
+        .arg(3, 0o600);
+    let fd = session.ret(&tmpfile);
+    assert!(fd >= 0, "O_TMPFILE in a removed directory: {fd}");
+    let mut link = FrameBuilder::new(nr::LINKAT, 1);
+    link.arg(0, fd)
+        .input(1, &cstr(""))
+        .arg(2, dir)
+        .input(3, &cstr("x"))
+        .arg(4, i64::from(at::AT_EMPTY_PATH));
+    assert_eq!(session.ret(&link), errno(Errno::ENOENT));
 }

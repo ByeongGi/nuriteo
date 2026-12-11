@@ -7,6 +7,7 @@ pub mod compare;
 #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
 pub mod linux;
 pub mod outcome;
+pub mod proc_shape;
 pub mod random;
 pub mod script;
 pub mod scripts;

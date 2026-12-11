@@ -4,6 +4,14 @@ use crate::abi::{Errno, Timespec};
 
 const NANOS: i64 = 1_000_000_000;
 
+/// Linux `USER_HZ`: the tick rate `times` and `/proc` report times in.
+pub(crate) const USER_HZ: i64 = 100;
+
+/// A span in `USER_HZ` ticks, rounded down.
+pub(crate) fn ticks(span: Timespec) -> i64 {
+    span.tv_sec * USER_HZ + span.tv_nsec / (NANOS / USER_HZ)
+}
+
 /// A `timespec` a caller passed as a duration or an absolute time, as Linux `timespec64_valid`
 /// accepts it.
 ///
@@ -81,6 +89,12 @@ mod tests {
     fn remaining_borrows_and_clamps() {
         assert_eq!(remaining(ts(2, 100), ts(1, 200)), ts(0, NANOS - 100));
         assert_eq!(remaining(ts(1, 0), ts(2, 0)), ts(0, 0));
+    }
+
+    #[test]
+    fn ticks_round_down_at_user_hz() {
+        assert_eq!(ticks(ts(2, 999_999_999)), 299);
+        assert_eq!(ticks(ts(0, 10_000_000)), 1);
     }
 
     #[test]
