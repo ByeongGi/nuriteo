@@ -22,17 +22,32 @@ const NODE_BIN = process.execPath;
 const NPM_CLI = path.join(path.dirname(NODE_BIN), "../lib/node_modules/npm/bin/npm-cli.js");
 const HOST_PORT = 4420;
 const CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+/** Waits this long on the host after the first page before editing, as the guest test's other steps take that long. */
+const SETTLE_MS = Number(process.env["VK_NEXT_BENCH_SETTLE_MS"] ?? 0);
+const SIDES = process.env["VK_NEXT_BENCH_SIDES"] ?? "host,guest";
 const STEPS = ["install", "devReady", "devFirstPage", "fastRefresh", "serverEdit", "build", "startReady", "startFirstPage"] as const;
 type Timings = Partial<Record<(typeof STEPS)[number], number>>;
 
 if (missingTarballs().length > 0) throw new Error("the Next tarball cache is incomplete; run next-tarballs.ts first");
 fs.mkdirSync(SCRATCH, { recursive: true });
-const registry = await startFakeRegistry("registry.localhost", nextRegistryPackages());
-const registryUrl = registry.url.replace("registry.localhost", "127.0.0.1");
+/** Its own registry for host npm, whose packuments name tarballs on 127.0.0.1; the guest's names registry.localhost. */
+const registry = await startFakeRegistry("127.0.0.1", nextRegistryPackages());
+const registryUrl = registry.url;
 
 function copyFixture(into: string): void {
   fs.rmSync(into, { recursive: true, force: true });
   fs.cpSync(NEXT_FIXTURE, into, { recursive: true, filter: (from) => !/\/(\.tarballs|node_modules|\.next)(\/|$)|tarballs\.json$|README\.md$/.test(from) });
+}
+
+/** Runs to exit without blocking this process's event loop, which serves the registry. */
+function execute(args: readonly string[], cwd: string, env: NodeJS.ProcessEnv): Promise<{ code: number | null; output: string }> {
+  return new Promise((resolve) => {
+    const child = spawn(NODE_BIN, args, { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
+    let output = "";
+    child.stdout.on("data", (chunk: Buffer) => (output += chunk.toString()));
+    child.stderr.on("data", (chunk: Buffer) => (output += chunk.toString()));
+    child.once("exit", (code) => resolve({ code, output }));
+  });
 }
 
 function waitForLine(child: ChildProcess, pattern: RegExp): Promise<void> {
@@ -105,8 +120,8 @@ async function hostRun(run: number): Promise<Timings> {
   };
   const timings: Timings = {};
   const installStart = Date.now();
-  const install = spawnSync(NODE_BIN, [NPM_CLI, "install", "--no-audit", "--no-fund"], { cwd: dir, env, encoding: "utf8" });
-  if (install.status !== 0) throw new Error(`host npm install: ${install.stderr}`);
+  const install = await execute([NPM_CLI, "install", "--no-audit", "--no-fund"], dir, env);
+  if (install.code !== 0) throw new Error(`host npm install: ${install.output}`);
   timings.install = Date.now() - installStart;
 
   const next = path.join(dir, "node_modules/next/dist/bin/next");
@@ -122,6 +137,7 @@ async function hostRun(run: number): Promise<Timings> {
       document.querySelector<HTMLButtonElement>("#counter")?.click();
       return /^count:[1-9]/.test(document.querySelector("#counter")?.textContent ?? "");
     }, undefined, { polling: 250, timeout: 120_000 });
+    await page.waitForTimeout(SETTLE_MS);
     const counter = path.join(dir, "app/counter.tsx");
     const original = fs.readFileSync(counter, "utf8");
     const refreshed = changeTime(page, "#counter", "^clicks:");
@@ -142,8 +158,8 @@ async function hostRun(run: number): Promise<Timings> {
   }
 
   const buildStart = Date.now();
-  const build = spawnSync(NODE_BIN, [next, "build", "--webpack"], { cwd: dir, env, encoding: "utf8" });
-  if (build.status !== 0) throw new Error(`host next build: ${build.stdout}${build.stderr}`);
+  const build = await execute([next, "build", "--webpack"], dir, env);
+  if (build.code !== 0) throw new Error(`host next build: ${build.output}`);
   timings.build = Date.now() - buildStart;
 
   const start = spawn(NODE_BIN, [next, "start", "--port", String(HOST_PORT + 1)], { cwd: dir, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
@@ -198,12 +214,10 @@ const host: Timings[] = [];
 const guest: (Timings & { peakBytes: number })[] = [];
 try {
   for (let run = 1; run <= RUNS; run += 1) {
-    if (run % 2 === 1) {
-      host.push(await hostRun(run));
-      guest.push(await guestRun(run));
-    } else {
-      guest.push(await guestRun(run));
-      host.push(await hostRun(run));
+    const order = run % 2 === 1 ? ["host", "guest"] : ["guest", "host"];
+    for (const side of order.filter((name) => SIDES.includes(name))) {
+      if (side === "host") host.push(await hostRun(run));
+      else guest.push(await guestRun(run));
     }
     console.log(`run ${run}: host ${JSON.stringify(host.at(-1))}\n       guest ${JSON.stringify(guest.at(-1))}`);
   }
