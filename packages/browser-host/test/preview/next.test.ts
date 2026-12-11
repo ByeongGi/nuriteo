@@ -219,6 +219,8 @@ async function journey(): Promise<void> {
   await page.evaluate((pid) => window.vk.kill(pid, 15), dev);
   if (done("edits")) return;
 
+  const png = await sh("mkdir -p public && node -e \"require('fs').writeFileSync('public/dot.png', Buffer.from('iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAL0lEQVR4nO3OIQEAAAgDsCd5/yi0ghiYifll2v0UAQEBAQEBAQEBAQEBAQGB78ABU20MeTVK9EEAAAAASUVORK5CYII=', 'base64'))\"");
+  ok(png, "public/dot.png");
   const build = await sh("npx next build --webpack");
   ok(build, "next build");
   timings["build"] = build.ms;
@@ -239,6 +241,14 @@ async function journey(): Promise<void> {
   await page.evaluate((port) => window.preview.open(port), PORT + 1);
   const built = await session.frame(PORT + 1);
   timings["startFirstPage"] = (await useApp(built, served, startLog, "next start")) - startOpened;
+  const image = await built.evaluate(async () => {
+    const response = await fetch("/_next/image?url=%2Fdot.png&w=32&q=75");
+    const body = new Uint8Array(await response.arrayBuffer());
+    return { status: response.status, type: response.headers.get("content-type"), bytes: body.byteLength, text: response.status === 200 ? "" : new TextDecoder().decode(body).slice(0, 300) };
+  });
+  assert.equal(image.status, 200, `the image optimizer answers: ${image.text}`);
+  assert.match(image.type ?? "", /^image\//);
+  check(`next start: /_next/image optimizes public/dot.png (${image.type}, ${image.bytes} bytes) with the wasm build of @next/safe-image-optimization in a worker thread`);
   check(`next start printed Ready ${timings["startReady"]} ms after spawn; its first page showed ${timings["startFirstPage"]} ms after the preview opened`);
   await page.evaluate((pid) => window.vk.kill(pid, 15), served);
 
