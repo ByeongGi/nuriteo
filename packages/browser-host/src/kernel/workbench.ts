@@ -1,7 +1,8 @@
 /**
  * One project's kernel on a page: the kernel worker with `/` persisted in the project's OPFS store,
  * the bundled process worker for every guest process, the module service its guests import
- * through, a page process for file access, and interactive terminals. This is the piece a product
+ * through, the fetch relay under DEFAULT_POLICY for guest connections out of the kernel, a page
+ * process for file access, and interactive terminals. This is the piece a product
  * page holds; it knows nothing of editors or React.
  */
 import { AsyncClient, attachChannel, ERRNO, SyscallError } from "../../../protocol/src/kernel-channel/index.ts";
@@ -143,7 +144,7 @@ export class KernelWorkbench {
         throw new WorkbenchError({ kind: "assets", message: describe(error) });
       });
       const storage: StorageConfig = options.storage.kind === "opfs" ? { kind: "opfs", project: options.storage.project } : { kind: "memory" };
-      await KernelWorkbench.#boot(client, wasm, { storage, runner: { entry: assets.processWorker, programs: assets.programs, shared: { native, lib } } }, options.lockWaitMs ?? 3_000);
+      await KernelWorkbench.#boot(client, wasm, { storage, network: { native }, runner: { entry: assets.processWorker, programs: assets.programs, shared: { native, lib, network: "bridge" } } }, options.lockWaitMs ?? 3_000);
       const modules = await startModuleService({
         endpoint: (await client.spawn()).endpoint,
         serviceWorkerUrl: assets.moduleServiceWorker,
