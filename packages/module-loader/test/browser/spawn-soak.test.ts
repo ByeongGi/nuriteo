@@ -18,6 +18,11 @@ const TARGET = Number(process.env["SOAK_PROCESSES"] ?? "3000");
 /** Workers Chrome may still hold beyond those of an idle page: a few processes still being torn down. */
 const LINGERING_WORKERS = 16;
 const KERNEL_HEAP_GROWTH = 256 * 1024;
+/**
+ * Resident memory the renderer may gain per process after the first checkpoint. A channel left
+ * for a collection that never comes costs about 95 kB resident; what remains is about 10 kB.
+ */
+const RENDERER_KB_PER_PROCESS = 40;
 
 type Workload = { readonly path: string; readonly argv: readonly string[]; readonly stdout: string; readonly count: number; readonly processes: number };
 const WORKER = 'const { Worker } = require("node:worker_threads"); new Worker("require(\'node:worker_threads\').parentPort.postMessage(1)", { eval: true }).once("message", (m) => console.log(m));';
@@ -33,7 +38,7 @@ const PER_CYCLE = CYCLE.reduce((sum, workload) => sum + workload.count * workloa
 const session = await openSession();
 const cdp = await session.browser.newBrowserCDPSession();
 const workerTargets = async (): Promise<number> => (await cdp.send("Target.getTargets")).targetInfos.filter((target) => target.type === "worker").length;
-/** Resident memory of the page's renderer, for the report; the OS decides it, so nothing asserts on it. */
+/** Resident memory of the page's renderer. */
 const rendererMb = async (): Promise<number> => {
   const { processInfo } = (await cdp.send("SystemInfo.getProcessInfo")) as { processInfo: { id: number; type: string }[] };
   const pids = processInfo.filter((info) => info.type === "renderer").map((info) => info.id);
@@ -48,7 +53,7 @@ try {
   let ran = 0;
   let errors = 0;
   let firstError: string | undefined;
-  let warm: { readonly kernelHeap: number } | undefined;
+  let warm: { readonly kernelHeap: number; readonly ran: number; readonly rendererMb: number } | undefined;
   let peakWorkers = idle.workers;
   const started = performance.now();
   for (let cycle = 1; ran < TARGET; cycle += 1) {
@@ -65,7 +70,7 @@ try {
     const host = await counters();
     const workers = await workerTargets();
     peakWorkers = Math.max(peakWorkers, workers);
-    warm ??= host;
+    warm ??= { kernelHeap: host.kernelHeap, ran, rendererMb: await rendererMb() };
     const at = `after ${ran} processes`;
     assert.deepEqual(
       { processes: host.processes, channels: host.channels, runners: host.runners, threads: host.threads },
@@ -77,10 +82,12 @@ try {
   }
   assert.equal(errors, 0, `every process exits 0 with its output: ${firstError ?? ""}`);
   const end = { host: await counters(), workers: await workerTargets(), rendererMb: await rendererMb() };
+  const kbPerProcess = warm === undefined ? 0 : ((end.rendererMb - warm.rendererMb) * 1024) / (ran - warm.ran);
+  assert.ok(kbPerProcess <= RENDERER_KB_PER_PROCESS, `the renderer gained ${kbPerProcess.toFixed(1)} kB resident per process after the first checkpoint`);
   check(
     `${ran} processes (${PER_CYCLE} a cycle: true, sh -c true, a 3-process pipeline, node -e 0, node with a worker thread) in ${((performance.now() - started) / 1000).toFixed(1)} s: ` +
       `host back to ${end.host.processes} processes and ${end.host.channels} channels, kernel heap ${idle.host.kernelHeap} to ${end.host.kernelHeap} bytes, ` +
-      `Chrome workers ${idle.workers} idle, at most ${peakWorkers} at a checkpoint, ${end.workers} at the end; renderer ${idle.rendererMb} to ${end.rendererMb} MB resident`
+      `Chrome workers ${idle.workers} idle, at most ${peakWorkers} at a checkpoint, ${end.workers} at the end; renderer ${idle.rendererMb} to ${end.rendererMb} MB resident, ${kbPerProcess.toFixed(1)} kB a process after the first checkpoint`
   );
 } finally {
   await session.close();

@@ -68,6 +68,26 @@ export type ProcessSnapshot = {
   readonly threads: number;
 };
 
+/**
+ * V8 does not count a SharedArrayBuffer's memory toward collecting the heap that holds it, and the
+ * kernel worker's own heap grows too slowly to need a collection: the channel of every exited
+ * process (about 1.1 MB, 1 MiB of it the sync slot) stayed allocated until one happened, so a long
+ * session ran a tab out of memory. Each time 64 MiB of channels closed, this allocates and drops an
+ * ordinary ArrayBuffer of that size, which V8 does count; its pages are never touched, so it costs
+ * address space, not memory.
+ */
+class ClosedChannels {
+  static readonly #REPORT_BYTES = 64 << 20;
+  #bytes = 0;
+
+  closed(bytes: number): void {
+    this.#bytes += bytes;
+    if (this.#bytes < ClosedChannels.#REPORT_BYTES) return;
+    void new ArrayBuffer(this.#bytes);
+    this.#bytes = 0;
+  }
+}
+
 export type ProcessHostOptions = Omit<KernelHostOptions, "processes"> & { readonly factory: RunnerFactory };
 
 /**
@@ -79,6 +99,7 @@ export class ProcessHost {
   readonly kernel: KernelHost;
   readonly #factory: RunnerFactory;
   readonly #processes = new Map<number, HostedProcess>();
+  readonly #closed = new ClosedChannels();
   #runners = 0;
 
   private constructor(kernel: KernelHost, factory: RunnerFactory) {
@@ -132,8 +153,14 @@ export class ProcessHost {
   release(task: TaskId): boolean {
     const process = this.#processes.get(task);
     if (process === undefined || process.runner !== undefined) {
-      for (const hosted of this.#processes.values()) hosted.tasks.delete(task);
-      return this.kernel.release(task);
+      let bytes = 0;
+      for (const hosted of this.#processes.values()) {
+        bytes += hosted.tasks.get(task)?.buffer.byteLength ?? 0;
+        hosted.tasks.delete(task);
+      }
+      const released = this.kernel.release(task);
+      if (released) this.#closed.closed(bytes);
+      return released;
     }
     this.#forget(process);
     this.kernel.server.postHostEvent({ kind: "runner-lost", task });
@@ -166,7 +193,7 @@ export class ProcessHost {
       process.runner = this.#factory({ pid, task: pid, endpoint: opened.endpoint, image }, hooks);
     } catch (error) {
       if (error instanceof SpawnRefused) {
-        this.kernel.server.closeChannel(pid);
+        this.#closeChannel(pid, opened.endpoint.channel.byteLength);
         return error.errno;
       }
       this.#processes.set(pid, process);
@@ -222,8 +249,12 @@ export class ProcessHost {
 
   #forget(process: HostedProcess): void {
     this.#processes.delete(process.pid);
-    for (const task of process.tasks.keys()) this.kernel.server.closeChannel(task);
+    for (const [task, words] of process.tasks) this.#closeChannel(task, words.buffer.byteLength);
     process.runner?.terminate();
+  }
+
+  #closeChannel(task: TaskId, bytes: number): void {
+    if (this.kernel.server.closeChannel(task)) this.#closed.closed(bytes);
   }
 
   #stopAll(): void {
