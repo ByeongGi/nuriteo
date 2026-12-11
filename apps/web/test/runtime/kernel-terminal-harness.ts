@@ -134,10 +134,17 @@ export async function startServer(fixtureRoot: string): Promise<FixtureServer> {
   };
 }
 
+/**
+ * Playwright's own list without ThirdPartyStoragePartitioning, which it disables and Chrome ships
+ * on: a frame on another site gets the storage a person's browser gives it. A later
+ * --disable-features replaces the earlier one.
+ */
+const PLAYWRIGHT_DISABLED_FEATURES = "AvoidUnnecessaryBeforeUnloadCheckSync,DestroyProfileOnBrowserClose,DialMediaRouteProvider,GlobalMediaControls,HttpsUpgrades,LensOverlay,MediaRouter,PaintHolding,BlockOriginHeaderModificationOnRedirect,Translate,AutoDeElevate,OptimizationHints";
+
 const LAUNCH = {
   headless: true,
   ...(fs.existsSync(CHROME) ? { executablePath: CHROME } : {}),
-  args: ["--enable-blink-features=ForceEagerMeasureMemory"]
+  args: ["--enable-blink-features=ForceEagerMeasureMemory", `--disable-features=${PLAYWRIGHT_DISABLED_FEATURES}`]
 };
 
 /** A desktop window: the Studio is laid out for desktop Chrome. */
