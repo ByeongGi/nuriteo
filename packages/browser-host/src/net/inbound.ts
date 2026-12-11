@@ -19,6 +19,10 @@ type Inbound = {
   downEnded: boolean;
 };
 
+function reaches(only: number | undefined, event: PortEvent): boolean {
+  return only === undefined || (event.addr.family !== "unix" && event.addr.port === only);
+}
+
 function dialAddress(addr: SockAddr): SockAddr {
   if (addr.family === "inet" && addr.address === "0.0.0.0") return { ...addr, address: "127.0.0.1" };
   if (addr.family === "inet6" && addr.address === "::") return { ...addr, address: "::1" };
@@ -49,7 +53,8 @@ export function pickListener(listeners: readonly PortEvent[], port: number, host
  */
 export class InboundNet {
   readonly #conns = new Map<number, Inbound>();
-  readonly #clients = new Set<MessagePort>();
+  /** Each client's control port, and the one guest port it may reach when it was granted only that. */
+  readonly #clients = new Map<MessagePort, number | undefined>();
   #net: KernelNet | undefined;
   #nextPeer = 0;
 
@@ -67,15 +72,18 @@ export class InboundNet {
     };
   }
 
-  /** Port events to every client, for `KernelHostOptions.onPortEvent`. */
+  /** Port events to every client that may see the port, for `KernelHostOptions.onPortEvent`. */
   portEvent(event: PortEvent): void {
-    for (const client of this.#clients) client.postMessage({ kind: "port", ...event } satisfies NetNotice);
+    for (const [client, only] of this.#clients) if (reaches(only, event)) client.postMessage({ kind: "port", ...event } satisfies NetNotice);
   }
 
-  /** Answers `connect` and `listeners` requests on `client` until it closes. */
-  serve(client: MessagePort): void {
-    this.#clients.add(client);
-    client.addEventListener("message", (message) => this.#request(client, message.data));
+  /**
+   * Answers `connect` and `listeners` requests on `client` until it closes. With `only`, the client
+   * sees and reaches the listeners on that one port and is refused every other.
+   */
+  serve(client: MessagePort, only?: number): void {
+    this.#clients.set(client, only);
+    client.addEventListener("message", (message) => this.#request(client, only, message.data));
     client.addEventListener("close", () => this.#clients.delete(client));
     client.start();
   }
@@ -85,15 +93,15 @@ export class InboundNet {
     return this.#conns.size;
   }
 
-  #request(client: MessagePort, data: unknown): void {
+  #request(client: MessagePort, only: number | undefined, data: unknown): void {
     const request = parseNetRequest(data);
     const net = this.#net;
-    const listeners = net?.listeners() ?? [];
+    const listeners = (net?.listeners() ?? []).filter((event) => reaches(only, event));
     if (request.kind === "listeners") {
       client.postMessage({ kind: "listeners", id: request.id, listeners } satisfies NetNotice);
       return;
     }
-    const dest = pickListener(listeners, request.port, request.host);
+    const dest = only === undefined || request.port === only ? pickListener(listeners, request.port, request.host) : undefined;
     const peer = dest === undefined ? undefined : this.#peer(dest);
     const accepted = net === undefined || dest === undefined || peer === undefined ? { errno: ECONNREFUSED } : net.accept(dest, peer);
     if ("errno" in accepted || dest === undefined || peer === undefined) {

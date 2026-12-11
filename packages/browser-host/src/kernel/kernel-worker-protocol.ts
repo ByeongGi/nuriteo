@@ -50,8 +50,8 @@ export type KernelCommand =
   | { readonly kind: "stop"; readonly id: number }
   | { readonly kind: "watch"; readonly id: number; readonly path: string; readonly mask: number }
   | { readonly kind: "unwatch"; readonly id: number; readonly watch: number }
-  /** Serves the inbound network service (`net/inbound.ts`) on `port`, transferred with the command. */
-  | { readonly kind: "net"; readonly id: number; readonly port: MessagePort }
+  /** Serves the inbound network service (`net/inbound.ts`) on `port`, transferred with the command; with `only`, for that one guest port. */
+  | { readonly kind: "net"; readonly id: number; readonly port: MessagePort; readonly only?: number }
   | { readonly kind: "panic" };
 
 /**
@@ -139,7 +139,10 @@ export function parseCommand(value: unknown): KernelCommand {
     case "net": {
       const port = record["port"];
       if (typeof port !== "object" || port === null || typeof (port as MessagePort).postMessage !== "function") throw new TypeError("net needs a transferred MessagePort");
-      return { kind, id: integer(record, "id"), port: port as MessagePort };
+      if (record["only"] === undefined) return { kind, id: integer(record, "id"), port: port as MessagePort };
+      const only = integer(record, "only");
+      if (only < 1 || only > 65_535) throw new TypeError("net only needs a TCP port");
+      return { kind, id: integer(record, "id"), port: port as MessagePort, only };
     }
     case "panic":
       return { kind };

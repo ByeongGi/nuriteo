@@ -13,7 +13,7 @@ import { startModuleService } from "../../../module-loader/src/helper/service.ts
 import type { ModuleService } from "../../../module-loader/src/helper/service.ts";
 import type { FsChange } from "../../../module-loader/src/resolver/resolver.ts";
 import { KernelBootError } from "./kernel-module.ts";
-import type { BootFailure } from "./kernel-module.ts";
+import type { BootFailure, PortEvent } from "./kernel-module.ts";
 import { KernelTerminal } from "./kernel-terminal.ts";
 import type { TerminalOptions } from "./kernel-terminal.ts";
 import { KernelWorkerClient } from "./kernel-worker-client.ts";
@@ -329,6 +329,16 @@ export class KernelWorkbench {
   /** Watches one existing directory's entries, as `node_modules` is watched so the module service sees installs. */
   watchEntries(path: string, onChange: () => void): Promise<() => Promise<void>> {
     return this.#client.watch(path, IN.IN_CREATE | IN.IN_DELETE | IN.IN_MOVED_FROM | IN.IN_MOVED_TO, () => onChange());
+  }
+
+  /** Calls `listener` whenever a guest TCP listener starts or stops; returns the function that stops listening. */
+  onPortEvent(listener: (event: PortEvent) => void): () => void {
+    return this.#client.onPortEvent(listener);
+  }
+
+  /** A kernel net control port (`net/connection.ts`) that sees and reaches guest port `only` alone. */
+  netPort(only: number): Promise<MessagePort> {
+    return this.#client.netPort(only);
   }
 
   /** The module service caches resolutions until it is told a directory's entries or a package.json changed. */

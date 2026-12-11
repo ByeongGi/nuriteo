@@ -63,9 +63,11 @@ function handle(socket, command, arg, rest) {
   }
   if (command === 'reset') return socket.resetAndDestroy();
   if (command === 'hold') return;
-  if (command === 'exit') { socket.end('bye'); server.close(); return; }
+  if (command === 'exit') { socket.end('bye'); server.close(); neighbour.close(); return; }
 }
 server.listen(${PORT}, '127.0.0.1');
+const neighbour = net.createServer((socket) => socket.end('neighbour'));
+neighbour.listen(${PORT + 2}, '127.0.0.1');
 `;
 
 async function readAll(connection: KernelConnection): Promise<Uint8Array> {
@@ -101,7 +103,7 @@ try {
   const guest = session.run({ argv: ["/workspace/inbound-server.js"], timeoutMs: 120_000 });
   await withTimeout(
     (async () => {
-      while (!events.some((event) => event.listening && event.addr.family === "inet" && event.addr.port === PORT)) await delay(5);
+      while (![PORT, PORT + 2].every((port) => events.some((event) => event.listening && event.addr.family === "inet" && event.addr.port === port))) await delay(5);
     })(),
     30_000,
     "the guest's port event"
@@ -112,6 +114,17 @@ try {
 
   await assert.rejects(net.connect(PORT + 1), (error: unknown) => error instanceof ConnectionRefused && error.errno === 111);
   console.log("  ok connecting where nothing listens is refused with ECONNREFUSED");
+
+  const neighbour = await net.connect(PORT + 2);
+  neighbour.end();
+  assert.equal(decoder.decode(await readAll(neighbour)), "neighbour");
+  const bound = new KernelNetClient(await session.kernel.client.netPort(PORT));
+  const boundEvents: PortEvent[] = [];
+  bound.onPortEvent((event) => boundEvents.push(event));
+  assert.deepEqual((await bound.listeners()).map((event) => event.addr.family === "unix" ? 0 : event.addr.port), [PORT]);
+  await assert.rejects(bound.connect(PORT + 2), (error: unknown) => error instanceof ConnectionRefused && error.errno === 111);
+  assert.ok((await ask(bound, "status")).startsWith("{"), "the bound port still reaches its own listener");
+  console.log("  ok a port granted for one guest port lists and reaches that port alone; its neighbour is refused");
 
   const big = await net.connect(PORT);
   await big.write(encoder.encode(`big ${BIG}\n`));
@@ -186,6 +199,8 @@ try {
     "the port going away"
   );
   assert.equal((await net.listeners()).length, 0);
+  assert.ok(boundEvents.length > 0 && boundEvents.every((event) => event.addr.family !== "unix" && event.addr.port === PORT), "the bound port hears only its own port's events");
+  bound.close();
   console.log("  ok the listener closing reaches the client as a port event");
 } finally {
   net.close();
