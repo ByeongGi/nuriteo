@@ -545,6 +545,7 @@ async function request(id) {
   } catch {
     seen(\`\${id}:try-catch\`);
   }
+  await eval("(async () => { await new Promise((resolve) => setTimeout(resolve, 2)); seen(id + ':eval-await'); })()");
   const inner = async () => { await sleep(1); seen(\`\${id}:inner\`); return 1; };
   await inner();
   seen(\`\${id}:end\`);

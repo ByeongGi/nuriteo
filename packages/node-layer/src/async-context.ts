@@ -55,16 +55,28 @@ export function installAsyncContext(): void {
   for (const [name, value] of Object.entries(hooks)) Object.defineProperty(globalThis, name, { value, writable: false, configurable: false, enumerable: false });
 }
 
-type Node = { readonly type: string; readonly start: number; readonly end: number; readonly await?: boolean; readonly body?: Node };
+type Node = {
+  readonly type: string;
+  readonly start: number;
+  readonly end: number;
+  readonly await?: boolean;
+  readonly body?: Node;
+  readonly callee?: Node & { readonly name?: string };
+  readonly arguments?: readonly (Node & { readonly value?: unknown })[];
+};
 export type Parse = (source: string) => Node;
 export type FullAncestor = (node: Node, callback: (node: Node, state: unknown, ancestors: readonly Node[]) => void) => void;
 
-type Edit = { readonly at: number; readonly text: string; readonly close: boolean; readonly span: number };
+/** Inserts `text` at `at`, or replaces up to `end` when it is set. */
+type Edit = { readonly at: number; readonly text: string; readonly close: boolean; readonly span: number; readonly end?: number };
 
 /**
  * `source` with each `await x` as `__vkA(__vkF(), await x)` and each `for await` loop putting the
  * frame back at the top of its body and after it; null when there is nothing to rewrite or the
  * source does not parse (the engine then reports its own error). Inserts no line breaks.
+ *
+ * Code a direct `eval` runs from a string literal is rewritten inside the literal: webpack's
+ * `eval-source-map` devtool, which next dev uses for its server bundles, puts every module there.
  */
 export function rewriteAwaits(source: string, parse: Parse, walk: FullAncestor): string | null {
   if (!source.includes("await")) return null;
@@ -80,6 +92,11 @@ export function rewriteAwaits(source: string, parse: Parse, walk: FullAncestor):
   };
   walk(program, (node, _state, ancestors) => {
     if (node.type === "AwaitExpression") wrap(node, `${RESTORE_HOOK}(${CAPTURE_HOOK}(),`, ")");
+    const code = node.arguments?.[0];
+    if (node.type === "CallExpression" && node.callee?.type === "Identifier" && node.callee.name === "eval" && code?.type === "Literal" && typeof code.value === "string") {
+      const rewritten = rewriteAwaits(code.value, parse, walk);
+      if (rewritten !== null) edits.push({ at: code.start, end: code.end, text: JSON.stringify(rewritten), close: false, span: 0 });
+    }
     if (node.type !== "ForOfStatement" || node.await !== true || node.body === undefined) return;
     let statement = node;
     for (let index = ancestors.length - 2; index >= 0 && ancestors[index]?.type === "LabeledStatement"; index--) statement = ancestors[index] ?? statement;
@@ -92,7 +109,7 @@ export function rewriteAwaits(source: string, parse: Parse, walk: FullAncestor):
   let at = 0;
   for (const edit of edits) {
     out += source.slice(at, edit.at) + edit.text;
-    at = edit.at;
+    at = edit.end ?? edit.at;
   }
   return out + source.slice(at);
 }
