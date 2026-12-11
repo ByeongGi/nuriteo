@@ -308,15 +308,11 @@ export class StreamHandle {
     return 0;
   }
 
-  /**
-   * Bytes the kernel took now, or a negative uv error. Sockets send with MSG_NOSIGNAL so a closed
-   * peer is EPIPE rather than SIGPIPE, which the kernel would otherwise raise.
-   */
+  /** Bytes the kernel took now, or a negative uv error. EPIPE needs SIGPIPE ignored, as Node's startup does. */
   #send(bytes: Uint8Array): number {
-    const { sys } = this.ctx;
     let written: number;
     try {
-      written = this.#socket ? sys.sendto(this.#fd, bytes, SO.MSG_NOSIGNAL, null) : sys.write(this.#fd, bytes);
+      written = this.ctx.sys.write(this.#fd, bytes);
     } catch (error) {
       if (!(error instanceof SyscallError)) throw error;
       return error.errno === ERRNO.EAGAIN ? 0 : -error.errno;

@@ -53,8 +53,12 @@ export async function onHost(c: Case): Promise<ProcOutput[]> {
   );
 }
 
+let layerRuns = 0;
+
+/** Each run gets a fresh directory, so files processes meet through never carry over from an earlier run. */
 export async function onLayer(session: Session, c: Case): Promise<GuestRun[]> {
-  const dir = `/workspace/${c.name}`;
+  layerRuns += 1;
+  const dir = `/workspace/${c.name}-${layerRuns}`;
   await session.plumber.writeFiles(Object.fromEntries(Object.entries(c.files).map(([file, text]) => [`${dir}/${file}`, text])));
   return Promise.all(c.procs.map((proc) => session.run({ argv: [`${dir}/${proc.main}`, ...(proc.args ?? [])], cwd: dir, timeoutMs: c.timeoutMs ?? 30_000 })));
 }
