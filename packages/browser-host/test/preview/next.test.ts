@@ -134,9 +134,13 @@ async function useApp(frame: Frame, pid: number, log: string, where: string): Pr
   await whileAlive(pid, log, frame.waitForFunction(() => document.querySelector("#reply")?.textContent === "hello, kernel, from the server", undefined, { polling: 200, timeout: 120_000 }));
   check(`${where}: the Server Action round-trips (encrypted action id, AES-GCM in the layer's WebCrypto)`);
 
-  const route = await frame.evaluate(async () => (await fetch("/api/hello")).json() as Promise<unknown>);
+  const [route, middleware] = await frame.evaluate(async () => {
+    const response = await fetch("/api/hello");
+    return [await response.json(), response.headers.get("x-middleware")] as [unknown, string | null];
+  });
   assert.deepEqual(route, { hello: "route", method: "GET", path: "/api/hello" });
-  check(`${where}: the route handler answers ${JSON.stringify(route)}`);
+  assert.equal(middleware, "edge /api/hello string", "the middleware ran in the edge runtime's sandbox");
+  check(`${where}: the route handler answers ${JSON.stringify(route)}, through middleware in the edge runtime sandbox (a vm context)`);
 
   // The preview's service worker cannot see the frame's cookies, so the guest gets none; cookies()
   // still has to find its request scope after a timer and an await, or it throws.

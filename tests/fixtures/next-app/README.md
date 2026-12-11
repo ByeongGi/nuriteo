@@ -3,8 +3,10 @@
 A minimal Next.js 16 App Router project for `pnpm test:next-chrome`
 (`packages/browser-host/test/preview/next.test.ts`). It has one page, one client component with
 state (`app/counter.tsx`), one Server Action (`app/actions.ts`, called from `app/greeter.tsx`), one
-route handler (`app/api/hello/route.ts`), and one dynamic page that reads `headers()` and
-`cookies()` across an `await` (`app/request/page.tsx`).
+route handler (`app/api/hello/route.ts`), one dynamic page that reads `headers()` and `cookies()`
+across an `await` (`app/request/page.tsx`), and a `middleware.ts` for the route handler, which
+runs in the edge runtime's sandbox, a vm context. Next 16 prints a notice that the file name is
+deprecated in favour of `proxy.ts`; the fixture keeps it because it is the edge runtime's path.
 
 It differs from `create-next-app` in three ways, each on purpose:
 
