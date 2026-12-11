@@ -98,6 +98,12 @@ function tcpClass(context: StreamContext): new (type?: number) => StreamHandle {
       });
     }
 
+    /** As uv__tcp_listen: a handle never bound gets an IPv4 socket, which listen binds to an ephemeral port. */
+    override listen(backlog: number): number {
+      const fd = this.socketOf(SO.AF_INET);
+      return fd < 0 ? fd : super.listen(backlog);
+    }
+
     setSimultaneousAccepts(): void {}
 
     /** As uv_tcp_close_reset: a zero linger makes the close an RST. */
