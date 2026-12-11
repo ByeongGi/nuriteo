@@ -16,6 +16,8 @@ export type Case = {
   readonly files: Readonly<Record<string, string>>;
   readonly procs: readonly Proc[];
   readonly timeoutMs?: number;
+  /** `linux`: compare against Linux Node in a container with no network, for behavior macOS does not share. */
+  readonly reference?: "linux";
 };
 
 export type ProcOutput = { readonly code: number; readonly stdout: string; readonly stderr: string };
@@ -53,6 +55,55 @@ export async function onHost(c: Case): Promise<ProcOutput[]> {
   );
 }
 
+/** The Linux Node the layer reproduces; `--network none` leaves the container only `lo`, as the kernel has. */
+const LINUX_IMAGE = "docker.io/library/node:24.17.0";
+
+/** Spawns each process of a case at once and prints their outputs as JSON, inside the container. */
+const LINUX_DRIVER = `
+import { spawn } from 'node:child_process';
+const { procs, timeoutMs } = JSON.parse(process.argv[2]);
+const run = (proc) => new Promise((resolve) => {
+  const child = spawn(process.execPath, [proc.main, ...(proc.args ?? [])], { env: { PATH: process.env.PATH, HOME: '/home/user' } });
+  let stdout = '', stderr = '';
+  child.stdout.setEncoding('utf8').on('data', (chunk) => (stdout += chunk));
+  child.stderr.setEncoding('utf8').on('data', (chunk) => (stderr += chunk));
+  const timer = setTimeout(() => child.kill('SIGKILL'), timeoutMs);
+  child.on('close', (code) => { clearTimeout(timer); resolve({ code: code ?? -1, stdout, stderr }); });
+});
+console.log(JSON.stringify(await Promise.all(procs.map(run))));
+`;
+
+/**
+ * Runs a case on Linux Node with the guest's /etc/hosts and /etc/resolv.conf. The kernel has no
+ * /etc/services, so the container gets an empty one.
+ */
+export async function onLinux(session: Session, c: Case): Promise<ProcOutput[]> {
+  const dir = `${hostDir(c.name)}-linux`;
+  fs.rmSync(dir, { recursive: true, force: true });
+  const files: Record<string, string | Uint8Array> = {
+    ...c.files,
+    ".driver.mjs": LINUX_DRIVER,
+    ".etc/hosts": await session.plumber.readFile("/etc/hosts"),
+    ".etc/resolv.conf": await session.plumber.readFile("/etc/resolv.conf"),
+    ".etc/services": ""
+  };
+  for (const [file, text] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+    fs.writeFileSync(path.join(dir, file), text);
+  }
+  const mounts = ["hosts", "resolv.conf", "services"].flatMap((file) => ["-v", `${dir}/.etc/${file}:/etc/${file}:ro`]);
+  const spec = JSON.stringify({ procs: c.procs, timeoutMs: c.timeoutMs ?? 30_000 });
+  const child = spawn("podman", ["run", "--rm", "--network", "none", ...mounts, "-v", `${dir}:/work`, "-w", "/work", LINUX_IMAGE, "node", ".driver.mjs", spec]);
+  let stdout = "";
+  let stderr = "";
+  child.stdout.setEncoding("utf8").on("data", (chunk: string) => (stdout += chunk));
+  child.stderr.setEncoding("utf8").on("data", (chunk: string) => (stderr += chunk));
+  const code = await new Promise<number | null>((resolve, reject) => child.on("error", reject).on("close", resolve));
+  if (code !== 0) throw new Error(`podman exited ${code}: ${stderr}`);
+  return JSON.parse(stdout) as ProcOutput[];
+}
+
+
 let layerRuns = 0;
 
 /** Each run gets a fresh directory, so files processes meet through never carry over from an earlier run. */
@@ -76,8 +127,9 @@ function waitFor(file) {
 `;
 
 /**
- * Runs each case on host Node and on the layer and requires every process's exit code, stdout, and
- * stderr to match. `--only <name>` runs one case; `--emit <dir>` only writes the cases' files there. Sets the exit code on failure.
+ * Runs each case on host Node, or Linux Node for a `linux` case, and on the layer, and requires every
+ * process's exit code, stdout, and stderr to match. `--only <name>` runs one case; `--emit <dir>` only
+ * writes the cases' files there. Sets the exit code on failure.
  */
 export async function runCases(label: string, cases: readonly Case[], normalize: (name: string, stdout: string) => string = (_name, stdout) => stdout): Promise<void> {
   const flag = (name: string): string | undefined => (process.argv.includes(name) ? process.argv[process.argv.indexOf(name) + 1] : undefined);
@@ -99,7 +151,7 @@ export async function runCases(label: string, cases: readonly Case[], normalize:
   try {
     for (const c of cases) {
       if (only !== undefined && c.name !== only) continue;
-      const [host, layer] = await Promise.all([onHost(c), onLayer(session, c)]);
+      const [host, layer] = await Promise.all([c.reference === "linux" ? onLinux(session, c) : onHost(c), onLayer(session, c)]);
       const view = (outputs: readonly ProcOutput[]) => outputs.map(({ code, stdout, stderr }) => ({ code, stdout: normalize(c.name, stdout), stderr }));
       try {
         assert.deepEqual(view(layer), view(host));
