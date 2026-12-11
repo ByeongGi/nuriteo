@@ -32,19 +32,24 @@ export type KernelConnection = {
   readonly local: SockAddr;
   readonly remote: SockAddr;
   readonly readable: ReadableStream<Uint8Array>;
-  /** Copies `bytes` unless it spans its whole, unshared buffer, which is transferred (and detached). */
-  write(bytes: Uint8Array): Promise<void>;
+  /**
+   * Sends `bytes` once the guest has room. With `transfer`, a view spanning its whole unshared
+   * buffer moves without a copy and the caller's buffer is detached; otherwise it is copied.
+   */
+  write(bytes: Uint8Array, transfer?: boolean): Promise<void>;
   /** Half-closes: the guest reads end of stream after everything written. */
   end(): void;
   /** Aborts both directions; the guest sees `ECONNRESET`. Idempotent. */
   reset(): void;
+  /** The guest's end of stream or a reset arrived: nothing more will be read. */
+  readonly ended: boolean;
   /** Settles once neither side will send more: `closed` after both ends, `reset` after an abort from either side. */
   readonly done: Promise<ConnectionEnd>;
 };
 
-function ownedBuffer(bytes: Uint8Array): ArrayBuffer {
+function ownedBuffer(bytes: Uint8Array, transfer: boolean): ArrayBuffer {
   const { buffer } = bytes;
-  if (buffer instanceof ArrayBuffer && bytes.byteOffset === 0 && bytes.byteLength === buffer.byteLength) return buffer;
+  if (transfer && buffer instanceof ArrayBuffer && bytes.byteOffset === 0 && bytes.byteLength === buffer.byteLength) return buffer;
   return bytes.slice().buffer as ArrayBuffer;
 }
 
@@ -129,7 +134,7 @@ function openConnection(port: MessagePort, local: SockAddr, remote: SockAddr): K
     local,
     remote,
     readable,
-    async write(bytes) {
+    async write(bytes, transfer = false) {
       let rest = bytes;
       while (rest.byteLength > 0) {
         if (finished || wroteEnd) throw new ConnectionReset();
@@ -140,7 +145,7 @@ function openConnection(port: MessagePort, local: SockAddr, remote: SockAddr): K
         }
         const n = Math.min(upCredit, rest.byteLength);
         const whole = n === rest.byteLength;
-        const buffer = ownedBuffer(whole ? rest : rest.subarray(0, n));
+        const buffer = ownedBuffer(whole ? rest : rest.subarray(0, n), transfer);
         const next = whole ? new Uint8Array(0) : rest.subarray(n);
         upCredit -= n;
         post({ kind: "data", bytes: buffer }, [buffer]);
@@ -160,7 +165,10 @@ function openConnection(port: MessagePort, local: SockAddr, remote: SockAddr): K
       readEnded = true;
       finish("reset");
     },
-    done: done.promise
+    done: done.promise,
+    get ended() {
+      return readEnded;
+    }
   };
 }
 

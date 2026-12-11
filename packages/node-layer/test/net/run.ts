@@ -4,4 +4,5 @@ await import("./tcp.test.ts");
 await import("./http.test.ts");
 await import("./preview.test.ts");
 await import("./inbound.test.ts");
+await import("./guest-http.test.ts");
 export {};

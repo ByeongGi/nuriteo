@@ -1,0 +1,140 @@
+import type { KernelConnection, KernelNetClient } from "./connection.ts";
+import { bodyStream, ByteReader, chunkFrame, framingOf, LAST_CHUNK, NoResponse, parseHead, serializeHead } from "./http1.ts";
+import type { HeaderList, ResponseHead } from "./http1.ts";
+
+export type GuestRequest = {
+  readonly method: string;
+  /** The request target: path and query. */
+  readonly target: string;
+  /** Sent as given, after `Host`; the caller removes hop-by-hop fields. */
+  readonly headers: HeaderList;
+  /** Bytes go with `content-length`; a stream goes chunked unless `headers` names a length. */
+  readonly body?: Uint8Array | ReadableStream<Uint8Array> | null;
+  readonly signal?: AbortSignal;
+};
+
+export type GuestResponse = {
+  readonly head: ResponseHead;
+  readonly body: ReadableStream<Uint8Array>;
+  /** The request went on a kept-alive connection. */
+  readonly reused: boolean;
+};
+
+/** A connection with the reader that owns its readable side. */
+type Wire = { readonly connection: KernelConnection; readonly reader: ByteReader };
+
+export type GuestHttpStats = { connects: number; reuses: number; retries: number };
+
+const MAX_IDLE_PER_PORT = 6;
+
+/** The `Host` a guest dev server sees: what a browser on the same machine sends. */
+export function guestHost(port: number): string {
+  return `localhost:${port}`;
+}
+
+/**
+ * HTTP/1.1 to guest listeners, with a keep-alive pool per port. A request that finds its
+ * reused connection already closed by the guest is sent again once on a new one, when its body
+ * can be replayed.
+ */
+export class GuestHttp {
+  readonly stats: GuestHttpStats = { connects: 0, reuses: 0, retries: 0 };
+  readonly #net: KernelNetClient;
+  readonly #idle = new Map<number, Wire[]>();
+
+  constructor(net: KernelNetClient) {
+    this.#net = net;
+  }
+
+  async request(port: number, request: GuestRequest): Promise<GuestResponse> {
+    const replayable = !(request.body instanceof ReadableStream);
+    const idle = this.#takeIdle(port);
+    if (idle !== undefined) {
+      try {
+        return await this.#exchange(port, idle, request, true);
+      } catch (error) {
+        if (!(error instanceof NoResponse) || !replayable) throw error;
+        this.stats.retries += 1;
+      }
+    }
+    const connection = await this.#net.connect(port);
+    this.stats.connects += 1;
+    return this.#exchange(port, { connection, reader: new ByteReader(connection.readable) }, request, false);
+  }
+
+  /** Drops every kept-alive connection, for a listener that went away. */
+  forget(port?: number): void {
+    for (const [key, wires] of this.#idle) {
+      if (port !== undefined && key !== port) continue;
+      for (const wire of wires) wire.connection.reset();
+      this.#idle.delete(key);
+    }
+  }
+
+  #takeIdle(port: number): Wire | undefined {
+    const wires = this.#idle.get(port) ?? [];
+    for (let wire = wires.pop(); wire !== undefined; wire = wires.pop()) {
+      if (!wire.connection.ended) return wire;
+      wire.connection.reset();
+    }
+    return undefined;
+  }
+
+  #release(port: number, wire: Wire): void {
+    const wires = this.#idle.get(port) ?? [];
+    if (wire.connection.ended || wires.length >= MAX_IDLE_PER_PORT) {
+      wire.connection.reset();
+      return;
+    }
+    wires.push(wire);
+    this.#idle.set(port, wires);
+  }
+
+  async #exchange(port: number, wire: Wire, request: GuestRequest, reused: boolean): Promise<GuestResponse> {
+    const { connection, reader } = wire;
+    if (reused) this.stats.reuses += 1;
+    const abort = (): void => connection.reset();
+    request.signal?.addEventListener("abort", abort, { once: true });
+    const forget = (): void => request.signal?.removeEventListener("abort", abort);
+    try {
+      request.signal?.throwIfAborted();
+      const { body } = request;
+      const sized = request.headers.some(([name]) => name.toLowerCase() === "content-length");
+      const framing: HeaderList =
+        body instanceof ReadableStream ? (sized ? [] : [["transfer-encoding", "chunked"]]) : body === undefined || body === null ? [] : [["content-length", String(body.byteLength)]];
+      await connection.write(serializeHead(request.method, request.target, [["host", guestHost(port)], ...request.headers, ...framing]), true);
+      const sent = body instanceof ReadableStream ? sendStream(connection, body, !sized) : body === undefined || body === null ? Promise.resolve(true) : connection.write(body).then(() => true);
+      sent.catch(() => connection.reset());
+      let head = parseHead(await reader.head());
+      while (head.status >= 100 && head.status < 200 && head.status !== 101) head = parseHead(await reader.head());
+      const response = bodyStream(reader, framingOf(request.method, head), (reusable) => {
+        forget();
+        if (!reusable || !head.keepAlive) {
+          connection.reset();
+          return;
+        }
+        sent.then(
+          (complete) => (complete ? this.#release(port, wire) : connection.reset()),
+          () => undefined
+        );
+      });
+      return { head, body: response, reused };
+    } catch (error) {
+      forget();
+      connection.reset();
+      throw error;
+    }
+  }
+}
+
+/** Writes a request body stream at the guest's pace; resolves `true` once all of it went. */
+async function sendStream(connection: KernelConnection, body: ReadableStream<Uint8Array>, chunked: boolean): Promise<boolean> {
+  const reader = body.getReader();
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    if (value.byteLength > 0) await connection.write(chunked ? chunkFrame(value) : value, true);
+  }
+  if (chunked) await connection.write(LAST_CHUNK);
+  return true;
+}
