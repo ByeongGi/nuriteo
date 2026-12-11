@@ -13,12 +13,12 @@ import type { StudioKernel, StudioKernelFailure, StudioKernelNotice, StudioKerne
 /**
  * Turns the Studio terminal into a shell on the virtual kernel (NURITEO_VIRTUAL_KERNEL=1).
  *
- * Not safe for untrusted code yet: guest processes run as workers on the app's own origin, where
- * they can use this origin's OPFS, IndexedDB, Cache Storage, BroadcastChannels and Web Locks
- * (only their network access is cut, by the process worker's CSP). A package a person installs
- * and runs here can read and change their other projects' kernel files in this browser and
- * disrupt the Studio's tab coordination. The fix is to host the kernel on a separate sandbox
- * origin, as previews are.
+ * Not safe for untrusted code yet. Guest processes run as workers on the app's own origin, in the
+ * app's renderer process. Two layers keep a package away from the person's session: the process
+ * worker's CSP (no connections; scripts only from the module service) and the Node layer hiding
+ * the worker's own web APIs (OPFS, IndexedDB, Cache Storage). The Node layer is not built as a
+ * sandbox, and code in the app's process can read its memory through timing side channels. Host
+ * the kernel on a separate sandbox origin, as previews are, before calling this safe.
  */
 export type VirtualKernelConfiguration = {
   /** Called with each kernel the Studio creates, for test fixtures and measurements. */

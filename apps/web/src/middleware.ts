@@ -73,10 +73,15 @@ function applicationRequestResponse(request: NextRequest): NextResponse {
   return response;
 }
 
-/** The origin the browser sees, which a process worker's CSP names; a proxy may change the Host header. */
+/**
+ * The origin the browser sees, which a process worker's CSP names. A proxy may change the Host
+ * header, and Next reports 127.0.0.1 as localhost, so the configured URL wins, then the Host header.
+ */
 function applicationOrigin(request: NextRequest): string {
   const external = process.env.NURITEO_EXTERNAL_URL;
-  return external !== undefined && URL.canParse(external) ? new URL(external).origin : request.nextUrl.origin;
+  if (external !== undefined && URL.canParse(external)) return new URL(external).origin;
+  const host = request.headers.get("host");
+  return host === null ? request.nextUrl.origin : `${request.nextUrl.protocol}//${host}`;
 }
 
 function previewResponse(response: NextResponse): NextResponse {

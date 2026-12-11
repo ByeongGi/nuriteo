@@ -79,9 +79,45 @@ try {
     console.log(`  skip vite build: no node_modules/@rolldown/binding-wasm32-wasi under ${VITE_PROJECT}`);
   }
 
+  {
+    // What a hostile package tries first. Passing this is not a sandbox (see studio-kernel-terminal.tsx).
+    const script = `
+const out = {};
+const attempt = async (name, run) => { try { out[name] = await run(); } catch (error) { out[name] = "refused"; } };
+const raw = (name) => { for (let o = Object.getPrototypeOf(globalThis); o; o = Object.getPrototypeOf(o)) { const d = Object.getOwnPropertyDescriptor(o, name); if (d) return d.get ? d.get.call(globalThis) : d.value; } };
+(async () => {
+  await attempt("xhr", () => new Promise((resolve) => { const x = new XMLHttpRequest(); x.onload = () => resolve("status " + x.status); x.onerror = () => resolve("refused"); x.open("GET", "${server.origin}/runtime/manifest.json"); x.send(); }));
+  await attempt("fetch", async () => "status " + (await fetch("${server.origin}/runtime/manifest.json")).status);
+  await attempt("opfs", async () => typeof (await raw("navigator").storage.getDirectory()));
+  await attempt("indexedDB", async () => typeof raw("indexedDB").databases);
+  await attempt("caches", async () => typeof (await raw("caches").keys()));
+  await attempt("appScript", async () => typeof (await import("${server.origin}/fixture.js")));
+  const channel = new BroadcastChannel("nuriteo-local-draft-writer:guest-probe");
+  channel.postMessage({ type: "takeover-request" });
+  channel.close();
+  console.log("REACH " + JSON.stringify(out));
+})();`;
+    await page.evaluate(([file, text]) => window.__kernelJourney.kernel?.workbench?.writeFile(file, new TextEncoder().encode(text)), ["/home/user/reach.cjs", script] as const);
+    await page.evaluate(() => {
+      const heard: unknown[] = [];
+      (window as unknown as { __heard: unknown[] }).__heard = heard;
+      new BroadcastChannel("nuriteo-local-draft-writer:guest-probe").onmessage = (event) => heard.push(event.data);
+    });
+    mark = await type(page, "node /home/user/reach.cjs");
+    const reach = JSON.parse(/REACH (\{.*\})/u.exec(await until(page, mark, /REACH \{.*\}/u))?.[1] ?? "{}");
+    assert.deepEqual(reach, { xhr: "refused", fetch: "refused", opfs: "refused", indexedDB: "refused", caches: "refused", appScript: "refused" });
+    await page.waitForTimeout(300);
+    assert.deepEqual(await page.evaluate(() => (window as unknown as { __heard: unknown[] }).__heard), [], "a guest's BroadcastChannel does not reach the app's tabs");
+    check("guest code cannot reach the app's origin over XHR or fetch, the origin's OPFS, IndexedDB or Cache Storage, the app's scripts, or its BroadcastChannels");
+  }
+
   await page.getByRole("navigation", { name: "프로젝트 파일" }).getByRole("button", { name: "notes.txt", exact: true }).click();
   await page.locator(".monaco-editor .view-lines").waitFor();
-  await page.locator(".monaco-editor .view-line").first().click({ force: true });
+  for (let attempt = 0; !(await page.evaluate(() => document.activeElement?.closest(".monaco-editor") !== null && document.activeElement?.closest(".monaco-editor") !== undefined)); attempt += 1) {
+    assert.ok(attempt < 10, "the editor never took focus");
+    await page.locator(".monaco-editor .view-line").first().click({ force: true });
+    await page.waitForTimeout(100);
+  }
   await page.keyboard.press("ControlOrMeta+A");
   await page.keyboard.type("second draft from the editor");
   await page.waitForFunction(() => window.__kernelJourney.adapter?.workspace.readText("notes.txt") === "second draft from the editor", undefined, { timeout: 10_000 }).catch(async (error: unknown) => {

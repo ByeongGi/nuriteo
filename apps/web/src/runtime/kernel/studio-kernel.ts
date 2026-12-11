@@ -222,11 +222,11 @@ export class StudioKernel {
     const workbench = this.#workbench;
     const workspace = this.#options.workspace();
     if (workbench === undefined || workspace === undefined) return;
-    this.#enqueue(async () => {
+    void this.#enqueue(async () => {
       const baseline = new Map<string, string>();
       for (const file of workspace.exportBundleFiles()) if (isSyncedPath(file.path)) baseline.set(file.path, await digest(file.bytes));
       await workbench.writeFile(BASELINE_PATH, encodeBaseline(baseline));
-    });
+    }).catch(() => undefined);
   }
 
   async dispose(): Promise<void> {
