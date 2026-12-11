@@ -73,10 +73,22 @@ function waitFor(file) {
 
 /**
  * Runs each case on host Node and on the layer and requires every process's exit code, stdout, and
- * stderr to match. `--only <name>` on the command line runs one case. Sets the exit code on failure.
+ * stderr to match. `--only <name>` runs one case; `--emit <dir>` only writes the cases' files there. Sets the exit code on failure.
  */
 export async function runCases(label: string, cases: readonly Case[], normalize: (name: string, stdout: string) => string = (_name, stdout) => stdout): Promise<void> {
-  const only = process.argv.includes("--only") ? process.argv[process.argv.indexOf("--only") + 1] : undefined;
+  const flag = (name: string): string | undefined => (process.argv.includes(name) ? process.argv[process.argv.indexOf(name) + 1] : undefined);
+  const only = flag("--only");
+  const emit = flag("--emit");
+  if (emit !== undefined) {
+    for (const c of cases.filter((c) => only === undefined || c.name === only)) {
+      for (const [file, text] of Object.entries(c.files)) {
+        fs.mkdirSync(path.dirname(path.join(emit, c.name, file)), { recursive: true });
+        fs.writeFileSync(path.join(emit, c.name, file), text);
+      }
+      console.log(`${path.join(emit, c.name)}: ${c.procs.map((proc) => [proc.main, ...(proc.args ?? [])].join(" ")).join(" & ")}`);
+    }
+    return;
+  }
   const session = await openSession();
   let passed = 0;
   const failures: string[] = [];
