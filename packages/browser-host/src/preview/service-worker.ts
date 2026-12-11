@@ -86,13 +86,16 @@ export function servePreview(scope: PreviewWorkerScope, options: PreviewWorkerOp
 
   const acquire = async (): Promise<GuestHttp | undefined> => {
     if (http !== undefined) return http;
-    if (waiting === undefined) {
-      waiting = Promise.withResolvers<GuestHttp>();
+    // A grant can land while this awaits the clients (a document grants, then reloads at once);
+    // `take` then resolves this request and clears `waiting`, so keep the request itself.
+    let request = waiting;
+    if (request === undefined) {
+      request = waiting = Promise.withResolvers<GuestHttp>();
       stats.portRequests += 1;
       for (const client of await scope.clients.matchAll({ type: "window", includeUncontrolled: true })) client.postMessage({ kind: NET_REQUEST });
     }
     const timer = new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), options.portWaitMs ?? 3_000));
-    return Promise.race([waiting.promise, timer]);
+    return Promise.race([request.promise, timer]);
   };
 
   const messages = options.messages ?? ENGLISH;

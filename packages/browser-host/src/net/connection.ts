@@ -183,6 +183,8 @@ export class KernelNetClient {
   readonly #waiting = new Map<number, Waiting>();
   readonly #portListeners = new Set<(event: PortEvent) => void>();
   #nextId = 1;
+  #closing = false;
+  #closed = false;
 
   constructor(port: MessagePort) {
     this.#port = port;
@@ -196,6 +198,7 @@ export class KernelNetClient {
       const waiting = this.#waiting.get(notice.id);
       this.#waiting.delete(notice.id);
       waiting?.resolve(notice);
+      this.#closeIfIdle();
     });
     port.start();
   }
@@ -229,11 +232,23 @@ export class KernelNetClient {
     return () => this.#portListeners.delete(listener);
   }
 
+  /**
+   * Closes the control port once every request sent on it has its reply, so a caller that
+   * replaces this client does not strand a `connect` in flight. Open connections are unaffected.
+   */
   close(): void {
+    this.#closing = true;
+    this.#closeIfIdle();
+  }
+
+  #closeIfIdle(): void {
+    if (!this.#closing || this.#closed || this.#waiting.size > 0) return;
+    this.#closed = true;
     this.#port.close();
   }
 
   #request(request: DistributiveOmit<NetRequest, "id">, transfer: Transferable[] = []): Promise<NetNotice> {
+    if (this.#closed) return Promise.reject(new Error("the kernel net client is closed"));
     const id = this.#nextId;
     this.#nextId += 1;
     const reply = Promise.withResolvers<NetNotice>();
