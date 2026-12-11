@@ -1,8 +1,8 @@
-// internalBinding('crypto'), first slice: digests, HMAC, CSPRNG, and timingSafeEqual, as
-// src/crypto/crypto_{hash,hmac,random,timing,util}.cc expose them, and secret keys (webcrypto.ts). Digests run synchronously in
-// node-native.wasm (native/crypto.zig); random bytes come from the kernel's getrandom. TLS contexts
-// are the fetch bridge's (tls-wrap.ts). Ciphers, signatures, KDFs, and asymmetric keys are members this object
-// leaves out, so they stay typed stubs.
+// internalBinding('crypto'): digests, HMAC, CSPRNG, and timingSafeEqual, as
+// src/crypto/crypto_{hash,hmac,random,timing,util}.cc expose them, and secret keys (webcrypto.ts).
+// Digests run synchronously in node-native.wasm (native/crypto.zig); random bytes come from the
+// kernel's getrandom. TLS contexts are the fetch bridge's (tls-wrap.ts). Ciphers, signatures, KDFs,
+// and asymmetric keys are members this object leaves out, so they stay typed stubs.
 import { ENCODINGS } from "../generated/node-data.ts";
 import { Native, NativeBuffer } from "../native.ts";
 import type { BindingObject } from "../registry.ts";

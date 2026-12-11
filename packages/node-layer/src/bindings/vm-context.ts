@@ -28,7 +28,6 @@ const RUNNER = "__vk_vm_";
  * a direct eval land in the runner's scope, so their final values are copied onto the context
  * afterwards, as a context's global object would hold them.
  */
-// eslint-disable-next-line @typescript-eslint/no-implied-eval
 const runner = Function(
   `${RUNNER}scope`,
   `${RUNNER}code`,
