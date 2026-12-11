@@ -1,0 +1,29 @@
+# Next.js fixture
+
+A minimal Next.js 16 App Router project for `pnpm test:next-chrome`
+(`packages/browser-host/test/preview/next.test.ts`). It has one page, one client component with
+state (`app/counter.tsx`), one Server Action (`app/actions.ts`, called from `app/greeter.tsx`), one
+route handler (`app/api/hello/route.ts`), and one dynamic page that reads `headers()` and
+`cookies()` across an `await` (`app/request/page.tsx`).
+
+It differs from `create-next-app` in three ways, each on purpose:
+
+- `dev` and `build` pass `--webpack`. Turbopack has no build for this platform.
+- The layout has no `next/font/google`. That module fetches fonts from Google at build and dev
+  time, which the network allowlist does not permit.
+- There is no Tailwind. Its oxide and lightningcss native bindings are a separate step.
+
+The test installs the project with the real npm in the guest, from a local registry that serves
+the tarballs pinned in `tarballs.json`. The tarballs are not in git: Next.js alone is 45 MB.
+Fetch them once with the command below. It downloads only what the cache lacks and checks each
+tarball against its pinned integrity. The test skips with a message when the cache is incomplete.
+
+```sh
+node packages/module-loader/test/browser/next-tarballs.ts           # fetch and verify
+node packages/module-loader/test/browser/next-tarballs.ts --check   # verify only
+node packages/module-loader/test/browser/next-tarballs.ts --update  # re-pin after a version bump
+```
+
+The cache is `tests/fixtures/next-app/.tarballs/`, or `NURITEO_NEXT_TARBALLS` when it is set.
+`tarballs.json` lists every package npm asks the registry about when it installs on the guest
+(Linux, wasm32). Platform packages npm skips there are listed without a tarball.
