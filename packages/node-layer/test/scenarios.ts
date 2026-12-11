@@ -497,6 +497,11 @@ const script = new vm.Script('seed += 1; seed');
 console.log(script.runInContext(context), script.runInContext(context), context.seed);
 try { vm.runInContext('throw new TypeError("inside")', context); } catch (error) { console.log(error.message); }
 try { vm.runInContext('(', context); } catch (error) { console.log(error.name); }
+const { AsyncLocalStorage } = require('async_hooks');
+const als = new AsyncLocalStorage();
+context.als = als;
+context.setTimeout = setTimeout;
+als.run('in context', () => vm.runInContext('(async () => { await null; await new Promise((resolve) => setTimeout(resolve, 1)); return [als.getStore(), seed].join(); })()', context)).then((value) => console.log('async', value));
 `
     }
   },

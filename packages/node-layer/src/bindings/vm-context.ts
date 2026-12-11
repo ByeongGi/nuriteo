@@ -4,6 +4,9 @@
 // fetch, ...) stay out of reach. It is not isolation: the intrinsics are shared, so a script that
 // patches Array.prototype patches it for the process too (design 8.5).
 
+import { CAPTURE_HOOK, RESTORE_HOOK } from "../async-context.ts";
+import { DYNAMIC_IMPORT_HOOK } from "../esm.ts";
+
 /** The global names a fresh V8 context has: ECMA-262 and ECMA-402, plus WebAssembly. */
 const INTRINSICS = new Set([
   "globalThis", "Infinity", "NaN", "undefined", "eval", "isFinite", "isNaN", "parseFloat", "parseInt",
@@ -18,6 +21,7 @@ const INTRINSICS = new Set([
 
 /** Names the runner below binds for itself; a script cannot see them through the context. */
 const RUNNER = "__vk_vm_";
+
 
 /**
  * Runs `code` with the context in front of the scope. Top-level `var` and function declarations of
@@ -60,6 +64,11 @@ export class VmContexts {
   readonly #noContextify: unknown;
   readonly #parse: Parse;
   readonly #scopes = new WeakMap<object, { readonly proxy: object; hidden: ReadonlySet<string> }>();
+  /**
+   * The hooks the layer's rewrites put in guest code. They resolve past the context to this realm's
+   * globals: the async context frame is per isolate in V8, so it crosses contexts there too.
+   */
+  readonly #hooks = new Set([CAPTURE_HOOK, RESTORE_HOOK, DYNAMIC_IMPORT_HOOK]);
 
   /** `marker` is contextify_context_private_symbol, which lib/internal/vm.js reads to tell a context. */
   constructor(marker: symbol, noContextify: unknown, parse: Parse) {
@@ -73,7 +82,7 @@ export class VmContexts {
     Object.defineProperty(context, this.#marker, { value: { name }, enumerable: false, configurable: true });
     const entry: { proxy: object; hidden: ReadonlySet<string> } = { proxy: {}, hidden: new Set() };
     entry.proxy = new Proxy(context, {
-      has: (_target, key) => typeof key === "string" && !key.startsWith(RUNNER) && !entry.hidden.has(key),
+      has: (_target, key) => typeof key === "string" && !key.startsWith(RUNNER) && !this.#hooks.has(key) && !entry.hidden.has(key),
       get: (target, key, receiver) => {
         if (typeof key !== "string" || Reflect.has(target, key)) return Reflect.get(target, key, receiver);
         if (key === "globalThis") return entry.proxy;
