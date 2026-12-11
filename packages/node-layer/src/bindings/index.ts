@@ -2,6 +2,7 @@
 import type { BindingObject, BindingSpec } from "../registry.ts";
 import { requireBuiltin } from "../runtime.ts";
 import type { Runtime } from "../runtime.ts";
+import { blobBinding } from "./blob.ts";
 import { bufferBinding, encodingBinding, stringDecoderBinding } from "./buffer.ts";
 import { caresBinding } from "./cares.ts";
 import type { NetworkMode } from "./cares.ts";
@@ -142,7 +143,7 @@ export function bindingSpecs(rt: Runtime, hooks: BindingHooks): ReadonlyMap<stri
     ["profiler", stub(LATER.inspector)],
     ["watchdog", stub(LATER.engine)],
     ["cjs_lexer", stub(LATER.esm)],
-    ["blob", stub(LATER.unsupported)],
+    ["blob", implemented(() => blobBinding(rt))],
     ["locks", stub(LATER.worker, () => ({ LOCK_MODE_SHARED: "shared", LOCK_MODE_EXCLUSIVE: "exclusive", LOCK_STOLEN_ERROR: "LOCK_STOLEN" }))],
     ["url_pattern", stub(LATER.unsupported)],
     ["icu", stub(LATER.unsupported)],

@@ -677,5 +677,38 @@ Promise.resolve(1).then(() => {
 `
     }
   },
+  {
+    name: "blob",
+    main: "main.js",
+    files: {
+      "main.js": `
+const { Blob, File, resolveObjectURL } = require('buffer');
+const fs = require('fs');
+(async () => {
+  const blob = new Blob(['héllo ', new Uint8Array([119, 111]), new Blob(['rld'])], { type: 'text/plain' });
+  console.log(blob.size, blob.type, await blob.text());
+  console.log(await blob.slice(1, 5).text(), Buffer.from(await blob.slice(-3).arrayBuffer()).toString('hex'), (await blob.bytes()).length);
+  const chunks = [];
+  for await (const chunk of blob.stream()) chunks.push(Buffer.from(chunk));
+  console.log(Buffer.concat(chunks).toString());
+  console.log(await new Blob([]).text() === '', (await new Blob([]).arrayBuffer()).byteLength);
+  const file = new File(['abc'], 'a.txt', { type: 'text/plain', lastModified: 7 });
+  console.log(file.name, file.size, file.lastModified, await file.text());
+  const url = URL.createObjectURL(blob);
+  console.log(url.startsWith('blob:nodedata:'), await resolveObjectURL(url).text());
+  URL.revokeObjectURL(url);
+  console.log(resolveObjectURL(url));
+  fs.writeFileSync(__dirname + '/data.txt', 'from a file');
+  const opened = await fs.openAsBlob(__dirname + '/data.txt');
+  console.log(opened.size, await opened.text());
+  const response = new Response(blob);
+  console.log(await response.text());
+  const form = new FormData();
+  form.append('f', new Blob(['x']), 'x.txt');
+  console.log(form.get('f').name, await form.get('f').text());
+})();
+`
+    }
+  },
   ...NATIVE_SCENARIOS
 ];
