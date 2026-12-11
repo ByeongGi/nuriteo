@@ -9,6 +9,13 @@ export const NET_REQUEST = "vk-preview-net-request";
 /** Reply to a request, or document to service worker: `ports[0]` is a kernel net control port. */
 export const NET_GRANT = "vk-preview-net";
 
+/**
+ * What the preview client does in a page the worker or the lab server made rather than the guest:
+ * `bootstrap` registers the worker, `connect` hands it a port and reloads, `wait-port` reloads
+ * once a server listens on the page's port.
+ */
+export type PageMode = "bootstrap" | "connect" | "wait-port";
+
 /** Where the preview's own scripts live on a preview origin; the service worker never answers these. */
 export const ASSET_PREFIX = "/__vk_preview/";
 

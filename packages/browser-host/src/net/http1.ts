@@ -1,9 +1,3 @@
-/**
- * The HTTP/1.1 client side, as small as a dev-server preview needs: request heads out, response
- * heads and bodies in. It parses only responses, whose grammar is narrow (RFC 9112 sections 4 to
- * 7), so it does not pull in llhttp.
- */
-
 export type HeaderList = readonly (readonly [string, string])[];
 
 export type ResponseHead = {

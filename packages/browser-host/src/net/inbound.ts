@@ -1,10 +1,10 @@
 import type { SockAddr } from "../../../protocol/src/sys/socket.ts";
+import { NO_RELAY } from "../kernel/kernel-host.ts";
 import type { KernelNet, NetRelay, PortEvent } from "../kernel/kernel-host.ts";
 import { NET_WINDOW, parseConnMessage, parseNetRequest } from "./wire.ts";
 import type { ConnMessage, NetNotice } from "./wire.ts";
 
 const ECONNREFUSED = 111;
-/** The most the worker takes from the kernel per message; bounds one transfer's size, not throughput. */
 const TAKE_MAX = 1 << 20;
 const EPHEMERAL_FIRST = 49_152;
 const EPHEMERAL_COUNT = 16_384;
@@ -12,18 +12,13 @@ const EPHEMERAL_COUNT = 16_384;
 /** One host connection into a guest listener, from the kernel worker's side. */
 type Inbound = {
   readonly port: MessagePort;
-  /** Bytes the client granted us to send it. */
   downCredit: number;
-  /** Client bytes the guest has not taken yet, oldest first. */
   readonly up: Uint8Array[];
-  /** The client ended its stream; `closed` goes to the kernel once `up` drained. */
   upEnding: boolean;
   upEnded: boolean;
-  /** The guest's end of stream reached the client. */
   downEnded: boolean;
 };
 
-/** Where to dial a listener: its own address, with a wildcard turned into loopback of its family. */
 function dialAddress(addr: SockAddr): SockAddr {
   if (addr.family === "inet" && addr.address === "0.0.0.0") return { ...addr, address: "127.0.0.1" };
   if (addr.family === "inet6" && addr.address === "::") return { ...addr, address: "::1" };
@@ -62,12 +57,12 @@ export class InboundNet {
   relay(outbound?: (net: KernelNet) => NetRelay): (net: KernelNet) => NetRelay {
     return (net) => {
       this.#net = net;
-      const other = outbound?.(net);
+      const other = outbound?.(net) ?? NO_RELAY;
       return {
-        connect: (conn, addr) => (other === undefined ? 101 : other.connect(conn, addr)),
-        sendReady: (conn) => (this.#conns.has(conn) ? this.#pumpDown(conn) : other?.sendReady(conn)),
-        recvReady: (conn) => (this.#conns.has(conn) ? this.#pumpUp(conn) : other?.recvReady(conn)),
-        reset: (conn) => (this.#conns.has(conn) ? this.#forget(conn, true) : other?.reset(conn))
+        connect: (conn, addr) => other.connect(conn, addr),
+        sendReady: (conn) => (this.#conns.has(conn) ? this.#pumpDown(conn) : other.sendReady(conn)),
+        recvReady: (conn) => (this.#conns.has(conn) ? this.#pumpUp(conn) : other.recvReady(conn)),
+        reset: (conn) => (this.#conns.has(conn) ? this.#forget(conn, true) : other.reset(conn))
       };
     };
   }
@@ -101,9 +96,9 @@ export class InboundNet {
     const dest = pickListener(listeners, request.port, request.host);
     const peer = dest === undefined ? undefined : this.#peer(dest);
     const accepted = net === undefined || dest === undefined || peer === undefined ? { errno: ECONNREFUSED } : net.accept(dest, peer);
-    if ("errno" in accepted) {
+    if ("errno" in accepted || dest === undefined || peer === undefined) {
       request.conn.close();
-      client.postMessage({ kind: "refused", id: request.id, errno: accepted.errno } satisfies NetNotice);
+      client.postMessage({ kind: "refused", id: request.id, errno: "errno" in accepted ? accepted.errno : ECONNREFUSED } satisfies NetNotice);
       return;
     }
     const { conn } = accepted;
@@ -113,7 +108,7 @@ export class InboundNet {
     inbound.port.addEventListener("close", () => this.#abort(conn));
     inbound.port.start();
     inbound.port.postMessage({ kind: "credit", bytes: NET_WINDOW } satisfies ConnMessage);
-    client.postMessage({ kind: "connected", id: request.id, local: peer!, peer: dest! } satisfies NetNotice);
+    client.postMessage({ kind: "connected", id: request.id, local: peer, peer: dest } satisfies NetNotice);
   }
 
   #peer(dest: SockAddr): SockAddr | undefined {
@@ -150,7 +145,6 @@ export class InboundNet {
     }
   }
 
-  /** Moves guest bytes to the client while it has room; what stays in the kernel stalls the guest's writes. */
   #pumpDown(conn: number): void {
     const inbound = this.#conns.get(conn);
     const net = this.#net;
@@ -176,7 +170,6 @@ export class InboundNet {
     }
   }
 
-  /** Offers client bytes to the guest and returns credit for each byte it took. */
   #pumpUp(conn: number): void {
     const inbound = this.#conns.get(conn);
     const net = this.#net;
@@ -200,12 +193,10 @@ export class InboundNet {
     }
   }
 
-  /** Both directions ended: the kernel forgets the relay once its fin was taken, and so do we. */
   #settleIfDone(conn: number, inbound: Inbound): void {
     if (inbound.upEnded && inbound.downEnded) this.#forget(conn, false);
   }
 
-  /** The client went away or aborted: reset the guest's socket. */
   #abort(conn: number): void {
     if (!this.#conns.has(conn)) return;
     this.#net?.reset(conn);

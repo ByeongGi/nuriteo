@@ -20,12 +20,11 @@ export type GuestResponse = {
   readonly reused: boolean;
 };
 
-/** A connection with the reader that owns its readable side. */
 type Wire = { readonly connection: KernelConnection; readonly reader: ByteReader };
 
 export type GuestHttpStats = { connects: number; reuses: number; retries: number };
 
-const MAX_IDLE_PER_PORT = 6;
+const MAX_IDLE_PER_PORT = 16;
 
 /** The `Host` a guest dev server sees: what a browser on the same machine sends. */
 export function guestHost(port: number): string {
@@ -103,7 +102,7 @@ export class GuestHttp {
       const framing: HeaderList =
         body instanceof ReadableStream ? (sized ? [] : [["transfer-encoding", "chunked"]]) : body === undefined || body === null ? [] : [["content-length", String(body.byteLength)]];
       await connection.write(serializeHead(request.method, request.target, [["host", guestHost(port)], ...request.headers, ...framing]), true);
-      const sent = body instanceof ReadableStream ? sendStream(connection, body, !sized) : body === undefined || body === null ? Promise.resolve(true) : connection.write(body).then(() => true);
+      const sent = body instanceof ReadableStream ? sendStream(connection, body, !sized) : body === undefined || body === null ? Promise.resolve() : connection.write(body);
       sent.catch(() => connection.reset());
       let head = parseHead(await reader.head());
       while (head.status >= 100 && head.status < 200 && head.status !== 101) head = parseHead(await reader.head());
@@ -114,7 +113,7 @@ export class GuestHttp {
           return;
         }
         sent.then(
-          (complete) => (complete ? this.#release(port, wire) : connection.reset()),
+          () => this.#release(port, wire),
           () => undefined
         );
       });
@@ -127,8 +126,8 @@ export class GuestHttp {
   }
 }
 
-/** Writes a request body stream at the guest's pace; resolves `true` once all of it went. */
-async function sendStream(connection: KernelConnection, body: ReadableStream<Uint8Array>, chunked: boolean): Promise<boolean> {
+/** Writes a request body stream at the guest's pace. */
+async function sendStream(connection: KernelConnection, body: ReadableStream<Uint8Array>, chunked: boolean): Promise<void> {
   const reader = body.getReader();
   for (;;) {
     const { value, done } = await reader.read();
@@ -136,5 +135,4 @@ async function sendStream(connection: KernelConnection, body: ReadableStream<Uin
     if (value.byteLength > 0) await connection.write(chunked ? chunkFrame(value) : value, true);
   }
   if (chunked) await connection.write(LAST_CHUNK);
-  return true;
 }

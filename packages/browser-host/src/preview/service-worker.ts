@@ -3,6 +3,7 @@ import { GuestHttp } from "../net/guest-http.ts";
 import { HOP_BY_HOP, NoResponse } from "../net/http1.ts";
 import type { HeaderList } from "../net/http1.ts";
 import { ASSET_PREFIX, isGrant, NET_REQUEST, previewPortOf } from "./protocol.ts";
+import type { PageMode } from "./protocol.ts";
 
 type WaitUntilEvent = { waitUntil(promise: Promise<unknown>): void };
 type WindowClient = { postMessage(message: unknown): void };
@@ -29,7 +30,8 @@ export type PreviewWorkerOptions = {
   readonly portWaitMs?: number;
 };
 
-export type PreviewWorkerStats = { fetches: number; portRequests: number; grants: number; connects: number; reuses: number; retries: number };
+/** `headMs` sums, per request, the time from the fetch event to the guest's response head. */
+export type PreviewWorkerStats = { fetches: number; portRequests: number; grants: number; connects: number; reuses: number; retries: number; headMs: number };
 
 /** Larger HTML is passed through without the client script rather than buffered. */
 const MAX_INJECTED_HTML = 8 * 1024 * 1024;
@@ -46,7 +48,7 @@ export function servePreview(scope: PreviewWorkerScope, options: PreviewWorkerOp
   const self = new URL(scope.location.href);
   const port = previewPortOf(self);
   if (port === undefined) throw new Error(`${self.origin} names no guest port`);
-  const stats: PreviewWorkerStats = { fetches: 0, portRequests: 0, grants: 0, connects: 0, reuses: 0, retries: 0 };
+  const stats: PreviewWorkerStats = { fetches: 0, portRequests: 0, grants: 0, connects: 0, reuses: 0, retries: 0, headMs: 0 };
   let http: GuestHttp | undefined;
   let net: KernelNetClient | undefined;
   let waiting: PromiseWithResolvers<GuestHttp> | undefined;
@@ -66,7 +68,6 @@ export function servePreview(scope: PreviewWorkerScope, options: PreviewWorkerOp
     waiting = undefined;
   };
 
-  /** The kernel connection, asking every window on this origin for one when the worker has none (it restarted). */
   const acquire = async (): Promise<GuestHttp | undefined> => {
     if (http !== undefined) return http;
     if (waiting === undefined) {
@@ -78,7 +79,7 @@ export function servePreview(scope: PreviewWorkerScope, options: PreviewWorkerOp
     return Promise.race([waiting.promise, timer]);
   };
 
-  const page = (status: number, title: string, body: string, mode: "wait-port" | "connect"): Response =>
+  const page = (status: number, title: string, body: string, mode: Exclude<PageMode, "bootstrap">): Response =>
     new Response(
       `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(title)}</title><script type="module" src="${options.clientScript}" data-vk-preview="${mode}" data-port="${port}"></script></head>` +
         `<body style="font:14px system-ui;margin:2em;color:#444"><p id="vk-preview-status">${escapeHtml(body)}</p></body></html>`,
@@ -100,7 +101,7 @@ export function servePreview(scope: PreviewWorkerScope, options: PreviewWorkerOp
   };
 
   /** A `Location` naming the guest as `localhost`, `127.0.0.1` or `[::1]` on its port points back at this origin. */
-  const location = (value: string): string => {
+  const toPreviewOrigin = (value: string): string => {
     try {
       const url = new URL(value, `${localOrigin}/`);
       const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname) && Number(url.port || 80) === port;
@@ -123,6 +124,7 @@ export function servePreview(scope: PreviewWorkerScope, options: PreviewWorkerOp
 
   const respond = async (request: Request): Promise<Response> => {
     stats.fetches += 1;
+    const started = performance.now();
     const navigation = request.mode === "navigate";
     const client = await acquire();
     if (client === undefined) return navigation ? page(503, "Connecting", "Connecting the preview to the project…", "connect") : new Response("the preview is not connected to the project", { status: 503, headers: isolation });
@@ -147,11 +149,12 @@ export function servePreview(scope: PreviewWorkerScope, options: PreviewWorkerOp
     } finally {
       Object.assign(stats, http?.stats);
     }
+    stats.headMs += performance.now() - started;
     const { head } = response;
     const headers = new Headers(isolation);
     for (const [name, value] of head.headers) {
       if (HOP_BY_HOP.has(name) || name === "set-cookie" || name.startsWith("cross-origin-")) continue;
-      headers.append(name, name === "location" ? location(value) : value);
+      headers.append(name, name === "location" ? toPreviewOrigin(value) : value);
     }
     let body: BodyInit | null = response.body;
     const encoding = headers.get("content-encoding")?.toLowerCase();

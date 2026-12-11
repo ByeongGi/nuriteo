@@ -2,11 +2,6 @@ import type { KernelConnection } from "./connection.ts";
 import { guestHost } from "./guest-http.ts";
 import { ByteReader, parseHead, serializeHead } from "./http1.ts";
 
-/**
- * A WebSocket client (RFC 6455) over a kernel connection to a guest server, shaped like the
- * browser's `WebSocket` so a dev server's client (Vite's HMR) cannot tell the difference.
- */
-
 const GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 const OP = { continuation: 0, text: 1, binary: 2, close: 8, ping: 9, pong: 10 } as const;
 const CLOSING_TIMEOUT_MS = 5_000;
@@ -46,7 +41,6 @@ type Frame = { readonly fin: boolean; readonly opcode: number; readonly payload:
 
 class ProtocolError extends Error {}
 
-/** Reads one server frame; `undefined` at end of stream. */
 async function readFrame(reader: ByteReader): Promise<Frame | undefined> {
   const need = async (n: number): Promise<Uint8Array | undefined> => {
     let buffer = new Uint8Array(0);
@@ -88,7 +82,10 @@ export type WebSocketTarget = {
   readonly connect: () => Promise<KernelConnection>;
 };
 
-/** A `WebSocket` whose bytes go to a guest server through the kernel. */
+/**
+ * A `WebSocket` (RFC 6455 client) whose bytes go to a guest server through the kernel, shaped
+ * like the browser's so a dev server's client (Vite's HMR) cannot tell the difference.
+ */
 export class GuestWebSocket extends EventTarget {
   static readonly CONNECTING = 0;
   static readonly OPEN = 1;

@@ -10,7 +10,7 @@ import { withTimeout } from "../../../protocol/test/kernel-channel/harness.ts";
 import { openSession } from "../harness.ts";
 
 const PORT = 7070;
-const BIG = 8 * 1024 * 1024;
+const BIG = 16 * 1024 * 1024;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
@@ -125,7 +125,7 @@ try {
   for (let i = 0; i < bytes.byteLength; i += 4093) assert.equal(bytes[i], i % 251, `byte ${i}`);
   big.end();
   assert.equal(await big.done, "closed");
-  console.log(`  ok 8 MiB down with the guest stalled at ${stalled.bigWritten} bytes while unread, then ${(BIG / 1048576 / (ms / 1000)).toFixed(1)} MiB/s`);
+  console.log(`  ok 16 MiB down with the guest stalled at ${stalled.bigWritten} bytes while unread, then ${(BIG / 1048576 / (ms / 1000)).toFixed(1)} MiB/s`);
 
   const sink = await net.connect(PORT);
   await sink.write(encoder.encode("sink 1500\n"));
@@ -143,7 +143,7 @@ try {
   assert.ok(!before.sinkStarted && wrote < BIG / 2, `a guest that does not read stalls the uploader: wrote ${wrote}, ${JSON.stringify(before)}`);
   await upload;
   assert.equal(decoder.decode(await readAll(sink)), String(BIG + 0), "the guest received every uploaded byte");
-  console.log(`  ok 8 MiB up with the uploader stalled at ${wrote < BIG ? "<" : ""}${(before.sinkReceived / 1024) | 0} KiB taken while the guest paused`);
+  console.log(`  ok 16 MiB up with the uploader stalled at ${wrote < BIG ? "<" : ""}${(before.sinkReceived / 1024) | 0} KiB taken while the guest paused`);
 
   const half = await net.connect(PORT);
   await half.write(encoder.encode("halfclose\nsome bytes"));

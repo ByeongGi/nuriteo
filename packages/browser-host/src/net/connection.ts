@@ -1,6 +1,6 @@
 import type { SockAddr } from "../../../protocol/src/sys/socket.ts";
 import type { PortEvent } from "../kernel/kernel-module.ts";
-import { NET_WINDOW, parseConnMessage, parseNetNotice } from "./wire.ts";
+import { parseConnMessage, parseNetNotice, READ_WINDOW } from "./wire.ts";
 import type { ConnMessage, NetNotice, NetRequest } from "./wire.ts";
 
 /** How a connection ended from this side's view. */
@@ -24,7 +24,7 @@ export class ConnectionReset extends Error {
 
 /**
  * A TCP connection into a guest listener. `readable` yields the guest's bytes and ends at its
- * end of stream; it only asks the kernel for more while its queue is below `NET_WINDOW`, so a
+ * end of stream; it only asks the kernel for more while its queue is below `READ_WINDOW`, so a
  * reader that stops reading stalls the guest's `write`. `write` resolves once the guest has room
  * for the bytes, so an uploader that awaits it moves at the guest's pace.
  */
@@ -75,9 +75,9 @@ function openConnection(port: MessagePort, local: SockAddr, remote: SockAddr): K
     if (!finished) port.postMessage(message, transfer);
   };
   const topUp = (): void => {
-    const queued = Math.max(0, NET_WINDOW - (controller.desiredSize ?? 0));
-    const want = NET_WINDOW - queued - (granted - received);
-    if (want >= NET_WINDOW / 4 || (want > 0 && granted === received)) {
+    const queued = Math.max(0, READ_WINDOW - (controller.desiredSize ?? 0));
+    const want = READ_WINDOW - queued - (granted - received);
+    if (want >= READ_WINDOW / 4 || (want > 0 && granted === received)) {
       granted += want;
       post({ kind: "credit", bytes: want });
     }
@@ -98,7 +98,7 @@ function openConnection(port: MessagePort, local: SockAddr, remote: SockAddr): K
         }
       }
     },
-    { highWaterMark: NET_WINDOW, size: (chunk) => chunk.byteLength }
+    { highWaterMark: READ_WINDOW, size: (chunk) => chunk.byteLength }
   );
 
   port.addEventListener("message", (event) => {

@@ -21,7 +21,6 @@ function app(): Window {
   return parent as Window;
 }
 
-/** A fresh kernel net control port from the app. */
 function requestNetPort(): Promise<MessagePort> {
   const channel = new MessageChannel();
   const granted = new Promise<MessagePort>((resolve) => {

@@ -11,8 +11,15 @@ import type { PortEvent } from "../kernel/kernel-module.ts";
  * what carries backpressure from a slow reader through to the writer's `write` call.
  */
 
-/** Bytes each side may have in flight before the other grants more. Matches the kernel's relay buffer. */
+/** Client bytes the kernel worker grants before the guest took them. */
 export const NET_WINDOW = 262_144;
+
+/**
+ * Guest bytes a reader grants before it consumed them. Each grant costs a round trip between the
+ * reader and the kernel worker, so this window bounds a connection's download rate. It is also
+ * the most a reader that stopped reading holds before the guest's writes stall.
+ */
+export const READ_WINDOW = 4 * 1024 * 1024;
 
 /** Control port, client to worker. Each request gets one reply with its `id`. */
 export type NetRequest =
