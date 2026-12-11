@@ -597,7 +597,14 @@ Rolldown의 wasm 바인딩이 Chrome에서 로드되고 `vite build`가 호스�
   - **기본 npm 설정.** `audit=false`, 프록시 설정 없음.
   - **Node의 내장 `fetch`도 같은 `tls.connect`를 거친다.** 다리 하나가 둘을 덮는다.
 - **중계가 필요한 것.** `npm audit`, 로그인과 배포, 사설 레지스트리, git 의존성과 GitHub 타르볼, `node-gyp`의 헤더 내려받기다. 선택 기능으로 둔다.
-- **이 길의 위험.** 레지스트리의 CORS 동작은 공개된 약속이 아니다. 속도는 실험 장치의 비용이 섞여 아직 주장할 수 없다.
+- **구현(게스트 안의 실제 npm).** Chrome에서 Node v24.17.0 배포판의 npm 11.13.0이 수정 없이 `registry.npmjs.org`에서 설치한다. 다음 항목은 모두 구현에서 확인했다(`test:npm-chrome`, `test:node-layer-net`, `npm-compare.ts`).
+  - **`tls_wrap`은 TLS를 하지 않는다.** 클라이언트 `TLSWrap`이 TCP 핸들 위로 평문을 보내고, 맨 앞에 서버 이름을 담은 한 줄(`\0TLS <이름>\n`)을 붙인다. 핸드셰이크는 곧바로 끝나고 `authorized`는 참이다. 피어 인증서는 서버 이름만 담고 발급자에 "인증서가 아니며 브라우저가 서버를 검증했다"고 적는다. 실제 CA를 사칭하지 않는다. `getProtocol()`은 `TLSv1.3`, 암호군은 `BROWSER_FETCH_BRIDGE`, ALPN은 요청에 `http/1.1`이 있을 때만 `http/1.1`이다. 서버 TLS, 클라이언트 인증서, 루프백으로의 TLS는 `ERR_NODE_LAYER_TLS_NOT_BRIDGED`로 실패한다. 게스트의 `ca` 옵션과 루트 인증서는 쓰이지 않는다. 신뢰는 브라우저의 것이다.
+  - **DNS는 합성 주소다.** 실행기 공유 데이터에 `network: "bridge"`가 있으면 DNS가 필요한 이름이 `198.18.0.0/15`와 `fd6e:7572:6974:6f00::/64`의 주소를 받는다(이름의 FNV-1a 해시). 중계는 주소가 아니라 TLS 서버 이름이나 `Host` 헤더로 길을 찾으므로 표가 필요 없다. 역조회는 프로세스마다 최근 4096개를 기억한다. 공유 데이터가 없으면 지금처럼 오프라인으로 답한다.
+  - **중계는 커널 워커의 `FetchRelay`다.** llhttp(`node-native.wasm`)로 요청을 읽고, CORS 안전 목록의 헤더(`accept`, `accept-language`, `content-language`, 단순 `content-type`, `range`)만 보낸다. `user-agent`, `npm-*`, `pacote-*`, `if-none-match`는 사전 요청을 부르므로, `authorization`과 쿠키는 자격 증명이므로 뗀다. `credentials: "omit"`, `referrerPolicy: "no-referrer"`, `cache: "no-store"`, 리디렉션은 브라우저가 따라간다. 응답은 청크로 다시 묶고 `content-encoding`, `content-length`를 뗀다. 레지스트리의 타르볼은 `content-encoding` 없이 오므로 무결성 검사는 그대로 맞는다. 인코딩을 붙여 보내는 서버의 압축 파일은 풀린 채 도착해 무결성이 깨진다. 요청 본문은 32 MiB까지 모아 보낸다. Chrome은 HTTP/1.1 서버로의 스트리밍 업로드를 하지 못한다.
+  - **정책은 임베더가 정한다.** `KernelWorkerClient.boot`에 `network: { native, policy }`를 주지 않으면 중계가 없다. 기본 정책은 `registry.npmjs.org`, `GET`과 `HEAD`뿐이다. 페이지의 사이트(호스트의 마지막 두 레이블)와 루프백, 사설망, 링크 로컬, `*.localhost`는 허용 목록에 있어도 거부한다(`allowPrivateNetwork`로만 연다). CORS가 없는 호스트는 `serverRelay`(대상 URL을 붙이는 끝점)로 보낼 수 있다. 거부와 실패는 이유를 담은 JSON 본문과 403, 502, 504로 답하고 `onNetEvent`로 페이지에 알린다.
+  - **npm의 자리.** 프로세스가 `user`로 돌아 `/usr`에 쓸 수 없으므로 npm은 `~/.local/lib/node_modules/npm`에 풀고 `~/.local/bin`에 `npm`, `npx` 링크를 둔다. npm의 내장 설정 파일(`npm/npmrc`)이 `prefix=~/.local`, `audit=false`, `update-notifier=false`를 정한다. 제품은 `PATH` 앞에 `~/.local/bin`을 넣어야 한다.
+- **레지스트리의 CDN은 `Origin` 값으로 캐시를 나눈다.** 처음 보는 출처의 요청은 캐시를 놓쳐 응답이 약 250~300 ms 걸린다. 같은 출처의 두 번째 요청부터는 약 17~50 ms다(확인, curl과 Chrome의 `cf-cache-status`). npm의 의존성 해석은 요청을 차례로 하므로, 새 출처에서 Vite React 설치가 23.4초, 같은 출처에서 다시 하면 4.8초였다. 제품의 출처가 고정이면 인기 패키지는 데워진 캐시를 쓴다(추론).
+- **이 길의 위험.** 레지스트리의 CORS 동작은 공개된 약속이 아니다. 악성 패키지는 허용된 호스트(기본은 레지스트리)에 아무 경로와 쿼리로 `GET`을 보낼 수 있다. 그 로그로 프로젝트 파일을 흘릴 수 있다. 허용 목록에 이름을 더하면 그 이름이 사설 주소로 풀려도 브라우저가 연결한다(DNS 재바인딩). 중계는 이름만 본다.
 - **루프백 주소는 반드시 커널 소켓으로 간다.**
 
 ### 9.2 미리보기
