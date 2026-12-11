@@ -31,6 +31,9 @@ import {
 import { StudioPreviewConsole, StudioPreviewConsoleActions, StudioPreviewPanel, StudioPreviewPorts, useStudioPreview } from "@/projects/studio/_components/studio-preview-session.tsx";
 import { StudioNotices, StudioWorkspaceRecovery, bindStudioServerSave } from "@/projects/studio/_components/studio-server-save.tsx";
 import { StudioTerminalDock, bindStudioTerminal } from "@/projects/studio/_components/studio-terminal-session.tsx";
+import { useStudioKernel } from "@/projects/studio/_components/studio-kernel-terminal.tsx";
+import type { VirtualKernelConfiguration } from "@/projects/studio/_components/studio-kernel-terminal.tsx";
+import type { StudioKernel } from "#src/runtime/kernel/studio-kernel.ts";
 import { StudioWorkspaceStart, bindStudioWorkspace } from "@/projects/studio/_components/studio-workspace-session.tsx";
 import { UnsavedChangesGuard } from "#src/components/unsaved-changes-guard.tsx";
 import { useProjectContentSearch, useProjectFileSearch } from "@/projects/_hooks/use-project-file-search.ts";
@@ -55,10 +58,13 @@ interface Props {
   readonly onProjectReload?: () => Promise<void> | void;
   readonly resumeProjectContentLoader?: () => Promise<Pick<ResumeFeature, "resumeProjectContent">>;
   readonly runtimeFeatureLoader?: () => Promise<RuntimeFeature>;
+  /** Runs the terminal on the virtual kernel; absent keeps the shipped terminal. */
+  readonly virtualKernel?: VirtualKernelConfiguration;
   readonly workspaceScope: string;
 }
-export function ProjectIdeShell({ assetRevision, onProjectCommit, onProjectReload, previewBridgeFactory, previewConfiguration, project, projectEtag, resumeProjectContentLoader, runtimeFeatureLoader, workspaceScope }: Props) {
+export function ProjectIdeShell({ assetRevision, onProjectCommit, onProjectReload, previewBridgeFactory, previewConfiguration, project, projectEtag, resumeProjectContentLoader, runtimeFeatureLoader, virtualKernel, workspaceScope }: Props) {
   const adapterRef = useRef<RuntimeAdapter | undefined>(undefined);
+  const kernelRef = useRef<StudioKernel | undefined>(undefined);
   const previewBridgeRef = useRef<SubdomainPreviewBridge | undefined>(undefined);
   const previewFrameRef = useRef<HTMLIFrameElement | null>(null);
   const previewBridgeOperationRef = useRef(0);
@@ -270,10 +276,14 @@ export function ProjectIdeShell({ assetRevision, onProjectCommit, onProjectReloa
     isTerminalOpen,
     isTerminalOpenRef,
     isolatedPreviewUrl,
+    kernelRef,
     manifestAbortRef,
     matchFileCase,
     matchingFiles,
-    onProjectCommit,
+    onProjectCommit: virtualKernel === undefined ? onProjectCommit : (result) => {
+      kernelRef.current?.noteSaved();
+      onProjectCommit?.(result);
+    },
     onProjectReload,
     openPaths,
     packageSyncGenerationRef,
@@ -377,6 +387,7 @@ export function ProjectIdeShell({ assetRevision, onProjectCommit, onProjectReloa
     unmountedRef,
     unsubscribeRef,
     useFileRegularExpression,
+    virtualKernel,
     visibleFiles,
     workbenchLayout,
     workbenchRef,
@@ -392,6 +403,7 @@ export function ProjectIdeShell({ assetRevision, onProjectCommit, onProjectReloa
   bindStudioTerminal(session);
   bindStudioServerSave(session);
   bindStudioWorkspace(session);
+  session.kernel = useStudioKernel(session);
 
   function startWorkspace(): Promise<void> {
     return session.startWorkspace();

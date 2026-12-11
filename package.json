@@ -103,6 +103,7 @@
     "test:kernel-channel": "node packages/protocol/test/kernel-channel/run.ts",
     "test:kernel-host": "node packages/browser-host/test/kernel/run.ts",
     "test:kernel-persistence": "node packages/browser-host/test/kernel/persistence.test.ts",
+    "test:kernel-workbench": "node packages/browser-host/test/kernel/workbench.test.ts",
     "bench:kernel-storage": "node packages/browser-host/test/kernel/storage-bench.ts",
     "bench:kernel-storage-chrome": "node tests/system/browser/kernel-storage-bench.ts",
     "test:kernel-persistence-chrome": "node tests/system/browser/kernel-persistence.test.ts",
@@ -177,6 +178,8 @@
     "test:dev-stack": "deploy/compose/test-dev-stack.sh",
     "build:web": "pnpm --filter @nuriteo/web build",
     "test:web": "pnpm --filter @nuriteo/web test",
+    "test:kernel-terminal-chrome": "pnpm --filter @nuriteo/web test:kernel-terminal-off-browser && pnpm --filter @nuriteo/web test:kernel-terminal-browser",
+    "check:kernel-assets": "NURITEO_VIRTUAL_KERNEL=1 pnpm --filter @nuriteo/web runtime:kernel-assets && pnpm --filter @nuriteo/web check:kernel-assets",
     "test:workspace-runtime": "pnpm --filter @nuriteo/workspace-runtime test",
     "check:nextjs-runtime": "node tooling/checks/check-nextjs-runtime.ts",
     "test:browser": "node tests/system/browser/run.ts"

@@ -66,6 +66,7 @@ jobs:
       - run: pnpm build:kernel-wasm
       - run: pnpm test:kernel-host
       - run: pnpm test:kernel-persistence
+      - run: pnpm test:kernel-workbench
       - run: pnpm test:processes
       - run: pnpm test:processes-net
       - run: SOAK_PROCESSES=600 pnpm test:processes-soak

@@ -17,6 +17,8 @@ import type {
 import type { PreviewHistory } from "#src/runtime/preview-address.ts";
 import type { PreviewOriginConfiguration } from "#src/runtime/preview-origin-contract.ts";
 import type { PreviewChangeKind, SubdomainPreviewBridge } from "#src/runtime/subdomain-preview-bridge.ts";
+import type { StudioKernel } from "#src/runtime/kernel/studio-kernel.ts";
+import type { VirtualKernelConfiguration } from "@/projects/studio/_components/studio-kernel-terminal.tsx";
 
 export const EMPTY_RUNTIME_STATE: RuntimeViewState = {
   generation: 0,
@@ -131,6 +133,7 @@ export interface StudioShellData {
   readonly isStarting: boolean;
   readonly isTerminalOpen: boolean;
   readonly isTerminalOpenRef: StudioMutableRef<boolean>;
+  readonly kernelRef: StudioMutableRef<StudioKernel | undefined>;
   readonly isolatedPreviewUrl: string | undefined;
   readonly manifestAbortRef: StudioMutableRef<AbortController | null>;
   readonly matchFileCase: boolean;
@@ -239,6 +242,8 @@ export interface StudioShellData {
   readonly unmountedRef: StudioMutableRef<boolean>;
   readonly unsubscribeRef: StudioMutableRef<() => void>;
   readonly useFileRegularExpression: boolean;
+  /** Set when the terminal runs on the virtual kernel. */
+  readonly virtualKernel: VirtualKernelConfiguration | undefined;
   readonly visibleFiles: readonly RuntimeWorkspaceFile[];
   readonly workbenchLayout: string;
   readonly workbenchRef: StudioMutableRef<HTMLDivElement | null>;
@@ -275,6 +280,7 @@ export interface StudioShellSession extends StudioShellData {
   handlePrimaryEditorChange: (nextValue: string) => void;
   handleSplitEditorChange: (nextValue: string) => void;
   hotUpdatePreviews: (path: string, changeKind?: PreviewChangeKind) => void;
+  kernel: StudioKernel | undefined;
   moveExplorerPath: (from: string, targetDirectory: string) => void;
   movePreview: (direction: -1 | 1) => void;
   noteEditorDraftChange: (path: string, content: string) => void;

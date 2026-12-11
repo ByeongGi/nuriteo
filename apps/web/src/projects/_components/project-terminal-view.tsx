@@ -140,7 +140,7 @@ export function ProjectTerminalView(props: Props) {
   return <div ref={hostRef} className="min-h-0 flex-1 overflow-hidden bg-surface px-3 py-2" role="application" aria-label={`${props.sessionName} 콘솔`} />;
 }
 
-function terminalTheme(): ITheme {
+export function terminalTheme(): ITheme {
   const styles = getComputedStyle(document.documentElement);
   const color = (name: string) => styles.getPropertyValue(`--n-color-${name}`).trim();
   const ansi = {
@@ -188,7 +188,7 @@ const EMPTY_RENDER_DIMENSIONS = {
   }
 };
 
-function guardRenderServiceDimensions(terminal: Terminal): void {
+export function guardRenderServiceDimensions(terminal: Terminal): void {
   const instantiation = (terminal as unknown as {
     _core?: { _instantiationService?: { createInstance: (...args: unknown[]) => unknown } };
   })._core?._instantiationService;
@@ -220,7 +220,7 @@ function guardCreatedRenderService(instance: unknown): void {
   });
 }
 
-function fitTerminal(terminal: Terminal, fitAddon: FitAddon): void {
+export function fitTerminal(terminal: Terminal, fitAddon: FitAddon): void {
   const element = terminal.element;
   if (!element?.isConnected || element.clientWidth < 2 || element.clientHeight < 2) return;
   const renderService = (terminal as unknown as {

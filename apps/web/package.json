@@ -8,13 +8,15 @@
     "#src/*": "./src/*"
   },
   "scripts": {
-    "build": "pnpm runtime:assets && next build && node tooling/canonicalize-next-output.mjs",
+    "build": "pnpm runtime:assets && pnpm runtime:kernel-assets && next build && node tooling/canonicalize-next-output.mjs",
     "build:storybook": "storybook build",
-    "dev": "pnpm runtime:assets && next dev",
+    "dev": "pnpm runtime:assets && pnpm runtime:kernel-assets && next dev",
     "lint": "tsc -p tsconfig.json --noEmit",
     "start": "next start",
     "storybook": "storybook dev -p 6006",
     "runtime:assets": "node --experimental-strip-types tooling/build-runtime-assets.ts",
+    "runtime:kernel-assets": "node --experimental-strip-types tooling/build-kernel-runtime-assets.ts",
+    "check:kernel-assets": "node --experimental-strip-types tooling/build-kernel-runtime-assets.ts --check",
     "test": "node --conditions=react-server --import ./test/register-alias.mjs test/run.ts",
     "test:browser-entry": "node test/browser-entry.test.ts",
     "test:browser-shell": "node test/authenticated-shell-browser.test.ts",
@@ -43,6 +45,9 @@
     "test:preview-standalone": "node --experimental-strip-types test/preview-standalone.test.ts",
     "test:gate-project-runtime-browser": "node --experimental-strip-types test/gate-project-runtime-browser.test.ts",
     "test:bundle-boundary": "node test/bundle-boundary.test.ts",
+    "test:kernel-terminal-browser": "node --experimental-strip-types test/runtime/kernel-terminal-browser.test.ts",
+    "bench:kernel-terminal": "node --experimental-strip-types test/runtime/kernel-terminal-bench.ts",
+    "test:kernel-terminal-off-browser": "node --experimental-strip-types test/runtime/kernel-terminal-off-browser.test.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
