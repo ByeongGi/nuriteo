@@ -19,7 +19,7 @@ const LAYER_EXPECTATIONS: Readonly<Record<string, (run: GuestRun) => void>> = {
     assert.equal(lines[0], "linux wasm32 v24.17.0 24.17.0 false string", "identity per design 5.1");
     assert.equal(lines[1], `3 ${NODE_PATH} extra-arg ${NODE_PATH} node`, "execPath is the image the kernel ran; argv0 is as spawned");
     assert.match(lines[2] ?? "", /^\/workspace\/process-identity \/home\/user number true node node$/);
-    assert.equal(lines[3], "wasm32 false bigint true true");
+    assert.equal(lines[3], "wasm32 true bigint true true", "built with an inspector no debugger is attached to (inspector.url() is undefined)");
     assert.equal(lines[4], "/tmp");
     assert.match(lines[5] ?? "", /^22 number \d$/);
   },

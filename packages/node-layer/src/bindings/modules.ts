@@ -10,6 +10,7 @@ import type { BindingObject } from "../registry.ts";
 import { notImplemented } from "../registry.ts";
 import type { Runtime } from "../runtime.ts";
 import { requireBuiltin } from "../runtime.ts";
+import { VmContexts } from "./vm-context.ts";
 
 /** Thrown where an ES module would need a module record this realm cannot build: `vm.SourceTextModule`, or a worker with no module service. */
 export class EsmNotSupportedError extends Error {
@@ -186,6 +187,15 @@ export function contextifyBinding(rt: Runtime): BindingObject {
   }
 
   const hostDefinedOption = rt.privateSymbols["host_defined_option_symbol"];
+  const contextMarker = rt.privateSymbols["contextify_context_private_symbol"];
+  if (typeof contextMarker !== "symbol") throw new Error("contextify_context_private_symbol is missing");
+  const contexts = new VmContexts(contextMarker, rt.perIsolateSymbols["vm_context_no_contextify"], (source) => {
+    try {
+      return acorn().parse(source, { ecmaVersion: "latest", sourceType: "script", allowHashBang: true }) as ReturnType<ConstructorParameters<typeof VmContexts>[2]>;
+    } catch {
+      return undefined;
+    }
+  });
 
   class ContextifyScript {
     readonly #code: string;
@@ -198,7 +208,7 @@ export function contextifyBinding(rt: Runtime): BindingObject {
       if (hostDefinedOption !== undefined) Object.defineProperty(this, hostDefinedOption, { value: rest[5] });
     }
     runInContext(context: unknown): unknown {
-      if (context !== null && context !== undefined) notImplemented("contextify", "ContextifyScript.runInContext", "a worker cannot create a second realm (design 8.5)")();
+      if (context !== null && context !== undefined) return contexts.run(context, `${scriptSource(this.#code, this.#filename)}\n//# sourceURL=${this.#filename}`);
       // `(0, eval)` stays an indirect (global-scope) eval through bundling; an alias can be folded into a direct one.
   const indirectEval = (code: string): unknown => (0, eval)(code);
       return indirectEval(`${scriptSource(this.#code, this.#filename)}\n//# sourceURL=${this.#filename}`);
@@ -214,13 +224,15 @@ export function contextifyBinding(rt: Runtime): BindingObject {
     compileFunctionForCJSLoader: (content: string, filename: string, _isSeaMain: boolean, shouldDetectModule: boolean) =>
       compileCommonJS(content, filename, shouldDetectModule),
     compileFunction(code: string, filename: string, _lineOffset: number, _columnOffset: number, _cachedData: unknown, _produce: boolean, context: unknown, extensions: unknown, params: readonly string[] | undefined) {
-      if (context !== undefined || (Array.isArray(extensions) && extensions.length > 0)) {
-        notImplemented("contextify", "compileFunction", "a worker cannot create a second realm (design 8.5)")();
+      if (Array.isArray(extensions) && extensions.length > 0) notImplemented("contextify", "compileFunction", "context extensions need a second realm (design 8.5)")();
+      if (typeof context === "object" && context !== null) {
+        const fn = contexts.run(context, `(function (${(params ?? []).join(", ")}) {${scriptSource(code, filename)}\n})\n//# sourceURL=${filename}`);
+        return { function: fn, sourceMapURL: undefined, cachedDataRejected: false };
       }
       return { function: compileWrapped(params ?? [], scriptSource(code, filename), filename), sourceMapURL: undefined, cachedDataRejected: false };
     },
     ContextifyScript,
-    makeContext: notImplemented("contextify", "makeContext", "a worker cannot create a second realm (design 8.5)"),
+    makeContext: (object: unknown, name: string) => contexts.make(object, name),
     startSigintWatchdog() {},
     stopSigintWatchdog: () => false,
     watchdogHasPendingSigint: () => false,

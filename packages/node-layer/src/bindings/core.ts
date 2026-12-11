@@ -400,7 +400,7 @@ export function configBinding(): BindingObject {
   return {
     hasIntl: false,
     hasSmallICU: false,
-    hasInspector: false,
+    hasInspector: true,
     hasOpenSSL: true,
     openSSLIsBoringSSL: false,
     fipsMode: false,
@@ -526,6 +526,25 @@ export function performanceBinding(rt: Runtime, startNow: number): BindingObject
     loopIdleTime: () => 0,
     uvMetricsInfo: () => [0, 0, 0],
     Histogram: histogramClass(() => BigInt(Math.round(hrtimeNs(clock.now()))))
+  };
+}
+
+/**
+ * A Node built with the inspector that no debugger has attached to: `url()` is undefined and
+ * nothing is enabled. Opening one or connecting a session needs a V8 inspector, which a worker
+ * cannot reach, so those members stay absent and throw when called.
+ */
+export function inspectorBinding(): BindingObject {
+  return {
+    isEnabled: () => false,
+    url: () => undefined,
+    waitForDebugger: () => false,
+    console: {},
+    consoleCall: (_inspectorMethod: unknown, nodeMethod: (...args: unknown[]) => unknown, ...args: unknown[]) => nodeMethod(...args),
+    setConsoleExtensionInstaller() {},
+    registerAsyncHook() {},
+    setupNetworkTracking() {},
+    emitProtocolEvent() {}
   };
 }
 

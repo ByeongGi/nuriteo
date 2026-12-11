@@ -477,5 +477,28 @@ fs.writeFileSync('watched/a', 'x');
 `
     }
   },
+  {
+    name: "vm-context",
+    main: "main.js",
+    files: {
+      "main.js": `
+const vm = require('vm');
+const context = vm.createContext({ seed: 2, log: [] });
+console.log(vm.isContext(context), vm.isContext({}));
+console.log(vm.runInContext('var x = seed * 21; function f() { return x + 1; } y = f(); log.push(typeof process, typeof require, typeof Array, typeof globalThis.seed); x', context));
+console.log(context.x, context.y, typeof context.f, context.log.join());
+console.log(vm.runInContext('f() + y', context));
+console.log(vm.runInNewContext('a + b', { a: 1, b: 2 }));
+console.log(vm.runInContext('(function(){return {webpackChunkName: "chunk", webpackPrefetch: true};})()', vm.createContext(undefined, { name: 'Magic Comment Parser', codeGeneration: { strings: false, wasm: false } })));
+console.log(vm.runInContext('this.z = 5; globalThis === this', context), context.z);
+const fn = vm.compileFunction('return seed + n', ['n'], { parsingContext: context });
+console.log(fn(40));
+const script = new vm.Script('seed += 1; seed');
+console.log(script.runInContext(context), script.runInContext(context), context.seed);
+try { vm.runInContext('throw new TypeError("inside")', context); } catch (error) { console.log(error.message); }
+try { vm.runInContext('(', context); } catch (error) { console.log(error.name); }
+`
+    }
+  },
   ...NATIVE_SCENARIOS
 ];
