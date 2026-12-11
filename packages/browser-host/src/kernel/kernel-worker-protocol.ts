@@ -191,6 +191,7 @@ function networkConfig(value: unknown): NetworkConfig & { readonly policy: Relay
       methods: policy["methods"] === undefined ? DEFAULT_POLICY.methods : strings(policy["methods"], "methods").map((method) => method.toUpperCase()),
       headersTimeoutMs: optionalInteger(policy, "headersTimeoutMs") ?? DEFAULT_POLICY.headersTimeoutMs,
       maxRequestBody: optionalInteger(policy, "maxRequestBody") ?? DEFAULT_POLICY.maxRequestBody,
+      allowPrivateNetwork: policy["allowPrivateNetwork"] === true,
       ...(relay === undefined ? {} : { serverRelay: { endpoint: String(relay["endpoint"]), hosts: strings(relay["hosts"], "serverRelay hosts") } })
     }
   };

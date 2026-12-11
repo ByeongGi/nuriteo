@@ -24,7 +24,7 @@ const ENV = ["HOME=/home/user", "PATH=/home/user/.local/bin:/usr/bin:/bin", "TER
 
 const registry = await startFakeRegistry(HOST);
 const blocked = await startFakeRegistry(BLOCKED);
-const session = await openSession({ network: { policy: { allow: [HOST] } } }, {}, { ignoreHTTPSErrors: true });
+const session = await openSession({ network: { policy: { allow: [HOST], allowPrivateNetwork: true } } }, {}, { ignoreHTTPSErrors: true });
 const { page } = session;
 const sh = (command: string): Promise<NodeRun> => page.evaluate(([line, env, cwd]) => window.vk.exec("/bin/sh", ["sh", "-c", line], { cwd, env }), [command, ENV, APP] as const);
 const ok = (run: NodeRun, label: string): void => assert.deepEqual(run.status, { kind: "exited", code: 0 }, `${label}:\n${run.stdout}\n${run.stderr}`);
@@ -99,8 +99,8 @@ try {
 
   const scripts = await sh("npm install lifecycle-probe && cd node_modules/lifecycle-probe && cat install.txt postinstall.txt built.json");
   ok(scripts, "a package with install and postinstall scripts");
-  assert.equal(scripts.stdout.split("\n").slice(-3).join("\n"), `installlifecycle-probe postinstall\n${JSON.stringify({ gz: true, sha: crypto.createHash("sha256").update("lifecycle-probe ".repeat(4096)).digest("hex") })}`);
-  const global = await sh("npm install --global semver && command -v semver && semver 2.0.0");
+  assert.equal(scripts.stdout.split("\n").slice(-2).join("\n"), `installlifecycle-probe postinstall\n${JSON.stringify({ gz: true, sha: crypto.createHash("sha256").update("lifecycle-probe ".repeat(4096)).digest("hex") })}`);
+  const global = await sh(`npm install --global semver --registry=${registry.url} && command -v semver && semver 2.0.0`);
   ok(global, "npm install --global");
   assert.equal(global.stdout.split("\n").slice(-3).join("\n"), "/home/user/.local/bin/semver\n2.0.0\n");
   check("install and postinstall scripts run through the shell (node, zlib and crypto in a child process); npm install --global links into ~/.local/bin, which is on PATH");

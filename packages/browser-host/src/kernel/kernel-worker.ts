@@ -124,9 +124,8 @@ async function execute(command: Exclude<KernelCommand, { kind: "panic" }>): Prom
       deviceTimings = timed?.timings;
       let booted: ProcessHost;
       try {
-        const relay = command.network === undefined ? undefined : await outboundRelay(command.network, port.post);
+        const outbound = command.network === undefined ? undefined : await outboundRelay(command.network, port.post);
         booted = await ProcessHost.boot(command.wasm, {
-          ...(relay === undefined ? {} : { relay }),
           ...(command.cpuCount === undefined ? {} : { cpuCount: command.cpuCount }),
           ...(timed === undefined ? {} : { storage: timed.device }),
           factory: await runners(command.runner),
@@ -135,7 +134,7 @@ async function execute(command: Exclude<KernelCommand, { kind: "panic" }>): Prom
             port.post({ kind: "port", ...event });
             inbound.portEvent(event);
           },
-          relay: inbound.relay()
+          relay: inbound.relay(outbound)
         });
       } catch (error) {
         storage?.close();

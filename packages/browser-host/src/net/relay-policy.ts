@@ -27,6 +27,11 @@ export type RelayPolicy = {
   readonly headersTimeoutMs: number;
   /** The largest request body the relay buffers before answering 413. */
   readonly maxRequestBody: number;
+  /**
+   * Whether loopback, private, link-local, and `*.localhost` hosts may be reached. Off by default:
+   * the relay fetches from the page's origin, so these would reach the user's own machine and network.
+   */
+  readonly allowPrivateNetwork: boolean;
 };
 
 /** npm's default registry serves its packuments and tarballs from one host. */
@@ -34,7 +39,8 @@ export const DEFAULT_POLICY: RelayPolicy = {
   allow: ["registry.npmjs.org"],
   methods: ["GET", "HEAD"],
   headersTimeoutMs: 120_000,
-  maxRequestBody: 32 << 20
+  maxRequestBody: 32 << 20,
+  allowPrivateNetwork: false
 };
 
 /** Why a header the guest sent did not reach the browser. Only names are recorded, never values. */
@@ -95,15 +101,45 @@ export function classifyHeader(name: string, value: string): DropReason | undefi
   return accepts(value) ? undefined : "unsafe-value";
 }
 
-const hostOf = (raw: string): string => raw.toLowerCase().replace(/\.$/, "");
+const hostOf = (raw: string): string => raw.toLowerCase().replace(/\.$/, "").replace(/^\[(.*)\]$/, "$1");
+
+const IPV4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
+
+/** Loopback, private, shared, link-local, and unspecified IPv4 (RFC 1122, 1918, 6598, 3927). */
+function privateIPv4(host: string): boolean {
+  const match = IPV4.exec(host);
+  if (match === null) return false;
+  const [a = 0, b = 0] = match.slice(1, 3).map(Number);
+  return a === 0 || a === 10 || a === 127 || (a === 100 && b >= 64 && b < 128) || (a === 169 && b === 254) || (a === 172 && b >= 16 && b < 32) || (a === 192 && b === 168);
+}
+
+/** Names and addresses on the user's machine or network: `localhost`, `*.localhost`, and private IPv4 and IPv6 (loopback, ULA, link-local, v4-mapped). */
+export function isPrivateHost(host: string): boolean {
+  if (host === "localhost" || host.endsWith(".localhost")) return true;
+  if (privateIPv4(host)) return true;
+  if (!host.includes(":")) return false;
+  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(host)?.[1];
+  if (mapped !== undefined) return privateIPv4(mapped);
+  return host === "::1" || host === "::" || /^f[cd]/.test(host) || /^fe[89ab]/.test(host);
+}
+
+/**
+ * The page's site, roughly: its host's last two labels, or the host itself when it is an
+ * address. Without the public suffix list this is stricter than the browser's notion of a site
+ * for hosts under a two-label suffix (it refuses all of `co.uk` for a page on one), never looser.
+ */
+function siteOf(host: string): string {
+  if (IPV4.test(host) || host.includes(":")) return host;
+  return host.split(".").slice(-2).join(".");
+}
 
 /**
  * The fetch for a guest request, or the refusal the guest gets instead. `pageOrigin` is the origin
- * fetches leave from: a request to it is refused, since it would reach the product's own API.
+ * fetches leave from: its whole site is refused, since that would reach the product's own API.
  */
 export function planFetch(request: GuestRequest, policy: RelayPolicy, pageOrigin: string | undefined): FetchPlan | Refusal {
   const defaultPort = request.scheme === "https" ? 443 : 80;
-  const base = `${request.scheme}://${request.host}${request.port === defaultPort ? "" : `:${request.port}`}`;
+  const base = `${request.scheme}://${request.host.includes(":") ? `[${request.host}]` : request.host}${request.port === defaultPort ? "" : `:${request.port}`}`;
   let url: URL;
   try {
     url = new URL(request.target.startsWith("/") ? base + request.target : request.target);
@@ -112,7 +148,11 @@ export function planFetch(request: GuestRequest, policy: RelayPolicy, pageOrigin
   }
   if (url.origin !== new URL(base).origin) return { status: 400, reason: `the request-target names ${url.origin}, but the connection is to ${base}` };
   const host = hostOf(url.hostname);
-  if (pageOrigin !== undefined && url.origin === pageOrigin) return { status: 403, reason: `${url.origin} is the page's own origin, which guests may not reach` };
+  if (pageOrigin !== undefined) {
+    const site = siteOf(hostOf(new URL(pageOrigin).hostname));
+    if (host === site || host.endsWith(`.${site}`)) return { status: 403, reason: `${host} is on the page's own site (${site}), which guests may not reach` };
+  }
+  if (!policy.allowPrivateNetwork && isPrivateHost(host)) return { status: 403, reason: `${host} is a loopback or private-network host, which guests may not reach` };
   const relayed = policy.serverRelay?.hosts.map(hostOf).includes(host) === true;
   if (!relayed && !policy.allow.map(hostOf).includes(host)) {
     return { status: 403, reason: `${host} is not on the network allowlist (allowed: ${policy.allow.join(", ") || "none"})` };
