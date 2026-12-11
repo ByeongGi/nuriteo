@@ -42,9 +42,23 @@ async function timeOpening(page: Page): Promise<Opening> {
 
 type Memory = { readonly page: number; readonly kernelWorker: number; readonly processWorkers: number; readonly moduleHelper: number; readonly other: number; readonly kernelHeap: number };
 
+/**
+ * Idle memory of the page and of the kernel's frame. With the kernel on a runtime origin its
+ * workers live in another site's process, which the page's own measurement cannot attribute, so
+ * the frame is measured from inside and both are summed.
+ */
 async function idleMemory(page: Page): Promise<Memory> {
   await page.waitForTimeout(3_000);
-  return page.evaluate(async () => {
+  const runtime = page.frames().find((frame) => frame.url().includes("/kernel-runtime/frame.html"));
+  const inFrame = runtime === undefined ? undefined : await runtime.evaluate(measure);
+  const inPage = await page.evaluate(measure);
+  const kernelHeap = (await page.evaluate(async () => window.__kernelJourney.kernel?.workbench?.kernelHeapBytes())) ?? 0;
+  const add = (key: keyof Omit<Memory, "kernelHeap">) => inPage[key] + (inFrame?.[key] ?? 0);
+  return { page: inPage.page, kernelWorker: add("kernelWorker"), processWorkers: add("processWorkers"), moduleHelper: add("moduleHelper"), other: add("other") + (inFrame?.page ?? 0), kernelHeap };
+}
+
+function measure(): Promise<Omit<Memory, "kernelHeap">> {
+  return (async () => {
     type Breakdown = { bytes: number; attribution: { url: string; scope: string }[] };
     const measured = (await (performance as unknown as { measureUserAgentSpecificMemory(): Promise<{ breakdown: Breakdown[] }> }).measureUserAgentSpecificMemory()).breakdown;
     const sum = (test: (url: string, scope: string) => boolean) => measured.filter((entry) => entry.attribution.some((owner) => test(owner.url, owner.scope))).reduce((total, entry) => total + entry.bytes, 0);
@@ -53,8 +67,8 @@ async function idleMemory(page: Page): Promise<Memory> {
     const moduleHelper = sum((url) => url.includes("/module-helper.js"));
     const page = sum((_url, scope) => scope === "Window");
     const all = measured.reduce((total, entry) => total + entry.bytes, 0);
-    return { page, kernelWorker, processWorkers, moduleHelper, other: all - page - kernelWorker - processWorkers - moduleHelper, kernelHeap: (await window.__kernelJourney.kernel?.workbench?.kernelHeapBytes()) ?? 0 };
-  });
+    return { page, kernelWorker, processWorkers, moduleHelper, other: all - page - kernelWorker - processWorkers - moduleHelper };
+  })();
 }
 
 /** Key down in xterm's textarea to the echoed character painted in its rows, per keystroke. */

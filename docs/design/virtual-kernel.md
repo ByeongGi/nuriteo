@@ -894,6 +894,13 @@ Chrome 158 실험 결과(확인, 원형 서버, 앱 `127.0.0.1`, 런타임 `k-�
 
 **서버가 더할 것.** 이름을 만드는 데는 Rust 서버의 변경이 필요 없다. 서명은 Next가 하고, 접근 확인은 이미 하는 `getProject` 호출이다. 운영에서는 다음이 필요하다. 설정 스키마가 `NURITEO_RUNTIME_BASE_DOMAIN`을 받아 앱과 같은 사이트를 거절해야 한다(미리보기 도메인을 검사하는 `crates/nuriteo-server/src/config/load.rs`와 같은 자리). Helm과 compose의 인그레스가 `*.<런타임 도메인>`의 TLS와 규칙을 가져야 한다. 시험 환경은 `*.localhost`와 시험용 키로 이를 대신한다.
 
+**구현한 것 (vk/sandbox).**
+
+- **조각.** `apps/web/src/runtime/kernel/`의 `runtime-origin.ts`(설정, 이름표, 헤더), `kernel-frame-protocol.ts`(메시지와 양쪽 해석기), `kernel-frame.ts`(앱 쪽 `FramedWorkbench`), `kernel-frame-main.ts`(프레임 쪽, `kernel-frame.js`로 묶음), `kernel-preview-origin.ts`, `kernel-preview-state.ts`(창의 상태 기계), `preview-worker-main.ts`와 `preview-client-main.ts`(미리보기 출처의 서비스 워커와 클라이언트)다. 창은 `apps/web/src/projects/studio/_components/studio-kernel-preview.tsx`가 움직인다.
+- **설계와 달라진 것.** 프레임 문서의 CSP가 `connect-src 'self'`라서, 탈출한 프레임은 앱으로 `fetch`조차 못 한다(no-cors 포함). 앱으로 요청을 보내는 유일한 길은 자기 자신을 앱 URL로 탐색시키는 것이고, 그 요청에도 세션 쿠키가 실리지 않는다(확인, `kernel-sandbox-browser.test.ts`). `localhost` 앱과 `*.runtime.localhost`는 Chrome에서 서로 다른 사이트다(확인, `Sec-Fetch-Site: cross-site`).
+- **함정.** 커널 워커에 보내는 메시지의 옮김 목록을 `KernelWorkbench.open`이 버리고 있었다. `netPort`가 `DataCloneError`로 실패했다. 고쳤다. 실행 중인 게스트의 프로세스 워커는 `Atomics.wait`에 멈춰 있어 개발자 도구가 그 안에서 코드를 돌리지 못한다. 탈출 시험은 다음 게스트를 기다리는 워커(같은 출처, 같은 CSP, 같은 전역)를 쓴다.
+- **스위치가 켜졌을 때 바뀌는 것.** 출시된 런타임이 작업 공간을 열 때 스스로 미리보기를 시작하던 것을 멈춘다. 미리보기 창은 커널이 맡는다. 실행 버튼은 활성 터미널에 `npm run dev`를 입력한다(`npm`은 `vk/npm`이 넣는다).
+
 ### 단계 3. Node 계층을 커널 위로
 
 - Node v24의 `lib/`를 들여오고 부트스트랩을 프로세스 워커에서 돌림

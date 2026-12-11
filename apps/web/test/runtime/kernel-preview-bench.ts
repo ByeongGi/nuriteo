@@ -23,6 +23,8 @@ const EDITS = 5;
 const cold: number[] = [];
 const warm: number[] = [];
 const hmr: number[] = [];
+const toWorkspace: number[] = [];
+const toKernel: number[] = [];
 const fixtureRoot = await buildFixture();
 const server = await startServer(fixtureRoot);
 try {
@@ -59,10 +61,23 @@ try {
         const expected = `${next}:1`;
         const changed = frame.waitForFunction((text) => document.querySelector("#app")?.textContent === text, expected, { polling: "raf", timeout: 60_000 });
         await page.keyboard.press("ControlOrMeta+A");
+        const marks = page.evaluate(async ([file, text]) => {
+          const started = performance.now();
+          let workspace = 0;
+          for (;;) {
+            if (workspace === 0 && window.__kernelJourney.adapter?.workspace.readText(file)?.includes(text)) workspace = performance.now() - started;
+            const kernel = new TextDecoder().decode((await window.__kernelJourney.kernel?.workbench?.readFile(`/workspace/${file}`)) ?? new Uint8Array());
+            if (kernel.includes(text)) return { workspace, kernel: performance.now() - started };
+            await new Promise((resolve) => setTimeout(resolve, 10));
+          }
+        }, [messagePath, next] as const);
         const typed = Date.now();
         await page.keyboard.insertText(`export const label = "${next}";\n`);
         await changed;
         hmr.push(Date.now() - typed);
+        const split = await marks;
+        toWorkspace.push(split.workspace);
+        toKernel.push(split.kernel);
         await workspaceText(page, messagePath, (text) => text.includes(next));
         await new Promise((resolve) => setTimeout(resolve, 1_100));
       }
@@ -76,4 +91,4 @@ try {
 }
 console.log(`dev page in the pane, server listening to rendered (cold, fresh profile): ${summarize(cold)}`);
 console.log(`dev page reload from the pane's button to rendered (warm): ${summarize(warm)}`);
-console.log(`an edit pasted into the editor to the DOM change through HMR: ${summarize(hmr)}`);
+console.log(`an edit pasted into the editor to the DOM change through HMR: ${summarize(hmr)}; of which to the workspace: ${summarize(toWorkspace)}; to the kernel's file: ${summarize(toKernel)}`);
