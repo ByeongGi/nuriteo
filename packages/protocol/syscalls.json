@@ -1923,6 +1923,49 @@
           "type": "u32"
         }
       ]
+    },
+    "tms": {
+      "size": 32,
+      "align": 8,
+      "fields": [
+        {
+          "name": "tms_utime",
+          "offset": 0,
+          "size": 8,
+          "type": "i64"
+        },
+        {
+          "name": "tms_stime",
+          "offset": 8,
+          "size": 8,
+          "type": "i64"
+        },
+        {
+          "name": "tms_cutime",
+          "offset": 16,
+          "size": 8,
+          "type": "i64"
+        },
+        {
+          "name": "tms_cstime",
+          "offset": 24,
+          "size": 8,
+          "type": "i64"
+        }
+      ]
+    },
+    "gid": {
+      "size": 4,
+      "align": 4,
+      "libc": null,
+      "fields": [
+        {
+          "name": "gid",
+          "offset": 0,
+          "size": 4,
+          "type": "u32"
+        }
+      ]
     }
   },
   "syscalls": [
@@ -3370,7 +3413,9 @@
     {
       "name": "sync",
       "nr": 81,
-      "status": "enosys"
+      "status": "implemented",
+      "args": [],
+      "ret": "zero"
     },
     {
       "name": "fsync",
@@ -4209,7 +4254,22 @@
     {
       "name": "times",
       "nr": 153,
-      "status": "enosys"
+      "status": "implemented",
+      "args": [
+        {
+          "name": "buf",
+          "type": "struct",
+          "dir": "out",
+          "struct": "tms",
+          "size": {
+            "struct": "tms"
+          },
+          "written": "all",
+          "nullable": true
+        }
+      ],
+      "ret": "ticks",
+      "retName": "ticks"
     },
     {
       "name": "setpgid",
@@ -4265,7 +4325,25 @@
     {
       "name": "getgroups",
       "nr": 158,
-      "status": "enosys"
+      "status": "implemented",
+      "args": [
+        {
+          "name": "size",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "list",
+          "type": "struct_array",
+          "dir": "out",
+          "struct": "gid",
+          "count": {
+            "arg": "size"
+          },
+          "written": "ret"
+        }
+      ],
+      "ret": "count"
     },
     {
       "name": "setgroups",
@@ -5304,7 +5382,15 @@
     {
       "name": "syncfs",
       "nr": 267,
-      "status": "enosys"
+      "status": "implemented",
+      "args": [
+        {
+          "name": "fd",
+          "type": "fd",
+          "dir": "in"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "setns",

@@ -1,5 +1,7 @@
-use crate::fs::{Attr, DirEntry, Error, FileStore, Ino, NewInode, RenameMode, SetAttr, Timespec};
-use crate::tree::{MetaOp, Tree};
+use crate::fs::{
+    Attr, DirEntry, Error, FileStore, Ino, NewInode, RenameMode, SetAttr, Timespec, Usage,
+};
+use crate::tree::{Inode, MetaOp, Tree};
 
 /// The in-memory store; [`FileStore::commit`] does nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,10 +21,32 @@ impl MemStore {
     pub fn new() -> Self {
         Self::default()
     }
+
+    /// A store whose root directory is owned by root with `perm`, made at `now`.
+    #[must_use]
+    pub fn with_root(perm: u32, now: Timespec) -> Self {
+        Self {
+            tree: Tree::with_root(perm, now),
+        }
+    }
 }
 
 fn index(n: u64) -> Result<usize, Error> {
     usize::try_from(n).map_err(|_| Error::Invalid)
+}
+
+/// Grows `data` to `len` zeroed bytes, failing with [`Error::NoSpace`] instead of aborting when
+/// memory cannot hold them, as a full tmpfs does.
+fn grow(data: &mut Vec<u8>, len: usize) -> Result<(), Error> {
+    if let Some(more) = len.checked_sub(data.len()).filter(|more| *more > 0) {
+        data.try_reserve_exact(more).map_err(|_| Error::NoSpace)?;
+    }
+    data.resize(len, 0);
+    Ok(())
+}
+
+fn inos<C>(freed: Vec<(Ino, Inode<C>)>) -> Vec<Ino> {
+    freed.into_iter().map(|(ino, _)| ino).collect()
 }
 
 impl FileStore for MemStore {
@@ -40,6 +64,10 @@ impl FileStore for MemStore {
 
     fn read_dir(&self, dir: Ino, after: Option<&[u8]>, max: usize) -> Result<Vec<DirEntry>, Error> {
         self.tree.read_dir(dir, after, max)
+    }
+
+    fn links(&self, ino: Ino) -> Result<Vec<(Ino, Vec<u8>)>, Error> {
+        self.tree.links(ino)
     }
 
     fn readlink(&self, ino: Ino) -> Result<Vec<u8>, Error> {
@@ -64,6 +92,18 @@ impl FileStore for MemStore {
         Ok(ino)
     }
 
+    fn tmpfile(
+        &mut self,
+        dir: Ino,
+        node: NewInode,
+        linkable: bool,
+        now: Timespec,
+    ) -> Result<Ino, Error> {
+        let ino = Ino(self.tree.next_ino);
+        self.tree.tmpfile(dir, ino, &node, linkable, now)?;
+        Ok(ino)
+    }
+
     fn link(&mut self, parent: Ino, name: &[u8], ino: Ino, now: Timespec) -> Result<(), Error> {
         self.tree
             .apply(&MetaOp::Link {
@@ -75,24 +115,24 @@ impl FileStore for MemStore {
             .map(drop)
     }
 
-    fn unlink(&mut self, parent: Ino, name: &[u8], now: Timespec) -> Result<(), Error> {
+    fn unlink(&mut self, parent: Ino, name: &[u8], now: Timespec) -> Result<Vec<Ino>, Error> {
         self.tree
             .apply(&MetaOp::Unlink {
                 parent,
                 name: name.to_vec(),
                 now,
             })
-            .map(drop)
+            .map(inos)
     }
 
-    fn rmdir(&mut self, parent: Ino, name: &[u8], now: Timespec) -> Result<(), Error> {
+    fn rmdir(&mut self, parent: Ino, name: &[u8], now: Timespec) -> Result<Vec<Ino>, Error> {
         self.tree
             .apply(&MetaOp::Rmdir {
                 parent,
                 name: name.to_vec(),
                 now,
             })
-            .map(drop)
+            .map(inos)
     }
 
     fn rename(
@@ -103,7 +143,7 @@ impl FileStore for MemStore {
         to_name: &[u8],
         mode: RenameMode,
         now: Timespec,
-    ) -> Result<(), Error> {
+    ) -> Result<Vec<Ino>, Error> {
         self.tree
             .apply(&MetaOp::Rename {
                 from_parent,
@@ -113,7 +153,7 @@ impl FileStore for MemStore {
                 mode,
                 now,
             })
-            .map(drop)
+            .map(inos)
     }
 
     fn set_attr(&mut self, ino: Ino, set: SetAttr, now: Timespec) -> Result<(), Error> {
@@ -139,7 +179,7 @@ impl FileStore for MemStore {
         let end = start.checked_add(data.len()).ok_or(Error::Invalid)?;
         let file = self.tree.file_mut(ino, now)?;
         if file.len() < end {
-            file.resize(end, 0);
+            grow(file, end)?;
         }
         file[start..end].copy_from_slice(data);
         Ok(())
@@ -147,16 +187,19 @@ impl FileStore for MemStore {
 
     fn truncate(&mut self, ino: Ino, len: u64, now: Timespec) -> Result<(), Error> {
         let len = index(len)?;
-        self.tree.file_mut(ino, now)?.resize(len, 0);
-        Ok(())
+        grow(self.tree.file_mut(ino, now)?, len)
     }
 
     fn retain(&mut self, ino: Ino) -> Result<(), Error> {
         self.tree.retain(ino)
     }
 
-    fn release(&mut self, ino: Ino) -> Result<(), Error> {
-        self.tree.release(ino).map(drop)
+    fn release(&mut self, ino: Ino) -> Result<Vec<Ino>, Error> {
+        self.tree.release(ino).map(inos)
+    }
+
+    fn usage(&self) -> Usage {
+        self.tree.usage()
     }
 
     fn commit(&mut self) -> Result<(), Error> {

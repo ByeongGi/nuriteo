@@ -5,6 +5,7 @@ import { SYSCALL_FLAGS } from "../../protocol/src/syscall-abi.ts";
 import { parkSys, syncSys } from "../../protocol/src/sys/index.ts";
 import type { AsyncSys, Sys } from "../../protocol/src/sys/index.ts";
 import type { Launch } from "../../browser-host/src/kernel/process-host.ts";
+import { RUNNER_THREAD } from "../../browser-host/src/kernel/worker-runner.ts";
 import type { ProcessImage } from "../../browser-host/src/kernel/process-image.ts";
 import { Signals } from "./signals.ts";
 
@@ -19,6 +20,12 @@ export type Faults = {
   readonly rejectionHandled: (promise: Promise<unknown>) => void;
 };
 
+/** The worker's line to the host that started it: thread requests go out and thread events come back. */
+export type HostLink = {
+  readonly post: (message: unknown, transfer?: readonly Transferable[]) => void;
+  readonly listen: (listener: (data: unknown) => void) => void;
+};
+
 /** Everything a program gets. `sys` blocks the thread; `park` holds one call open on the event loop. */
 export type ProgramContext = {
   readonly sys: Sys;
@@ -28,12 +35,29 @@ export type ProgramContext = {
   readonly image: ProcessImage;
   /** What the host gave every runner, such as a module compiled once; parse it before use. */
   readonly shared: unknown;
+  /** For a thread of the process, what its requester sent (see `RUNNER_THREAD`); undefined for a process. */
+  readonly thread: unknown;
+  readonly host: HostLink;
   readonly signals: Signals;
-  /** Ends the process with `exit_group(code)`; never returns. */
+  /** Ends the process with `exit_group(code)`, or a thread with `exit(code)`; never returns. */
   readonly exit: (code: number) => never;
   /** Routes escaped errors and rejections to the program from now on. */
   readonly trapFaults: (faults: Faults) => void;
 };
+
+/**
+ * Thrown by a program to end as a signal's default action would, without the signal having
+ * killed it: a writer that ignores SIGPIPE and got EPIPE, or a program run inside a shell's own
+ * process. The runner re-raises the signal on the process; a shell reports 128 plus it.
+ */
+export class Killed extends Error {
+  readonly signal: number;
+
+  constructor(signal: number) {
+    super(`killed by signal ${signal}`);
+    this.signal = signal;
+  }
+}
 
 /** A program's entry; its result is the exit code. */
 export type Program = (context: ProgramContext) => Promise<number> | number;
@@ -43,6 +67,7 @@ export type Programs = ReadonlyMap<string, Program>;
 
 /** The kernel's mark for a call a handler interrupted that must be submitted again. */
 const ERESTARTSYS = SYSCALL_FLAGS.signal.ERESTARTSYS;
+const SIG_UNBLOCK = SYSCALL_FLAGS.signal.SIG_UNBLOCK;
 const NOT_FOUND = 127;
 const FAILED = 1;
 const STDERR = 2;
@@ -80,8 +105,12 @@ export class Process {
   readonly signals: Signals;
   readonly #raw: Sys;
   readonly #name: string;
+  readonly #thread: boolean;
+  readonly #host: HostLink;
 
-  constructor(launch: Launch) {
+  constructor(launch: Launch, host: HostLink) {
+    this.#thread = launch.thread !== undefined;
+    this.#host = host;
     const channel = attachChannel(launch.endpoint);
     const client = new SyncClient(channel);
     const parkClient = new ParkClient(channel);
@@ -137,11 +166,28 @@ export class Process {
 
   exit(code: number): never {
     try {
+      if (this.#thread) {
+        // The host waits for the kernel to take the exit before it closes the channel.
+        this.#host.post({ kind: RUNNER_THREAD.exit, code: code & 0xff });
+        this.#raw.exit(code & 0xff);
+      }
       this.#raw.exit_group(code & 0xff);
     } catch {
       // The host closes the channel when the kernel ends the process; it terminates this thread next.
     }
     return hang();
+  }
+
+  /** Ends by `signal`'s default action; exits 128 plus it should the signal be blocked. */
+  die(signal: number): never {
+    try {
+      this.signals.reset(signal);
+      this.#raw.rt_sigprocmask(SIG_UNBLOCK, 1n << BigInt(signal - 1));
+      this.#raw.kill(this.#raw.getpid(), signal);
+    } catch {
+      // Falls through to the exit status a shell would report.
+    }
+    return this.exit(128 + signal);
   }
 
   /** Reports `error` on fd 2 and exits with status 1. */
@@ -165,11 +211,12 @@ export class Process {
  */
 export async function runProcess(
   launch: Launch,
+  host: HostLink,
   programs: Programs,
   running: (process: Process) => void,
   trapFaults: (faults: Faults) => void
 ): Promise<never> {
-  const process = new Process(launch);
+  const process = new Process(launch, host);
   running(process);
   // Node lets a worker whose only work is a pending Atomics.waitAsync exit; this keeps it alive.
   setInterval(() => undefined, KEEP_ALIVE_MS);
@@ -186,6 +233,8 @@ export async function runProcess(
     env: environment(launch.image.envp),
     image: launch.image,
     shared: launch.shared,
+    thread: launch.thread,
+    host,
     signals: process.signals,
     exit: (code) => process.exit(code),
     trapFaults
@@ -194,6 +243,7 @@ export async function runProcess(
   try {
     code = await program(context);
   } catch (error) {
+    if (error instanceof Killed) return process.die(error.signal);
     return process.fail(error);
   }
   return process.exit(code);

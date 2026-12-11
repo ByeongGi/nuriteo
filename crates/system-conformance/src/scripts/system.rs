@@ -21,6 +21,9 @@ pub(super) fn process_identity(s: &mut Script) {
         );
     }
     s.step(sys::uname());
+    for size in [0, 1, 64, -1] {
+        s.step(sys::getgroups(size));
+    }
     s.expect(sys::sysinfo(), Expect::Normalize(Normalizer::RETURN_ONLY));
     s.expect(
         sys::sched_getaffinity(Arg::Int(0), 128),
@@ -71,6 +74,9 @@ pub(super) fn random_and_clocks(s: &mut Script) {
     }
     s.step(sys::clock_getres(i64::from(clock::CLOCK_MONOTONIC), false));
     s.step(sys::clock_gettime(i64::from(clock::CLOCK_MONOTONIC)).with_null(1));
+    let first = s.step(sys::times(true, None));
+    let second = s.step(sys::times(true, Some(first)));
+    s.step(sys::times(false, Some(second)));
     s.expect(sys::gettimeofday(true, false), success);
     s.step(sys::gettimeofday(false, true));
     s.step(sys::gettimeofday(false, false));

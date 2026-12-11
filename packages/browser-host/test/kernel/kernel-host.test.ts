@@ -86,6 +86,32 @@ function field(record: Message, key: string): Message {
   await overclaimer.terminate();
   check("a frame whose header claims more than its slot is answered with EINVAL, not kernel death");
 
+  {
+    const bytes = (...parts: (string | number[])[]): Uint8Array =>
+      new Uint8Array(parts.flatMap((part) => (typeof part === "string" ? [...new TextEncoder().encode(part)] : part)));
+    const odd = bytes("caf", [0xff], "-", [0x80]);
+    const moved = bytes([0xc3, 0x28], "moved");
+    const target = bytes("to-", [0xfe, 0x80]);
+    const under = (...name: Uint8Array[]): Uint8Array => bytes("/workspace/names/", ...name.map((part) => [...part]));
+    await main.mkdirat(AT.AT_FDCWD, "/workspace/names", 0o755);
+    await main.close(await main.openat(AT.AT_FDCWD, under(odd), O.O_CREAT | O.O_WRONLY, 0o644));
+    await main.symlinkat(target, AT.AT_FDCWD, under(bytes("link")));
+    await main.mkdirat(AT.AT_FDCWD, under(odd, bytes("-dir")), 0o755);
+    const dir = await main.openat(AT.AT_FDCWD, "/workspace/names", O.O_RDONLY | O.O_DIRECTORY, 0);
+    const listed = await main.getdents64(dir, 4096);
+    await main.close(dir);
+    assert.ok(listed.some((entry) => Buffer.from(entry.d_name_bytes).equals(odd)), "getdents64 hands back a non-UTF-8 name byte for byte");
+    assert.ok(listed.some((entry) => entry.d_name === "link"), "a UTF-8 name still decodes to a string");
+    assert.deepEqual(await main.readlinkat(AT.AT_FDCWD, under(bytes("link")), 256), target, "readlinkat returns the target's bytes");
+    await main.renameat2(AT.AT_FDCWD, under(odd), AT.AT_FDCWD, under(moved), 0);
+    assert.equal((await main.newfstatat(AT.AT_FDCWD, under(moved), 0)).st_size, 0, "the renamed name stats");
+    const cwd = await main.getcwd_bytes(4096);
+    await main.chdir(under(odd, bytes("-dir")));
+    assert.deepEqual(await main.getcwd_bytes(4096), under(odd, bytes("-dir")), "getcwd_bytes returns a non-UTF-8 directory byte for byte");
+    await main.chdir(cwd);
+    check("getdents64, readlinkat, rename, stat, and getcwd keep non-UTF-8 names byte for byte");
+  }
+
   const huge = await main.openat(AT.AT_FDCWD, "/workspace/huge", O.O_CREAT | O.O_RDWR, 0o644);
   await assert.rejects(main.ftruncate(huge, 2 ** 31), (error) => error instanceof SyscallError && !(error instanceof KernelDiedError) && error.errno === ERRNO.EFBIG);
   await assert.rejects(main.pwrite64(huge, new Uint8Array(8), 2 ** 31), (error) => error instanceof SyscallError && error.errno === ERRNO.EFBIG);

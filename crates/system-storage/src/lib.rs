@@ -38,10 +38,13 @@
 //! to the highest byte a record referenced, and deletes files nothing references. A checkpoint
 //! writes `ckpt-<g+1>` and an empty `journal-<g+1>`, flushes both, then switches the superblock.
 
+mod cache;
 mod codec;
 mod data;
 mod device;
 mod fs;
+#[cfg(target_arch = "wasm32")]
+mod host_device;
 mod mem;
 mod record;
 mod store;
@@ -50,8 +53,10 @@ mod tree;
 pub use codec::{crc32c, crc32c_append};
 pub use device::{CHUNK, Device, DeviceError, MemDevice};
 pub use fs::{
-    Attr, DirEntry, Error, FileKind, FileStore, Ino, NewInode, NodeKind, RenameMode, SetAttr,
-    Timespec,
+    Attr, DirEntry, Error, FileKind, FileStore, Ino, Maintenance, NewInode, NodeKind, RenameMode,
+    SetAttr, Timespec, Usage,
 };
+#[cfg(target_arch = "wasm32")]
+pub use host_device::HostDevice;
 pub use mem::MemStore;
-pub use store::{FORMAT_VERSION, Maintenance, Policy, Stats, Store};
+pub use store::{FORMAT_VERSION, Policy, Stats, Store};

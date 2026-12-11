@@ -1,0 +1,59 @@
+{
+ "reference": "coreutils 9.1-1, dash 0.5.12-2, diffutils 1:3.8-4, findutils 4.9.0-4, grep 3.8-5, sed 4.9-1+deb12u1",
+ "cases": {
+  "xterm-256color": {
+   "hash": "d7eee3a595c87633",
+   "stdout": "\u001b[H\u001b[2J\u001b[3J",
+   "stderr": "",
+   "status": 0
+  },
+  "keep-scrollback": {
+   "hash": "c955d7f381b0a981",
+   "stdout": "\u001b[H\u001b[2J",
+   "stderr": "",
+   "status": 0
+  },
+  "from-term": {
+   "hash": "144d151dce6ef05f",
+   "stdout": "\u001b[H\u001b[2J\u001b[3J",
+   "stderr": "",
+   "status": 0
+  },
+  "xterm": {
+   "hash": "ae30e4cff411b526",
+   "stdout": "\u001b[H\u001b[2J\u001b[3J",
+   "stderr": "",
+   "status": 0
+  },
+  "dumb": {
+   "hash": "004f0ef3f50b6627",
+   "stdout": "1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "no-term": {
+   "hash": "65ff4273e2f16e30",
+   "stdout": "1\n",
+   "stderr": "TERM environment variable not set.\n",
+   "status": 0
+  },
+  "unknown-term": {
+   "hash": "65eb6b1a645e1acf",
+   "stdout": "1\n",
+   "stderr": "'nosuchterm': unknown terminal type.\n",
+   "status": 0
+  },
+  "extra-operand": {
+   "hash": "765c9c18b90982bf",
+   "stdout": "1\n",
+   "stderr": "Usage: clear [options]\n\nOptions:\n  -T TERM     use this instead of $TERM\n  -V          print curses-version\n  -x          do not try to clear scrollback\n",
+   "status": 0
+  },
+  "bad-option": {
+   "hash": "2ace5d8368e69576",
+   "stdout": "1\n",
+   "stderr": "clear: invalid option -- 'z'\nUsage: clear [options]\n\nOptions:\n  -T TERM     use this instead of $TERM\n  -V          print curses-version\n  -x          do not try to clear scrollback\n",
+   "status": 0
+  }
+ }
+}

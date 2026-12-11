@@ -1,8 +1,10 @@
+import type { NodeEsm } from "./esm.ts";
 import type { CliOptionValue } from "./generated/node-data.ts";
 import type { Host } from "./host.ts";
 import type { Kernel } from "./kernel.ts";
 import type { Loop } from "./loop.ts";
 import type { SignalRouter } from "./signal-router.ts";
+import type { Threads } from "./threads.ts";
 
 export type SymbolTable = Readonly<Record<string, symbol>>;
 
@@ -29,6 +31,8 @@ export type Runtime = {
   readonly signals: SignalRouter;
   readonly loop: Loop;
   readonly config: ProcessConfig;
+  /** Which thread this is, and what the process's threads share. */
+  readonly threads: Threads;
   readonly privateSymbols: SymbolTable;
   readonly perIsolateSymbols: SymbolTable;
   readonly builtinIds: readonly string[];
@@ -45,6 +49,8 @@ export type Runtime = {
   /** Set by `errors.setPrepareStackTraceCallback` and friends. */
   emitWarningSync: ((message: string, type?: string) => void) | undefined;
   promiseRejectCallback: ((type: number, promise: Promise<unknown>, reason: unknown) => unknown) | undefined;
+  /** The ES module runtime, installed after bootstrap and before the entry point runs. */
+  esm: NodeEsm | undefined;
   /** Writes to fd 2, ignoring failure; `process._rawDebug` and fatal reports go here. */
   readonly writeStderr: (text: string) => void;
   /** Registers work to do as the process exits, such as restoring a terminal's mode. */

@@ -61,6 +61,112 @@ pub(super) fn open_flag_bits(s: &mut Script) {
     s.step(sys::close(own));
 }
 
+pub(super) fn o_tmpfile(s: &mut Script) {
+    let link_fd0 = |name: &str| {
+        sys::linkat(
+            cwd(),
+            p("/proc/self/fd/0"),
+            cwd(),
+            p(name),
+            at::AT_SYMLINK_FOLLOW,
+        )
+    };
+    s.step(sys::mkdirat(cwd(), p("d"), 0o755));
+    create(s, "f", b"x");
+    let fd = s.step(sys::openat(cwd(), p("d"), open::O_TMPFILE | RDWR, 0o777));
+    s.step(sys::fcntl(fd.clone(), fcntl::F_GETFL, 0));
+    s.step(sys::write(fd.clone(), b"unnamed"));
+    s.step(sys::fstat(fd.clone()));
+    let listing = s.step(sys::openat(cwd(), p("d"), RDONLY | DIRECTORY, 0));
+    s.step(sys::getdents(listing.clone(), 256));
+    s.step(sys::close(listing));
+    s.step(link_fd0("d/named"));
+    s.step(sys::fstat(fd.clone()));
+    s.step(sys::fstatat(cwd(), p("d/named"), 0));
+    s.step(link_fd0("d/second"));
+    s.step(sys::fstat(fd.clone()));
+    s.step(sys::pread(fd.clone(), 16, 0));
+    s.step(sys::close(fd));
+    let named = s.step(sys::openat(cwd(), p("d/named"), RDONLY, 0));
+    s.step(sys::read(named.clone(), 16));
+    s.step(sys::close(named));
+
+    let excl = s.step(sys::openat(
+        cwd(),
+        p("d"),
+        open::O_TMPFILE | open::O_EXCL | WRONLY,
+        0o600,
+    ));
+    s.step(sys::fcntl(excl.clone(), fcntl::F_GETFL, 0));
+    s.step(sys::fstat(excl.clone()));
+    s.step(link_fd0("d/excl"));
+    s.step(sys::linkat(
+        excl.clone(),
+        p(""),
+        cwd(),
+        p("d/excl"),
+        at::AT_EMPTY_PATH,
+    ));
+    s.step(sys::close(excl));
+
+    let empty = s.step(sys::openat(cwd(), p("."), open::O_TMPFILE | WRONLY, 0o644));
+    s.step(sys::linkat(
+        empty.clone(),
+        p(""),
+        cwd(),
+        p("empty"),
+        at::AT_EMPTY_PATH,
+    ));
+    s.step(sys::fstatat(cwd(), p("empty"), 0));
+    s.step(sys::close(empty));
+
+    let gone = s.step(sys::openat(cwd(), p("d/second"), RDONLY, 0));
+    s.step(sys::unlinkat(cwd(), p("d/second"), 0));
+    s.step(sys::unlinkat(cwd(), p("d/named"), 0));
+    s.step(sys::fstat(gone.clone()));
+    s.step(link_fd0("d/again"));
+    s.step(sys::close(gone));
+
+    for (path, flags) in [
+        ("f", open::O_TMPFILE | RDWR),
+        ("missing", open::O_TMPFILE | RDWR),
+        ("missing/", open::O_TMPFILE | RDWR),
+        ("d", open::O_TMPFILE | CREAT | RDWR),
+        ("d", open::O_TMPFILE | RDONLY),
+        ("d", TMPFILE_BIT | RDWR),
+    ] {
+        s.step(sys::openat(cwd(), p(path), flags, 0o600));
+    }
+    let path = s.step(sys::openat(
+        cwd(),
+        p("d"),
+        open::O_TMPFILE | open::O_PATH,
+        0,
+    ));
+    s.step(sys::fstat(path.clone()));
+    s.step(sys::close(path));
+    s.step(sys::fstatat(cwd(), p("d"), 0));
+
+    s.step(sys::mkdirat(cwd(), p("removed"), 0o755));
+    let removed = s.step(sys::openat(cwd(), p("removed"), RDONLY | DIRECTORY, 0));
+    s.step(sys::unlinkat(cwd(), p("removed"), at::AT_REMOVEDIR));
+    let orphan = s.step(sys::openat(
+        removed.clone(),
+        p("."),
+        open::O_TMPFILE | RDWR,
+        0o600,
+    ));
+    s.step(sys::linkat(
+        orphan.clone(),
+        p(""),
+        removed.clone(),
+        p("x"),
+        at::AT_EMPTY_PATH,
+    ));
+    s.step(sys::close(orphan));
+    s.step(sys::close(removed));
+}
+
 pub(super) fn open_path(s: &mut Script) {
     create(s, "f", b"data");
     s.step(sys::mkdirat(cwd(), p("d"), 0o755));

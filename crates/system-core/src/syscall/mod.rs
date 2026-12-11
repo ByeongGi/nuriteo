@@ -147,6 +147,8 @@ impl Cx<'_> {
             Syscall::Lseek(a) => cx.lseek(a.fd, a.offset, a.whence),
             Syscall::Fsync(a) => cx.fsync(a.fd),
             Syscall::Fdatasync(a) => cx.fsync(a.fd),
+            Syscall::Sync => cx.sync(),
+            Syscall::Syncfs(a) => cx.syncfs(a.fd),
             Syscall::Fstat(a) => cx.fstat(a.fd, a.statbuf),
             Syscall::Newfstatat(a) => cx.newfstatat(a),
             Syscall::Statx(a) => cx.statx(a),
@@ -187,6 +189,8 @@ impl Cx<'_> {
             Syscall::SchedGetaffinity(a) => cx.sched_getaffinity(a.pid, a.mask),
             Syscall::Uname(a) => cx.uname(a.buf),
             Syscall::Sysinfo(a) => cx.sysinfo(a.info),
+            Syscall::Times(a) => cx.times(a.buf),
+            Syscall::Getgroups(a) => cx.getgroups(a.size, a.list),
             Syscall::Getrandom(a) => cx.getrandom(a.buf),
             Syscall::ClockGettime(a) => cx.clock_gettime(a.clockid, a.tp),
             Syscall::ClockGetres(a) => cx.clock_getres(a.clockid, a.res),
@@ -325,16 +329,6 @@ impl Cx<'_> {
             used: self.memory_used(),
             uptime: self.host.monotonic(),
             processes: self.tasks.count(),
-            sleeping: self
-                .waits
-                .parked_in(crate::wait::Slot::Sync)
-                .filter(|task| {
-                    self.tasks
-                        .pid_of(*task)
-                        .is_some_and(|pid| pid.as_u32() == task.as_u32())
-                })
-                .map(|task| Pid::from_raw(task.as_u32()))
-                .collect(),
         }
     }
 

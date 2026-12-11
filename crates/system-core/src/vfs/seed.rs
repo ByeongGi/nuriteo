@@ -1,17 +1,45 @@
 //! The boot namespace: mounts, device nodes, `/etc`, and the user's home directory.
+//!
+//! Seeding only adds what is missing, so a persistent root keeps every change made to it,
+//! seeded files included, and a newer seed list adds its new entries on the next boot.
+//! Mountpoints stay in the root store; what is mounted on them is fresh every boot.
+
+use system_storage::FileStore;
 
 use super::{Backing, DevNumber, Fs, InodeId, Kind, Vfs};
-use crate::abi::Timespec;
+use crate::abi::{Errno, Timespec};
 use crate::task::Cred;
 
+/// A seed entry could not be placed; the root store holds something in its way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SeedError {
+    /// The seed path.
+    pub path: &'static str,
+    /// Why it failed.
+    pub errno: Errno,
+}
+
+impl std::fmt::Display for SeedError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "cannot seed {}: {:?}", self.path, self.errno)
+    }
+}
+
+impl std::error::Error for SeedError {}
+
 /// One entry of the boot tree, created in order.
+#[derive(Clone, Copy)]
 enum Seed {
     Dir(&'static str, u32, Cred),
     Mount(&'static str, Fs, u32),
-    File(&'static str, u32, &'static str),
+    File(&'static str, u32, &'static [u8]),
     Symlink(&'static str, &'static str),
     Device(&'static str, u32, u32),
 }
+
+/// tzdata 2026f `UTC` in TZif v2 slim form (an empty version 1 block). The tz database is in
+/// the public domain. Other zones are not seeded: the common ones cost 0.2 to 2.4 KiB each.
+const ZONEINFO_UTC: &[u8] = include_bytes!("zoneinfo/UTC");
 
 const PASSWD: &str = "root:x:0:0:root:/root:/bin/sh\n\
 user:x:1000:1000:user:/home/user:/bin/sh\n\
@@ -51,68 +79,96 @@ const SEED: &[Seed] = &[
     Seed::Dir("/proc", 0o555, Cred::ROOT),
     Seed::Mount("/proc", Fs::Proc, 0o555),
     Seed::Dir("/etc", 0o755, Cred::ROOT),
-    Seed::File("/etc/passwd", 0o644, PASSWD),
-    Seed::File("/etc/group", 0o644, GROUP),
-    Seed::File("/etc/hosts", 0o644, HOSTS),
-    Seed::File("/etc/hostname", 0o644, "nuriteo\n"),
-    Seed::File("/etc/resolv.conf", 0o644, RESOLV_CONF),
-    Seed::File("/etc/os-release", 0o644, OS_RELEASE),
+    Seed::File("/etc/passwd", 0o644, PASSWD.as_bytes()),
+    Seed::File("/etc/group", 0o644, GROUP.as_bytes()),
+    Seed::File("/etc/hosts", 0o644, HOSTS.as_bytes()),
+    Seed::File("/etc/hostname", 0o644, b"nuriteo\n"),
+    Seed::File("/etc/resolv.conf", 0o644, RESOLV_CONF.as_bytes()),
+    Seed::File("/etc/os-release", 0o644, OS_RELEASE.as_bytes()),
     Seed::Dir("/bin", 0o755, Cred::ROOT),
     Seed::Dir("/usr", 0o755, Cred::ROOT),
     Seed::Dir("/usr/bin", 0o755, Cred::ROOT),
+    Seed::Dir("/usr/share", 0o755, Cred::ROOT),
+    Seed::Dir("/usr/share/zoneinfo", 0o755, Cred::ROOT),
+    Seed::File("/usr/share/zoneinfo/UTC", 0o644, ZONEINFO_UTC),
+    Seed::Symlink("/etc/localtime", "/usr/share/zoneinfo/UTC"),
     Seed::Dir("/root", 0o700, Cred::ROOT),
     Seed::Dir("/home", 0o755, Cred::ROOT),
     Seed::Dir("/home/user", 0o755, Cred::USER),
     Seed::Dir("/workspace", 0o755, Cred::USER),
 ];
 
-pub(super) fn populate(vfs: &mut Vfs, now: Timespec) {
+/// Places every seed `vfs` lacks, mounting `tmp` on `/tmp`.
+pub(super) fn populate(
+    vfs: &mut Vfs,
+    now: Timespec,
+    tmp: Box<dyn FileStore>,
+) -> Result<(), SeedError> {
+    let mut tmp = Some(tmp);
     for seed in SEED {
-        match *seed {
-            Seed::Dir(path, perm, cred) => {
-                let (dir, name) = parent(vfs, path);
-                vfs.create(dir, name, Kind::Dir, perm, cred, now);
-            }
-            Seed::Mount(path, fs, perm) => {
-                let (dir, name) = parent(vfs, path);
-                let at = vfs.entry(dir, &name).expect("mountpoints are seeded first");
-                vfs.mount(at, fs, perm, now);
-            }
-            Seed::File(path, perm, contents) => {
-                let (dir, name) = parent(vfs, path);
-                let kind = Kind::File(contents.as_bytes().to_vec());
-                vfs.create(dir, name, kind, perm, Cred::ROOT, now);
-            }
-            Seed::Symlink(path, target) => {
-                let (dir, name) = parent(vfs, path);
-                let kind = Kind::Symlink(target.as_bytes().to_vec());
-                vfs.create(dir, name, kind, 0o777, Cred::ROOT, now);
-            }
-            Seed::Device(path, major, minor) => {
-                let (dir, name) = parent(vfs, path);
-                let kind = Kind::CharDev(DevNumber { major, minor });
-                vfs.create(dir, name, kind, 0o666, Cred::ROOT, now);
-            }
+        let path = seed.path();
+        let store = if path == "/tmp" { tmp.take() } else { None };
+        place(vfs, seed, now, store).map_err(|errno| SeedError { path, errno })?;
+    }
+    Ok(())
+}
+
+impl Seed {
+    fn path(&self) -> &'static str {
+        match *self {
+            Self::Dir(path, ..)
+            | Self::Mount(path, ..)
+            | Self::File(path, ..)
+            | Self::Symlink(path, _)
+            | Self::Device(path, ..) => path,
         }
     }
 }
 
+fn place(
+    vfs: &mut Vfs,
+    seed: &Seed,
+    now: Timespec,
+    store: Option<Box<dyn FileStore>>,
+) -> Result<(), Errno> {
+    let (dir, name) = parent(vfs, seed.path())?;
+    let existing = vfs.entry(dir, &name);
+    match (*seed, existing) {
+        (Seed::Mount(_, fs, perm), Some(at)) if vfs.is_dir(at) => {
+            vfs.mount(at, fs, perm, now, store);
+        }
+        (Seed::Mount(..), _) => return Err(Errno::ENOTDIR),
+        (Seed::Dir(..), Some(at)) if !vfs.is_dir(at) => return Err(Errno::ENOTDIR),
+        (_, Some(_)) => {}
+        (Seed::Dir(_, perm, cred), None) => {
+            vfs.create(dir, name, Kind::Dir, perm, cred, now)?;
+        }
+        (Seed::File(_, perm, contents), None) => {
+            let file = vfs.create(dir, name, Kind::File, perm, Cred::ROOT, now)?;
+            vfs.write(file, 0, contents, now)?;
+        }
+        (Seed::Symlink(_, target), None) => {
+            let kind = Kind::Symlink(target.as_bytes().to_vec());
+            vfs.create(dir, name, kind, 0o777, Cred::ROOT, now)?;
+        }
+        (Seed::Device(_, major, minor), None) => {
+            let kind = Kind::CharDev(DevNumber { major, minor });
+            vfs.create(dir, name, kind, 0o666, Cred::ROOT, now)?;
+        }
+    }
+    Ok(())
+}
+
 /// The stored directory holding the last component of an absolute seed path, crossing mounts.
-pub(super) fn parent(vfs: &Vfs, path: &str) -> (InodeId, Vec<u8>) {
+pub(super) fn parent(vfs: &Vfs, path: &str) -> Result<(InodeId, Vec<u8>), Errno> {
     let mut parts: Vec<&str> = path.split('/').filter(|part| !part.is_empty()).collect();
     let name = parts.pop().expect("seed paths name an entry");
     let mut dir = vfs.root();
     for part in parts {
         let child = vfs
-            .entry(
-                dir.inode().expect("seeded directories are stored"),
-                part.as_bytes(),
-            )
-            .expect("seed parents come first");
+            .entry(dir.inode().ok_or(Errno::ENOTDIR)?, part.as_bytes())
+            .ok_or(Errno::ENOENT)?;
         dir = vfs.cross(super::Vnode::Inode(child));
     }
-    (
-        dir.inode().expect("seeded directories are stored"),
-        name.as_bytes().to_vec(),
-    )
+    Ok((dir.inode().ok_or(Errno::ENOTDIR)?, name.as_bytes().to_vec()))
 }

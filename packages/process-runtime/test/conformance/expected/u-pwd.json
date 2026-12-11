@@ -1,0 +1,77 @@
+{
+ "reference": "coreutils 9.1-1, dash 0.5.12-2, diffutils 1:3.8-4, findutils 4.9.0-4, grep 3.8-5, sed 4.9-1+deb12u1",
+ "cases": {
+  "plain": {
+   "hash": "10818c08f503a8f6",
+   "stdout": "/tmp/t/u-pwd.plain\n",
+   "stderr": "",
+   "status": 0
+  },
+  "physical-through-symlink": {
+   "hash": "ae13e0e21813e7cb",
+   "stdout": "/tmp/t/u-pwd.physical-through-symlink/dir\n",
+   "stderr": "",
+   "status": 0
+  },
+  "logical-through-symlink": {
+   "hash": "bcc3083f5524e187",
+   "stdout": "/tmp/t/u-pwd.logical-through-symlink/dirlink\n",
+   "stderr": "",
+   "status": 0
+  },
+  "physical-option": {
+   "hash": "57048bb981d48b81",
+   "stdout": "/tmp/t/u-pwd.physical-option/dir\n",
+   "stderr": "",
+   "status": 0
+  },
+  "last-wins": {
+   "hash": "4a01c7153d124241",
+   "stdout": "/tmp/t/u-pwd.last-wins/dirlink\n/tmp/t/u-pwd.last-wins/dir\n",
+   "stderr": "",
+   "status": 0
+  },
+  "logical-bad-pwd": {
+   "hash": "44a3e05a356b150e",
+   "stdout": "/tmp/t/u-pwd.logical-bad-pwd/dir\n",
+   "stderr": "",
+   "status": 0
+  },
+  "logical-relative-pwd": {
+   "hash": "50783586e70dbd97",
+   "stdout": "/tmp/t/u-pwd.logical-relative-pwd/dir\n",
+   "stderr": "",
+   "status": 0
+  },
+  "logical-dot-dot-pwd": {
+   "hash": "705d8737fd4576b2",
+   "stdout": "/tmp/t/u-pwd.logical-dot-dot-pwd/dir/sub\n",
+   "stderr": "",
+   "status": 0
+  },
+  "logical-explicit-pwd": {
+   "hash": "b4e835a6296c2e19",
+   "stdout": "/tmp/t/u-pwd.logical-explicit-pwd/dirlink\n",
+   "stderr": "",
+   "status": 0
+  },
+  "logical-explicit-pwd-physical": {
+   "hash": "6d07e3607e924bc7",
+   "stdout": "/tmp/t/u-pwd.logical-explicit-pwd-physical/dir\n",
+   "stderr": "",
+   "status": 0
+  },
+  "extra-operand": {
+   "hash": "3b14c78faf57feb0",
+   "stdout": "/tmp/t/u-pwd.extra-operand\nstatus 0\n",
+   "stderr": "pwd: ignoring non-option arguments\n",
+   "status": 0
+  },
+  "bad-option": {
+   "hash": "f025a366ab0b1577",
+   "stdout": "status 1\n",
+   "stderr": "pwd: invalid option -- 'z'\nTry 'pwd --help' for more information.\n",
+   "status": 0
+  }
+ }
+}

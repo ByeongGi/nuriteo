@@ -5,7 +5,7 @@
  * a new instance asks for a new port, and because loads are pure, re-sent requests get the
  * same answer. These paths never reach the network.
  */
-import { NODE_PREFIX, RAW_PREFIX, UNRESOLVED_PREFIX, VFS_PREFIX } from "../urls.ts";
+import { NODE_PREFIX, PRELINK_PREFIX, RAW_PREFIX, UNRESOLVED_PREFIX, VFS_PREFIX } from "../urls.ts";
 import { isMessageOfType, parseLoadReply, PORT_GRANT, PORT_REQUEST } from "./protocol.ts";
 import type { LoadReply, LoadRequest } from "./protocol.ts";
 
@@ -35,10 +35,11 @@ export const MODULE_HEADERS = {
   "Cache-Control": "no-store"
 } as const;
 
-const PREFIXES = [VFS_PREFIX, RAW_PREFIX, NODE_PREFIX, UNRESOLVED_PREFIX];
+/** Every path the module service answers; a process worker's CSP allows scripts from these and nothing else on the origin. */
+export const MODULE_PREFIXES = [VFS_PREFIX, RAW_PREFIX, NODE_PREFIX, UNRESOLVED_PREFIX, PRELINK_PREFIX] as const;
 
 export function isModulePath(pathname: string): boolean {
-  return PREFIXES.some((prefix) => pathname.startsWith(prefix));
+  return MODULE_PREFIXES.some((prefix) => pathname.startsWith(prefix));
 }
 
 class NoHelperError extends Error {}
@@ -46,6 +47,8 @@ class NoHelperError extends Error {}
 export type ModuleEndpoint = {
   /** Calls `respondWith` and returns true for a module request; returns false for anything else. */
   handleFetch(event: FetchEventLike): boolean;
+  /** The response for a module URL, for a service worker that answers module requests itself. */
+  respond(url: URL): Promise<Response>;
   /** Accepts a port grant; returns false for messages that are not one. */
   handleMessage(event: MessageEvent): boolean;
   /** `respondMs` sums the time from fetch event to response per request; requests overlap. */
@@ -138,6 +141,7 @@ export function createModuleEndpoint(scope: ServiceWorkerScope, options: Endpoin
 
   return {
     stats,
+    respond,
     handleFetch(event) {
       const url = new URL(event.request.url);
       if (url.origin !== scope.location.origin || !isModulePath(url.pathname)) return false;

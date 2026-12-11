@@ -1,0 +1,107 @@
+{
+ "reference": "coreutils 9.1-1, dash 0.5.12-2, diffutils 1:3.8-4, findutils 4.9.0-4, grep 3.8-5, sed 4.9-1+deb12u1",
+ "cases": {
+  "files": {
+   "hash": "3aeff645e2feb4e6",
+   "stdout": "/tmp/t/u-realpath.files/a.txt\n/tmp/t/u-realpath.files/dir\n/tmp/t/u-realpath.files/a.txt\n/tmp/t/u-realpath.files/dir/sub\n/tmp/t/u-realpath.files\n",
+   "stderr": "",
+   "status": 0
+  },
+  "broken-default": {
+   "hash": "d9f5319d9ce6b482",
+   "stdout": "/tmp/t/u-realpath.broken-default/nowhere\nstatus 0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "missing-last": {
+   "hash": "66eed830ff7156a8",
+   "stdout": "/tmp/t/u-realpath.missing-last/nope\nstatus 0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "missing-middle": {
+   "hash": "1312bc963e4288f8",
+   "stdout": "status 1\n",
+   "stderr": "realpath: nope/x: No such file or directory\n",
+   "status": 0
+  },
+  "existing": {
+   "hash": "1cdf9c3a79bd230c",
+   "stdout": "/tmp/t/u-realpath.existing/a.txt\nstatus 1\n",
+   "stderr": "realpath: broken: No such file or directory\nrealpath: nope: No such file or directory\n",
+   "status": 0
+  },
+  "missing-ok": {
+   "hash": "016ba814f78adc02",
+   "stdout": "/tmp/t/u-realpath.missing-ok/nope/y\n/tmp/t/u-realpath.missing-ok/nowhere/z\n/tmp/q\n",
+   "stderr": "",
+   "status": 0
+  },
+  "no-symlinks": {
+   "hash": "7edaf065950bb692",
+   "stdout": "/tmp/t/u-realpath.no-symlinks/dirlink/sub\n/tmp/t/u-realpath.no-symlinks/link\n/tmp/t/u-realpath.no-symlinks/a.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "relative-to": {
+   "hash": "9edb61e5e1accbbc",
+   "stdout": "../a.txt\nsub/deep.txt\n.\n.\n",
+   "stderr": "",
+   "status": 0
+  },
+  "relative-to-sub": {
+   "hash": "0e20d5c5775261ba",
+   "stdout": "../x.js\n../../../../..\n",
+   "stderr": "",
+   "status": 0
+  },
+  "relative-to-root": {
+   "hash": "11d48f6eb5aeec17",
+   "stdout": "tmp/t/u-realpath.relative-to-root/dir\n",
+   "stderr": "",
+   "status": 0
+  },
+  "absolute": {
+   "hash": "10241f9c7faa5ce7",
+   "stdout": "/tmp\n/\n",
+   "stderr": "",
+   "status": 0
+  },
+  "file-as-dir": {
+   "hash": "65eafadcaa7708ab",
+   "stdout": "status 1\n",
+   "stderr": "realpath: a.txt/x: Not a directory\n",
+   "status": 0
+  },
+  "trailing-slash": {
+   "hash": "d2dbce5bf6e290cc",
+   "stdout": "/tmp/t/u-realpath.trailing-slash/dir\nstatus 1\n",
+   "stderr": "realpath: link/: Not a directory\n",
+   "status": 0
+  },
+  "dot-dot-through-symlink": {
+   "hash": "7351384c9434b404",
+   "stdout": "/tmp/t/u-realpath.dot-dot-through-symlink/dir\n/tmp/t/u-realpath.dot-dot-through-symlink\n",
+   "stderr": "",
+   "status": 0
+  },
+  "no-operand": {
+   "hash": "d8ef7ae4d795ab21",
+   "stdout": "status 1\n",
+   "stderr": "realpath: missing operand\nTry 'realpath --help' for more information.\n",
+   "status": 0
+  },
+  "zero": {
+   "hash": "2891712f8d9b183e",
+   "stdout": "/tmp/t/u-realpath.zero/a.txt\u0000/tmp/t/u-realpath.zero/a.txt\u0000",
+   "stderr": "",
+   "status": 0
+  },
+  "bad-option": {
+   "hash": "d3b956efe51ba09d",
+   "stdout": "status 1\n",
+   "stderr": "realpath: invalid option -- 'y'\nTry 'realpath --help' for more information.\n",
+   "status": 0
+  }
+ }
+}

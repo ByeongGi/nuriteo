@@ -1,4 +1,5 @@
-//! What the kernel asks of its embedder: clocks, randomness, wakeups, storage, and runners.
+//! What the kernel asks of its embedder: clocks, randomness, wakeups, and runners. The store
+//! behind `/` is passed to `Kernel::with_root` at boot instead.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -20,8 +21,6 @@ pub trait Host {
     fn random(&mut self, buf: &mut [u8]);
     /// Asks the host to call back into the kernel at the monotonic `deadline`.
     fn wake_at(&mut self, deadline: Timespec);
-    /// The persistent storage backend.
-    fn storage(&mut self) -> &mut dyn Storage;
     /// Number of CPUs processes may use, as `sched_getaffinity` and `/proc/cpuinfo` report.
     fn cpu_count(&self) -> u32;
     /// Bytes of memory, as `sysinfo` and `/proc/meminfo` report.
@@ -113,117 +112,6 @@ pub struct Outbound {
     pub fin: bool,
 }
 
-/// Identifies one pack file in a storage backend.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct BlobId(pub u64);
-
-/// A byte range appended to a pack file.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct Extent {
-    /// Pack file holding the bytes.
-    pub blob: BlobId,
-    /// Byte offset inside the pack file.
-    pub offset: u64,
-    /// Length in bytes.
-    pub len: u64,
-}
-
-/// The committed journal a backend returns at boot.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct StorageImage {
-    /// Journal bytes in commit order.
-    pub journal: Vec<u8>,
-}
-
-/// A storage backend failure.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum StorageError {
-    /// The requested blob or range does not exist.
-    NotFound,
-    /// The backend failed to read or write.
-    Io,
-}
-
-impl std::fmt::Display for StorageError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(match self {
-            Self::NotFound => "storage range not found",
-            Self::Io => "storage i/o failed",
-        })
-    }
-}
-
-impl std::error::Error for StorageError {}
-
-/// Synchronous log-structured storage: packs of file bytes plus a metadata journal.
-pub trait Storage {
-    /// Reads bytes of `blob` starting at `off` into `buf`, returning the count read.
-    ///
-    /// # Errors
-    ///
-    /// Returns a [`StorageError`] when the blob is missing or the read fails.
-    fn read(&mut self, blob: BlobId, off: u64, buf: &mut [u8]) -> Result<usize, StorageError>;
-    /// Appends bytes to the current pack.
-    ///
-    /// # Errors
-    ///
-    /// Returns a [`StorageError`] when the write fails.
-    fn append(&mut self, bytes: &[u8]) -> Result<Extent, StorageError>;
-    /// Durably records journal entries.
-    ///
-    /// # Errors
-    ///
-    /// Returns a [`StorageError`] when the commit fails.
-    fn commit(&mut self, journal: &[u8]) -> Result<(), StorageError>;
-    /// Loads the committed journal.
-    ///
-    /// # Errors
-    ///
-    /// Returns a [`StorageError`] when the backend cannot be read.
-    fn load(&mut self) -> Result<StorageImage, StorageError>;
-}
-
-/// Storage held in memory, for tests and throwaway sessions.
-#[derive(Debug, Clone, Default)]
-pub struct MemoryStorage {
-    pack: Vec<u8>,
-    journal: Vec<u8>,
-}
-
-impl Storage for MemoryStorage {
-    fn read(&mut self, blob: BlobId, off: u64, buf: &mut [u8]) -> Result<usize, StorageError> {
-        if blob != BlobId(0) {
-            return Err(StorageError::NotFound);
-        }
-        let start = usize::try_from(off).map_err(|_| StorageError::NotFound)?;
-        let rest = self.pack.get(start..).ok_or(StorageError::NotFound)?;
-        let count = rest.len().min(buf.len());
-        buf[..count].copy_from_slice(&rest[..count]);
-        Ok(count)
-    }
-
-    fn append(&mut self, bytes: &[u8]) -> Result<Extent, StorageError> {
-        let offset = self.pack.len() as u64;
-        self.pack.extend_from_slice(bytes);
-        Ok(Extent {
-            blob: BlobId(0),
-            offset,
-            len: bytes.len() as u64,
-        })
-    }
-
-    fn commit(&mut self, journal: &[u8]) -> Result<(), StorageError> {
-        self.journal.extend_from_slice(journal);
-        Ok(())
-    }
-
-    fn load(&mut self) -> Result<StorageImage, StorageError> {
-        Ok(StorageImage {
-            journal: self.journal.clone(),
-        })
-    }
-}
-
 /// A deterministic host: the clock advances one microsecond per reading, random bytes come from
 /// a seeded generator, and the machine has [`TestHost::CPUS`] CPUs and [`TestHost::MEMORY`]
 /// bytes of memory.
@@ -231,7 +119,6 @@ impl Storage for MemoryStorage {
 pub struct TestHost {
     clock: TestClock,
     state: u64,
-    storage: MemoryStorage,
     runners: TestRunners,
     notices: TestNotices,
 }
@@ -481,7 +368,6 @@ impl TestHost {
         Self {
             clock: TestClock::default(),
             state: seed | 1,
-            storage: MemoryStorage::default(),
             runners: TestRunners::default(),
             notices: TestNotices::default(),
         }
@@ -537,10 +423,6 @@ impl Host for TestHost {
 
     fn wake_at(&mut self, deadline: Timespec) {
         self.clock.wake.set(Some(deadline));
-    }
-
-    fn storage(&mut self) -> &mut dyn Storage {
-        &mut self.storage
     }
 
     fn cpu_count(&self) -> u32 {

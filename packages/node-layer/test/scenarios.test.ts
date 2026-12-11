@@ -23,8 +23,8 @@ const LAYER_EXPECTATIONS: Readonly<Record<string, (run: GuestRun) => void>> = {
     assert.equal(lines[4], "/tmp");
     assert.match(lines[5] ?? "", /^22 number \d$/);
   },
-  "esm-not-supported": (run) => {
-    assert.match(run.stdout, /require mjs ERR_NODE_LAYER_ESM_NOT_SUPPORTED/);
+  "esm-in-node-worker": (run) => {
+    assert.match(run.stdout, /require mjs ERR_VK_REQUIRE_ESM_NOT_LOADED/);
     assert.match(run.stdout, /^import\(\) ERR_NODE_LAYER_ESM_NOT_SUPPORTED$/m);
     assert.match(run.stdout, /^Function import\(\) ERR_NODE_LAYER_ESM_NOT_SUPPORTED$/m, "code built by new Function cannot reach the worker's own loader");
     assert.match(run.stdout, /^eval import\(\) ERR_NODE_LAYER_ESM_NOT_SUPPORTED$/m, "nor can code built by eval");

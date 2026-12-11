@@ -106,6 +106,83 @@ fn changes_after_the_last_commit_are_gone_after_reopen() {
     assert_eq!(digest(&mut store), committed);
 }
 
+/// Three `O_TMPFILE` inodes in `/src`, still held: `kept` named `/src/kept` after the store's
+/// `between` step, `lost` never named, and `excl` made with `O_EXCL`.
+fn tmpfiles<S: FileStore>(s: &mut S, between: impl FnOnce(&mut S)) -> [Ino; 3] {
+    let src = s.create(Ino::ROOT, b"src", dir(), t(1)).unwrap();
+    let kept = s.tmpfile(src, file(), true, t(2)).unwrap();
+    let lost = s.tmpfile(src, file(), true, t(3)).unwrap();
+    let excl = s.tmpfile(src, file(), false, t(4)).unwrap();
+    for (ino, data) in [(kept, b"kept"), (lost, b"lost"), (excl, b"excl")] {
+        s.write(ino, 0, data, t(5)).unwrap();
+        assert_eq!(s.attr(ino).unwrap().nlink, 0);
+    }
+    assert!(s.read_dir(src, None, 10).unwrap().is_empty());
+    assert_eq!(
+        s.attr(src).unwrap().mtime,
+        t(1),
+        "a tmpfile leaves its directory alone"
+    );
+    between(s);
+    assert_eq!(s.link(src, b"excl", excl, t(6)), Err(Error::NotFound));
+    s.link(src, b"kept", kept, t(7)).unwrap();
+    s.write(kept, 4, b"!", t(8)).unwrap();
+    assert_eq!(s.attr(kept).unwrap().nlink, 1);
+    assert_eq!(s.unlink(src, b"kept", t(9)), Ok(Vec::new()));
+    assert_eq!(s.link(src, b"again", kept, t(10)), Err(Error::NotFound));
+    s.retain(kept).unwrap();
+    assert_eq!(s.release(kept), Ok(Vec::new()));
+    [kept, lost, excl]
+}
+
+#[test]
+fn an_unnamed_tmpfile_is_freed_on_last_release_and_gone_after_reopen() {
+    let mut model = MemStore::new();
+    let [kept, lost, _] = tmpfiles(&mut model, |_| {});
+    assert_eq!(model.release(lost), Ok(vec![lost]));
+    assert_eq!(model.release(kept), Ok(vec![kept]));
+    let mut store = Store::open(MemDevice::new(), small()).unwrap();
+    let [_, lost, excl] = tmpfiles(&mut store, |s| s.checkpoint().unwrap());
+    store.commit().unwrap();
+    let inodes = store.usage().inodes;
+    let store = reopen(store.into_device()).unwrap();
+    assert_eq!(store.usage().inodes, inodes - 3);
+    for ino in [lost, excl] {
+        assert_eq!(store.attr(ino), Err(Error::NotFound));
+    }
+    let src = store.lookup(Ino::ROOT, b"src").unwrap();
+    assert_eq!(store.lookup(src, b"kept"), Err(Error::NotFound));
+}
+
+/// `/src/named`, made by `O_TMPFILE` at second 2 and linked at second 4 after `between`.
+fn named_tmpfile<S: FileStore>(s: &mut S, between: impl FnOnce(&mut S)) -> Ino {
+    let src = s.create(Ino::ROOT, b"src", dir(), t(1)).unwrap();
+    let ino = s.tmpfile(src, file(), true, t(2)).unwrap();
+    s.write(ino, 0, b"named later", t(3)).unwrap();
+    between(s);
+    s.link(src, b"named", ino, t(4)).unwrap();
+    s.release(ino).unwrap();
+    ino
+}
+
+#[test]
+fn a_named_tmpfile_reopens_with_its_data_and_times() {
+    let mut model = MemStore::new();
+    named_tmpfile(&mut model, |_| {});
+    let expected = digest(&mut model);
+    let between: [fn(&mut Store<MemDevice>); 3] =
+        [|_| {}, |s| s.commit().unwrap(), |s| s.checkpoint().unwrap()];
+    for step in between {
+        let mut store = Store::open(MemDevice::new(), small()).unwrap();
+        let ino = named_tmpfile(&mut store, step);
+        store.commit().unwrap();
+        let mut store = reopen(store.into_device()).unwrap();
+        assert_eq!(digest(&mut store), expected);
+        let attr = store.attr(ino).unwrap();
+        assert_eq!((attr.nlink, attr.btime, attr.ctime), (1, t(2), t(4)));
+    }
+}
+
 #[test]
 fn a_checkpoint_starts_an_empty_journal() {
     let mut store = Store::open(MemDevice::new(), small()).unwrap();
@@ -311,6 +388,38 @@ fn compaction_reclaims_overwritten_bytes_and_keeps_contents() {
         after.pack_bytes < before.pack_bytes,
         "{before:?} -> {after:?}"
     );
+    assert_eq!(digest(&mut store), want);
+    let mut store = reopen(store.into_device()).unwrap();
+    assert_eq!(digest(&mut store), want);
+}
+
+#[test]
+fn maintenance_commits_then_compacts_one_pack_per_call() {
+    let policy = Policy {
+        compact_min_bytes: 1,
+        ..small()
+    };
+    let mut store = Store::open(MemDevice::new(), policy).unwrap();
+    populate(&mut store);
+    let nm = store.lookup(Ino::ROOT, b"node_modules").unwrap();
+    let pkg = store.lookup(nm, b"vite").unwrap();
+    let index = store.lookup(pkg, b"index.js").unwrap();
+    for round in 0..4u8 {
+        store.write(index, 0, &vec![round; 300_000], t(30)).unwrap();
+    }
+    assert!(store.dirty());
+    let want = digest(&mut store);
+    let mut steps = Vec::new();
+    loop {
+        let did = store.maintain().unwrap();
+        assert!(did.compacted <= 1, "one pack per call: {did:?}");
+        steps.push(did);
+        if !did.more {
+            break;
+        }
+    }
+    assert!(steps[0].committed && !store.dirty());
+    assert!(steps.len() > 1, "{steps:?}");
     assert_eq!(digest(&mut store), want);
     let mut store = reopen(store.into_device()).unwrap();
     assert_eq!(digest(&mut store), want);

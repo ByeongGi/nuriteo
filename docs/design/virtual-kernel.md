@@ -278,14 +278,7 @@ Linux 의미를 처음부터 넣는다. 지금 코드에 없는 것은 상대 �
 
 ### 6.4 저장소 백엔드
 
-```rust
-pub trait Storage {
-    fn read(&mut self, blob: BlobId, off: u64, buf: &mut [u8]) -> Result<usize, StorageError>;
-    fn append(&mut self, bytes: &[u8]) -> Result<Extent, StorageError>;
-    fn commit(&mut self, journal: &[u8]) -> Result<(), StorageError>;
-    fn load(&mut self) -> Result<StorageImage, StorageError>;
-}
-```
+커널이 마운트하는 파일 시스템은 `system_storage::FileStore` 트레이트 하나다(구현, `crates/system-storage/src/fs.rs`). `/`는 `Store`(팩, 저널, 메모리 색인)이고 `/tmp`와 `/dev`는 `MemStore`다. 커널 안의 inode 표와 `Vec<u8>` 파일 노드는 없앴고, 시스템 콜은 백엔드를 묻지 않는다. 경로 해석, 권한과 스티키 검사, `blocks`, `blksize`, `dev` 계산, inotify 전달은 커널에 남는다.
 
 백엔드는 동기다. 브라우저의 전용 워커에서는 OPFS 동기 접근 핸들을 쓸 수 있으므로 커널 워커가 동기로 읽고 쓴다(제 지식, 구현 전 P2 실험으로 확인).
 
@@ -310,6 +303,17 @@ P2 실험이 이 배치를 지지한다(에이전트가 Chrome 158에서 실행,
 - **탭 하나가 프로젝트 하나를 연다.** OPFS 동기 접근 핸들은 기본이 배타 잠금이고, 첫 탭이 잡고 있으면 두 번째 탭은 어떤 모드로도 열지 못했다(P2 실측). 프로젝트마다 Web Lock을 잡는다. 두 번째 탭은 팩을 열지 않고 안내만 보여 준다. 읽기가 필요하면 `getFile()` 스냅샷으로 읽는다.
 - **복구는 저널을 믿는다.** 워커 종료, 렌더러 충돌, 브라우저 강제 종료 시험에서 `flush`하지 않은 팩 바이트도 남아 있었지만 저널에는 `flush`한 항목만 있었다(P2 실측). 저널의 마지막 항목 뒤에 있는 팩 바이트는 버린다. macOS에서 `flush`는 전원 손실에 대한 보장이 아닌 것으로 보인다(추론). 지금도 작성자 임대에 Web Lock을 쓴다(확인, `apps/web/src/runtime/local-draft-writer.ts:51-59`).
 - **큰 입출력은 나눈다.** 커널 워커가 하나이므로 큰 읽기나 커밋 동안 모든 프로세스가 멈춘다. 한 번의 저장소 호출이 다루는 크기에 상한을 둔다.
+
+#### 커널에 연결한 결정 (구현)
+
+- **inode 번호.** `InodeId`는 (마운트, 저장소의 inode 번호)다. `st_ino`가 저장소 번호이므로 재부팅 뒤에도 같다(Node와 Chrome 테스트에서 확인). 전역 번호를 저장소 번호로 바꾸는 표는 두지 않았다.
+- **커널만 아는 상태.** 열린 파일과 작업 디렉터리는 `retain`/`release`로 저장소가 센다. 지운 뒤에도 열려 있는 디렉터리는 `..`로 부모를 붙잡는다. 감시 이벤트가 하드 링크의 이름을 찾도록 저장소가 비디렉터리의 부모를 메모리에만 기록한다(`FileStore::links`). 마지막 이름을 잃고 열려 있는 inode의 마지막 이름만 커널이 기억한다.
+- **무엇이 남는가.** `/` 전체가 저장소 하나다. `/home/user`, `/workspace`, `/usr`, `/etc`, `/bin`이 모두 남는다. 따로 나누면 그 사이의 `rename`이 `EXDEV`가 되어 npm처럼 옮기는 도구가 복사로 바뀌기 때문이다. `/tmp`(Linux tmpfs와 같이 부팅마다 빈다), `/dev`(장치와 pty는 실행 중 상태), `/proc`(합성)은 남기지 않는다. 마운트 지점 디렉터리는 `/`에 남고 그 위의 마운트는 매번 새로 만든다.
+- **두 번째 부팅.** 씨앗(seed)은 없는 항목만 만든다. 사용자가 고친 `/etc/hosts`는 덮지 않고, 새 판의 씨앗에 추가된 항목은 다음 부팅에 생긴다. 씨앗 자리에 다른 종류의 파일이 있으면 `SeedError`(경로와 errno)로 부팅이 실패한다. `install_program`은 같은 내용의 자리 표시자가 있으면 아무것도 쓰지 않는다. 형식 판이 다르면 `Store::open`이 `Version` 오류를 내고 부팅이 `KernelBootError("version")`로 실패한다. 자동 이전은 하지 않는다.
+- **커밋.** `fsync`, `fdatasync`, `syncfs`, `sync`(이번에 구현), 프로세스 종료(부모가 종료를 알기 전), 첫 미커밋 변경 뒤 `COMMIT_INTERVAL`(1초)의 타이머, 페이지의 `pagehide`(클라이언트의 `syncOnPageHide`), 워커의 `stop`이 커밋한다. 백그라운드 커밋이 실패하면 변경은 남아 있고 다음 간격에 다시 시도한다.
+- **유지 보수.** 타이머가 커밋한 뒤 `FileStore::maintain`이 한 단계만 한다. 저널이 16 MiB를 넘으면 체크포인트, 아니면 죽은 바이트가 16 MiB를 넘을 때 죽은 비율 50% 이상인 팩 하나를 압축한다. 더 할 일이 있으면 20 ms 뒤에 다음 단계를 한다. 커널의 팩 상한은 16 MiB이므로 한 단계가 옮기는 양은 8 MiB 이하다.
+- **wasm.** `kernel_wasm`이 `system-storage`를 직접 링크한다. 장치 호출은 저장소 시험 모듈과 같은 `storage_device` 가져오기(`system_storage::HostDevice`)다. `kernel_boot(persistent)`가 상태 코드를 돌려주고 JS는 `KernelBootError`(`held-elsewhere`, `corrupt`, `version`, `device`, `seed`)로 바꾼다. `system-storage-wasm`은 형식 자체를 커널 없이 시험하고 재는 모듈로 남긴다.
+- **브라우저.** 커널 워커가 부팅 전에 프로젝트의 Web Lock(`vk-storage:<project>`)을 잡고 OPFS 슬롯 장치를 연다. 다른 탭은 `held-elsewhere`를 받는다. 새로고침 직후에는 이전 페이지의 워커가 아직 잠금을 쥐고 있을 수 있으므로 호스트가 잠시 다시 시도한다.
 
 ### 6.5 대기와 깨움
 
@@ -565,6 +569,17 @@ npm에는 전역 별칭 설정이 없다. 그래서 환경이 대체표를 갖�
 Rolldown의 wasm 바인딩이 Node 계층에 요구하는 것은 `node:wasi`(파일 접근이 커널에 닿아야 한다), `worker_threads`(빌드에서 2개, dev에서 5개), 공유 메모리(인스턴스마다 1 GiB 예약), 13 MB wasm의 동기 컴파일이다(P6, 추적 결과).
 
 wasm 바인딩은 네이티브보다 느리다. 3,014개 모듈 빌드가 호스트 Node에서 네이티브 0.6~1.2초, wasm 2.6~5.7초였다(P6). 측정 중 기기 부하가 커서 에이전트가 미확정으로 표시한 값이고 브라우저에서는 재지 않았다.
+
+### 8.7 `worker_threads`와 `node:wasi`
+
+Rolldown의 wasm 바인딩이 Chrome에서 로드되고 `vite build`가 호스트 Node와 바이트 단위로 같은 결과를 냈다(가장 작은 프로젝트와 React 예제, 실행 결과). 그 경로에서 정한 것은 다음과 같다.
+
+- **Node의 워커 스레드는 같은 프로세스의 커널 스레드다.** 스레드마다 Node 계층을 하나 더 띄운 엔진 워커가 있고, 커널에서는 자기 태스크와 채널을 갖는다. pid, 디스크립터 표, cwd는 프로세스와 같다. 프로세스 워커의 CSP는 페이지 경로의 스크립트를 막으므로 중첩 워커를 만들 수 없다. 그래서 호스트(커널 워커)가 스레드 워커를 만든다. 스레드는 `exit`로 끝나고, 프로세스의 `exit_group`은 모든 스레드를 끝낸다.
+- **메시지 포트는 엔진의 포트다.** Node의 `MessagePort`는 엔진의 포트에 Node의 프로토타입을 씌운 것이다. 그래서 `SharedArrayBuffer`, 공유 `WebAssembly.Memory`, `WebAssembly.Module`, 포트가 Node처럼 전송된다.
+- **스레드의 마지막 메시지는 `fin`이다.** 엔진은 포트 하나 안에서만 순서를 지킨다. 스레드가 끝날 때 가진 모든 포트에 `fin`을 보내고, 부모는 그것을 다 받은 뒤 `exit`를 낸다.
+- **포트마다 공유 메모리 받은편지함이 있다.** `Atomics.wait`에 멈춘 워커는 엔진의 메시지를 받지 못한다. 그래서 전송할 것이 없는 메시지는 V8 직렬화 형식으로 받는 쪽의 받은편지함에 넣는다. 그러면 `receiveMessageOnPort`가 동기로 읽을 수 있다. tinypool과 Piscina가 이 방식으로 작업을 받는다.
+- **`node:wasi`는 uvwasi를 커널 시스템 콜 위로 옮긴 것이다.** 경로 샌드박스와 오류 번호 변환을 포함한다.
+- **공유 메모리 비용은 예약이다.** Rolldown은 초기 1 GiB, 최대 4 GiB인 공유 메모리를 만든다. Chrome에서 건드리지 않은 메모리는 약 1 MB만 쓴다. 건드린 만큼 상주한다. 한 워커에 124개까지 공존했다(실행 결과). 크기는 바인딩 로더에 고정되어 있고 바꾸는 환경 변수가 없다.
 
 ## 9. 네트워크와 미리보기
 

@@ -17,6 +17,7 @@ use system_core::abi::{
     FrameBuilder, NuriteoSignal, Sigaction, Siginfo, SpawnBlock, at, nr, open, signal,
 };
 use system_core::host::{TestClock, TestHost, TestRunners};
+use system_core::storage::{MemDevice, Policy, Store};
 use system_core::wait::{Reply, Slot, SysOutcome};
 use system_core::{Kernel, Pid, ProcessImage, TaskId};
 
@@ -28,6 +29,30 @@ use crate::script::{
 
 /// Scratch directory every virtual run works in.
 pub const ROOT: &str = "/tmp/conformance";
+
+/// The store `/tmp`, where a virtual run's scratch directory lives, is mounted from; both must
+/// behave alike.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Backend {
+    /// Kernel memory, as every boot mounts `/tmp`.
+    Memory,
+    /// A persistent store on a memory device, as every boot mounts `/`.
+    Persistent,
+}
+
+impl Backend {
+    /// Both backends.
+    pub const ALL: [Self; 2] = [Self::Memory, Self::Persistent];
+
+    fn kernel(self, host: TestHost) -> Kernel {
+        match self {
+            Self::Memory => Kernel::new(host),
+            Self::Persistent => {
+                Kernel::with_stores(host, persistent(), persistent()).expect("the seeds fit")
+            }
+        }
+    }
+}
 
 /// The executable spawn steps start: a WebAssembly header outside the scratch directory.
 const CHILD: &str = "/tmp/conformance-child";
@@ -88,10 +113,20 @@ impl Session {
     /// Panics when the scratch directory cannot be set up.
     #[must_use]
     pub fn new() -> Self {
+        Self::on(Backend::Memory)
+    }
+
+    /// A session whose scratch directory lives on `backend`.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the scratch directory cannot be set up.
+    #[must_use]
+    pub fn on(backend: Backend) -> Self {
         let host = TestHost::new(0);
         let clock = host.clock();
         let runners = host.runners();
-        let mut kernel = Kernel::new(host);
+        let mut kernel = backend.kernel(host);
         let main = kernel
             .create_process(Pid::INIT, ProcessImage::default())
             .expect("init exists");
@@ -521,14 +556,28 @@ impl Default for Session {
     }
 }
 
-/// Runs `script` on a fresh kernel.
+fn persistent() -> Box<Store<MemDevice>> {
+    Box::new(Store::open(MemDevice::new(), Policy::default()).expect("an empty device formats"))
+}
+
+/// Runs `script` on a fresh kernel with its scratch directory in memory.
 ///
 /// # Panics
 ///
 /// Panics when the scratch directory cannot be set up or a step reuses a blocked task.
 #[must_use]
 pub fn run(script: &Script) -> Run {
-    let mut session = Session::new();
+    run_on(script, Backend::Memory)
+}
+
+/// Runs `script` on a fresh kernel with its scratch directory on `backend`.
+///
+/// # Panics
+///
+/// Panics when the scratch directory cannot be set up or a step reuses a blocked task.
+#[must_use]
+pub fn run_on(script: &Script, backend: Backend) -> Run {
+    let mut session = Session::on(backend);
     for (index, step) in script.steps.iter().enumerate() {
         session.step(index, step);
     }

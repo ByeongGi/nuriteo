@@ -5,6 +5,20 @@ use system_core::abi::{at, statx};
 use super::{CREAT, RDONLY, WRONLY, create};
 use crate::script::{Arg, Script, cwd, p, sys};
 
+pub(super) fn symlink_blocks(s: &mut Script) {
+    for len in [1, 59, 60, 127, 128, 4095] {
+        let name = format!("l{len}");
+        s.step(sys::symlinkat(p(&"t".repeat(len)), cwd(), p(&name)));
+        s.step(sys::fstatat(cwd(), p(&name), at::AT_SYMLINK_NOFOLLOW));
+        s.step(sys::statx(
+            cwd(),
+            p(&name),
+            at::AT_SYMLINK_NOFOLLOW,
+            statx::STATX_BASIC_STATS,
+        ));
+    }
+}
+
 pub(super) fn statx_variants(s: &mut Script) {
     create(s, "f", b"12345");
     s.step(sys::mkdirat(cwd(), p("d"), 0o750));

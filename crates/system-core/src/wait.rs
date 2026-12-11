@@ -199,14 +199,6 @@ impl WaitQueues {
         self.parked.contains_key(&(task, slot))
     }
 
-    /// Tasks with a call parked in `slot`.
-    pub(crate) fn parked_in(&self, slot: Slot) -> impl Iterator<Item = TaskId> + '_ {
-        self.parked
-            .keys()
-            .filter(move |(_, parked)| *parked == slot)
-            .map(|(task, _)| *task)
-    }
-
     pub(crate) fn park(
         &mut self,
         task: TaskId,

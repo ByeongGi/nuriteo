@@ -1,0 +1,519 @@
+//! `/proc` as `ps`, `top`, and Node read it: per-process `stat` and `status`, `environ`, and the
+//! system files, with values derived from what Linux prints for the same kernel state.
+
+#![cfg(feature = "kernel")]
+
+mod common;
+
+use common::{Session, catch, cstr, ignore, tgkill};
+use system_core::abi::{FrameBuilder, SpawnBlock, at, nr, open, signal as sig};
+use system_core::host::TestHost;
+use system_core::wait::{Slot, SysOutcome};
+use system_core::{Kernel, Pid, ProcessImage, TaskId};
+
+const SEC: i64 = 1_000_000_000;
+
+fn text(session: &mut Session, path: &str) -> String {
+    String::from_utf8(session.read_file(path).expect(path)).expect("utf8")
+}
+
+/// The 52 fields of `/proc/<pid>/stat`, numbered from 1 as `proc(5)` numbers them.
+struct StatLine(Vec<String>);
+
+impl StatLine {
+    fn read(session: &mut Session, pid: u32) -> Self {
+        let line = text(session, &format!("/proc/{pid}/stat"));
+        let (head, rest) = line.split_once(" (").expect("comm opens");
+        let (comm, tail) = rest.rsplit_once(") ").expect("comm closes");
+        let mut fields = vec![head.to_string(), format!("({comm})")];
+        fields.extend(tail.trim_end_matches('\n').split(' ').map(str::to_string));
+        Self(fields)
+    }
+
+    fn field(&self, number: usize) -> &str {
+        &self.0[number - 1]
+    }
+
+    fn int(&self, number: usize) -> i64 {
+        self.field(number).parse().expect("a number")
+    }
+
+    /// `utime + stime` in clock ticks.
+    fn cpu(&self) -> i64 {
+        self.int(14) + self.int(15)
+    }
+}
+
+/// The `Key:\tvalue` lines of `/proc/<pid>/status`, in file order.
+fn status(session: &mut Session, pid: u32) -> Vec<(String, String)> {
+    text(session, &format!("/proc/{pid}/status"))
+        .lines()
+        .map(|line| {
+            let (key, value) = line.split_once(":\t").unwrap_or_else(|| panic!("{line:?}"));
+            (key.to_string(), value.to_string())
+        })
+        .collect()
+}
+
+fn value<'a>(lines: &'a [(String, String)], key: &str) -> &'a str {
+    lines
+        .iter()
+        .find(|(known, _)| known == key)
+        .map_or_else(|| panic!("{key} missing"), |(_, value)| value.as_str())
+}
+
+fn block_signals(session: &mut Session, signals: u64) {
+    let mut mask = FrameBuilder::new(nr::RT_SIGPROCMASK, 1);
+    mask.arg(0, i64::from(sig::SIG_BLOCK))
+        .input(1, &signals.to_le_bytes())
+        .arg(3, 8);
+    assert_eq!(session.ret(&mask), 0);
+}
+
+fn kill(kernel: &mut Kernel, from: TaskId, pid: u32, signal: u32) {
+    let mut frame = FrameBuilder::new(nr::KILL, 1);
+    frame.arg(0, i64::from(pid)).arg(1, i64::from(signal));
+    assert_eq!(common::call(kernel, from, &frame).0, 0, "kill {signal}");
+}
+
+/// A read of an empty pipe of `task`'s own, which blocks, and the pipe's write end.
+fn pipe_read(kernel: &mut Kernel, task: TaskId) -> (Vec<u8>, i64) {
+    let mut pipe = FrameBuilder::new(nr::PIPE2, 1);
+    pipe.output(0, 8).arg(1, 0);
+    let (ret, fds) = common::call(kernel, task, &pipe);
+    assert_eq!(ret, 0);
+    let end = |at: usize| {
+        i64::from(i32::from_le_bytes(
+            fds[at..at + 4].try_into().expect("4 bytes"),
+        ))
+    };
+    let mut read = FrameBuilder::new(nr::READ, 1);
+    read.arg(0, end(0)).output(1, 8).arg(2, 8);
+    (read.build(), end(4))
+}
+
+fn empty_pipe_read(kernel: &mut Kernel, task: TaskId) -> Vec<u8> {
+    pipe_read(kernel, task).0
+}
+
+#[test]
+fn stat_names_the_controlling_terminal_and_its_foreground_group() {
+    let mut session = Session::new();
+    let me = session.task.as_u32();
+    let own = StatLine::read(&mut session, me);
+    assert_eq!(
+        (own.field(7), own.field(8)),
+        ("0", "-1"),
+        "no terminal: tty_nr 0 and tpgid -1"
+    );
+
+    session.write_file("/tmp/tool", b"\0asm");
+    let mut chmod = FrameBuilder::new(nr::FCHMODAT, 1);
+    chmod
+        .arg(0, i64::from(at::AT_FDCWD))
+        .input(1, &cstr("/tmp/tool"))
+        .arg(2, 0o755);
+    assert_eq!(session.ret(&chmod), 0);
+    let master = session.open("/dev/ptmx", open::O_RDWR);
+    let mut unlock = FrameBuilder::new(nr::IOCTL, 1);
+    unlock
+        .arg(0, master)
+        .arg(1, i64::from(system_core::abi::ioctl::TIOCSPTLCK))
+        .input(2, &0_i32.to_le_bytes());
+    assert_eq!(session.ret(&unlock), 0);
+    let mut block = SpawnBlock::new(&[b"tool"]);
+    block
+        .setsid()
+        .close(i32::try_from(master).expect("small"))
+        .open(0, b"/dev/pts/0", open::O_RDWR, 0);
+    let bytes = block.encode();
+    let mut spawn = FrameBuilder::new(nr::NURITEO_SPAWN, 1);
+    spawn
+        .arg(0, i64::from(at::AT_FDCWD))
+        .input(1, &cstr("/tmp/tool"))
+        .input(2, &bytes)
+        .arg(3, i64::try_from(bytes.len()).expect("small"));
+    let pid = session.ret(&spawn);
+    assert!(pid > 0, "spawn: {pid}");
+    let pid = u32::try_from(pid).expect("a pid");
+    let leader = StatLine::read(&mut session, pid);
+    let pid_text = pid.to_string();
+    assert_eq!(
+        [leader.field(4), leader.field(5), leader.field(6)],
+        [me.to_string().as_str(), &pid_text, &pid_text],
+        "ppid, pgrp, and session of a new session leader"
+    );
+    assert_eq!(
+        leader.int(7),
+        136 << 8,
+        "/dev/pts/0 is major 136 minor 0 in new_encode_dev form"
+    );
+    assert_eq!(
+        leader.field(8),
+        pid_text,
+        "the leader's group is the terminal's foreground group"
+    );
+}
+
+#[test]
+fn stat_counts_cpu_time_only_while_the_main_thread_is_not_parked() {
+    let mut session = Session::new();
+    let parent = Pid::from_raw(session.task.as_u32());
+    session.advance(5 * SEC);
+    let child = session
+        .kernel
+        .create_process(parent, ProcessImage::default())
+        .expect("a child");
+    let pid = child.as_u32();
+    let fresh = StatLine::read(&mut session, pid);
+    assert_eq!(
+        fresh.int(22),
+        500,
+        "starttime: ticks after boot, at 100 per second"
+    );
+    assert_eq!(fresh.cpu(), 0);
+
+    session.advance(2 * SEC);
+    let (read, write_end) = pipe_read(&mut session.kernel, child);
+    assert_eq!(
+        session.kernel.submit(child, Slot::Sync, read),
+        SysOutcome::Blocked
+    );
+    session.advance(3 * SEC);
+    let parked = StatLine::read(&mut session, pid);
+    assert_eq!(parked.field(3), "S");
+    assert_eq!(parked.cpu(), 200, "three parked seconds do not count");
+
+    let writer = session.kernel.create_thread(child).expect("a thread");
+    let mut write = FrameBuilder::new(nr::WRITE, 1);
+    write.arg(0, write_end).input(1, b"x").arg(2, 1);
+    assert_eq!(common::call(&mut session.kernel, writer, &write).0, 1);
+    assert_eq!(
+        session.kernel.completions().count(),
+        1,
+        "the write ends the read"
+    );
+    let mut exit = FrameBuilder::new(nr::EXIT, 1);
+    exit.arg(0, 0);
+    assert_eq!(
+        session.kernel.submit(writer, Slot::Sync, exit.build()),
+        SysOutcome::Exited
+    );
+    session.advance(SEC);
+    let woken = StatLine::read(&mut session, pid);
+    assert_eq!(woken.field(3), "R");
+    assert_eq!(woken.cpu(), 300, "running again after the wake");
+
+    let held = empty_pipe_read(&mut session.kernel, child);
+    assert_eq!(
+        session.kernel.submit(child, Slot::Park, held),
+        SysOutcome::Blocked
+    );
+    session.advance(SEC);
+    let holding = StatLine::read(&mut session, pid);
+    assert_eq!(
+        (holding.field(3), holding.cpu()),
+        ("R", 400),
+        "a call held on the park slot leaves the thread running and counting"
+    );
+}
+
+#[test]
+fn stat_adds_the_cpu_time_of_waited_children_and_counts_threads() {
+    let mut session = Session::new();
+    let me = session.task.as_u32();
+    let child = session
+        .kernel
+        .create_process(Pid::from_raw(me), ProcessImage::default())
+        .expect("a child");
+    let thread = session.kernel.create_thread(child).expect("a thread");
+    let pid = child.as_u32();
+    let line = StatLine::read(&mut session, pid);
+    assert_eq!(line.int(20), 2, "num_threads");
+    assert_eq!(value(&status(&mut session, pid), "Threads"), "2");
+    session.advance(SEC);
+    let mut exit = FrameBuilder::new(nr::EXIT_GROUP, 1);
+    exit.arg(0, 0);
+    assert_eq!(
+        session.kernel.submit(thread, Slot::Sync, exit.build()),
+        SysOutcome::Exited
+    );
+    assert_eq!(StatLine::read(&mut session, pid).field(3), "Z");
+    let mut wait = FrameBuilder::new(nr::WAIT4, 1);
+    wait.arg(0, i64::from(pid)).output(1, 4).arg(2, 0);
+    assert_eq!(session.ret(&wait), i64::from(pid));
+    let parent = StatLine::read(&mut session, me);
+    assert_eq!(
+        parent.int(16) + parent.int(17),
+        200,
+        "cutime + cstime: two threads ran one second each"
+    );
+}
+
+#[test]
+fn stat_reports_memory_and_signal_masks() {
+    let mut session = Session::new();
+    let me = session.task.as_u32();
+    block_signals(&mut session, 1 << (sig::SIGUSR1 - 1));
+    ignore(&mut session.kernel, session.task, sig::SIGTERM);
+    catch(&mut session.kernel, session.task, sig::SIGINT, 0);
+    let line = StatLine::read(&mut session, me);
+    assert_eq!(line.0.len(), 52);
+    let vsize = line.int(23);
+    let rss_pages = line.int(24);
+    assert!(
+        rss_pages > 0 && vsize >= rss_pages * 4096,
+        "vsize {vsize} bytes holds rss {rss_pages} pages"
+    );
+    assert_eq!(
+        [line.int(31), line.int(32), line.int(33), line.int(34)],
+        [
+            0,
+            1 << (sig::SIGUSR1 - 1),
+            1 << (sig::SIGTERM - 1),
+            1 << (sig::SIGINT - 1)
+        ],
+        "signal, blocked, sigignore, sigcatch"
+    );
+}
+
+#[test]
+fn status_lists_the_fields_procps_and_node_read_in_linux_order() {
+    let mut session = Session::new();
+    let me = session.task.as_u32();
+    let usr1 = 1_u64 << (sig::SIGUSR1 - 1);
+    let usr2 = 1_u64 << (sig::SIGUSR2 - 1);
+    block_signals(&mut session, usr1 | usr2);
+    ignore(&mut session.kernel, session.task, sig::SIGTERM);
+    catch(&mut session.kernel, session.task, sig::SIGINT, 0);
+    kill(&mut session.kernel, session.task, me, sig::SIGUSR1);
+    tgkill(
+        &mut session.kernel,
+        session.task,
+        me,
+        session.task,
+        sig::SIGUSR2,
+    );
+    let lines = status(&mut session, me);
+    let keys: Vec<&str> = lines.iter().map(|(key, _)| key.as_str()).collect();
+    let required = [
+        "Name",
+        "Umask",
+        "State",
+        "Tgid",
+        "Ngid",
+        "Pid",
+        "PPid",
+        "TracerPid",
+        "Uid",
+        "Gid",
+        "FDSize",
+        "Groups",
+        "VmPeak",
+        "VmSize",
+        "VmRSS",
+        "Threads",
+        "SigQ",
+        "SigPnd",
+        "ShdPnd",
+        "SigBlk",
+        "SigIgn",
+        "SigCgt",
+        "CapInh",
+        "CapPrm",
+        "CapEff",
+        "CapBnd",
+        "CapAmb",
+        "NoNewPrivs",
+        "Seccomp",
+        "voluntary_ctxt_switches",
+        "nonvoluntary_ctxt_switches",
+    ];
+    let in_order: Vec<&str> = keys
+        .iter()
+        .copied()
+        .filter(|key| required.contains(key))
+        .collect();
+    assert_eq!(in_order, required, "{keys:?}");
+    let me_text = me.to_string();
+    let hex = |bits: u64| format!("{bits:016x}");
+    for (key, expected) in [
+        ("Name", "init".to_string()),
+        ("Umask", "0022".to_string()),
+        ("State", "R (running)".to_string()),
+        ("Tgid", me_text.clone()),
+        ("Pid", me_text),
+        ("PPid", "1".to_string()),
+        ("TracerPid", "0".to_string()),
+        ("Uid", "1000\t1000\t1000\t1000".to_string()),
+        ("Gid", "1000\t1000\t1000\t1000".to_string()),
+        ("FDSize", "64".to_string()),
+        ("Groups", "1000 ".to_string()),
+        ("Threads", "1".to_string()),
+        ("SigQ", format!("2/{}", u64::MAX)),
+        ("SigPnd", hex(usr2)),
+        ("ShdPnd", hex(usr1)),
+        ("SigBlk", hex(usr1 | usr2)),
+        ("SigIgn", hex(1 << (sig::SIGTERM - 1))),
+        ("SigCgt", hex(1 << (sig::SIGINT - 1))),
+        ("CapEff", hex(0)),
+        ("NoNewPrivs", "0".to_string()),
+        ("Seccomp", "0".to_string()),
+    ] {
+        assert_eq!(value(&lines, key), expected, "{key}");
+    }
+    let rss = value(&lines, "VmRSS");
+    assert_eq!(rss.len(), 11, "%8lu kB: {rss:?}");
+    assert!(rss.ends_with(" kB") && rss.trim_start().starts_with(|c: char| c.is_ascii_digit()));
+}
+
+#[test]
+fn status_reports_sleep_and_zombie_states_with_their_words() {
+    let mut session = Session::new();
+    let parent = Pid::from_raw(session.task.as_u32());
+    let child = session
+        .kernel
+        .create_process(parent, ProcessImage::default())
+        .expect("a child");
+    let pid = child.as_u32();
+    let read = empty_pipe_read(&mut session.kernel, child);
+    assert_eq!(
+        session.kernel.submit(child, Slot::Sync, read),
+        SysOutcome::Blocked
+    );
+    let lines = status(&mut session, pid);
+    assert_eq!(value(&lines, "State"), "S (sleeping)");
+    assert_eq!(value(&lines, "voluntary_ctxt_switches"), "1");
+    kill(&mut session.kernel, session.task, pid, sig::SIGKILL);
+    let lines = status(&mut session, pid);
+    assert_eq!(value(&lines, "State"), "Z (zombie)");
+    assert!(
+        lines.iter().all(|(key, _)| !key.starts_with("Vm")),
+        "a zombie has no memory to report"
+    );
+}
+
+#[test]
+fn environ_holds_the_environment_and_only_the_owner_reads_it() {
+    let mut session = Session::new();
+    let image = ProcessImage {
+        envp: vec![b"HOME=/home/user".to_vec(), b"TERM=xterm".to_vec()],
+        ..ProcessImage::default()
+    };
+    let child = session
+        .kernel
+        .create_process(Pid::INIT, image)
+        .expect("init exists");
+    assert_eq!(
+        session.read_file(&format!("/proc/{}/environ", child.as_u32())),
+        Ok(b"HOME=/home/user\0TERM=xterm\0".to_vec())
+    );
+    let names: Vec<String> = session
+        .list("/proc/self")
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect();
+    for name in ["environ", "mounts", "status", "stat", "cmdline"] {
+        assert!(names.contains(&name.to_string()), "{name} in {names:?}");
+    }
+    assert_eq!(
+        session.read_file("/proc/1/environ"),
+        Err(common::errno(system_core::abi::Errno::EACCES)),
+        "environ is 0400 and pid 1 is root's"
+    );
+}
+
+#[test]
+fn mounts_lists_the_mount_table_and_proc_mounts_links_to_it() {
+    let mut session = Session::new();
+    assert_eq!(
+        session.readlink("/proc/mounts"),
+        Ok(b"self/mounts".to_vec())
+    );
+    let mounts = text(&mut session, "/proc/mounts");
+    assert_eq!(mounts, text(&mut session, "/proc/self/mounts"));
+    let lines: Vec<&str> = mounts.lines().collect();
+    assert_eq!(
+        lines,
+        [
+            "rootfs / rootfs rw,relatime 0 0",
+            "tmpfs /tmp tmpfs rw,nosuid,nodev,relatime 0 0",
+            "devtmpfs /dev devtmpfs rw,nosuid,nodev,relatime 0 0",
+            "proc /proc proc rw,nosuid,nodev,noexec,relatime 0 0",
+        ],
+        "every mount in mount order, flags as statfs reports them"
+    );
+}
+
+#[test]
+fn loadavg_uptime_and_meminfo_parse_as_procps_reads_them() {
+    let mut session = Session::new();
+    let parent = Pid::from_raw(session.task.as_u32());
+    let sleeper = session
+        .kernel
+        .create_process(parent, ProcessImage::default())
+        .expect("a child");
+    let read = empty_pipe_read(&mut session.kernel, sleeper);
+    assert_eq!(
+        session.kernel.submit(sleeper, Slot::Sync, read),
+        SysOutcome::Blocked
+    );
+    let loadavg = text(&mut session, "/proc/loadavg");
+    let fields: Vec<&str> = loadavg.trim_end().split(' ').collect();
+    assert_eq!(fields.len(), 5, "{loadavg:?}");
+    for load in &fields[..3] {
+        let (whole, hundredths) = load.split_once('.').expect("two decimals");
+        assert!(
+            whole.parse::<u32>().is_ok() && hundredths.len() == 2,
+            "{load}"
+        );
+    }
+    assert_eq!(
+        fields[3], "1/2",
+        "the caller runs and the sleeper does not; in-kernel init has no thread"
+    );
+    assert_eq!(fields[4], sleeper.as_u32().to_string(), "the last pid used");
+
+    let meminfo = text(&mut session, "/proc/meminfo");
+    let keys: Vec<&str> = meminfo
+        .lines()
+        .map(|line| line.split_once(':').expect("key").0)
+        .collect();
+    for key in [
+        "MemTotal",
+        "MemFree",
+        "MemAvailable",
+        "Buffers",
+        "Cached",
+        "SwapTotal",
+        "SwapFree",
+    ] {
+        assert!(keys.contains(&key), "{key} in {keys:?}");
+    }
+    let total = format!("MemTotal:       {:>8} kB", TestHost::MEMORY / 1024);
+    assert!(meminfo.lines().any(|line| line == total), "{meminfo}");
+}
+
+#[test]
+fn cpuinfo_describes_each_processor_in_a_block() {
+    let mut session = Session::new();
+    let cpuinfo = text(&mut session, "/proc/cpuinfo");
+    let blocks: Vec<&str> = cpuinfo.split_terminator("\n\n").collect();
+    assert_eq!(
+        blocks.len(),
+        usize::try_from(TestHost::CPUS).expect("small")
+    );
+    for (index, block) in blocks.iter().enumerate() {
+        let keys: Vec<&str> = block
+            .lines()
+            .map(|line| line.split_once(": ").expect("key: value").0.trim_end())
+            .collect();
+        assert_eq!(keys[0], "processor");
+        assert!(keys.contains(&"model name"), "{block}");
+        assert!(keys.contains(&"Features"), "{block}");
+        assert!(
+            block.starts_with(&format!("processor\t: {index}\n")),
+            "{block}"
+        );
+    }
+}

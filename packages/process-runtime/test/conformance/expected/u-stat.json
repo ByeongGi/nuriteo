@@ -1,0 +1,125 @@
+{
+ "reference": "coreutils 9.1-1, dash 0.5.12-2, diffutils 1:3.8-4, findutils 4.9.0-4, grep 3.8-5, sed 4.9-1+deb12u1",
+ "cases": {
+  "format-basic": {
+   "hash": "47b54222cbdec465",
+   "stdout": "a.txt 17 644 -rw-r--r-- regular file 1\ndir 140 755 drwxr-xr-x directory 4\nlink 5 777 lrwxrwxrwx symbolic link 1\nbroken 7 777 lrwxrwxrwx symbolic link 1\nbin.dat 256 644 -rw-r--r-- regular file 1\nempty 0 644 -rw-r--r-- regular empty file 1\nscript.sh 30 755 -rwxr-xr-x regular file 1\nro 60 555 dr-xr-xr-x directory 2\nro/locked.txt 7 444 -r--r--r-- regular file 1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "format-ids": {
+   "hash": "3efac1c4df86d45c",
+   "stdout": "1000 1000\n1000 1000\n",
+   "stderr": "",
+   "status": 0
+  },
+  "format-times": {
+   "hash": "404dcae48ccfc238",
+   "stdout": "2024-01-02 03:04:05.000000000 +0000|1704164645\n2023-06-01 12:00:00.000000000 +0000|1685620800\n2025-03-03 04:05:06.000000000 +0000|1740974706\n2024-01-02 03:04:05.000000000 +0000|1704164645\n",
+   "stderr": "",
+   "status": 0
+  },
+  "format-atime": {
+   "hash": "b4741443a65eb250",
+   "stdout": "2024-01-02 03:04:05.000000000 +0000|1704164645\n2023-06-01 12:00:00.000000000 +0000|1685620800\n",
+   "stderr": "",
+   "status": 0
+  },
+  "format-quoted-name": {
+   "hash": "e9602ad2e38e1b69",
+   "stdout": "'a.txt'\n'link' -> 'a.txt'\n'dirlink' -> 'dir'\n'broken' -> 'nowhere'\n'space name.txt'\n",
+   "stderr": "",
+   "status": 0
+  },
+  "format-literal-and-percent": {
+   "hash": "564ecb0984a32f18",
+   "stdout": "size=17%a.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "format-unknown-directive": {
+   "hash": "37bd0be0651ba8de",
+   "stdout": "?-17\n",
+   "stderr": "",
+   "status": 0
+  },
+  "format-trailing-percent": {
+   "hash": "50de32913545f20c",
+   "stdout": "x%\n",
+   "stderr": "",
+   "status": 0
+  },
+  "format-escape-not-interpreted": {
+   "hash": "943acb8985be33e1",
+   "stdout": "a.txt\\t17\n",
+   "stderr": "",
+   "status": 0
+  },
+  "dereference": {
+   "hash": "8fd33a7f912d3d2b",
+   "stdout": "link regular file 17 644\ndirlink directory 140 755\n",
+   "stderr": "",
+   "status": 0
+  },
+  "dereference-broken": {
+   "hash": "8ecfbe2634982362",
+   "stdout": "status 1\n",
+   "stderr": "stat: cannot statx 'broken': No such file or directory\n",
+   "status": 0
+  },
+  "missing": {
+   "hash": "34a2fda2c9ba7d95",
+   "stdout": "status 1\n",
+   "stderr": "stat: cannot statx 'nope': No such file or directory\n",
+   "status": 0
+  },
+  "missing-format": {
+   "hash": "35d83b4d7eb4fe66",
+   "stdout": "17\n40\nstatus 1\n",
+   "stderr": "stat: cannot statx 'nope': No such file or directory\n",
+   "status": 0
+  },
+  "no-operand": {
+   "hash": "b47cee6cf59218d5",
+   "stdout": "status 1\n",
+   "stderr": "stat: missing operand\nTry 'stat --help' for more information.\n",
+   "status": 0
+  },
+  "dev-null-type": {
+   "hash": "b07c85764208f40a",
+   "stdout": "character special file\n",
+   "stderr": "",
+   "status": 0
+  },
+  "format-long-option": {
+   "hash": "081ec9387b98f4ef",
+   "stdout": "40 b.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "format-blocks": {
+   "hash": "7c8852571fb6d5e8",
+   "stdout": "8 512 17\n8 512 256\n0 512 0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "setuid-sticky": {
+   "hash": "549a316f1c259380",
+   "stdout": "4755 -rwsr-xr-x\n1777 drwxrwxrwt\n2755 drwxr-sr-x\n",
+   "stderr": "",
+   "status": 0
+  },
+  "format-type-modes": {
+   "hash": "2fc2b698cc590d9b",
+   "stdout": "0 ----------\n7777 -rwsrwsrwt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "bad-option": {
+   "hash": "9c573f931ba92108",
+   "stdout": "status 1\n",
+   "stderr": "stat: invalid option -- 'z'\nTry 'stat --help' for more information.\n",
+   "status": 0
+  }
+ }
+}

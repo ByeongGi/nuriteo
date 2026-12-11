@@ -4,20 +4,68 @@
  * kernel. Counts any request for a virtual module path that reaches it: the service worker
  * must answer all of them, so the count must stay 0.
  */
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import ts from "typescript";
 
+import { MODULE_PREFIXES as SERVED_PREFIXES } from "../../src/service-worker/endpoint.ts";
+
 const repoRoot = path.resolve(import.meta.dirname, "../../../..");
 const kernelWasm = path.join(repoRoot, "target/wasm32-unknown-unknown/release/kernel_wasm.wasm");
-const MODULE_PREFIXES = ["/__vfs/", "/__vfs-raw/", "/__node/", "/__vk_unresolved/"];
+const MODULE_PREFIXES: readonly string[] = SERVED_PREFIXES;
+/** The bundled process workers (scripts/build-worker.ts): they run guest code. */
+const PROCESS_WORKER = /^\/packages\/node-layer\/dist\/[\w-]*process-worker\.js$/;
+
+/**
+ * A process worker may load scripts only from the module service's paths (and `data:`, for
+ * `--input-type=module -e`), never the app's own: guest code there can call `import()` with any
+ * URL, through `eval` or `new Function` as well as directly. It may eval, as Node does.
+ */
+export function processWorkerCsp(origin: string): string {
+  return [
+    "default-src 'none'",
+    `script-src ${MODULE_PREFIXES.map((prefix) => `${origin}${prefix}`).join(" ")} data: 'unsafe-eval' 'wasm-unsafe-eval'`,
+    "connect-src 'self'"
+  ].join("; ");
+}
+
+/** Builds Node's lib table and the process worker bundles the page boots, once per server. */
+function buildNodeLayer(): void {
+  for (const script of ["build-lib.ts", "build-worker.ts"]) {
+    execFileSync(process.execPath, [path.join(repoRoot, "packages/node-layer/scripts", script)], { stdio: ["ignore", "ignore", "inherit"] });
+  }
+}
 const ISOLATION = { "Cross-Origin-Opener-Policy": "same-origin", "Cross-Origin-Embedder-Policy": "require-corp", "Cross-Origin-Resource-Policy": "same-origin" };
 const JS = "text/javascript; charset=utf-8";
 
 const PAGE = `<!doctype html><meta charset="utf-8"><title>module-loader</title><script type="module" src="/packages/module-loader/test/browser/page.ts"></script>`;
-const SERVICE_WORKER = `import { installModuleEndpoint } from "/packages/module-loader/src/service-worker/endpoint.ts";
-const endpoint = installModuleEndpoint(self);
+/**
+ * The test service worker. \`?cache=storage\` is the code-cache experiment: module responses are
+ * kept in CacheStorage and served from there with cacheable headers, as versioned immutable URLs
+ * would allow; nothing invalidates them, so only a test with an unchanging tree may use it.
+ */
+const SERVICE_WORKER = `import { createModuleEndpoint, isModulePath } from "/packages/module-loader/src/service-worker/endpoint.ts";
+const endpoint = createModuleEndpoint(self);
+const cached = new URL(self.location.href).searchParams.get("cache") === "storage";
+self.addEventListener("message", (event) => endpoint.handleMessage(event));
+self.addEventListener("fetch", (event) => {
+  const url = new URL(event.request.url);
+  if (url.origin !== self.location.origin || !isModulePath(url.pathname)) return;
+  if (!cached) return void endpoint.handleFetch(event);
+  event.respondWith((async () => {
+    const cache = await caches.open("vk-modules");
+    const hit = await cache.match(event.request);
+    if (hit !== undefined) return hit;
+    const fresh = await endpoint.respond(url);
+    const headers = new Headers(fresh.headers);
+    headers.set("Cache-Control", "public, max-age=31536000, immutable");
+    const response = new Response(await fresh.arrayBuffer(), { status: fresh.status, headers });
+    if (fresh.status === 200) await cache.put(event.request, response.clone());
+    return response;
+  })());
+});
 self.__vkId = Math.random().toString(36).slice(2, 8);
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
@@ -64,6 +112,7 @@ function transpile(file: string): string {
 export type TestServer = { readonly url: string; readonly moduleRequests: () => number; close(): Promise<void> };
 
 export async function startServer(): Promise<TestServer> {
+  buildNodeLayer();
   let moduleRequests = 0;
   const server = http.createServer((request, response) => {
     const url = new URL(request.url ?? "/", "http://127.0.0.1");
@@ -83,7 +132,9 @@ export async function startServer(): Promise<TestServer> {
     const file = path.join(repoRoot, decodeURIComponent(url.pathname));
     if (!file.startsWith(`${repoRoot}/packages/`) || !fs.existsSync(file)) return send(404, "text/plain", "not found");
     if (file.endsWith(".ts")) return send(200, JS, transpile(file));
-    send(200, file.endsWith(".js") || file.endsWith(".mjs") ? JS : "application/octet-stream", fs.readFileSync(file));
+    if (PROCESS_WORKER.test(url.pathname)) return send(200, JS, fs.readFileSync(file), { "Content-Security-Policy": processWorkerCsp(`http://${request.headers.host ?? ""}`) });
+    const type = file.endsWith(".js") || file.endsWith(".mjs") ? JS : file.endsWith(".wasm") ? "application/wasm" : "application/octet-stream";
+    send(200, type, fs.readFileSync(file));
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const address = server.address();

@@ -19,11 +19,11 @@ function locals(count: number, firstLocal: number): string {
  * `module.exports`, and each name the lexer found is the property's value after the file ran
  * (undefined when it is not an own property). The file runs through the shared `require`.
  */
-export function commonJsFacade(path: string, names: readonly string[]): string {
+export function commonJsFacade(path: string, names: readonly string[], prelink: string | null): string {
   const named = names.filter((name) => name !== "default" && name !== "module.exports");
   const bindings = named.length === 0 ? "" : `,${locals(named.length, 0)}`;
   const exported = named.length === 0 ? "" : `,${exportList(named, 0)}`;
-  return `const[__vk_m${bindings}]=__vk_rt.commonJsNamespace(${JSON.stringify(path)},${JSON.stringify(named)});export{__vk_m as default,__vk_m as "module.exports"${exported}};\n`;
+  return `${prelink === null ? "" : `import${JSON.stringify(prelink)};`}const[__vk_m${bindings}]=__vk_rt.commonJsNamespace(${JSON.stringify(path)},${JSON.stringify(named)});export{__vk_m as default,__vk_m as "module.exports"${exported}};\n`;
 }
 
 /** A built-in module: `default` is the module object and every key Node 24 lists is a named export. */
@@ -53,6 +53,16 @@ export function wasmFacade(rawUrl: string, imports: readonly { readonly module: 
     lines.push(`const[${locals(exportNames.length, 0)}]=[${values}].map((v)=>v instanceof WebAssembly.Global?v.value:v);export{${exportList(exportNames, 0)}};`);
   }
   return `${lines.join("\n")}\n`;
+}
+
+/**
+ * Imports each listed module before the module that imports this one runs. A failure is
+ * ignored: Node would only meet it if and when the `require` that names the module runs. The
+ * imports count as pending loads: the importer's linked marker runs before they finish, and
+ * without them the process would find its loop empty and its entry unsettled.
+ */
+export function prelinkModule(urls: readonly string[]): string {
+  return `await __vk_rt.loading(Promise.allSettled(${JSON.stringify(urls)}.map((u)=>import(u))));\n`;
 }
 
 /**

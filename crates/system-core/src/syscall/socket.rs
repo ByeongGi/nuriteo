@@ -250,9 +250,9 @@ impl Cx<'_> {
                 let perm = 0o777 & !self.proc().umask.bits();
                 let now = self.now();
                 let cred = self.cred();
-                let inode = self
-                    .vfs
-                    .create(dir, name.to_vec(), NodeKind::Socket, perm, cred, now);
+                let inode =
+                    self.vfs
+                        .create(dir, name.to_vec(), NodeKind::Socket, perm, cred, now)?;
                 self.net.bind_unix_path(inode, sock);
                 let mut s = sock.borrow_mut();
                 s.path_inode = Some(inode);

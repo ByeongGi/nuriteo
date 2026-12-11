@@ -170,6 +170,8 @@ pub enum Error {
     NameTooLong,
     /// `EPERM`: hard link to a directory.
     NotPermitted,
+    /// `ENOSPC`: memory or the device ran out of room for file bytes.
+    NoSpace,
     /// The device failed.
     Device(DeviceError),
     /// Stored bytes inside the committed region fail a check.
@@ -196,6 +198,7 @@ impl std::fmt::Display for Error {
             Self::Invalid => f.write_str("invalid argument"),
             Self::NameTooLong => f.write_str("file name too long"),
             Self::NotPermitted => f.write_str("operation not permitted"),
+            Self::NoSpace => f.write_str("no space left on device"),
             Self::Device(err) => write!(f, "storage device failed: {err}"),
             Self::Corrupt(what) => write!(f, "storage is corrupt: {what}"),
             Self::Version {
@@ -216,6 +219,28 @@ impl From<DeviceError> for Error {
     fn from(err: DeviceError) -> Self {
         Self::Device(err)
     }
+}
+
+/// Bytes and inodes a filesystem holds, as `statfs` reports them.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Usage {
+    /// Bytes of regular files and symlinks, holes included.
+    pub bytes: u64,
+    /// Inodes, unlinked ones still held included.
+    pub inodes: u64,
+}
+
+/// What one [`FileStore::maintain`] did.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Maintenance {
+    /// A commit ran.
+    pub committed: bool,
+    /// A checkpoint ran.
+    pub checkpointed: bool,
+    /// This many packs were compacted.
+    pub compacted: usize,
+    /// Another call has work to do: more packs passed the compaction threshold.
+    pub more: bool,
 }
 
 /// The inode-level filesystem the kernel's VFS drives. Path walking, permissions, open file
@@ -247,6 +272,13 @@ pub trait FileStore {
     /// [`Error::NotFound`] or [`Error::NotDir`].
     fn read_dir(&self, dir: Ino, after: Option<&[u8]>, max: usize) -> Result<Vec<DirEntry>, Error>;
 
+    /// Every entry naming `ino`, as `(directory, name)` in directory then name order; none for
+    /// the root or an inode no entry names.
+    ///
+    /// # Errors
+    /// [`Error::NotFound`].
+    fn links(&self, ino: Ino) -> Result<Vec<(Ino, Vec<u8>)>, Error>;
+
     /// Returns a symlink's target.
     ///
     /// # Errors
@@ -265,26 +297,42 @@ pub trait FileStore {
         now: Timespec,
     ) -> Result<Ino, Error>;
 
+    /// Makes an unnamed regular file on `dir`'s filesystem, as `O_TMPFILE` does: `nlink` zero,
+    /// held once by the caller, who drops that hold with [`FileStore::release`]. Unless
+    /// [`FileStore::link`] names it first, its last release frees it, and a reopened store never
+    /// holds it. `linkable` false refuses that link, as `O_EXCL` asks.
+    ///
+    /// # Errors
+    /// [`Error::NotFound`], [`Error::NotDir`], or [`Error::Invalid`] for a non-regular `node`.
+    fn tmpfile(
+        &mut self,
+        dir: Ino,
+        node: NewInode,
+        linkable: bool,
+        now: Timespec,
+    ) -> Result<Ino, Error>;
+
     /// Adds a hard link `name` in `parent` to the non-directory `ino`.
     ///
     /// # Errors
-    /// [`Error::NotPermitted`] for a directory, [`Error::NotFound`] for an unlinked inode,
-    /// [`Error::Exists`].
+    /// [`Error::NotPermitted`] for a directory, [`Error::NotFound`] for an unlinked inode other
+    /// than a linkable [`FileStore::tmpfile`], [`Error::Exists`].
     fn link(&mut self, parent: Ino, name: &[u8], ino: Ino, now: Timespec) -> Result<(), Error>;
 
-    /// Removes the non-directory entry `name`.
+    /// Removes the non-directory entry `name`; returns the inodes that freed.
     ///
     /// # Errors
     /// [`Error::NotFound`], [`Error::IsDir`].
-    fn unlink(&mut self, parent: Ino, name: &[u8], now: Timespec) -> Result<(), Error>;
+    fn unlink(&mut self, parent: Ino, name: &[u8], now: Timespec) -> Result<Vec<Ino>, Error>;
 
-    /// Removes the empty directory `name`.
+    /// Removes the empty directory `name`; returns the inodes that freed.
     ///
     /// # Errors
     /// [`Error::NotFound`], [`Error::NotDir`], [`Error::NotEmpty`].
-    fn rmdir(&mut self, parent: Ino, name: &[u8], now: Timespec) -> Result<(), Error>;
+    fn rmdir(&mut self, parent: Ino, name: &[u8], now: Timespec) -> Result<Vec<Ino>, Error>;
 
-    /// Moves or swaps an entry in one step, with `renameat2` rules.
+    /// Moves or swaps an entry in one step, with `renameat2` rules; returns the inodes that
+    /// freed: a replaced target no one holds.
     ///
     /// # Errors
     /// [`Error::NotFound`], [`Error::Exists`], [`Error::IsDir`], [`Error::NotDir`],
@@ -297,7 +345,7 @@ pub trait FileStore {
         to_name: &[u8],
         mode: RenameMode,
         now: Timespec,
-    ) -> Result<(), Error>;
+    ) -> Result<Vec<Ino>, Error>;
 
     /// Changes attributes and sets `ctime` to `now`.
     ///
@@ -330,15 +378,33 @@ pub trait FileStore {
     /// [`Error::NotFound`].
     fn retain(&mut self, ino: Ino) -> Result<(), Error>;
 
-    /// Drops one [`FileStore::retain`]; frees the inode once no entry and no holder remain.
+    /// Drops one [`FileStore::retain`]; frees the inode once no entry and no holder remain, and
+    /// a freed removed directory releases the parent its `..` held. Returns the inodes that freed.
     ///
     /// # Errors
     /// [`Error::NotFound`].
-    fn release(&mut self, ino: Ino) -> Result<(), Error>;
+    fn release(&mut self, ino: Ino) -> Result<Vec<Ino>, Error>;
+
+    /// Bytes and inodes held now.
+    fn usage(&self) -> Usage;
 
     /// Makes every change so far durable (`fsync`, `syncfs`, exit).
     ///
     /// # Errors
     /// Storage errors.
     fn commit(&mut self) -> Result<(), Error>;
+
+    /// Whether some change is not yet durable.
+    fn dirty(&self) -> bool {
+        false
+    }
+
+    /// Commits, then runs at most one bounded step of upkeep: a checkpoint once the journal
+    /// passed its threshold, else the compaction of one pack.
+    ///
+    /// # Errors
+    /// Storage errors.
+    fn maintain(&mut self) -> Result<Maintenance, Error> {
+        Ok(Maintenance::default())
+    }
 }

@@ -71,6 +71,9 @@ const header = `${notice}
 //   range throws RangeError.
 // - u8[N] struct fields are fixed C strings and decode to string up to the first NUL, except
 //   fields the table marks "encoding": "bytes" (termios c_cc), which decode to Uint8Array.
+// - Names are bytes, and a name that is not UTF-8 decodes to a string with U+FFFD in it: a
+//   trailing name such as d_name also decodes to <name>_bytes, and a call that returns a C
+//   string (getcwd) has a <name>_bytes twin that returns it as bytes without the NUL.
 // - An output the kernel writes only "when ret > 0" decodes to null otherwise.
 // - Scalar arguments and return values are numbers; the transport rejects unsafe integers.
 // - exit and exit_group return never: the kernel ends the process and sends no reply.
@@ -115,8 +118,20 @@ function scalar(type: string): (typeof scalarReaders)[string] {
   return reader;
 }
 
-function fieldDecode(field: Field): { readonly type: string; readonly value: string; readonly usesView: boolean } {
-  if (field.type === "bytes") return { type: "string", value: `cstr(bytes.subarray(${field.offset}))`, usesView: false };
+type Decoded = { readonly name: string; readonly type: string; readonly value: string; readonly usesView: boolean };
+
+function fieldDecode(field: Field): Decoded[] {
+  if (field.type === "bytes") {
+    const tail = `bytes.subarray(${field.offset})`;
+    return [
+      { name: field.name, type: "string", value: `cstr(${tail})`, usesView: false },
+      { name: `${field.name}_bytes`, type: "Uint8Array", value: `cbytes(${tail})`, usesView: false }
+    ];
+  }
+  return [{ name: field.name, ...scalarFieldDecode(field) }];
+}
+
+function scalarFieldDecode(field: Field): { readonly type: string; readonly value: string; readonly usesView: boolean } {
   const array = /^(\w+)\[(\d+)\]$/.exec(field.type);
   if (array === null) {
     const reader = scalar(field.type);
@@ -141,12 +156,12 @@ function structTs(name: string, layout: Struct, encodable: boolean): string {
   const typeName = pascal(name);
   const tail = layout.fields.find((field) => field.type === "bytes");
   const size = tail ? tail.offset : layout.size;
-  const decoded = layout.fields.map((field) => ({ field, ...fieldDecode(field) }));
-  const type = decoded.map(({ field, type: fieldType }) => `  readonly ${field.name}: ${fieldType};`).join("\n");
+  const decoded = layout.fields.flatMap(fieldDecode);
+  const type = decoded.map((entry) => `  readonly ${entry.name}: ${entry.type};`).join("\n");
   const view = decoded.some((entry) => entry.usesView) ? "    const view = fields(bytes);\n" : "";
   const decode = `  decode(bytes) {
 ${view}    return {
-${decoded.map(({ field, value }) => `      ${field.name}: ${value}`).join(",\n")}
+${decoded.map((entry) => `      ${entry.name}: ${entry.value}`).join(",\n")}
     };
   }`;
   let encode = "";
@@ -437,6 +452,8 @@ function planBytes(call: Call, arg: Arg, outputs: Output[]): Plan {
       output = { name, type: "Uint8Array", decode: (index) => ({ value: bytes(index) }), consumesRet: true };
     } else if (records === "cstr") {
       output = { name, type: "string", decode: (index) => ({ value: `cstr(${bytes(index)})` }), consumesRet: true };
+    } else if (records === "cbytes") {
+      output = { name, type: "Uint8Array", decode: (index) => ({ value: `cbytes(${bytes(index)})` }), consumesRet: true };
     } else {
       const kind = recordKinds[records];
       if (kind === undefined) throw new Error(`${call.name}.${name}: unknown records ${records}`);
@@ -710,6 +727,13 @@ export function spawnBlock(block: SpawnBlock): Uint8Array {
 }`;
 }
 
+/** The call, then for a call that returns a C string, its `_bytes` twin returning the raw bytes. */
+function withBytesTwin(call: Call): Call[] {
+  if (call.args?.some((arg) => arg.records === "cstr") !== true) return [call];
+  const args = call.args?.map((arg) => (arg.records === "cstr" ? { ...arg, records: "cbytes" } : arg));
+  return [call, { ...call, name: `${call.name}_bytes`, args }];
+}
+
 export function sysTs(table: Table): string {
   const implemented = table.syscalls.filter((call) => call.status === "implemented");
   const sent = sentStructs(table);
@@ -724,7 +748,7 @@ export function sysTs(table: Table): string {
       return `const ${pascal(kind.struct)}Offsets = { ${kind.length}: ${field.offset} } as const;`;
     })
     .join("\n");
-  const calls = implemented.map((call) => callTs(call, planArgs(call)));
+  const calls = implemented.flatMap(withBytesTwin).map((call) => callTs(call, planArgs(call)));
   return `${header}
 
 import type { FrameArg } from "../kernel-channel/frame.ts";
@@ -732,6 +756,7 @@ import { inout, input, iovecIn, iovecOut, output } from "../kernel-channel/frame
 import type { CallSpec, Path, StructCodec, StructDecoder } from "./runtime.ts";
 import {
   advanceBytes,
+  cbytes,
   concat,
   cstr,
   cstring,

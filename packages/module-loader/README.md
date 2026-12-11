@@ -7,9 +7,10 @@ Module resolution and loading for guest JavaScript in the browser kernel. The br
 | Part | Runs in | File | Reaches the kernel through |
 |---|---|---|---|
 | `Resolver` | any thread | `src/resolver/resolver.ts` | an `AsyncFs` or `SyncFs` it is handed |
-| `ModuleHost` (kernel-side helper) | main thread or kernel worker | `src/helper/module-host.ts` | `asyncKernelFs(asyncSys(...))` |
+| `ModuleHost` (kernel-side helper) | its own worker, one per page (`src/helper/helper-worker.ts`) | `src/helper/module-host.ts` | `asyncKernelFs(asyncSys(...))` on a kernel channel of its own |
+| `startModuleService` | the page | `src/helper/service.ts` | registers the service worker, starts the helper worker, grants ports |
 | service-worker endpoint | the app's service worker | `src/service-worker/endpoint.ts` | a `MessagePort` to the helper |
-| `connectServiceWorker` | a window that owns the helper | `src/helper/bridge.ts` | `navigator.serviceWorker` |
+| `connectServiceWorker` | the page | `src/helper/bridge.ts` | `navigator.serviceWorker` |
 | `EsmRuntime` | each guest process worker | `src/runtime/runtime.ts` | `syncKernelFs(syncSys(...))` |
 | contract with the CommonJS loader | each guest process worker | `src/runtime/contract.ts` | none |
 
@@ -23,6 +24,10 @@ A guest worker calls `import("/__vfs/<realpath>")`. The service worker forwards 
 | `/__vfs-raw/<realpath>` | the file's bytes, for `WebAssembly.instantiateStreaming` and `import source` |
 | `/__node/<name>.js` | a built-in module's facade |
 | `/__vk_unresolved/<code>.js?f=<failure>` | a module that fails to link with the failure it carries |
+| `/__vk_prelink/m.js?u=<urls>` | imports each listed ES module, ignoring failures (require(esm), below) |
+| `/__vk_prelink/linked.js` | calls `__vk_rt.linked()`: the first graph that reaches it is linked |
+
+A process worker is one bundle (`packages/node-layer/scripts/build-worker.ts`) served with a CSP whose `script-src` lists only these paths (with the origin), `data:`, `'unsafe-eval'` and `'wasm-unsafe-eval'`; see `processWorkerCsp` in `test/browser/server.ts`.
 
 Every response has `Cross-Origin-Embedder-Policy: require-corp`, `Cross-Origin-Resource-Policy: same-origin` and `Cache-Control: no-store`. None of these paths reach the network; a missing helper answers 503.
 
@@ -37,7 +42,7 @@ Line numbers never move. Only static import lines change width.
 5. `import(` becomes `__vkd_(`, which resolves at call time in the worker, as Node does.
 6. `import.meta` becomes `__vk_meta()`: `url`, `filename`, `dirname`, `resolve` and `main`.
 7. A leading `#!` becomes `//`.
-8. Two lines are appended: hoisted helpers, a self import that registers the namespace for `require(esm)` (with the request's query, so it is the same instance), and `//# sourceURL=file://<realpath>`.
+8. Two lines are appended: hoisted helpers, a prelink import when the file reaches ES modules through literal `require` calls, the linked marker, a self import that registers the namespace for `require(esm)` (with the request's query, so it is the same instance), and `//# sourceURL=file://<realpath>`.
 9. A CommonJS file is served as a facade: `default` and `"module.exports"` are `module.exports`, and each name `cjs-module-lexer` finds, following re-exports, is the property's value after the file runs through the shared `require`.
 10. A built-in is served as a facade whose names come from `src/builtins/generated.ts`, written by `scripts/generate-builtins.ts` from Node v24.17.0.
 11. A `.wasm` file is instantiated as Node 24 instantiates it for `import`: each import module is linked as an ES module and each export is a named export.
@@ -86,7 +91,8 @@ The replacement has to be on disk. An environment has three ways to put it there
 `src/runtime/contract.ts` defines both directions. There is one module instance per realpath per worker.
 
 - An `import` of a CommonJS or JSON file calls `CommonJsLoader.requireFile(filename)`, which must use `Module._cache`.
-- A `require` of an ES module calls `EsmLoader.requireModule(filename, parent)`. It returns the namespace, Node's `__esModule` interop object when the module has a default export, or the `"module.exports"` export when there is one.
+- A `require` of an ES module goes through Node's own `loadESMFromCJS`, which gets the namespace from `EsmLoader.requireNamespace`; Node's `__esModule` interop object comes from `EsmLoader.requireModule`.
+- Only a module evaluated before the requiring code ran can be returned. The helper preloads every ES module a served module reaches through literal `require("...")` calls, directly, through an alias (`__require`, `module.require`) or through the CommonJS files it requires: a prelink module imports them before the importer runs. Side effects therefore run earlier than in Node, and a require that never runs still loads its module.
 - `import()` inside CommonJS code calls `EsmLoader.importModule(specifier, parent)`.
 - `Module._resolveFilename` calls `EsmLoader.resolve({ mode: "require" })`, so both loaders resolve, and substitute, the same way.
 
@@ -94,7 +100,7 @@ The replacement has to be on disk. An environment has three ways to put it there
 
 | Behavior | Node 24 | Here | Why |
 |---|---|---|---|
-| `require()` of an ES module this worker has not imported | loads it synchronously | throws `ERR_VK_REQUIRE_ESM_NOT_LOADED` | the browser links modules asynchronously; a worker cannot wait for its own module loader |
+| `require()` of an ES module no literal `require` named and nothing imported first | loads it synchronously | throws `ERR_VK_REQUIRE_ESM_NOT_LOADED`, naming `--import <file>` as the fix | the browser links modules asynchronously; a worker cannot wait for its own module loader |
 | `require()` of an ES module during its own evaluation | `ERR_REQUIRE_CYCLE_MODULE` | `ERR_VK_REQUIRE_ESM_NOT_LOADED` | a namespace is registered when its module finishes evaluating |
 | `require()` of an ES module with top-level await | `ERR_REQUIRE_ASYNC_MODULE` | returns the namespace once evaluated | the lexer does not report top-level await |
 | link error for a missing named export | names the specifier as written (`'./a.js'`) | names the virtual URL (`'/__vfs/…/a.js'`) | the browser reports the rewritten specifier |
@@ -109,8 +115,10 @@ The replacement has to be on disk. An environment has three ways to put it there
 |---|---|
 | `pnpm test:module-loader` | resolver against host Node on a fixture tree, substitutions, transforms, runtime |
 | `pnpm test:module-loader-kernel` | the same fixture pairs over the wasm kernel's filesystem (needs `pnpm build:kernel-wasm`) |
-| `pnpm test:module-loader-browser` | semantics in Chrome against host Node, edits, `?t=` versions, service-worker restarts |
-| `pnpm test:module-loader-vite` | Vite 8's Node entry through the kernel; set `VK_VITE_PROJECT` to a project with `node_modules` |
+| `pnpm test:module-loader-browser` | semantics in real `node` processes in Chrome against host Node, edits, `?t=` versions, service-worker restarts |
+| `pnpm test:node-esm-chrome` | ES module scenarios, ESM-only packages and prettier's CLI against host Node; the process worker's CSP |
+| `pnpm bench:node-startup` | `node` start-up cold and warm, helper in its worker or on the page; `CODE_CACHE=1` compares CacheStorage-served modules |
+| `pnpm test:module-loader-vite` | `vite --version` and `vite build` as `node` processes; each succeeds or stops at a named missing unit. Set `VK_VITE_PROJECT` to a project with `vite` and `@rolldown/binding-wasm32-wasi` installed |
 | `pnpm bench:module-loader` | cold and warm link time for Vite and a 1,001-module graph |
 | `node packages/module-loader/test/resolver/differential.ts <project>...` | the resolver against host Node on every import harvested from real `node_modules` trees |
 

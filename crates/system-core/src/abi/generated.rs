@@ -743,7 +743,7 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::READLINKAT => ("readlinkat", Status::Implemented, false),
         nr::NEWFSTATAT => ("newfstatat", Status::Implemented, false),
         nr::FSTAT => ("fstat", Status::Implemented, false),
-        nr::SYNC => ("sync", Status::Enosys, false),
+        nr::SYNC => ("sync", Status::Implemented, false),
         nr::FSYNC => ("fsync", Status::Implemented, false),
         nr::FDATASYNC => ("fdatasync", Status::Implemented, false),
         nr::SYNC_FILE_RANGE => ("sync_file_range", Status::Enosys, false),
@@ -815,12 +815,12 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::GETRESGID => ("getresgid", Status::Enosys, false),
         nr::SETFSUID => ("setfsuid", Status::Enosys, false),
         nr::SETFSGID => ("setfsgid", Status::Enosys, false),
-        nr::TIMES => ("times", Status::Enosys, false),
+        nr::TIMES => ("times", Status::Implemented, false),
         nr::SETPGID => ("setpgid", Status::Implemented, false),
         nr::GETPGID => ("getpgid", Status::Implemented, false),
         nr::GETSID => ("getsid", Status::Implemented, false),
         nr::SETSID => ("setsid", Status::Implemented, false),
-        nr::GETGROUPS => ("getgroups", Status::Enosys, false),
+        nr::GETGROUPS => ("getgroups", Status::Implemented, false),
         nr::SETGROUPS => ("setgroups", Status::Enosys, false),
         nr::UNAME => ("uname", Status::Implemented, false),
         nr::SETHOSTNAME => ("sethostname", Status::Enosys, false),
@@ -913,7 +913,7 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::NAME_TO_HANDLE_AT => ("name_to_handle_at", Status::Enosys, false),
         nr::OPEN_BY_HANDLE_AT => ("open_by_handle_at", Status::Enosys, false),
         nr::CLOCK_ADJTIME => ("clock_adjtime", Status::Enosys, false),
-        nr::SYNCFS => ("syncfs", Status::Enosys, false),
+        nr::SYNCFS => ("syncfs", Status::Implemented, false),
         nr::SETNS => ("setns", Status::NotPlanned, false),
         nr::SENDMMSG => ("sendmmsg", Status::Enosys, false),
         nr::PROCESS_VM_READV => ("process_vm_readv", Status::Enosys, false),
@@ -4482,6 +4482,96 @@ impl NuriteoFutexWord {
     }
 }
 
+/// aarch64 Linux `tms` with padding omitted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct Tms {
+    /// `tms_utime` field.
+    pub tms_utime: i64,
+    /// `tms_stime` field.
+    pub tms_stime: i64,
+    /// `tms_cutime` field.
+    pub tms_cutime: i64,
+    /// `tms_cstime` field.
+    pub tms_cstime: i64,
+}
+
+impl Tms {
+    /// Byte size of the encoded struct.
+    pub const SIZE: usize = 32;
+    /// Byte offset of `tms_utime`.
+    pub const OFFSET_TMS_UTIME: usize = 0;
+    /// Byte offset of `tms_stime`.
+    pub const OFFSET_TMS_STIME: usize = 8;
+    /// Byte offset of `tms_cutime`.
+    pub const OFFSET_TMS_CUTIME: usize = 16;
+    /// Byte offset of `tms_cstime`.
+    pub const OFFSET_TMS_CSTIME: usize = 24;
+
+    /// Writes the struct into the first `SIZE` bytes of `out`, zeroing padding.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `out` is shorter than `SIZE`.
+    pub fn encode(&self, out: &mut [u8]) {
+        out[..Self::SIZE].fill(0);
+        out[0..8].copy_from_slice(&self.tms_utime.to_le_bytes());
+        out[8..16].copy_from_slice(&self.tms_stime.to_le_bytes());
+        out[16..24].copy_from_slice(&self.tms_cutime.to_le_bytes());
+        out[24..32].copy_from_slice(&self.tms_cstime.to_le_bytes());
+    }
+
+    /// Reads the struct from the first `SIZE` bytes of `bytes`.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `bytes` is shorter than `SIZE`.
+    #[must_use]
+    pub fn decode(bytes: &[u8]) -> Self {
+        Self {
+            tms_utime: i64::from_le_bytes(field(bytes, 0)),
+            tms_stime: i64::from_le_bytes(field(bytes, 8)),
+            tms_cutime: i64::from_le_bytes(field(bytes, 16)),
+            tms_cstime: i64::from_le_bytes(field(bytes, 24)),
+        }
+    }
+}
+
+/// aarch64 Linux `gid` with padding omitted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct Gid {
+    /// `gid` field.
+    pub gid: u32,
+}
+
+impl Gid {
+    /// Byte size of the encoded struct.
+    pub const SIZE: usize = 4;
+    /// Byte offset of `gid`.
+    pub const OFFSET_GID: usize = 0;
+
+    /// Writes the struct into the first `SIZE` bytes of `out`, zeroing padding.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `out` is shorter than `SIZE`.
+    pub fn encode(&self, out: &mut [u8]) {
+        out[..Self::SIZE].fill(0);
+        out[0..4].copy_from_slice(&self.gid.to_le_bytes());
+    }
+
+    /// Reads the struct from the first `SIZE` bytes of `bytes`.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `bytes` is shorter than `SIZE`.
+    #[must_use]
+    pub fn decode(bytes: &[u8]) -> Self {
+        Self {
+            gid: u32::from_le_bytes(field(bytes, 0)),
+        }
+    }
+}
+
 fn field<const N: usize>(bytes: &[u8], offset: usize) -> [u8; N] {
     let mut out = [0; N];
     out.copy_from_slice(&bytes[offset..offset + N]);
@@ -5140,6 +5230,13 @@ pub struct RtSigtimedwaitArgs<'f> {
     pub sigsetsize: u32,
 }
 
+/// Arguments of `times`.
+#[derive(Debug)]
+pub struct TimesArgs<'f> {
+    /// `buf` argument.
+    pub buf: Option<&'f mut [u8]>,
+}
+
 /// Arguments of `setpgid`.
 #[derive(Debug)]
 pub struct SetpgidArgs {
@@ -5161,6 +5258,15 @@ pub struct GetpgidArgs {
 pub struct GetsidArgs {
     /// `pid` argument.
     pub pid: i32,
+}
+
+/// Arguments of `getgroups`.
+#[derive(Debug)]
+pub struct GetgroupsArgs<'f> {
+    /// `size` argument.
+    pub size: i32,
+    /// `list` argument.
+    pub list: &'f mut [u8],
 }
 
 /// Arguments of `uname`.
@@ -5407,6 +5513,13 @@ pub struct Prlimit64Args<'f> {
     pub new_limit: Option<Rlimit>,
     /// `old_limit` argument.
     pub old_limit: Option<&'f mut [u8]>,
+}
+
+/// Arguments of `syncfs`.
+#[derive(Debug)]
+pub struct SyncfsArgs {
+    /// `fd` argument.
+    pub fd: Fd,
 }
 
 /// Arguments of `renameat2`.
@@ -5669,6 +5782,8 @@ pub enum Syscall<'f> {
     Newfstatat(NewfstatatArgs<'f>),
     /// `fstat` (80).
     Fstat(FstatArgs<'f>),
+    /// `sync` (81).
+    Sync,
     /// `fsync` (82).
     Fsync(FsyncArgs),
     /// `fdatasync` (83).
@@ -5713,6 +5828,8 @@ pub enum Syscall<'f> {
     RtSigpending(RtSigpendingArgs<'f>),
     /// `rt_sigtimedwait` (137).
     RtSigtimedwait(RtSigtimedwaitArgs<'f>),
+    /// `times` (153).
+    Times(TimesArgs<'f>),
     /// `setpgid` (154).
     Setpgid(SetpgidArgs),
     /// `getpgid` (155).
@@ -5721,6 +5838,8 @@ pub enum Syscall<'f> {
     Getsid(GetsidArgs),
     /// `setsid` (157).
     Setsid,
+    /// `getgroups` (158).
+    Getgroups(GetgroupsArgs<'f>),
     /// `uname` (160).
     Uname(UnameArgs<'f>),
     /// `getrlimit` (163).
@@ -5783,6 +5902,8 @@ pub enum Syscall<'f> {
     Wait4(Wait4Args<'f>),
     /// `prlimit64` (261).
     Prlimit64(Prlimit64Args<'f>),
+    /// `syncfs` (267).
+    Syncfs(SyncfsArgs),
     /// `renameat2` (276).
     Renameat2(Renameat2Args<'f>),
     /// `getrandom` (278).
@@ -5853,6 +5974,7 @@ impl Syscall<'_> {
             Self::Readlinkat(_) => nr::READLINKAT,
             Self::Newfstatat(_) => nr::NEWFSTATAT,
             Self::Fstat(_) => nr::FSTAT,
+            Self::Sync => nr::SYNC,
             Self::Fsync(_) => nr::FSYNC,
             Self::Fdatasync(_) => nr::FDATASYNC,
             Self::Utimensat(_) => nr::UTIMENSAT,
@@ -5875,10 +5997,12 @@ impl Syscall<'_> {
             Self::RtSigprocmask(_) => nr::RT_SIGPROCMASK,
             Self::RtSigpending(_) => nr::RT_SIGPENDING,
             Self::RtSigtimedwait(_) => nr::RT_SIGTIMEDWAIT,
+            Self::Times(_) => nr::TIMES,
             Self::Setpgid(_) => nr::SETPGID,
             Self::Getpgid(_) => nr::GETPGID,
             Self::Getsid(_) => nr::GETSID,
             Self::Setsid => nr::SETSID,
+            Self::Getgroups(_) => nr::GETGROUPS,
             Self::Uname(_) => nr::UNAME,
             Self::Getrlimit(_) => nr::GETRLIMIT,
             Self::Setrlimit(_) => nr::SETRLIMIT,
@@ -5910,6 +6034,7 @@ impl Syscall<'_> {
             Self::Accept4(_) => nr::ACCEPT4,
             Self::Wait4(_) => nr::WAIT4,
             Self::Prlimit64(_) => nr::PRLIMIT64,
+            Self::Syncfs(_) => nr::SYNCFS,
             Self::Renameat2(_) => nr::RENAMEAT2,
             Self::Getrandom(_) => nr::GETRANDOM,
             Self::Statx(_) => nr::STATX,
@@ -6153,6 +6278,7 @@ pub(super) fn decode_args<'f>(
             fd: Fd::from_raw(a[0]),
             statbuf: r.output(a[1], Stat::SIZE as u64)?,
         }),
+        nr::SYNC => Syscall::Sync,
         nr::FSYNC => Syscall::Fsync(FsyncArgs {
             fd: Fd::from_raw(a[0]),
         }),
@@ -6252,6 +6378,9 @@ pub(super) fn decode_args<'f>(
             timeout: if a[2] == 0 { None } else { Some(Timespec::decode(r.input(a[2], Timespec::SIZE as u64)?)) },
             sigsetsize: uint(a[3]),
         }),
+        nr::TIMES => Syscall::Times(TimesArgs {
+            buf: if a[0] == 0 { None } else { Some(r.output(a[0], Tms::SIZE as u64)?) },
+        }),
         nr::SETPGID => Syscall::Setpgid(SetpgidArgs {
             pid: sint(a[0]),
             pgid: sint(a[1]),
@@ -6263,6 +6392,10 @@ pub(super) fn decode_args<'f>(
             pid: sint(a[0]),
         }),
         nr::SETSID => Syscall::Setsid,
+        nr::GETGROUPS => Syscall::Getgroups(GetgroupsArgs {
+            size: sint(a[0]),
+            list: r.array(a[1], a[0], Gid::SIZE)?,
+        }),
         nr::UNAME => Syscall::Uname(UnameArgs {
             buf: r.output(a[0], Utsname::SIZE as u64)?,
         }),
@@ -6380,6 +6513,9 @@ pub(super) fn decode_args<'f>(
             resource: uint(a[1]),
             new_limit: if a[2] == 0 { None } else { Some(Rlimit::decode(r.input(a[2], Rlimit::SIZE as u64)?)) },
             old_limit: if a[3] == 0 { None } else { Some(r.output(a[3], Rlimit::SIZE as u64)?) },
+        }),
+        nr::SYNCFS => Syscall::Syncfs(SyncfsArgs {
+            fd: Fd::from_raw(a[0]),
         }),
         nr::RENAMEAT2 => Syscall::Renameat2(Renameat2Args {
             olddirfd: DirFd::from_raw(a[0]),

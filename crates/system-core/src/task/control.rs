@@ -434,7 +434,8 @@ impl Sys<'_> {
                 self.release(pinned);
             }
         }
-        if self.tasks.remove_task(task) {
+        let now = self.host.monotonic();
+        if self.tasks.remove_task(task, now) {
             self.exit(pid, ExitStatus::Exited(code));
         }
     }
@@ -445,7 +446,8 @@ impl Sys<'_> {
         self.exit_with(pid, status, Started::Yes);
     }
 
-    /// Ends `pid`; a process whose runner never started is not stopped on the host.
+    /// Ends `pid`; a process whose runner never started is not stopped on the host. Commits `/`
+    /// before the parent learns of the exit.
     pub(crate) fn exit_with(&mut self, pid: Pid, status: ExitStatus, started: Started) {
         let Some(process) = self.tasks.get_mut(pid) else {
             return;
@@ -459,13 +461,14 @@ impl Sys<'_> {
         process.report = None;
         process.shared = super::signal::Pending::default();
         let cwd = process.cwd;
+        let now = self.host.monotonic();
         for task in tasks {
             for parked in self.waits.cancel_task(task) {
                 for (_, pinned) in parked.state.pins {
                     self.release(pinned);
                 }
             }
-            self.tasks.remove_task(task);
+            self.tasks.remove_task(task, now);
         }
         for (_, entry) in fds.into_entries() {
             self.release(entry.file);
@@ -493,6 +496,9 @@ impl Sys<'_> {
         {
             self.hangup_if_stopped(self.pgid(pid));
         }
+        // The parent's wait returns only once the child's writes survive a reload; a device
+        // failure leaves them pending for the commit timer.
+        self.vfs.commit().ok();
         self.notify_exit(pid, status);
     }
 

@@ -1,0 +1,335 @@
+{
+ "reference": "coreutils 9.1-1, dash 0.5.12-2, diffutils 1:3.8-4, findutils 4.9.0-4, grep 3.8-5, sed 4.9-1+deb12u1",
+ "cases": {
+  "cap-cols": {
+   "hash": "1aa6d75e1196bc7d",
+   "stdout": "80\n status 0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "cap-lines": {
+   "hash": "baae2742610769c6",
+   "stdout": "24\n status 0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "cap-colors": {
+   "hash": "c3e8f3179bbab4ae",
+   "stdout": "256\n status 0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "cap-clear": {
+   "hash": "2ae09a5d418691c2",
+   "stdout": "\u001b[H\u001b[2J\u001b[3J status 0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "cap-bold": {
+   "hash": "6e45dd70a69c950f",
+   "stdout": "\u001b[1m status 0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "cap-sgr0": {
+   "hash": "09ab01f02ce2aefd",
+   "stdout": "\u001b(B\u001b[m status 0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "cap-smso": {
+   "hash": "6f0b2fcd001551b1",
+   "stdout": "\u001b[7m status 0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "cap-rmso": {
+   "hash": "4b12ed302f72972c",
+   "stdout": "\u001b[27m status 0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "cap-el": {
+   "hash": "571a289e9a52fab6",
+   "stdout": "\u001b[K status 0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "cap-ed": {
+   "hash": "62a608655fc02942",
+   "stdout": "\u001b[J status 0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "cap-civis": {
+   "hash": "1f2d300a1eaeff5c",
+   "stdout": "\u001b[?25l status 0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "cap-cnorm": {
+   "hash": "a686b17e5da35715",
+   "stdout": "\u001b[?12l\u001b[?25h status 0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "cap-smcup": {
+   "hash": "d2e0a3d7354dd9c7",
+   "stdout": "\u001b[?1049h\u001b[22;0;0t status 0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "cap-rmcup": {
+   "hash": "709d8ce3e4e0f404",
+   "stdout": "\u001b[?1049l\u001b[23;0;0t status 0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "cap-smul": {
+   "hash": "42fa60cd80fbc3d0",
+   "stdout": "\u001b[4m status 0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "cap-rmul": {
+   "hash": "f4722af0f9a1e46e",
+   "stdout": "\u001b[24m status 0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "cap-rev": {
+   "hash": "10c0776fb7620858",
+   "stdout": "\u001b[7m status 0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "cap-dim": {
+   "hash": "635558333916ab9f",
+   "stdout": "\u001b[2m status 0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "cap-sitm": {
+   "hash": "9f3cb278a0018909",
+   "stdout": "\u001b[3m status 0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "cap-ritm": {
+   "hash": "c11eab4c978b1a7f",
+   "stdout": "\u001b[23m status 0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "cap-home": {
+   "hash": "d77959c16525688b",
+   "stdout": "\u001b[H status 0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "cap-cuu1": {
+   "hash": "ca4315c6249857a0",
+   "stdout": "\u001b[A status 0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "cap-cud1": {
+   "hash": "edb03699582f19b8",
+   "stdout": "\n status 0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "cap-cuf1": {
+   "hash": "b77ae450b7cb43ca",
+   "stdout": "\u001b[C status 0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "cap-cub1": {
+   "hash": "3dcf4323586bc976",
+   "stdout": "\b status 0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "cap-sc": {
+   "hash": "301d4d2572d74388",
+   "stdout": "\u001b7 status 0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "cap-rc": {
+   "hash": "b92908d6e34441d8",
+   "stdout": "\u001b8 status 0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "cap-it": {
+   "hash": "5bbcb774d94ef9db",
+   "stdout": "8\n status 0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "cap-op": {
+   "hash": "0c17ff4dcdbae36f",
+   "stdout": "\u001b[39;49m status 0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "cap-bel": {
+   "hash": "75c924798c18882e",
+   "stdout": "\u0007 status 0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "cap-cr": {
+   "hash": "84931cb38ef1e9cb",
+   "stdout": "\r status 0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "cap-ind": {
+   "hash": "e30232ac7f509241",
+   "stdout": "\n status 0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "cap-smam": {
+   "hash": "e8c4b968fba311b5",
+   "stdout": "\u001b[?7h status 0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "cap-rmam": {
+   "hash": "1b4f40ae2411bc72",
+   "stdout": "\u001b[?7l status 0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "cap-blink": {
+   "hash": "cb2479b933f0d35f",
+   "stdout": "\u001b[5m status 0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "cap-invis": {
+   "hash": "47d24c5ec09d6fa3",
+   "stdout": "\u001b[8m status 0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "cap-el1": {
+   "hash": "08c9fa1cdb607297",
+   "stdout": "\u001b[1K status 0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "cap-longname": {
+   "hash": "894a58e453bee8be",
+   "stdout": "xterm with 256 colors status 0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "setaf": {
+   "hash": "e316f5dcb87dce0a",
+   "stdout": "\u001b[31m\u001b[91m\u001b[38;5;100m\u001b[38;5;255m\u001b[30m",
+   "stderr": "",
+   "status": 0
+  },
+  "setab": {
+   "hash": "5ac9429c78cd3a66",
+   "stdout": "\u001b[42m\u001b[107m\u001b[48;5;200m",
+   "stderr": "",
+   "status": 0
+  },
+  "setaf-xterm": {
+   "hash": "849294a991af500a",
+   "stdout": "\u001b[33m\u001b[45m8\n",
+   "stderr": "",
+   "status": 0
+  },
+  "cup": {
+   "hash": "c207ef8f2d7f201b",
+   "stdout": "\u001b[1;1H\u001b[6;11H\u001b[24;80H",
+   "stderr": "",
+   "status": 0
+  },
+  "cursor-moves": {
+   "hash": "3f6d6cf1ca6278db",
+   "stdout": "\u001b[3A\u001b[2B\u001b[4C\u001b[5D\u001b[8G\u001b[9d\u001b[2X\u001b[3P\u001b[4@\u001b[2L\u001b[3M",
+   "stderr": "",
+   "status": 0
+  },
+  "cup-missing-args": {
+   "hash": "f9714f6fd2334ab4",
+   "stdout": "\u001b[6;1H status 0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "clear-x": {
+   "hash": "d69b308f49610ae0",
+   "stdout": "\u001b[H\u001b[2J",
+   "stderr": "",
+   "status": 0
+  },
+  "from-term": {
+   "hash": "b4bc2e5b72e47a81",
+   "stdout": "\u001b[1m",
+   "stderr": "",
+   "status": 0
+  },
+  "columns-env": {
+   "hash": "7d54928264446d20",
+   "stdout": "80\n24\n",
+   "stderr": "",
+   "status": 0
+  },
+  "columns-env-without-T": {
+   "hash": "e91afd927d3ee819",
+   "stdout": "100\n40\n",
+   "stderr": "",
+   "status": 0
+  },
+  "boolean-caps": {
+   "hash": "9b66ef6995b0b8af",
+   "stdout": "0\n1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "absent-string": {
+   "hash": "d367b2665fbe9754",
+   "stdout": "\u001b[?5h\u001b[?5l0\n1\n80\n-1\n0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "unknown-cap": {
+   "hash": "356e7ddef12afd01",
+   "stdout": "4\n",
+   "stderr": "tput: unknown terminfo capability 'nosuchcap'\n",
+   "status": 0
+  },
+  "no-term": {
+   "hash": "77c86fb1b262ebf5",
+   "stdout": "2\n",
+   "stderr": "tput: No value for $TERM and no -T specified\n",
+   "status": 0
+  },
+  "unknown-term": {
+   "hash": "bc136f560e3942ab",
+   "stdout": "3\n",
+   "stderr": "tput: unknown terminal \"nosuchterm\"\n",
+   "status": 0
+  },
+  "no-cap": {
+   "hash": "dcfa9e895174fb96",
+   "stdout": "2\n",
+   "stderr": "Usage: tput [options] [command]\n\nOptions:\n  -S <<       read commands from standard input\n  -T TERM     use this instead of $TERM\n  -V          print curses-version\n  -x          do not try to clear scrollback\n\nCommands:\n  clear       clear the screen\n  init        initialize the terminal\n  reset       reinitialize the terminal\n  capname     unlike clear/init/reset, print value for capability \"capname\"\n",
+   "status": 0
+  },
+  "bad-option": {
+   "hash": "923b948c262f42b3",
+   "stdout": "2\n",
+   "stderr": "tput: invalid option -- 'z'\nUsage: tput [options] [command]\n\nOptions:\n  -S <<       read commands from standard input\n  -T TERM     use this instead of $TERM\n  -V          print curses-version\n  -x          do not try to clear scrollback\n\nCommands:\n  clear       clear the screen\n  init        initialize the terminal\n  reset       reinitialize the terminal\n  capname     unlike clear/init/reset, print value for capability \"capname\"\n",
+   "status": 0
+  }
+ }
+}

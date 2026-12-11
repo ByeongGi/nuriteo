@@ -13,6 +13,8 @@ export type Launch = {
   readonly image: ProcessImage;
   /** The runner configuration's shared value, the same for every process. */
   readonly shared?: unknown;
+  /** For a thread of the process: what the worker that asked for it sent along, opaque to the host. */
+  readonly thread?: unknown;
 };
 
 /** How a runner ended without the kernel stopping it: before its program started, or after. */
@@ -25,11 +27,18 @@ export type Runner = {
   terminate(): void;
 };
 
+/** What a runner may ask of the host for its process: more threads, each a kernel task with its own channel. */
+export type RunnerHooks = {
+  readonly openThread: () => OpenedChannel;
+  /** Closes the channel of a thread whose worker is gone; `exited` when it called `exit` first. */
+  readonly closeThread: (thread: OpenedChannel, exited: boolean) => void;
+};
+
 /**
  * Starts a runner for a launch. Throw `SpawnRefused` to fail `nuriteo_spawn` with an errno; any
  * other error lets the spawn succeed and the child exit with status 127.
  */
-export type RunnerFactory = (launch: Launch) => Runner;
+export type RunnerFactory = (launch: Launch, hooks: RunnerHooks) => Runner;
 
 export class SpawnRefused extends Error {
   readonly errno: number;
@@ -45,6 +54,8 @@ export class SpawnRefused extends Error {
 type HostedProcess = {
   readonly pid: number;
   readonly tasks: Map<TaskId, Int32Array>;
+  /** Threads the runner opened, by task; the kernel reuses the id of a task that exited. */
+  readonly threads: Map<TaskId, OpenedChannel>;
   runner: Runner | undefined;
 };
 
@@ -53,6 +64,8 @@ export type ProcessSnapshot = {
   readonly channels: number;
   /** Runners started whose `gone` has not settled: workers that still exist, whether or not the kernel still knows their process. */
   readonly runners: number;
+  /** Threads runners opened that are still open. */
+  readonly threads: number;
 };
 
 export type ProcessHostOptions = Omit<KernelHostOptions, "processes"> & { readonly factory: RunnerFactory };
@@ -99,7 +112,7 @@ export class ProcessHost {
   /** A process with no runner, under `parent` (default: init), for a client such as the main thread. */
   spawn(parent: number = INIT_TASK): OpenedChannel {
     const opened = this.kernel.spawn(parent);
-    this.#processes.set(opened.task, { pid: opened.task, tasks: new Map([[opened.task, words(opened.endpoint)]]), runner: undefined });
+    this.#processes.set(opened.task, { pid: opened.task, tasks: new Map([[opened.task, words(opened.endpoint)]]), threads: new Map(), runner: undefined });
     return opened;
   }
 
@@ -133,15 +146,24 @@ export class ProcessHost {
       tasks: [...process.tasks.keys()],
       runner: process.runner !== undefined
     }));
-    return { processes, channels: this.kernel.server.channelCount, runners: this.#runners };
+    const threads = [...this.#processes.values()].reduce((sum, process) => sum + process.threads.size, 0);
+    return { processes, channels: this.kernel.server.channelCount, runners: this.#runners, threads };
   }
 
   #start(pid: number, image: ProcessImage): number {
     if (!isTaskId(pid)) throw new RangeError(`kernel started invalid pid ${pid}`);
     const opened = this.kernel.server.openChannel(undefined, pid);
-    const process: HostedProcess = { pid, tasks: new Map([[pid, words(opened.endpoint)]]), runner: undefined };
+    const process: HostedProcess = { pid, tasks: new Map([[pid, words(opened.endpoint)]]), threads: new Map(), runner: undefined };
+    const hooks: RunnerHooks = {
+      openThread: () => {
+        const thread = this.thread(pid);
+        process.threads.set(thread.task, thread);
+        return thread;
+      },
+      closeThread: (thread, exited) => this.#closeThread(process, thread, exited ? THREAD_EXIT_TURNS : 0)
+    };
     try {
-      process.runner = this.#factory({ pid, task: pid, endpoint: opened.endpoint, image });
+      process.runner = this.#factory({ pid, task: pid, endpoint: opened.endpoint, image }, hooks);
     } catch (error) {
       if (error instanceof SpawnRefused) {
         this.kernel.server.closeChannel(pid);
@@ -165,6 +187,22 @@ export class ProcessHost {
     if (this.#processes.get(process.pid) !== process) return;
     this.#forget(process);
     this.kernel.server.postHostEvent(end === "start-failed" ? { kind: "start-failed", pid: process.pid } : { kind: "runner-lost", task: process.pid });
+  }
+
+  /**
+   * The thread's `exit` reached its channel just before the worker said so; the kernel loop runs
+   * on this thread, so waiting a few turns lets it take the call before the channel closes.
+   */
+  #closeThread(process: HostedProcess, thread: OpenedChannel, turns: number): void {
+    const { task } = thread;
+    // A new thread with the same id means the kernel already took this one's exit.
+    if (process.threads.get(task) !== thread) return;
+    if (turns > 0 && this.kernel.pidOf(task) !== undefined) {
+      setTimeout(() => this.#closeThread(process, thread, turns - 1), 1);
+      return;
+    }
+    process.threads.delete(task);
+    if (this.#processes.get(process.pid) === process) this.release(task);
   }
 
   #stop(pid: number): void {
@@ -192,6 +230,8 @@ export class ProcessHost {
     for (const process of [...this.#processes.values()]) process.runner?.terminate();
   }
 }
+
+const THREAD_EXIT_TURNS = 50;
 
 function words(endpoint: ChannelEndpoint): Int32Array {
   return attachChannel(endpoint).words;

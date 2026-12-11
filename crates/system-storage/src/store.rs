@@ -1,10 +1,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::cache::ReadCache;
 use crate::codec::{Reader, Writer, crc32c};
 use crate::data::FileData;
 use crate::device::{Device, read_file, read_full, write_all};
 use crate::fs::{
-    Attr, DirEntry, Error, FileKind, FileStore, Ino, NewInode, RenameMode, SetAttr, Timespec,
+    Attr, DirEntry, Error, FileKind, FileStore, Ino, Maintenance, NewInode, NodeKind, RenameMode,
+    SetAttr, Timespec, Usage,
 };
 use crate::record::{self, DataState, Extent, Move, Parsed, Pos, Record, get_extents, put_extents};
 use crate::tree::{Body, Dir, Inode, Meta, MetaOp, Tree};
@@ -61,17 +63,6 @@ impl Default for Policy {
             compact_min_bytes: 16 << 20,
         }
     }
-}
-
-/// What one [`Store::tick`] did.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Maintenance {
-    /// A commit ran.
-    pub committed: bool,
-    /// A checkpoint ran.
-    pub checkpointed: bool,
-    /// This many packs were compacted.
-    pub compacted: usize,
 }
 
 /// Sizes for measurements and policy decisions.
@@ -518,15 +509,9 @@ fn decode_checkpoint(bytes: &[u8], generation: u64) -> Result<Image, Error> {
             }
             _ => return Err(corrupt("unknown inode body")),
         };
-        image.tree.inodes.insert(
-            ino,
-            Inode {
-                meta,
-                body,
-                refs: 0,
-            },
-        );
+        image.tree.inodes.insert(ino, Inode::new(meta, body));
     }
+    image.tree.rebuild_parents();
     for _ in 0..r.len()? {
         let id = r.u32()?;
         let end = r.u64()?;
@@ -618,7 +603,7 @@ fn damage_is_committed(journal: &[u8], at: usize, last_seq: u64) -> bool {
 /// A log-structured store over a [`Device`].
 #[derive(Debug)]
 pub struct Store<D: Device> {
-    dev: D,
+    dev: ReadCache<D>,
     policy: Policy,
     image: Image,
     generation: u64,
@@ -694,7 +679,7 @@ impl<D: Device> Store<D> {
         }
         image.recompute_live();
         let mut store = Self {
-            dev,
+            dev: ReadCache::new(dev),
             policy,
             image,
             generation,
@@ -753,7 +738,7 @@ impl<D: Device> Store<D> {
         };
         write_super(&mut dev, sup)?;
         Ok(Self {
-            dev,
+            dev: ReadCache::new(dev),
             policy,
             image,
             generation: 1,
@@ -769,12 +754,12 @@ impl<D: Device> Store<D> {
 
     /// The device, for inspection.
     pub fn device(&self) -> &D {
-        &self.dev
+        self.dev.inner()
     }
 
     /// Returns the device, dropping uncommitted changes.
     pub fn into_device(self) -> D {
-        self.dev
+        self.dev.into_inner()
     }
 
     /// Sizes of the index, packs, and journal.
@@ -872,12 +857,16 @@ impl<D: Device> Store<D> {
         }
     }
 
-    fn forget_inodes(&mut self, freed: Vec<Inode<FileData>>) {
-        for inode in freed {
-            if let Body::File(data) = inode.body {
-                self.forget_extents(&data.extents);
-            }
-        }
+    fn forget_inodes(&mut self, freed: Vec<(Ino, Inode<FileData>)>) -> Vec<Ino> {
+        freed
+            .into_iter()
+            .map(|(ino, inode)| {
+                if let Body::File(data) = inode.body {
+                    self.forget_extents(&data.extents);
+                }
+                ino
+            })
+            .collect()
     }
 
     fn emit_data(&mut self) {
@@ -910,12 +899,12 @@ impl<D: Device> Store<D> {
         record::frame(record, &mut self.pending);
     }
 
-    fn meta(&mut self, op: MetaOp) -> Result<(), Error> {
+    fn meta(&mut self, op: MetaOp) -> Result<Vec<Ino>, Error> {
         self.emit_data();
         let freed = self.image.tree.apply(&op)?;
-        self.forget_inodes(freed);
+        let freed = self.forget_inodes(freed);
         self.log(&Record::Meta(op));
-        Ok(())
+        Ok(freed)
     }
 
     /// Commits on the caller's clock: when changes have waited `commit_interval_ms` or grown past
@@ -940,11 +929,14 @@ impl<D: Device> Store<D> {
             self.checkpoint()?;
             did.checkpointed = true;
         }
-        let dead: u64 = self.image.packs.values().map(Pack::dead).sum();
-        if dead >= self.policy.compact_min_bytes {
+        if self.dead_bytes() >= self.policy.compact_min_bytes {
             did.compacted = self.compact()?;
         }
         Ok(did)
+    }
+
+    fn dead_bytes(&self) -> u64 {
+        self.image.packs.values().map(Pack::dead).sum()
     }
 
     /// Writes a checkpoint: the whole index into a new generation, switched in by one superblock
@@ -977,12 +969,8 @@ impl<D: Device> Store<D> {
         self.collect_garbage()
     }
 
-    /// Rewrites every sealed pack whose dead share passed the policy into the active pack, except
-    /// packs a snapshot pins, then deletes the old packs. Returns how many packs it retired.
-    ///
-    /// # Errors
-    /// Storage errors.
-    pub fn compact(&mut self) -> Result<usize, Error> {
+    /// Sealed packs whose dead share passed the policy, except packs a snapshot pins.
+    fn compaction_victims(&self) -> Vec<u32> {
         let pinned: BTreeSet<u32> = self
             .image
             .snapshots
@@ -990,8 +978,7 @@ impl<D: Device> Store<D> {
             .flat_map(|s| s.packs.iter().copied())
             .collect();
         let percent = u64::from(self.policy.compact_percent);
-        let victims: Vec<u32> = self
-            .image
+        self.image
             .packs
             .iter()
             .filter(|(id, p)| {
@@ -1000,12 +987,24 @@ impl<D: Device> Store<D> {
                     && p.dead() * 100 >= percent * p.end.saturating_sub(PACK_HEADER)
             })
             .map(|(id, _)| *id)
-            .collect();
+            .collect()
+    }
+
+    /// Rewrites every sealed pack whose dead share passed the policy into the active pack, except
+    /// packs a snapshot pins, then deletes the old packs. Returns how many packs it retired.
+    ///
+    /// # Errors
+    /// Storage errors.
+    pub fn compact(&mut self) -> Result<usize, Error> {
+        self.compact_packs(&self.compaction_victims())
+    }
+
+    fn compact_packs(&mut self, victims: &[u32]) -> Result<usize, Error> {
         if victims.is_empty() {
             return Ok(0);
         }
         self.commit()?;
-        for &from in &victims {
+        for &from in victims {
             let mut ranges: Vec<(u64, u64)> = self
                 .image
                 .tree
@@ -1045,7 +1044,7 @@ impl<D: Device> Store<D> {
         }
         self.image.recompute_live();
         self.commit()?;
-        for &from in &victims {
+        for &from in victims {
             self.dev.remove(&pack_name(from))?;
         }
         Ok(victims.len())
@@ -1201,6 +1200,10 @@ impl<D: Device> FileStore for Store<D> {
         self.image.tree.read_dir(dir, after, max)
     }
 
+    fn links(&self, ino: Ino) -> Result<Vec<(Ino, Vec<u8>)>, Error> {
+        self.image.tree.links(ino)
+    }
+
     fn readlink(&self, ino: Ino) -> Result<Vec<u8>, Error> {
         self.image.tree.readlink(ino)
     }
@@ -1223,16 +1226,64 @@ impl<D: Device> FileStore for Store<D> {
         Ok(ino)
     }
 
+    fn tmpfile(
+        &mut self,
+        dir: Ino,
+        node: NewInode,
+        linkable: bool,
+        now: Timespec,
+    ) -> Result<Ino, Error> {
+        let ino = Ino(self.image.tree.next_ino);
+        self.image.tree.tmpfile(dir, ino, &node, linkable, now)?;
+        Ok(ino)
+    }
+
+    /// The journal never saw an unnamed [`FileStore::tmpfile`] inode, so naming one logs it as
+    /// created at its birth time under its first name, then restores the link's times on the
+    /// directory and the inode; its data follows.
     fn link(&mut self, parent: Ino, name: &[u8], ino: Ino, now: Timespec) -> Result<(), Error> {
-        self.meta(MetaOp::Link {
+        let op = MetaOp::Link {
             parent,
             name: name.to_vec(),
             ino,
             now,
-        })
+        };
+        if self.image.tree.get(ino)?.meta.nlink > 0 {
+            return self.meta(op).map(drop);
+        }
+        self.emit_data();
+        self.image.tree.apply(&op)?;
+        let meta = self.image.tree.get(ino)?.meta.clone();
+        let node = NewInode {
+            kind: NodeKind::Regular,
+            perm: meta.perm,
+            uid: meta.uid,
+            gid: meta.gid,
+        };
+        let dir_set = SetAttr {
+            mtime: Some(now),
+            ..SetAttr::default()
+        };
+        let set = SetAttr {
+            atime: Some(meta.atime),
+            mtime: Some(meta.mtime),
+            ..SetAttr::default()
+        };
+        self.log(&Record::Meta(MetaOp::Create {
+            parent,
+            name: name.to_vec(),
+            ino,
+            node,
+            now: meta.btime,
+        }));
+        for (ino, set) in [(parent, dir_set), (ino, set)] {
+            self.log(&Record::Meta(MetaOp::SetAttr { ino, set, now }));
+        }
+        self.dirty_data.insert(ino);
+        Ok(())
     }
 
-    fn unlink(&mut self, parent: Ino, name: &[u8], now: Timespec) -> Result<(), Error> {
+    fn unlink(&mut self, parent: Ino, name: &[u8], now: Timespec) -> Result<Vec<Ino>, Error> {
         self.meta(MetaOp::Unlink {
             parent,
             name: name.to_vec(),
@@ -1240,7 +1291,7 @@ impl<D: Device> FileStore for Store<D> {
         })
     }
 
-    fn rmdir(&mut self, parent: Ino, name: &[u8], now: Timespec) -> Result<(), Error> {
+    fn rmdir(&mut self, parent: Ino, name: &[u8], now: Timespec) -> Result<Vec<Ino>, Error> {
         self.meta(MetaOp::Rmdir {
             parent,
             name: name.to_vec(),
@@ -1256,7 +1307,7 @@ impl<D: Device> FileStore for Store<D> {
         to_name: &[u8],
         mode: RenameMode,
         now: Timespec,
-    ) -> Result<(), Error> {
+    ) -> Result<Vec<Ino>, Error> {
         self.meta(MetaOp::Rename {
             from_parent,
             from_name: from_name.to_vec(),
@@ -1268,7 +1319,7 @@ impl<D: Device> FileStore for Store<D> {
     }
 
     fn set_attr(&mut self, ino: Ino, set: SetAttr, now: Timespec) -> Result<(), Error> {
-        self.meta(MetaOp::SetAttr { ino, set, now })
+        self.meta(MetaOp::SetAttr { ino, set, now }).map(drop)
     }
 
     fn read(&mut self, ino: Ino, off: u64, buf: &mut [u8]) -> Result<usize, Error> {
@@ -1304,10 +1355,36 @@ impl<D: Device> FileStore for Store<D> {
         self.image.tree.retain(ino)
     }
 
-    fn release(&mut self, ino: Ino) -> Result<(), Error> {
+    fn release(&mut self, ino: Ino) -> Result<Vec<Ino>, Error> {
         let freed = self.image.tree.release(ino)?;
-        self.forget_inodes(freed.into_iter().collect());
-        Ok(())
+        Ok(self.forget_inodes(freed))
+    }
+
+    fn usage(&self) -> Usage {
+        self.image.tree.usage()
+    }
+
+    fn dirty(&self) -> bool {
+        !self.pending.is_empty()
+            || !self.dirty_data.is_empty()
+            || self.image.packs.values().any(|p| p.dirty)
+    }
+
+    fn maintain(&mut self) -> Result<Maintenance, Error> {
+        let mut did = Maintenance {
+            committed: self.dirty(),
+            ..Maintenance::default()
+        };
+        self.commit()?;
+        if self.journal_len >= self.policy.checkpoint_bytes {
+            self.checkpoint()?;
+            did.checkpointed = true;
+        } else if self.dead_bytes() >= self.policy.compact_min_bytes {
+            let victims = self.compaction_victims();
+            did.compacted = self.compact_packs(victims.get(..1).unwrap_or_default())?;
+            did.more = victims.len() > 1;
+        }
+        Ok(did)
     }
 
     fn commit(&mut self) -> Result<(), Error> {

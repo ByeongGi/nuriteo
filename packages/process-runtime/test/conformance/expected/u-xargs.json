@@ -1,0 +1,269 @@
+{
+ "reference": "coreutils 9.1-1, dash 0.5.12-2, diffutils 1:3.8-4, findutils 4.9.0-4, grep 3.8-5, sed 4.9-1+deb12u1",
+ "cases": {
+  "basic": {
+   "hash": "08045c34462a0a04",
+   "stdout": "3:a b c\n",
+   "stderr": "",
+   "status": 0
+  },
+  "quotes": {
+   "hash": "f920a10fdfbdb9b8",
+   "stdout": "4:a b c d e f g\\h\n",
+   "stderr": "",
+   "status": 0
+  },
+  "blank-lines": {
+   "hash": "26736793c5fc5067",
+   "stdout": "2:a b\n",
+   "stderr": "",
+   "status": 0
+  },
+  "empty-input": {
+   "hash": "bc933f30e7edd4e8",
+   "stdout": "0:\n0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "no-run-if-empty": {
+   "hash": "033ac3815a821fb6",
+   "stdout": "0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "max-args": {
+   "hash": "4626c05add9f71b0",
+   "stdout": "2:1 2\n2:3 4\n1:5\n",
+   "stderr": "",
+   "status": 0
+  },
+  "max-args-1": {
+   "hash": "c1f4c404e7e638f2",
+   "stdout": "1:a\n1:b\n1:c\n",
+   "stderr": "",
+   "status": 0
+  },
+  "max-lines": {
+   "hash": "5d3d7dec9c6bc566",
+   "stdout": "3:a b c\n4:d e f g\n",
+   "stderr": "",
+   "status": 0
+  },
+  "max-lines-continuation": {
+   "hash": "f6d2cf77ef9bd690",
+   "stdout": "3:a b c\n1:d\n",
+   "stderr": "",
+   "status": 0
+  },
+  "replace": {
+   "hash": "a106c689941aff18",
+   "stdout": "2:xoney one\n2:xtwo wordsy two words\n",
+   "stderr": "",
+   "status": 0
+  },
+  "replace-other": {
+   "hash": "da68279685608b50",
+   "stdout": "a.txt:3\nb.txt:0\na.txt:1\nb.txt:3\n",
+   "stderr": "",
+   "status": 0
+  },
+  "replace-i": {
+   "hash": "b0a2a688d2957e13",
+   "stdout": "1:[a]\n1:[b]\n",
+   "stderr": "",
+   "status": 0
+  },
+  "null": {
+   "hash": "c17e3d35578fe9c1",
+   "stdout": "4:a b c\nd  e\n",
+   "stderr": "",
+   "status": 0
+  },
+  "null-files": {
+   "hash": "fa6860a2ce2c76c2",
+   "stdout": "export const z = 1;\n",
+   "stderr": "",
+   "status": 0
+  },
+  "delimiter": {
+   "hash": "e9f3f6ae223a5d31",
+   "stdout": "4:a b c  d\n\n",
+   "stderr": "",
+   "status": 0
+  },
+  "delimiter-newline": {
+   "hash": "38e1f96e77c2cf84",
+   "stdout": "2:a b 'c'\n",
+   "stderr": "",
+   "status": 0
+  },
+  "delimiter-escape": {
+   "hash": "f3ac463a6f04ebc2",
+   "stdout": "1:a\n1:b c\n",
+   "stderr": "",
+   "status": 0
+  },
+  "trace": {
+   "hash": "8d837f269c4b0731",
+   "stdout": "sh -c 'echo \"$#:$@\"' sh a 'b c'\n2:a b c\n",
+   "stderr": "",
+   "status": 0
+  },
+  "trace-stderr": {
+   "hash": "f0b94d69aa6c50c7",
+   "stdout": "1:a\n",
+   "stderr": "sh -c 'echo \"$#:$@\"' sh a\n",
+   "status": 0
+  },
+  "size": {
+   "hash": "d5849b5737abc2fa",
+   "stdout": "2:aaaa bbbb\n2:cccc dddd\n1:eeee\n",
+   "stderr": "",
+   "status": 0
+  },
+  "size-too-small": {
+   "hash": "24a29fa7e9fa9ac1",
+   "stdout": "1\n",
+   "stderr": "xargs: cannot fit single argument within argument list size limit\n",
+   "status": 0
+  },
+  "exit-size": {
+   "hash": "9d8ad878fe92f60c",
+   "stdout": "1\n",
+   "stderr": "xargs: argument list too long\n",
+   "status": 0
+  },
+  "eof-string": {
+   "hash": "b342d38d6d16e1f1",
+   "stdout": "2:a b\n",
+   "stderr": "",
+   "status": 0
+  },
+  "arg-file": {
+   "hash": "073cd77dec3f5c41",
+   "stdout": "3:alpha beta gamma\n",
+   "stderr": "",
+   "status": 0
+  },
+  "arg-file-long": {
+   "hash": "0ae30fa266e18b06",
+   "stdout": "3:one two three\n3:four five indented\n1:line\n",
+   "stderr": "",
+   "status": 0
+  },
+  "parallel": {
+   "hash": "92f5d2707e9420f2",
+   "stdout": "3\n",
+   "stderr": "",
+   "status": 0
+  },
+  "parallel-status": {
+   "hash": "9b7cb21a76dfb80c",
+   "stdout": "123\n",
+   "stderr": "",
+   "status": 0
+  },
+  "status-123": {
+   "hash": "92dc288b976bba5b",
+   "stdout": "123\n",
+   "stderr": "",
+   "status": 0
+  },
+  "status-124": {
+   "hash": "df0989d49aa5ebd5",
+   "stdout": "124\n",
+   "stderr": "xargs: sh: exited with status 255; aborting\n",
+   "status": 0
+  },
+  "status-125": {
+   "hash": "cf3c32437b24b076",
+   "stdout": "125\nxargs: cat: terminated by signal 13\n",
+   "stderr": "",
+   "status": 0
+  },
+  "status-126": {
+   "hash": "fb1e5ce9f6cfcf29",
+   "stdout": "126\n",
+   "stderr": "xargs: ./a.txt: Permission denied\n",
+   "status": 0
+  },
+  "status-127": {
+   "hash": "e34fa7668279076b",
+   "stdout": "127\n",
+   "stderr": "xargs: nosuchcmd: No such file or directory\n",
+   "status": 0
+  },
+  "status-stop-after-255": {
+   "hash": "ca7a2ea9f9a7425c",
+   "stdout": "124\n",
+   "stderr": "xargs: sh: exited with status 255; aborting\n",
+   "status": 0
+  },
+  "unmatched-quote": {
+   "hash": "dd0b4a3e93c98209",
+   "stdout": "1:a\n1\n",
+   "stderr": "xargs: unmatched single quote; by default quotes are special to xargs unless you use the -0 option\n",
+   "status": 0
+  },
+  "unmatched-double": {
+   "hash": "ccf43b7111562af6",
+   "stdout": "1\n",
+   "stderr": "xargs: unmatched double quote; by default quotes are special to xargs unless you use the -0 option\n",
+   "status": 0
+  },
+  "command-with-options": {
+   "hash": "8f1286edb112c436",
+   "stdout": "a.txt:1:alpha\ndir/sub/deep.txt:1:deep alpha\n",
+   "stderr": "",
+   "status": 0
+  },
+  "stdin-of-command": {
+   "hash": "4c27af112584b423",
+   "stdout": "alpha\nbeta\ngamma\n",
+   "stderr": "",
+   "status": 0
+  },
+  "names-with-spaces": {
+   "hash": "8e78d69782414758",
+   "stdout": "spaced\n",
+   "stderr": "",
+   "status": 0
+  },
+  "binary-items": {
+   "hash": "0252c25ec228a5a0",
+   "stdout": "1:^AxM-CM-)\n",
+   "stderr": "",
+   "status": 0
+  },
+  "bad-option": {
+   "hash": "dd98deb69a09986e",
+   "stdout": "1\n",
+   "stderr": "xargs: invalid option -- 'k'\nTry 'xargs --help' for more information.\n",
+   "status": 0
+  },
+  "bad-number": {
+   "hash": "1a9ef465651db4f8",
+   "stdout": "1\n",
+   "stderr": "xargs: value 0 for -n option should be >= 1\nTry 'xargs --help' for more information.\n",
+   "status": 0
+  },
+  "options-stop-at-command": {
+   "hash": "640baec08c9d3c38",
+   "stdout": "3\n",
+   "stderr": "",
+   "status": 0
+  },
+  "long-options": {
+   "hash": "97074546fc6dfe12",
+   "stdout": "1:a\n1:b\n",
+   "stderr": "",
+   "status": 0
+  },
+  "help": {
+   "hash": "9a9e6725fc519b54",
+   "stdout": "0\n",
+   "stderr": "",
+   "status": 0
+  }
+ }
+}

@@ -1,0 +1,719 @@
+{
+ "reference": "coreutils 9.1-1, dash 0.5.12-2, diffutils 1:3.8-4, findutils 4.9.0-4, grep 3.8-5, sed 4.9-1+deb12u1",
+ "cases": {
+  "colon": {
+   "hash": "4172a2f9ca4d1e18",
+   "stdout": "0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "true-false": {
+   "hash": "eb6f999f5cdf0c94",
+   "stdout": "0\n1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "eval": {
+   "hash": "0973b40770b391f8",
+   "stdout": "1\n1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "eval-quotes": {
+   "hash": "55f626887c4685d9",
+   "stdout": "a b\na  b\n",
+   "stderr": "",
+   "status": 0
+  },
+  "eval-status": {
+   "hash": "76f65c5cd0556787",
+   "stdout": "1\n0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "eval-syntax-error": {
+   "hash": "90dd28cf111ea3f7",
+   "stdout": "",
+   "stderr": "sh: 1: eval: Syntax error: end of file unexpected (expecting \"then\")\n",
+   "status": 2
+  },
+  "dot-file": {
+   "hash": "6f8a7e399deb14bd",
+   "stdout": "in-dot\nyes\n",
+   "stderr": "",
+   "status": 0
+  },
+  "dot-return": {
+   "hash": "6e7696aab5977781",
+   "stdout": "a\n3\n",
+   "stderr": "",
+   "status": 0
+  },
+  "dot-missing": {
+   "hash": "a6813044f162034e",
+   "stdout": "",
+   "stderr": "sh: 1: .: cannot open ./nope.sh: No such file\n",
+   "status": 2
+  },
+  "dot-path": {
+   "hash": "1a3e635cbe2b4179",
+   "stdout": "found\n",
+   "stderr": "",
+   "status": 0
+  },
+  "exit-in-eval": {
+   "hash": "3aba0fb4e55ae5e7",
+   "stdout": "",
+   "stderr": "",
+   "status": 4
+  },
+  "export-p": {
+   "hash": "8c7a8cf20b1ea2c2",
+   "stdout": "export ZZ1='v1'\n",
+   "stderr": "",
+   "status": 0
+  },
+  "export-no-value": {
+   "hash": "70f98fa8260f226c",
+   "stdout": "export ZZ2\n[unset]\n",
+   "stderr": "",
+   "status": 0
+  },
+  "export-bad-name": {
+   "hash": "9179d2448f53dd35",
+   "stdout": "",
+   "stderr": "sh: 1: export: 1x: bad variable name\n",
+   "status": 2
+  },
+  "readonly": {
+   "hash": "51bbcd64e4bdacef",
+   "stdout": "",
+   "stderr": "sh: 1: R: is read only\n",
+   "status": 2
+  },
+  "readonly-unset": {
+   "hash": "f2a93f9bcce75cc5",
+   "stdout": "",
+   "stderr": "sh: 1: unset: R: is read only\n",
+   "status": 2
+  },
+  "readonly-p": {
+   "hash": "b9ca2756f8a3ba90",
+   "stdout": "readonly RO='x'\n",
+   "stderr": "",
+   "status": 0
+  },
+  "readonly-in-subshell": {
+   "hash": "0f7335acaaf6f1fa",
+   "stdout": "2 1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "unset-function": {
+   "hash": "a7a0a4be7f7441e2",
+   "stdout": "127\n",
+   "stderr": "",
+   "status": 0
+  },
+  "unset-function-and-var": {
+   "hash": "30a5b9e3ecb15e5b",
+   "stdout": "[]\nstill-fn\n",
+   "stderr": "",
+   "status": 0
+  },
+  "set-positional": {
+   "hash": "e8a9fd3621c6dbdb",
+   "stdout": "3 a c\n",
+   "stderr": "",
+   "status": 0
+  },
+  "set-dashdash-empty": {
+   "hash": "08772fc3c425dc67",
+   "stdout": "0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "set-list": {
+   "hash": "8ea9b354b8817bd3",
+   "stdout": "V1='a b'\nV2='it'\"'\"'s'\n",
+   "stderr": "",
+   "status": 0
+  },
+  "set-o-list": {
+   "hash": "385259785573bd85",
+   "stdout": "errexit         off\nnoglob          off\nxtrace          off\nnounset         off\n",
+   "stderr": "",
+   "status": 0
+  },
+  "set-plus-o": {
+   "hash": "e380815c074c9381",
+   "stdout": "set -o errexit\nset +o nounset\n",
+   "stderr": "",
+   "status": 0
+  },
+  "set-bad-option": {
+   "hash": "95afa95004f6184d",
+   "stdout": "",
+   "stderr": "sh: 1: set: Illegal option -Z\n",
+   "status": 2
+  },
+  "set-x": {
+   "hash": "e55315628cd98e0e",
+   "stdout": "traced\nuntraced\n",
+   "stderr": "+ echo traced\n+ x=1\n+ set +x\n",
+   "status": 0
+  },
+  "set-x-ps4": {
+   "hash": "367327a45d05f7a3",
+   "stdout": "hi\n",
+   "stderr": ">> echo hi\n",
+   "status": 0
+  },
+  "shift": {
+   "hash": "a49859c20b282f85",
+   "stdout": "b c d\nd\n",
+   "stderr": "",
+   "status": 0
+  },
+  "shift-too-many": {
+   "hash": "a6c746b89ac54683",
+   "stdout": "",
+   "stderr": "sh: 1: shift: can't shift that many\n",
+   "status": 2
+  },
+  "shift-zero": {
+   "hash": "c688b3cd21fae9a8",
+   "stdout": "2\n",
+   "stderr": "",
+   "status": 0
+  },
+  "cd-home": {
+   "hash": "7db63170b7d06afc",
+   "stdout": "/tmp/home\n",
+   "stderr": "",
+   "status": 0
+  },
+  "cd-dash": {
+   "hash": "6e2a33cc4bb9872e",
+   "stdout": "/tmp/t/sh-builtins.cd-dash\n/tmp/t/sh-builtins.cd-dash\n",
+   "stderr": "",
+   "status": 0
+  },
+  "cd-missing": {
+   "hash": "f5b13f16da89b4c0",
+   "stdout": "2\n",
+   "stderr": "sh: 1: cd: can't cd to nope\n",
+   "status": 0
+  },
+  "cd-file": {
+   "hash": "03142f1783ac5bbf",
+   "stdout": "2\n",
+   "stderr": "sh: 1: cd: can't cd to a.txt\n",
+   "status": 0
+  },
+  "cd-symlink-logical": {
+   "hash": "87e88634c3e752fe",
+   "stdout": "/tmp/t/sh-builtins.cd-symlink-logical/dirlink\n/tmp/t/sh-builtins.cd-symlink-logical\n",
+   "stderr": "",
+   "status": 0
+  },
+  "cd-symlink-physical": {
+   "hash": "35fa220e3efe1a22",
+   "stdout": "/tmp/t/sh-builtins.cd-symlink-physical/dir\n",
+   "stderr": "",
+   "status": 0
+  },
+  "cd-dotdot": {
+   "hash": "4e9d7649ddd9a254",
+   "stdout": "/tmp/t/sh-builtins.cd-dotdot\n",
+   "stderr": "",
+   "status": 0
+  },
+  "cd-cdpath": {
+   "hash": "770caafdf3b1c2d3",
+   "stdout": "/tmp/t/sh-builtins.cd-cdpath/dir/sub\n/tmp/t/sh-builtins.cd-cdpath/dir/sub\n",
+   "stderr": "",
+   "status": 0
+  },
+  "pwd-p": {
+   "hash": "a851d6001fd419a0",
+   "stdout": "/tmp/t/sh-builtins.pwd-p/dir\n",
+   "stderr": "",
+   "status": 0
+  },
+  "read-basic": {
+   "hash": "5799624504e2f035",
+   "stdout": "[one][two three]\n",
+   "stderr": "",
+   "status": 0
+  },
+  "read-ifs": {
+   "hash": "38752c9314f2fd46",
+   "stdout": "[x][y][z:w]\n",
+   "stderr": "",
+   "status": 0
+  },
+  "read-backslash": {
+   "hash": "2620eebed8036012",
+   "stdout": "[a b ",
+   "stderr": "",
+   "status": 0
+  },
+  "read-raw": {
+   "hash": "d2855f523df3453e",
+   "stdout": "[a\\ b \\c]\n",
+   "stderr": "",
+   "status": 0
+  },
+  "read-continuation": {
+   "hash": "2b417439c6363bb2",
+   "stdout": "[first second]\n",
+   "stderr": "",
+   "status": 0
+  },
+  "read-eof-no-newline": {
+   "hash": "d4c5c9796724ac3f",
+   "stdout": "1 [partial]\n",
+   "stderr": "",
+   "status": 0
+  },
+  "read-eof-empty": {
+   "hash": "442989666c9425c7",
+   "stdout": "1 []\n",
+   "stderr": "",
+   "status": 0
+  },
+  "read-leading-ws": {
+   "hash": "e6cebce807a09ecd",
+   "stdout": "[padded]\n",
+   "stderr": "",
+   "status": 0
+  },
+  "read-loop-lines": {
+   "hash": "e6bbc008da25a6c0",
+   "stdout": "=1\n=2\n=3\n",
+   "stderr": "",
+   "status": 0
+  },
+  "read-then-cat": {
+   "hash": "aecbcd69afe2fc3c",
+   "stdout": "rest one\nrest two\n",
+   "stderr": "",
+   "status": 0
+  },
+  "read-from-file-seek": {
+   "hash": "8d7f38ec850e8368",
+   "stdout": "19\n",
+   "stderr": "",
+   "status": 0
+  },
+  "read-prompt": {
+   "hash": "4d21afb771f9c6cc",
+   "stdout": "val\n",
+   "stderr": "",
+   "status": 0
+  },
+  "getopts-basic": {
+   "hash": "d90927d7b4d807dc",
+   "stdout": "a \nb val\nrest arg\n",
+   "stderr": "",
+   "status": 0
+  },
+  "getopts-cluster": {
+   "hash": "4368c6207de68453",
+   "stdout": "a \nb \nc foo\n",
+   "stderr": "",
+   "status": 0
+  },
+  "getopts-invalid": {
+   "hash": "089a1c1f4180afaf",
+   "stdout": "0 ?\n",
+   "stderr": "Illegal option -x\n",
+   "status": 0
+  },
+  "getopts-silent": {
+   "hash": "96bb256088b2be26",
+   "stdout": "? x\n: b\n",
+   "stderr": "",
+   "status": 0
+  },
+  "getopts-dashdash": {
+   "hash": "fb82a0fcc23cd0ce",
+   "stdout": "a\n3\n",
+   "stderr": "",
+   "status": 0
+  },
+  "getopts-args": {
+   "hash": "8654b0c05db77c6b",
+   "stdout": "n 5\n",
+   "stderr": "",
+   "status": 0
+  },
+  "type": {
+   "hash": "4306c1d06e25fe42",
+   "stdout": "f is a shell function\necho is a shell builtin\nexit is a special shell builtin\nif is a shell keyword\ncat is /usr/bin/cat\nnosuch: not found\n127\n",
+   "stderr": "",
+   "status": 0
+  },
+  "command-v": {
+   "hash": "3ddcbc6b880048ca",
+   "stdout": "f\necho\n/usr/bin/cat\n127\n",
+   "stderr": "",
+   "status": 0
+  },
+  "command-upper-v": {
+   "hash": "6f0cbc198c18e919",
+   "stdout": "cat is /usr/bin/cat\necho is a shell builtin\n",
+   "stderr": "",
+   "status": 0
+  },
+  "command-skips-function": {
+   "hash": "373c1d96e21ce14a",
+   "stdout": "alpha\nbeta\ngamma\n",
+   "stderr": "",
+   "status": 0
+  },
+  "hash": {
+   "hash": "1a284803b98c1d59",
+   "stdout": "1\n0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "alias": {
+   "hash": "b20f9fda1008659f",
+   "stdout": "ll='echo listing'\nll='echo listing'\n",
+   "stderr": "",
+   "status": 0
+  },
+  "alias-next-line": {
+   "hash": "1fd7dae41e235c6d",
+   "stdout": "hello world\n",
+   "stderr": "",
+   "status": 0
+  },
+  "alias-same-line": {
+   "hash": "6437802339948689",
+   "stdout": "127\n",
+   "stderr": "",
+   "status": 0
+  },
+  "alias-trailing-space": {
+   "hash": "59d718d190541ce1",
+   "stdout": "expanded\n",
+   "stderr": "",
+   "status": 0
+  },
+  "unalias": {
+   "hash": "04c12394b4469cfc",
+   "stdout": "1\n",
+   "stderr": "alias: x not found\n",
+   "status": 0
+  },
+  "umask": {
+   "hash": "e1c2d19e182f6508",
+   "stdout": "0027\nu=rwx,g=rx,o=\n",
+   "stderr": "",
+   "status": 0
+  },
+  "umask-symbolic": {
+   "hash": "9f2a87b11c26b768",
+   "stdout": "0027\n",
+   "stderr": "",
+   "status": 0
+  },
+  "umask-affects-files": {
+   "hash": "f9c9d2d311f86d96",
+   "stdout": "-rw-------\n",
+   "stderr": "",
+   "status": 0
+  },
+  "trap-list": {
+   "hash": "282568d0e956aaa2",
+   "stdout": "trap -- 'echo bye' EXIT\ntrap -- 'echo int' INT\nbye\n",
+   "stderr": "",
+   "status": 0
+  },
+  "trap-reset": {
+   "hash": "422c06215957af6e",
+   "stdout": "body\n",
+   "stderr": "",
+   "status": 0
+  },
+  "trap-exit": {
+   "hash": "094ec991341bdb84",
+   "stdout": "exiting 1\n",
+   "stderr": "",
+   "status": 1
+  },
+  "trap-exit-explicit": {
+   "hash": "78467d03ed989541",
+   "stdout": "trap\n",
+   "stderr": "",
+   "status": 3
+  },
+  "trap-exit-status-kept": {
+   "hash": "d5d7500a8e49563f",
+   "stdout": "in trap\n",
+   "stderr": "",
+   "status": 5
+  },
+  "trap-signal": {
+   "hash": "021099f30842a2bf",
+   "stdout": "got USR1\nafter\n",
+   "stderr": "",
+   "status": 0
+  },
+  "trap-term-self": {
+   "hash": "bc071b92f6a9bcce",
+   "stdout": "term\n",
+   "stderr": "",
+   "status": 1
+  },
+  "trap-ignore": {
+   "hash": "3a502431dba0b854",
+   "stdout": "survived\n",
+   "stderr": "",
+   "status": 0
+  },
+  "trap-ignore-inherited": {
+   "hash": "c8745ab4ecb23f9e",
+   "stdout": "child survived\n",
+   "stderr": "",
+   "status": 0
+  },
+  "trap-bad": {
+   "hash": "8d20cff003fcdc93",
+   "stdout": "1\n",
+   "stderr": "trap: NOSUCH: bad trap\n",
+   "status": 0
+  },
+  "trap-numeric": {
+   "hash": "901da2823865fa9f",
+   "stdout": "",
+   "stderr": "",
+   "status": 1
+  },
+  "trap-in-function": {
+   "hash": "2552e3d2c4ca87d7",
+   "stdout": "body\nfunc-exit\n",
+   "stderr": "",
+   "status": 0
+  },
+  "kill-l": {
+   "hash": "fde71c0220a6d236",
+   "stdout": "0\nHUP\nINT\nTERM\nKILL\n",
+   "stderr": "",
+   "status": 0
+  },
+  "kill-bad-pid": {
+   "hash": "36de015e05b94152",
+   "stdout": "1\n",
+   "stderr": "sh: 1: kill: No such process\n\n",
+   "status": 0
+  },
+  "kill-zero": {
+   "hash": "72bd8c4f449f994d",
+   "stdout": "0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "wait-unknown": {
+   "hash": "0b1b13ad9efca924",
+   "stdout": "127\n",
+   "stderr": "",
+   "status": 0
+  },
+  "wait-specific": {
+   "hash": "433ff7b48684b574",
+   "stdout": "3\n",
+   "stderr": "",
+   "status": 0
+  },
+  "times": {
+   "hash": "71563b87cf21729e",
+   "stdout": "2\n",
+   "stderr": "",
+   "status": 0
+  },
+  "ulimit": {
+   "hash": "41b4712970e55033",
+   "stdout": "ok\n",
+   "stderr": "",
+   "status": 0
+  },
+  "echo-builtin": {
+   "hash": "7fcb1b369d159411",
+   "stdout": "\n-- x\n",
+   "stderr": "",
+   "status": 0
+  },
+  "printf-builtin": {
+   "hash": "af1990e65e7668dc",
+   "stdout": "a-1\nb-2\n",
+   "stderr": "",
+   "status": 0
+  },
+  "test-builtin": {
+   "hash": "afdda28e564fa324",
+   "stdout": "lt\neq\nfile\nnotdir\n",
+   "stderr": "",
+   "status": 0
+  },
+  "test-missing-bracket": {
+   "hash": "bf444a6f184ea107",
+   "stdout": "2\n",
+   "stderr": "sh: 1: [: missing ]\n",
+   "status": 0
+  },
+  "local-outside": {
+   "hash": "9945f82a873f657c",
+   "stdout": "",
+   "stderr": "sh: 1: local: not in a function\n",
+   "status": 2
+  },
+  "return-outside": {
+   "hash": "fe1b799cdfdf4b6f",
+   "stdout": "",
+   "stderr": "",
+   "status": 4
+  },
+  "break-outside": {
+   "hash": "68561c98942ec2a7",
+   "stdout": "still\n",
+   "stderr": "",
+   "status": 0
+  },
+  "special-builtin-redirect-error": {
+   "hash": "75c55a35ea5802d2",
+   "stdout": "",
+   "stderr": "sh: 1: cannot create nodir/f: Directory nonexistent\n",
+   "status": 2
+  },
+  "regular-builtin-redirect-error": {
+   "hash": "4f8dc7791a85ca4f",
+   "stdout": "2\n",
+   "stderr": "sh: 1: cannot create nodir/f: Directory nonexistent\n",
+   "status": 0
+  },
+  "exec-command": {
+   "hash": "81a65e53e4781a34",
+   "stdout": "replaced\n",
+   "stderr": "",
+   "status": 0
+  },
+  "exec-status": {
+   "hash": "6958169810bc9ba8",
+   "stdout": "",
+   "stderr": "",
+   "status": 6
+  },
+  "exec-not-found": {
+   "hash": "b6d790df5dec7818",
+   "stdout": "",
+   "stderr": "sh: 1: exec: nosuchcmd: not found\n",
+   "status": 127
+  },
+  "exec-no-exit-trap": {
+   "hash": "de487fb4f23ac30e",
+   "stdout": "exec-ed\n",
+   "stderr": "",
+   "status": 0
+  },
+  "not-found": {
+   "hash": "997b06c9a1b9401f",
+   "stdout": "127\n",
+   "stderr": "sh: 1: nosuchcmd: not found\n",
+   "status": 0
+  },
+  "not-found-path": {
+   "hash": "43db5da27b534a44",
+   "stdout": "127\n",
+   "stderr": "sh: 1: ./nosuch: not found\n",
+   "status": 0
+  },
+  "not-executable": {
+   "hash": "75c24b71e90c1772",
+   "stdout": "126\n",
+   "stderr": "sh: 1: ./a.txt: Permission denied\n",
+   "status": 0
+  },
+  "directory-exec": {
+   "hash": "bf4d9615e5b458c8",
+   "stdout": "126\n",
+   "stderr": "sh: 1: ./dir: Permission denied\n",
+   "status": 0
+  },
+  "script-shebang": {
+   "hash": "767818c497e1747c",
+   "stdout": "script:2:x y\n",
+   "stderr": "",
+   "status": 0
+  },
+  "script-no-shebang": {
+   "hash": "036b1b9e493ce859",
+   "stdout": "no-shebang arg\n",
+   "stderr": "",
+   "status": 0
+  },
+  "sh-file": {
+   "hash": "2549c2534df18a8f",
+   "stdout": "script:2:a b\n",
+   "stderr": "",
+   "status": 0
+  },
+  "sh-file-missing": {
+   "hash": "420a70c868917eaf",
+   "stdout": "2\n",
+   "stderr": "sh: 0: cannot open nope.sh: No such file\n",
+   "status": 0
+  },
+  "sh-c-args": {
+   "hash": "6717b3b941b21c99",
+   "stdout": "name one two\n",
+   "stderr": "",
+   "status": 0
+  },
+  "sh-c-name-in-errors": {
+   "hash": "4e4b5b639432ba70",
+   "stdout": "127\n",
+   "stderr": "myname: 1: nosuch: not found\n",
+   "status": 0
+  },
+  "sh-s": {
+   "hash": "252c3caff70cfa36",
+   "stdout": "from stdin arg\n",
+   "stderr": "",
+   "status": 0
+  },
+  "sh-e-flag": {
+   "hash": "c4eba62fde0d157c",
+   "stdout": "1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "sh-x-flag": {
+   "hash": "01437214d748b5ab",
+   "stdout": "hi\n",
+   "stderr": "+ echo hi\n",
+   "status": 0
+  },
+  "sh-stdin-script": {
+   "hash": "b593a5c9a423fe96",
+   "stdout": "line1\n2\n",
+   "stderr": "",
+   "status": 0
+  },
+  "sh-bad-option": {
+   "hash": "9c331a6c6edbdd62",
+   "stdout": "2\n",
+   "stderr": "sh: 0: Illegal option -Z\n",
+   "status": 0
+  },
+  "subshell-exit-code-chain": {
+   "hash": "78d3793ba9c83e75",
+   "stdout": "3\n137\n",
+   "stderr": "Killed\n",
+   "status": 0
+  }
+ }
+}

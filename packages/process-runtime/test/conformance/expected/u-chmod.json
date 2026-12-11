@@ -1,0 +1,215 @@
+{
+ "reference": "coreutils 9.1-1, dash 0.5.12-2, diffutils 1:3.8-4, findutils 4.9.0-4, grep 3.8-5, sed 4.9-1+deb12u1",
+ "cases": {
+  "octal": {
+   "hash": "22472156be896804",
+   "stdout": "600\n",
+   "stderr": "",
+   "status": 0
+  },
+  "octal-leading-zeros": {
+   "hash": "6900b95dcb007f25",
+   "stdout": "755\n644\n",
+   "stderr": "",
+   "status": 0
+  },
+  "octal-special": {
+   "hash": "e1afa1bd1cb6e266",
+   "stdout": "4755 -rwsr-xr-x\n1777 drwxrwxrwt\n2711 -rwx--s--x\n",
+   "stderr": "",
+   "status": 0
+  },
+  "octal-dir-keeps-setgid": {
+   "hash": "a672cc22845bde1b",
+   "stdout": "2755\n",
+   "stderr": "",
+   "status": 0
+  },
+  "symbolic-add": {
+   "hash": "353498bbee274d7c",
+   "stdout": "744\n",
+   "stderr": "",
+   "status": 0
+  },
+  "symbolic-set": {
+   "hash": "beb3846c8ce42dcb",
+   "stdout": "444\n",
+   "stderr": "",
+   "status": 0
+  },
+  "symbolic-set-empty": {
+   "hash": "7533023b18b7c3b3",
+   "stdout": "600\n",
+   "stderr": "",
+   "status": 0
+  },
+  "symbolic-copy": {
+   "hash": "9398f7211fa0e810",
+   "stdout": "757\n644\n",
+   "stderr": "",
+   "status": 0
+  },
+  "symbolic-big-x": {
+   "hash": "8ad2f145c7807009",
+   "stdout": "644 a.txt\n755 dir/empty\n644 script.sh\n",
+   "stderr": "",
+   "status": 0
+  },
+  "symbolic-big-x-file-with-x": {
+   "hash": "f4304981e20f8fcf",
+   "stdout": "755\n",
+   "stderr": "",
+   "status": 0
+  },
+  "symbolic-umask-plus": {
+   "hash": "e6999e5de8265527",
+   "stdout": "711\n",
+   "stderr": "",
+   "status": 0
+  },
+  "symbolic-umask-equals": {
+   "hash": "2d3bf5d2f5afdc91",
+   "stdout": "status 0\n644\n",
+   "stderr": "",
+   "status": 0
+  },
+  "symbolic-umask-minus": {
+   "hash": "23de8509d127eed0",
+   "stdout": "status 1\n466\n",
+   "stderr": "chmod: a.txt: new permissions are r--rw-rw-, not r--r--r--\n",
+   "status": 0
+  },
+  "symbolic-setuid-sticky": {
+   "hash": "c47b6ae79487698e",
+   "stdout": "6644\n1755\n1644\n",
+   "stderr": "",
+   "status": 0
+  },
+  "symbolic-multiple-ops": {
+   "hash": "91989d8ba06a6124",
+   "stdout": "544\n",
+   "stderr": "",
+   "status": 0
+  },
+  "symbolic-list": {
+   "hash": "b870fd9b5ee55125",
+   "stdout": "755\n",
+   "stderr": "",
+   "status": 0
+  },
+  "dash-mode": {
+   "hash": "f04964a75d5330f2",
+   "stdout": "644\n200\n",
+   "stderr": "",
+   "status": 0
+  },
+  "dash-mode-recursive": {
+   "hash": "9fbc9ccfcbbb0a84",
+   "stdout": "555 dir/sub\n444 dir/sub/z.js\n",
+   "stderr": "",
+   "status": 0
+  },
+  "recursive": {
+   "hash": "5a78cc133b71dda6",
+   "stdout": "700 dir\n700 dir/sub\n600 dir/sub/deep.txt\n600 dir/x.js\n700 dir/empty\n",
+   "stderr": "",
+   "status": 0
+  },
+  "recursive-skips-symlinks": {
+   "hash": "960e8d1f5a41a4c6",
+   "stdout": "700 t\n644 a.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "symlink-operand": {
+   "hash": "9f0bf945073e07fa",
+   "stdout": "600\n",
+   "stderr": "",
+   "status": 0
+  },
+  "dangling-symlink": {
+   "hash": "aad1d1716704d011",
+   "stdout": "status 1\n",
+   "stderr": "chmod: cannot operate on dangling symlink 'broken'\n",
+   "status": 0
+  },
+  "verbose": {
+   "hash": "e5a22aa383a53c89",
+   "stdout": "mode of 'a.txt' changed from 0644 (rw-r--r--) to 0600 (rw-------)\nmode of 'b.txt' changed from 0644 (rw-r--r--) to 0600 (rw-------)\nmode of 'a.txt' retained as 0600 (rw-------)\n",
+   "stderr": "",
+   "status": 0
+  },
+  "changes": {
+   "hash": "44cd4f8f0ecff757",
+   "stdout": "mode of 'a.txt' changed from 0644 (rw-r--r--) to 0600 (rw-------)\nmode of 'b.txt' changed from 0644 (rw-r--r--) to 0600 (rw-------)\n",
+   "stderr": "",
+   "status": 0
+  },
+  "verbose-recursive-chain": {
+   "hash": "6f862830b1f8f702",
+   "stdout": "mode of 't' changed from 0755 (rwxr-xr-x) to 0700 (rwx------)\nmode of 't/u' changed from 0755 (rwxr-xr-x) to 0700 (rwx------)\n",
+   "stderr": "",
+   "status": 0
+  },
+  "verbose-special": {
+   "hash": "699b61fba3b0262e",
+   "stdout": "mode of 'a.txt' changed from 0644 (rw-r--r--) to 4755 (rwsr-xr-x)\n",
+   "stderr": "",
+   "status": 0
+  },
+  "missing": {
+   "hash": "cba9a040c75db937",
+   "stdout": "status 1\n",
+   "stderr": "chmod: cannot access 'nope': No such file or directory\n",
+   "status": 0
+  },
+  "silent": {
+   "hash": "493d03665ac55a09",
+   "stdout": "status 1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "invalid-mode": {
+   "hash": "9a209440cdf9accd",
+   "stdout": "status 1\n",
+   "stderr": "chmod: invalid mode: '999'\nTry 'chmod --help' for more information.\n",
+   "status": 0
+  },
+  "invalid-symbolic": {
+   "hash": "c0f41683dd77ebc7",
+   "stdout": "status 1\n",
+   "stderr": "chmod: invalid mode: 'u+z'\nTry 'chmod --help' for more information.\n",
+   "status": 0
+  },
+  "missing-operand": {
+   "hash": "21a0434eec8c3834",
+   "stdout": "status 1\n",
+   "stderr": "chmod: missing operand\nTry 'chmod --help' for more information.\n",
+   "status": 0
+  },
+  "missing-file-operand": {
+   "hash": "4dd5337c192e068c",
+   "stdout": "status 1\n",
+   "stderr": "chmod: missing operand after '644'\nTry 'chmod --help' for more information.\n",
+   "status": 0
+  },
+  "bad-option": {
+   "hash": "930df03561b24fac",
+   "stdout": "status 1\n",
+   "stderr": "chmod: invalid option -- 'z'\nTry 'chmod --help' for more information.\n",
+   "status": 0
+  },
+  "readonly-dir-entry": {
+   "hash": "8cda62c7e223c970",
+   "stdout": "600\n",
+   "stderr": "",
+   "status": 0
+  },
+  "reference-to-dir-zero": {
+   "hash": "a31c2663c6152353",
+   "stdout": "0 d---------\n",
+   "stderr": "",
+   "status": 0
+  }
+ }
+}

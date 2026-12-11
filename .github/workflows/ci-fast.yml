@@ -38,6 +38,7 @@ jobs:
       - run: pnpm check:module-loader-builtins
       - run: pnpm test:module-loader
       - run: pnpm test:node-layer-constants
+      - run: pnpm test:node-layer-serdes
       - run: pnpm check:node-layer-native
       - run: pnpm test:node-runtime
       - run: pnpm test:preview
@@ -64,13 +65,18 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm build:kernel-wasm
       - run: pnpm test:kernel-host
+      - run: pnpm test:kernel-persistence
       - run: pnpm test:processes
       - run: pnpm test:processes-net
+      - run: pnpm test:coreutils
       - run: pnpm build:storage-wasm
       - run: pnpm test:storage
       - run: pnpm test:module-loader-kernel
       - run: pnpm test:node-layer
       - run: pnpm test:node-layer-processes
+      - run: pnpm test:node-layer-serdes-guest
+      - run: pnpm test:node-layer-wasi
+      - run: pnpm test:node-layer-histogram
 
   rust:
     name: Rust

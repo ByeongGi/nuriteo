@@ -3,7 +3,7 @@ import { chromium } from "@playwright/test";
 import type { Browser, CDPSession, Page } from "@playwright/test";
 import fs from "node:fs";
 
-import type { GuestResult } from "./guest.ts";
+import type { BootOptions, NodeRun } from "./page.ts";
 import { startServer } from "./server.ts";
 import type { TestServer } from "./server.ts";
 
@@ -19,7 +19,7 @@ export type Session = {
   close(): Promise<void>;
 };
 
-export async function openSession(): Promise<Session> {
+export async function openSession(boot: BootOptions = {}): Promise<Session> {
   const server = await startServer();
   const browser = await chromium.launch(chromePath === undefined ? { headless: true } : { headless: true, executablePath: chromePath });
   const console: string[] = [];
@@ -29,7 +29,7 @@ export async function openSession(): Promise<Session> {
     page.on("pageerror", (error) => console.push(`[pageerror] ${error.stack ?? error.message}`));
     await page.goto(server.url);
     await page.waitForFunction(() => Reflect.get(globalThis, "__vkPageReady") === true);
-    const booted = await page.evaluate(() => window.vk.boot());
+    const booted = await page.evaluate((options) => window.vk.boot(options), boot);
     if (!booted.isolated || !booted.controlled) throw new Error(`page not ready: ${JSON.stringify(booted)}`);
     return {
       server,
@@ -52,12 +52,9 @@ export function loadTree(page: Page, dir: string, mount: string) {
   return page.evaluate(([from, to]) => window.vk.load(from, to), [dir, mount] as const);
 }
 
-export function newGuest(page: Page, options: { readonly cwd?: string; readonly platform?: string; readonly arch?: string; readonly stubAddons?: boolean } = {}): Promise<number> {
-  return page.evaluate((guestOptions) => window.vk.guest(guestOptions), options);
-}
-
-export function runIn(page: Page, guest: number, filename: string, asMain = false): Promise<GuestResult> {
-  return page.evaluate(([id, file, main]) => window.vk.run(id, file, main), [guest, filename, asMain] as const);
+/** `node ...argv` in the kernel, from `cwd`; stdout, stderr, the wait status and wall time. */
+export function runNode(page: Page, argv: readonly string[], options: { readonly cwd?: string; readonly env?: readonly string[] } = {}): Promise<NodeRun> {
+  return page.evaluate(([args, opts]) => window.vk.node(args, opts), [argv, options] as const);
 }
 
 export async function stopServiceWorkers(page: Page): Promise<void> {

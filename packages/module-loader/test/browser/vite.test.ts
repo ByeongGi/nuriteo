@@ -1,57 +1,94 @@
 /**
- * Real Vite 8: a project's node_modules copied into the kernel filesystem, and Vite's Node entry
- * imported in a guest worker with builtins as recording stubs. As in experiment P4, it links
- * and evaluates up to the native binding: Rolldown's napi-rs loader tries the native addon
- * (which fails with this package's ERR_DLOPEN_FAILED), then its wasm binding (which needs
- * node:wasi), and throws "Cannot find native binding". With addons stubbed, Vite evaluates
- * fully. Skips when the project is missing:
+ * Real Vite 8 on the real Node layer in Chrome. Each project, with `vite` and Rolldown's wasm
+ * binding (`@rolldown/binding-wasm32-wasi` at Rolldown's own version, which Rolldown picks on
+ * linux/wasm32) installed, is copied into the kernel filesystem; `vite --version` and `vite build`
+ * run as `node` processes and must match host Node 24.17.0 running the same wasm binding
+ * (`NAPI_RS_FORCE_WASI=true`; `1` loads the native binding): the same version line, and every
+ * emitted file byte for byte. Projects that are missing are skipped:
  *
- *   VK_VITE_PROJECT=<dir with node_modules/vite@8> node packages/module-loader/test/browser/vite.test.ts
+ *   VK_VITE_PROJECT=<smallest project> VK_VITE_REACT=<tests/fixtures/vite-react, installed> node packages/module-loader/test/browser/vite.test.ts
  */
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
 import { check } from "../report.ts";
-import { loadTree, newGuest, openSession, runIn } from "./harness.ts";
+import { loadTree, openSession, runNode } from "./harness.ts";
 
-const project = process.env["VK_VITE_PROJECT"] ?? "/private/tmp/claude-501/s/683499648818/scratchpad/vk-experiments/p4/project";
-const MOUNT = "/workspace/project";
+const SCRATCH = "/private/tmp/claude-501/s/683499648818/scratchpad/vk-node-wasi";
+const PROJECTS = [
+  { name: "smallest project", dir: process.env["VK_VITE_PROJECT"] ?? `${SCRATCH}/vite-proj` },
+  { name: "React fixture", dir: process.env["VK_VITE_REACT"] ?? `${SCRATCH}/vite-react` }
+] as const;
+const VITE = "node_modules/vite/bin/vite.js";
+const STANDINS = "/workspace/vk-standins.cjs";
 
-if (!fs.existsSync(path.join(project, "node_modules/vite/package.json"))) {
-  console.log(`  skip vite graph: no node_modules/vite under ${project} (set VK_VITE_PROJECT)`);
-} else {
-  const version: unknown = JSON.parse(fs.readFileSync(path.join(project, "node_modules/vite/package.json"), "utf8")).version;
+/**
+ * Test setup only: node:dns and node:http2 load bindings the net unit implements (cares_wrap,
+ * http2). Vite loads both at start and uses neither in a build; stand-ins that fail on use let it
+ * load. Delete this once those bindings land.
+ */
+const STANDIN_SOURCE = `
+const cares = process.binding("cares_wrap");
+cares.ChannelWrap = class ChannelWrap { getServers() { return []; } setServers() { return 0; } setLocalAddress() {} cancel() {} };
+const Module = require("node:module");
+const unavailable = () => { throw new Error("http2 is a stand-in in this test"); };
+const http2 = { constants: {}, createServer: unavailable, createSecureServer: unavailable, connect: unavailable };
+const load = Module._load;
+Module._load = function (request, ...rest) { return request === "node:http2" || request === "http2" ? http2 : Reflect.apply(load, this, [request, ...rest]); };
+`;
+
+type Digests = Record<string, { readonly sha256: string; readonly size: number }>;
+
+function hostDigests(dir: string, relative = ""): Digests {
+  const out: Digests = {};
+  for (const entry of fs.readdirSync(path.join(dir, relative), { withFileTypes: true })) {
+    const child = relative === "" ? entry.name : `${relative}/${entry.name}`;
+    if (entry.isDirectory()) Object.assign(out, hostDigests(dir, child));
+    else {
+      const bytes = fs.readFileSync(path.join(dir, child));
+      out[child] = { sha256: crypto.createHash("sha256").update(bytes).digest("hex"), size: bytes.byteLength };
+    }
+  }
+  return out;
+}
+
+const present = PROJECTS.filter((project) => fs.existsSync(path.join(project.dir, "node_modules/@rolldown/binding-wasm32-wasi/package.json")));
+for (const project of PROJECTS.filter((candidate) => !present.includes(candidate))) console.log(`  skip ${project.name}: no node_modules/@rolldown/binding-wasm32-wasi under ${project.dir}`);
+
+if (present.length > 0) {
   const session = await openSession();
   const { page } = session;
   try {
-    const loaded = await loadTree(page, path.join(project, "node_modules"), `${MOUNT}/node_modules`);
-    await page.evaluate((dir) => window.vk.write(`${dir}/package.json`, '{"type":"module"}\n', "entries"), MOUNT);
-    await page.evaluate((dir) => window.vk.write(`${dir}/entry.js`, 'import * as vite from "vite";\nexport default () => Object.keys(vite);\n', "entries"), MOUNT);
-    console.log(`    node_modules in the kernel: ${loaded.files} files, ${loaded.links} symlinks, ${(loaded.bytes / 1e6).toFixed(1)} MB in ${(loaded.ms / 1000).toFixed(1)} s`);
+    await page.evaluate(([file, text]) => window.vk.write(file, text, "entries"), [STANDINS, STANDIN_SOURCE] as const);
+    for (const project of present) {
+      const mount = `/workspace/${path.basename(project.dir)}`;
+      fs.rmSync(path.join(project.dir, "dist"), { recursive: true, force: true });
+      const loaded = await loadTree(page, project.dir, mount);
+      console.log(`    ${project.name} in the kernel: ${loaded.files} files, ${loaded.links} symlinks, ${(loaded.bytes / 1e6).toFixed(1)} MB in ${(loaded.ms / 1000).toFixed(1)} s`);
+      const host = (args: readonly string[]) => spawnSync(process.execPath, [VITE, ...args], { cwd: project.dir, encoding: "utf8", env: { ...process.env, NAPI_RS_FORCE_WASI: "true" } });
+      const guest = (args: readonly string[]) => runNode(page, ["-r", STANDINS, VITE, ...args], { cwd: mount });
 
-    await page.evaluate(() => window.vk.resetHostStats());
-    const real = await runIn(page, await newGuest(page, { cwd: MOUNT, platform: "darwin", arch: "arm64" }), `${MOUNT}/entry.js`);
-    const realStats = await page.evaluate(() => window.vk.hostStats());
-    assert.equal(real.outcome.ok, false, "Vite stops at the native binding");
-    assert.match(real.outcome.ok ? "" : real.outcome.error.message, /^Cannot find native binding/);
-    assert.match(real.outcome.ok ? "" : real.outcome.error.stack, /rolldown\/dist\/shared\/binding-[^/]+\.mjs/);
-    assert.ok(real.touched.some(([key]) => key.startsWith("node:wasi")), "the wasm binding was tried after the native one");
-    const addonCause = real.outcome.ok ? undefined : real.outcome.error.causes.find((cause) => cause.startsWith("Cannot load native addon"));
-    assert.match(addonCause ?? "", /binding-darwin-arm64.*\(package @rolldown\/binding-darwin-arm64@[^)]+\): native addons cannot run in the browser kernel/);
-    console.log(`    napi-rs load errors, last first: ${real.outcome.ok ? "" : real.outcome.error.causes.join(" <- ")}`);
-    check(
-      `vite ${String(version)} (darwin/arm64): linked ${realStats.loads} modules ${JSON.stringify(realStats.served)} and evaluated to Rolldown's "Cannot find native binding" in ${real.ms.toFixed(0)} ms`
-    );
+      const version = host(["--version"]);
+      const ourVersion = await guest(["--version"]);
+      // The guest is linux/wasm32 by design (design 5.1); the rest of the line must match.
+      const expectedVersion = version.stdout.replace(`${process.platform}-${process.arch}`, "linux-wasm32");
+      assert.deepEqual([ourVersion.status, ourVersion.stdout], [{ kind: "exited", code: 0 }, expectedVersion], `vite --version\n${ourVersion.stderr}`);
+      check(`${project.name}: vite --version prints ${ourVersion.stdout.trim()}, host Node's line with the guest's platform (${ourVersion.ms.toFixed(0)} ms)`);
 
-    await page.evaluate(() => window.vk.resetHostStats());
-    const stubbed = await runIn(page, await newGuest(page, { cwd: MOUNT, platform: "linux", arch: "wasm32", stubAddons: true }), `${MOUNT}/entry.js`);
-    const stubStats = await page.evaluate(() => window.vk.hostStats());
-    assert.equal(stubbed.outcome.ok, true, stubbed.outcome.ok ? "" : `${stubbed.outcome.error.stack}\ncauses: ${stubbed.outcome.error.causes.join(" <- ")}`);
-    const keys: unknown = stubbed.outcome.ok ? JSON.parse(stubbed.outcome.value) : [];
-    assert.ok(Array.isArray(keys) && keys.includes("createServer") && keys.includes("build") && keys.length >= 50, `vite exports ${JSON.stringify(keys)}`);
-    check(`vite with addons stubbed (linux/wasm32): evaluated fully, ${Array.isArray(keys) ? keys.length : 0} exports; ${stubStats.loads} requests, ${stubStats.cacheHits} from the helper cache; ${stubbed.stats["requires"]} CommonJS loads`);
-    console.log(`    touched builtins: ${stubbed.touched.slice(0, 8).map(([key, count]) => `${key}x${count}`).join(", ")}`);
+      const built = host(["build"]);
+      assert.equal(built.status, 0, `host vite build: ${built.stderr}`);
+      assert.match(built.stderr, /WASI is an experimental feature/, "host Node ran the wasm binding, not the native one");
+      const expected = hostDigests(path.join(project.dir, "dist"));
+      const run = await guest(["build"]);
+      assert.deepEqual(run.status, { kind: "exited", code: 0 }, `vite build in Chrome:\n${run.stdout}${run.stderr}`);
+      const ours: Digests = await page.evaluate((dir) => window.vk.digests(dir), `${mount}/dist`);
+      assert.deepEqual(ours, expected, "every emitted file equals host Node's");
+      const files = Object.keys(expected).length;
+      check(`${project.name}: vite build in ${run.ms.toFixed(0)} ms emits ${files} files byte for byte as host Node with the wasm binding: ${Object.keys(expected).sort().join(", ")}`);
+    }
   } finally {
     await session.close();
   }

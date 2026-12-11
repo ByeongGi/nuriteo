@@ -13,6 +13,9 @@ import { toError } from "../resolver/errors.ts";
 import type { ResolutionFailure } from "../resolver/errors.ts";
 import type { Resolver, ResolveOutcome, ResolveRequest } from "../resolver/resolver.ts";
 import { substitutionEnvironment } from "../substitution/table.ts";
+import { renderEsm, scanEsm } from "../transform/esm.ts";
+import type { StaticTarget } from "../transform/esm.ts";
+import { parseEsm } from "../transform/lexers.ts";
 import { moduleUrl, parseModuleUrl, UNRESOLVED_PREFIX } from "../urls.ts";
 import type { CommonJsLoader, EsmLoader, Filename } from "./contract.ts";
 
@@ -28,8 +31,10 @@ export class RequireEsmNotLoadedError extends Error {
   readonly code = "ERR_VK_REQUIRE_ESM_NOT_LOADED";
   constructor(filename: Filename, parent: Filename | undefined) {
     super(
-      `require() of ES module ${filename}${parent === undefined ? "" : ` from ${parent}`} is not supported until the module has been imported in this worker: ` +
-        "the browser links ES modules asynchronously, so require() cannot load one synchronously. import() it first, or require a CommonJS build."
+      `require() of ES module ${filename}${parent === undefined ? "" : ` from ${parent}`} found it not yet loaded in this process. ` +
+        "The browser links ES modules asynchronously, so require() returns only a module loaded before the requiring code ran; " +
+        'the loader preloads those named by a literal require("...") in code it serves, and this require was not one of them. ' +
+        `To fix it, start Node with --import ${filename}, or import() the module before this require runs.`
     );
     this.name = "Error";
   }
@@ -40,10 +45,13 @@ export type RuntimeHooks = {
   readonly dynamicImport: (specifier: unknown, options: unknown, parent: Filename) => Promise<object>;
   readonly meta: (parent: Filename) => ImportMetaObject;
   readonly register: (path: Filename, namespace: object) => void;
+  readonly linked: () => void;
   readonly commonJsNamespace: (path: Filename, names: readonly string[]) => unknown[];
   readonly builtinNamespace: (name: string, names: readonly string[]) => unknown[];
   readonly requireJson: (path: Filename) => unknown;
   readonly instantiateWasm: (url: string, imports: WebAssembly.Imports) => Promise<WebAssembly.WebAssemblyInstantiatedSource>;
+  /** Counts a load the served code started itself (a prelink's imports) as pending until it settles. */
+  readonly loading: <T>(pending: Promise<T>) => Promise<T>;
 };
 
 export type RuntimeOptions = {
@@ -52,7 +60,25 @@ export type RuntimeOptions = {
   readonly commonJs: CommonJsLoader;
   /** Origin the virtual URLs are fetched from; the worker's own by default. */
   readonly origin?: string;
+  /**
+   * Called with every load the runtime starts (`import()` from any module, an entry point,
+   * evaluated source), so an embedder with its own event loop can stay alive until it settles.
+   * Returns the promise the caller gets: a handler attached to `pending` marks it handled, so an
+   * embedder that watches it hands back a derived promise, whose rejection stays unhandled
+   * until guest code handles it.
+   */
+  readonly onLoad?: <T>(pending: Promise<T>) => Promise<T>;
+  /**
+   * Called when the entry point's graph is linked and starts to evaluate, if that happens after
+   * `runMain` and the worker had evaluated no graph before. A promise still pending then waits
+   * on top-level await, not on the network.
+   */
+  readonly onEntryLinked?: () => void;
 };
+
+// Node's bootstrap replaces these globals with its own; the runtime keeps the host's.
+const hostFetch = globalThis.fetch.bind(globalThis);
+const HostUrl = globalThis.URL;
 
 const LINK_ERROR = new RegExp(`'(${UNRESOLVED_PREFIX}[^']*)'`);
 
@@ -60,8 +86,9 @@ const LINK_ERROR = new RegExp(`'(${UNRESOLVED_PREFIX}[^']*)'`);
 export function translateLinkError(error: unknown): unknown {
   if (!(error instanceof SyntaxError)) return error;
   const match = LINK_ERROR.exec(error.message)?.[1];
-  if (match === undefined) return error;
-  const url = new URL(match, "http://vk.invalid");
+  // The engine gives a link error no stack; Node prints at least the name and message.
+  if (match === undefined) return error.stack === undefined || error.stack === "" ? Object.assign(error, { stack: `${error.name}: ${error.message}` }) : error;
+  const url = new HostUrl(match, "http://vk.invalid");
   const target = parseModuleUrl(url.pathname, url.search);
   return target?.kind === "unresolved" ? toError(target.failure) : error;
 }
@@ -110,6 +137,9 @@ export class EsmRuntime implements EsmLoader {
   readonly #resolver: Resolver;
   readonly #commonJs: CommonJsLoader;
   readonly #origin: string;
+  readonly #onLoad: <T>(pending: Promise<T>) => Promise<T>;
+  readonly #onEntryLinked: () => void;
+  #linked = false;
   readonly #namespaces = new Map<Filename, object>();
   readonly #metas = new Map<Filename, ImportMetaObject>();
   readonly #interop = new Map<Filename, object>();
@@ -120,12 +150,15 @@ export class EsmRuntime implements EsmLoader {
     this.#resolver = options.resolver;
     this.#commonJs = options.commonJs;
     this.#origin = options.origin ?? globalThis.location.origin;
+    this.#onLoad = options.onLoad ?? ((pending) => pending);
+    this.#onEntryLinked = options.onEntryLinked ?? (() => undefined);
     this.substitutionEnv = this.#resolver.substitutions === null ? {} : substitutionEnvironment(this.#resolver.substitutions);
   }
 
   /** Makes the hooks reachable from transformed modules. Call once per worker, before the first import. */
   install(): this {
-    Reflect.set(globalThis, "__vk_rt", this.hooks());
+    // Not enumerable: Node's test/common reports every enumerable global it does not know as a leak.
+    Object.defineProperty(globalThis, "__vk_rt", { value: this.hooks(), configurable: true, writable: true, enumerable: false });
     return this;
   }
 
@@ -137,6 +170,10 @@ export class EsmRuntime implements EsmLoader {
       register: (path: string, namespace: object) => {
         this.#namespaces.set(path, namespace);
       },
+      linked: () => {
+        this.#linked = true;
+        if (this.#main !== undefined) this.#onEntryLinked();
+      },
       commonJsNamespace: (path: string, names: readonly string[]) => {
         const exports = this.#commonJs.requireFile(path);
         return [exports, ...propertyValues(exports, names)];
@@ -146,7 +183,8 @@ export class EsmRuntime implements EsmLoader {
         return [builtin, ...propertyValues(builtin, names)];
       },
       requireJson: (path: string) => this.#commonJs.requireFile(path),
-      instantiateWasm: (url: string, imports: WebAssembly.Imports) => WebAssembly.instantiateStreaming(fetch(new URL(url, this.#origin)), imports)
+      instantiateWasm: (url: string, imports: WebAssembly.Imports) => WebAssembly.instantiateStreaming(hostFetch(new HostUrl(url, this.#origin)), imports),
+      loading: (pending) => this.#onLoad(pending)
     };
   }
 
@@ -190,31 +228,82 @@ export class EsmRuntime implements EsmLoader {
     return url.href;
   }
 
-  async importModule(specifier: string, parent: Filename | undefined, options?: unknown): Promise<object> {
+  importModule(specifier: string, parent: Filename | undefined, options?: unknown): Promise<object> {
+    return this.#started(this.#importModule(specifier, parent, options));
+  }
+
+  #started<T>(pending: Promise<T>): Promise<T> {
+    return this.#onLoad(pending);
+  }
+
+  async #importModule(specifier: string, parent: Filename | undefined, options?: unknown): Promise<object> {
     const attributes = attributesOf(options);
     const outcome = this.resolve({ specifier, parent, mode: "import" });
     if (!outcome.ok) throw toError(outcome.failure);
     const target = importTarget(outcome.resolution, attributes, null);
     if (target.kind === "failure") throw toError(target.failure);
     try {
-      return await import(new URL(target.url, this.#origin).href);
+      return await import(new HostUrl(target.url, this.#origin).href);
     } catch (error) {
       throw translateLinkError(error);
     }
   }
 
-  async runMain(filename: Filename): Promise<object> {
-    this.#main = filename;
+  /**
+   * `source` as an ES module whose imports resolve from `parent`, as `node --input-type=module -e`
+   * runs it. It is rendered here, with absolute URLs, and imported as a `data:` URL: nothing on
+   * the filesystem serves it.
+   */
+  evalModule(source: string, parent: Filename): Promise<object> {
+    return this.#started(this.#evalModule(source, parent));
+  }
+
+  async #evalModule(source: string, parent: Filename): Promise<object> {
+    const parsed = parseEsm(source, parent);
+    let code = source;
+    if (!("error" in parsed)) {
+      const scan = scanEsm(parsed.imports);
+      const targets = scan.statics.map((site): StaticTarget => {
+        const outcome = this.resolve({ specifier: site.specifier, parent, mode: "import" });
+        const target = outcome.ok ? importTarget(outcome.resolution, site.attributes ?? [], site.phase) : ({ kind: "failure", failure: outcome.failure } as const);
+        const url = target.kind === "url" ? target.url : moduleUrl({ kind: "unresolved", failure: target.failure });
+        return { url: url.startsWith("data:") ? url : new HostUrl(url, this.#origin).href, blankAttributes: target.kind === "url" && target.blankAttributes };
+      });
+      code = renderEsm(source, scan, targets, { path: parent, url: null, prelink: null });
+    }
     try {
-      return await import(new URL(moduleUrl({ kind: "module", path: filename, search: "" }), this.#origin).href);
+      return await import(`data:text/javascript;charset=utf-8,${encodeURIComponent(code)}`);
     } catch (error) {
       throw translateLinkError(error);
     }
+  }
+
+  /** Whether `onEntryLinked` can still fire: no graph evaluated in this worker before the entry's. */
+  get entryLinkObservable(): boolean {
+    return !this.#linked;
+  }
+
+  runMain(filename: Filename): Promise<object> {
+    this.#main = filename;
+    return this.#started(this.#runMain(filename));
+  }
+
+  async #runMain(filename: Filename): Promise<object> {
+    try {
+      return await import(new HostUrl(moduleUrl({ kind: "module", path: filename, search: "" }), this.#origin).href);
+    } catch (error) {
+      throw translateLinkError(error);
+    }
+  }
+
+  requireNamespace(filename: Filename, parent: Filename | undefined): object {
+    const namespace = this.#namespaces.get(filename);
+    if (namespace === undefined) throw new RequireEsmNotLoadedError(filename, parent);
+    return namespace;
   }
 
   requireModule(filename: Filename, parent: Filename | undefined): unknown {
-    const namespace = this.#namespaces.get(filename);
-    if (namespace === undefined) throw new RequireEsmNotLoadedError(filename, parent);
+    const namespace = this.requireNamespace(filename, parent);
     if (Object.prototype.hasOwnProperty.call(namespace, "module.exports")) return Reflect.get(namespace, "module.exports");
     if (!Object.prototype.hasOwnProperty.call(namespace, "default")) return namespace;
     let interop = this.#interop.get(filename);

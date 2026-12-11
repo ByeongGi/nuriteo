@@ -468,22 +468,24 @@ function withoutTid(frame: Uint8Array): Uint8Array {
 }
 
 {
-  const record = (wd: number, mask: number, cookie: number, name: string, padded: number): Uint8Array => {
+  const record = (wd: number, mask: number, cookie: number, name: Uint8Array, padded: number): Uint8Array => {
     const bytes = new Uint8Array(16 + padded);
     const fields = view(bytes);
     fields.setInt32(0, wd, true);
     fields.setUint32(4, mask, true);
     fields.setUint32(8, cookie, true);
     fields.setUint32(12, padded, true);
-    bytes.set(utf8.encode(name), 16);
+    bytes.set(name, 16);
     return bytes;
   };
-  const events = inotifyEvents(new Uint8Array([...record(1, 0x100, 0, "a.txt", 16), ...record(1, 0x40, 9, "", 0)]));
+  const odd = Uint8Array.of(0x61, 0xff, 0x80);
+  const events = inotifyEvents(new Uint8Array([...record(1, 0x100, 0, utf8.encode("a.txt"), 16), ...record(1, 0x40, 9, new Uint8Array(), 0), ...record(2, 0x200, 0, odd, 8)]));
   assert.deepEqual(events, [
-    { wd: 1, mask: 0x100, cookie: 0, name: "a.txt" },
-    { wd: 1, mask: 0x40, cookie: 9, name: "" }
-  ]);
-  assert.throws(() => inotifyEvents(record(1, 2, 0, "x", 16).subarray(0, 20)), RangeError);
+    { wd: 1, mask: 0x100, cookie: 0, name: "a.txt", name_bytes: utf8.encode("a.txt") },
+    { wd: 1, mask: 0x40, cookie: 9, name: "", name_bytes: new Uint8Array() },
+    { wd: 2, mask: 0x200, cookie: 0, name: "a\ufffd\ufffd", name_bytes: odd }
+  ], "a name that is not UTF-8 keeps its bytes in name_bytes");
+  assert.throws(() => inotifyEvents(record(1, 2, 0, utf8.encode("x"), 16).subarray(0, 20)), RangeError);
 }
 
 console.log("kernel-channel sys test ok");

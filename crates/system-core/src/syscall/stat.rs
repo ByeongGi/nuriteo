@@ -3,16 +3,16 @@
 use super::{Cx, Require, SysResult, follow_unless};
 use crate::abi::{
     DirFd, Errno, Mode, NewfstatatArgs, Stat, Statfs, Statx, StatxArgs, Timespec, at, inotify,
-    magic, mode, statfs, statx,
+    mode, statx,
 };
-use crate::vfs::{AnonNode, Backing, Follow, Fs, Vnode};
+use crate::vfs::{AnonNode, Follow, Fs, Vnode};
 
-/// Ownership and mode of a node, borrowed for `chmod` and `chown`.
-struct Meta<'a> {
-    uid: &'a mut u32,
-    gid: &'a mut u32,
-    perm: &'a mut u32,
-    ctime: &'a mut Timespec,
+/// Ownership and mode of a node, as `chmod` and `chown` check them.
+#[derive(Clone, Copy)]
+struct Meta {
+    uid: u32,
+    gid: u32,
+    perm: u32,
     dir: bool,
 }
 
@@ -128,20 +128,7 @@ impl Cx<'_> {
             i32::try_from(mount.dev.encode()).expect("small device numbers"),
             0,
         ];
-        let (f_type, f_flags) = match mount.fs {
-            Fs::Proc => (
-                magic::PROC_SUPER_MAGIC,
-                statfs::ST_NOSUID | statfs::ST_NODEV | statfs::ST_NOEXEC | statfs::ST_RELATIME,
-            ),
-            Fs::Memfs(Backing::Storage) => (magic::TMPFS_MAGIC, statfs::ST_RELATIME),
-            Fs::Memfs(Backing::Memory) | Fs::Devtmpfs => (
-                magic::TMPFS_MAGIC,
-                statfs::ST_NOSUID | statfs::ST_NODEV | statfs::ST_RELATIME,
-            ),
-            Fs::Pipefs => (magic::PIPEFS_MAGIC, 0),
-            Fs::AnonInodefs => (magic::ANON_INODE_FS_MAGIC, 0),
-            Fs::Sockfs => (magic::SOCKFS_MAGIC, 0),
-        };
+        let (f_type, f_flags) = mount.fs.statfs_kind();
         let (blocks, used_blocks, files, used_files) = match mount.fs {
             Fs::Proc | Fs::Pipefs | Fs::AnonInodefs | Fs::Sockfs => (0, 0, 0, 0),
             Fs::Memfs(_) | Fs::Devtmpfs => {
@@ -168,12 +155,11 @@ impl Cx<'_> {
     pub(super) fn chmod_node(&mut self, node: Vnode, mode: Mode) -> SysResult {
         let now = self.now();
         let cred = self.cred();
-        let meta = self.meta_mut(node)?;
-        if *meta.uid != cred.uid {
+        let meta = self.meta(node)?;
+        if meta.uid != cred.uid {
             return Err(Errno::EPERM);
         }
-        *meta.perm = mode.bits();
-        *meta.ctime = now;
+        self.set_meta(node, mode.bits(), None, now);
         self.vfs.notify_path(node, inotify::IN_ATTRIB);
         Ok(0)
     }
@@ -186,73 +172,86 @@ impl Cx<'_> {
     ) -> SysResult {
         let now = self.now();
         let cred = self.cred();
-        let meta = self.meta_mut(node)?;
-        let is_owner = *meta.uid == cred.uid;
-        if owner.is_some_and(|uid| !is_owner || uid != *meta.uid) {
+        let meta = self.meta(node)?;
+        let is_owner = meta.uid == cred.uid;
+        if owner.is_some_and(|uid| !is_owner || uid != meta.uid) {
             return Err(Errno::EPERM);
         }
-        if group.is_some_and(|gid| !is_owner || (gid != *meta.gid && gid != cred.gid)) {
+        if group.is_some_and(|gid| !is_owner || (gid != meta.gid && gid != cred.gid)) {
             return Err(Errno::EPERM);
         }
-        let mut perm = *meta.perm;
+        let mut perm = meta.perm;
         if !meta.dir {
             perm &= !mode::S_ISUID;
-            let in_group = *meta.gid == cred.gid;
+            let in_group = meta.gid == cred.gid;
             if perm & mode::S_ISGID != 0 && (perm & 0o010 != 0 || !in_group) {
                 perm &= !mode::S_ISGID;
             }
         }
-        if perm != *meta.perm && !is_owner {
+        if perm != meta.perm && !is_owner {
             return Err(Errno::EPERM);
         }
-        *meta.perm = perm;
-        if let Some(gid) = group {
-            *meta.gid = gid;
-        }
-        *meta.ctime = now;
+        self.set_meta(node, perm, group, now);
         if owner.is_some() || group.is_some() {
             self.vfs.notify_path(node, inotify::IN_ATTRIB);
         }
         Ok(0)
     }
 
-    /// The fields `chmod` and `chown` change; `/proc` refuses with `EPERM` and the anon inode
+    /// The fields `chmod` and `chown` check; `/proc` refuses with `EPERM` and the anon inode
     /// with `EOPNOTSUPP`.
-    fn meta_mut(&mut self, node: Vnode) -> Result<Meta<'_>, Errno> {
+    fn meta(&self, node: Vnode) -> Result<Meta, Errno> {
+        let (uid, gid, perm, dir) = match node {
+            Vnode::Inode(id) => {
+                let attr = self.vfs.inode_attr(id);
+                (attr.uid, attr.gid, attr.perm, attr.is_dir())
+            }
+            Vnode::Anon(AnonNode::Pipe(ino)) => {
+                let inode = self.vfs.pipe_inode(ino);
+                (inode.uid, inode.gid, inode.perm, false)
+            }
+            Vnode::Anon(AnonNode::Socket(ino)) => {
+                let inode = self.vfs.socket_inode(ino);
+                (inode.uid, inode.gid, inode.perm, false)
+            }
+            Vnode::Anon(AnonNode::Inode(_) | AnonNode::Root) => return Err(Errno::EOPNOTSUPP),
+            Vnode::Proc(_) => return Err(Errno::EPERM),
+        };
+        Ok(Meta {
+            uid,
+            gid,
+            perm,
+            dir,
+        })
+    }
+
+    /// Sets the mode bits and, when given, the group of a node [`Cx::meta`] accepted, and
+    /// stamps its `ctime`.
+    fn set_meta(&mut self, node: Vnode, perm: u32, gid: Option<u32>, now: Timespec) {
         match node {
             Vnode::Inode(id) => {
-                let inode = self.vfs.inode_mut(id);
-                let dir = inode.is_dir();
-                Ok(Meta {
-                    uid: &mut inode.uid,
-                    gid: &mut inode.gid,
-                    perm: &mut inode.perm,
-                    ctime: &mut inode.ctime,
-                    dir,
-                })
+                let set = crate::storage::SetAttr {
+                    perm: Some(perm),
+                    gid,
+                    ..crate::storage::SetAttr::default()
+                };
+                self.vfs.set_attr(id, set, now);
             }
             Vnode::Anon(AnonNode::Pipe(ino)) => {
                 let inode = self.vfs.pipe_inode_mut(ino);
-                Ok(Meta {
-                    uid: &mut inode.uid,
-                    gid: &mut inode.gid,
-                    perm: &mut inode.perm,
-                    ctime: &mut inode.ctime,
-                    dir: false,
-                })
+                inode.perm = perm;
+                inode.gid = gid.unwrap_or(inode.gid);
+                inode.ctime = now;
             }
             Vnode::Anon(AnonNode::Socket(ino)) => {
                 let inode = self.vfs.socket_inode_mut(ino);
-                Ok(Meta {
-                    uid: &mut inode.uid,
-                    gid: &mut inode.gid,
-                    perm: &mut inode.perm,
-                    ctime: &mut inode.ctime,
-                    dir: false,
-                })
+                inode.perm = perm;
+                inode.gid = gid.unwrap_or(inode.gid);
+                inode.ctime = now;
             }
-            Vnode::Anon(AnonNode::Inode(_) | AnonNode::Root) => Err(Errno::EOPNOTSUPP),
-            Vnode::Proc(_) => Err(Errno::EPERM),
+            Vnode::Anon(AnonNode::Inode(_) | AnonNode::Root) | Vnode::Proc(_) => {
+                unreachable!("meta refuses these nodes")
+            }
         }
     }
 }

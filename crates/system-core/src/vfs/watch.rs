@@ -10,7 +10,9 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, VecDeque};
 use std::rc::{Rc, Weak};
 
-use super::{InodeId, Vfs, Vnode};
+use system_storage::Ino;
+
+use super::{InodeId, MountId, Vfs, Vnode};
 use crate::abi::inotify;
 use crate::file::inotify::Inotify;
 use crate::wait::WaitKey;
@@ -212,7 +214,7 @@ impl Vfs {
 
     /// `IN_ISDIR` when `id` is a directory.
     pub(super) fn isdir(&self, id: InodeId) -> u32 {
-        if self.inode(id).is_dir() {
+        if self.is_dir(id) {
             inotify::IN_ISDIR
         } else {
             0
@@ -221,7 +223,7 @@ impl Vfs {
 
     fn node_isdir(&self, node: Vnode) -> u32 {
         match node {
-            Vnode::Inode(id) if self.inodes.contains(id) => self.isdir(id),
+            Vnode::Inode(id) if self.exists(id) => self.isdir(id),
             Vnode::Inode(_) | Vnode::Proc(_) | Vnode::Anon(_) => 0,
         }
     }
@@ -244,13 +246,11 @@ impl Vfs {
         }
         let mask = mask | self.node_isdir(node);
         if let Vnode::Inode(id) = node {
-            let inode = self.inode(id);
-            let unlinked = inode.links.is_empty();
-            let links: Vec<(InodeId, Vec<u8>)> = if unlinked {
-                inode.last_link.iter().cloned().collect()
-            } else {
-                inode.links.clone()
-            };
+            let mut links = self.links(id);
+            let unlinked = links.is_empty();
+            if unlinked {
+                links.extend(self.last_link.get(&id).cloned());
+            }
             for (dir, name) in links {
                 self.deliver(Vnode::Inode(dir), mask, 0, Some(&name), unlinked);
             }
@@ -261,13 +261,6 @@ impl Vfs {
     }
 
     /// Stamps a change of `id`'s data and reports `IN_MODIFY`.
-    pub(crate) fn modified(&mut self, id: InodeId, now: crate::abi::Timespec) {
-        let inode = self.inode_mut(id);
-        inode.mtime = now;
-        inode.ctime = now;
-        self.notify_path(Vnode::Inode(id), inotify::IN_MODIFY);
-    }
-
     /// `IN_MOVED_FROM` and `IN_MOVED_TO` with one fresh cookie.
     pub(super) fn notify_move(
         &mut self,
@@ -284,9 +277,10 @@ impl Vfs {
 
     /// Reports inodes freed since the last call: `IN_DELETE_SELF`, then `IN_IGNORED` as their
     /// marks go away.
-    pub(super) fn reap(&mut self) {
-        let freed = std::mem::take(&mut self.inodes.freed);
-        for id in freed {
+    pub(super) fn reap(&mut self, mount: MountId, freed: Vec<Ino>) {
+        for ino in freed {
+            let id = InodeId { mount, ino };
+            self.last_link.remove(&id);
             let node = Vnode::Inode(id);
             if !self.watches.marks.contains_key(&node) {
                 continue;

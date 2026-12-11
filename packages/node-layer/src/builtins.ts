@@ -16,7 +16,8 @@ function parametersOf(id: string): readonly string[] {
  * so stack traces keep the file's own line numbers, and names it `sourceURL` in stacks.
  */
 export function compileWrapped(parameters: readonly string[], source: string, sourceURL: string): BuiltinFunction {
-  const indirectEval = eval;
+  // `(0, eval)` stays an indirect (global-scope) eval through bundling; an alias can be folded into a direct one.
+  const indirectEval = (code: string): unknown => (0, eval)(code);
   const compiled: unknown = indirectEval(`(function (${parameters.join(", ")}) {${source}\n})\n//# sourceURL=${sourceURL}`);
   if (!isCallable(compiled)) throw new TypeError(`${sourceURL} did not compile to a function`);
   return compiled;

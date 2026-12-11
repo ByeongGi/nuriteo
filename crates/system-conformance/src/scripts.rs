@@ -7,6 +7,7 @@ mod io;
 mod metadata;
 mod notify;
 mod process;
+mod procfs;
 mod pty;
 mod readiness;
 mod signals;
@@ -36,6 +37,7 @@ const SCRIPTS: &[(&str, Builder)] = &[
     ("lseek_whence", lseek_whence),
     ("stat_variants", stat_variants),
     ("getdents_listing", getdents_listing),
+    ("non_utf8_names", non_utf8_names),
     ("mkdir_rmdir_unlink", mkdir_rmdir_unlink),
     ("rename_rules", rename_rules),
     ("symlinks", symlinks),
@@ -52,10 +54,14 @@ const SCRIPTS: &[(&str, Builder)] = &[
     ("path_dots_and_slashes", path_dots_and_slashes),
     ("open_flag_bits", special::open_flag_bits),
     ("open_path", special::open_path),
+    ("o_tmpfile", special::o_tmpfile),
     ("dev_files", special::dev_files),
     ("proc_links", special::proc_links),
+    ("proc_self_stat_status", procfs::proc_self_stat_status),
+    ("proc_system_files", procfs::proc_system_files),
     ("mount_boundaries", special::mount_boundaries),
     ("statx_variants", metadata::statx_variants),
+    ("symlink_blocks", metadata::symlink_blocks),
     ("ownership", metadata::ownership),
     ("access_checks", metadata::access_checks),
     ("vectored_io", io::vectored_io),
@@ -449,6 +455,46 @@ fn stat_variants(s: &mut Script) {
     let dir = s.step(sys::openat(cwd(), p("d"), RDONLY | DIRECTORY, 0));
     s.step(sys::fstatat(dir.clone(), p(".."), 0));
     s.step(sys::fstat(dir));
+}
+
+/// Names are bytes: one that is not UTF-8 is created, listed, linked to, renamed, stated, and
+/// entered unchanged.
+fn non_utf8_names(s: &mut Script) {
+    let name = |bytes: &[u8]| Arg::Str(bytes.to_vec());
+    s.step(sys::mkdirat(cwd(), p("names"), 0o755));
+    let file = s.step(sys::openat(
+        cwd(),
+        name(b"names/caf\xff-\x80"),
+        WRONLY | CREAT,
+        0o644,
+    ));
+    s.step(sys::close(file));
+    s.step(sys::symlinkat(
+        name(b"to-\xfe\x80"),
+        cwd(),
+        name(b"names/link\xff"),
+    ));
+    let dir = s.step(sys::openat(cwd(), p("names"), RDONLY | DIRECTORY, 0));
+    s.step(sys::getdents(dir.clone(), 4096));
+    s.step(sys::close(dir));
+    s.step(sys::readlinkat(cwd(), name(b"names/link\xff"), 64));
+    s.step(sys::renameat2(
+        cwd(),
+        name(b"names/caf\xff-\x80"),
+        cwd(),
+        name(b"names/\xc3(moved"),
+        0,
+    ));
+    s.step(sys::fstatat(cwd(), name(b"names/\xc3(moved"), 0));
+    s.step(sys::fstatat(cwd(), name(b"names/caf\xff-\x80"), 0));
+    s.step(sys::fstatat(cwd(), name(b"names/caf\xfe-\x80"), 0));
+    let dir = s.step(sys::openat(cwd(), p("names"), RDONLY | DIRECTORY, 0));
+    s.step(sys::getdents(dir.clone(), 4096));
+    s.step(sys::close(dir));
+    s.step(sys::mkdirat(cwd(), name(b"names/d\x80ir"), 0o755));
+    s.step(sys::chdir(name(b"names/d\x80ir")));
+    s.step(sys::getcwd(256));
+    s.step(sys::chdir(root("")));
 }
 
 fn getdents_listing(s: &mut Script) {

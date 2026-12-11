@@ -33,10 +33,11 @@ impl Cx<'_> {
                 let master = self.new_file_id();
                 let slave = self.new_file_id();
                 let now = self.now();
-                let pty = self.vfs.new_pty(self.cred(), now, |index, inode| {
-                    Pty::new(index, master, slave, inode)
-                });
-                Ok(FileKind::PtyMaster(pty, node))
+                self.vfs
+                    .new_pty(self.cred(), now, |index, inode| {
+                        Pty::new(index, master, slave, inode)
+                    })
+                    .map(|pty| FileKind::PtyMaster(pty, node))
             }
             (TTYAUX_MAJOR, 0) => match self.proc().ctty.clone() {
                 Some(pty) => open_slave(&pty).map(|()| FileKind::PtySlave(pty, node)),

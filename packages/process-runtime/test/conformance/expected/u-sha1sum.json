@@ -1,0 +1,191 @@
+{
+ "reference": "coreutils 9.1-1, dash 0.5.12-2, diffutils 1:3.8-4, findutils 4.9.0-4, grep 3.8-5, sed 4.9-1+deb12u1",
+ "cases": {
+  "files": {
+   "hash": "d98ff0e9be73346d",
+   "stdout": "6cb493e15e2b527941e27b5a45c1d001a2ab31d7  a.txt\nc8f1b8f23177dd471980f70dbac6a8be680b85a0  b.txt\nda39a3ee5e6b4b0d3255bfef95601890afd80709  empty\n",
+   "stderr": "",
+   "status": 0
+  },
+  "binary-file": {
+   "hash": "2ed2f0ffb5848cd0",
+   "stdout": "4916d6bdb7f78e6803698cab32d1586ea457dfc8  bin.dat\n",
+   "stderr": "",
+   "status": 0
+  },
+  "stdin": {
+   "hash": "ce062ac68e6c54c4",
+   "stdout": "90ffda7af2db3652fe0b3e64795ce5b3cb87dc74  -\n",
+   "stderr": "",
+   "status": 0
+  },
+  "stdin-dash": {
+   "hash": "d1cfc6880c36341f",
+   "stdout": "11f6ad8ec52a2984abaafd7c3b516503785c2072  -\n6cb493e15e2b527941e27b5a45c1d001a2ab31d7  a.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "spaces-and-dotfiles": {
+   "hash": "18f2c58f3fd51639",
+   "stdout": "4ecc5ebbeb5ef4a2952c54653a7f0049f184c162  space name.txt\nfc683cd9ed1990ca2ea10b84e5e6fba048c24929  .hidden\n6cb493e15e2b527941e27b5a45c1d001a2ab31d7  link\n",
+   "stderr": "",
+   "status": 0
+  },
+  "crlf-noeol": {
+   "hash": "6b65deeaf544a02e",
+   "stdout": "321a58b4577bfb6f27cdd7042d0e45d877b04d9f  crlf.txt\na43884cc76e45b93476b68f604158aa16f36e8ff  noeol.txt\n0dc05ef4d788f48e107afa8ad5b48d76ac7ff2d3  utf8.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "large": {
+   "hash": "7f00c507a01f85b9",
+   "stdout": "8affa7f036ea93d84f21d78dce31402c123ef16f  lines.txt\nec34287d1a9ee24ccbb785f052b6553db6237f19  words.txt\n2d3379b1990a74abe38a9127c4c2a889529dd1c3  csv.txt\nb4b1f29b123ba402d2f584aa57c91931ef1dfc62  tabs.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "binary-mode": {
+   "hash": "b737b03fc8b2bc44",
+   "stdout": "6cb493e15e2b527941e27b5a45c1d001a2ab31d7 *a.txt\n4916d6bdb7f78e6803698cab32d1586ea457dfc8 *bin.dat\n6cb493e15e2b527941e27b5a45c1d001a2ab31d7  a.txt\nda39a3ee5e6b4b0d3255bfef95601890afd80709  -\n",
+   "stderr": "",
+   "status": 0
+  },
+  "tag": {
+   "hash": "719d1d748d6add34",
+   "stdout": "SHA1 (a.txt) = 6cb493e15e2b527941e27b5a45c1d001a2ab31d7\nSHA1 (space name.txt) = 4ecc5ebbeb5ef4a2952c54653a7f0049f184c162\nSHA1 (-) = 8efd86fb78a56a5145ed7739dcb00c78581c5375\n",
+   "stderr": "",
+   "status": 0
+  },
+  "zero": {
+   "hash": "db4e2c275ee18399",
+   "stdout": "6cb493e15e2b527941e27b5a45c1d001a2ab31d7  a.txt\u0000c8f1b8f23177dd471980f70dbac6a8be680b85a0  b.txt\u0000",
+   "stderr": "",
+   "status": 0
+  },
+  "missing": {
+   "hash": "f2e0dbe98d83dfe4",
+   "stdout": "6cb493e15e2b527941e27b5a45c1d001a2ab31d7  a.txt\nc8f1b8f23177dd471980f70dbac6a8be680b85a0  b.txt\nstatus 1\n",
+   "stderr": "sha1sum: nope: No such file or directory\n",
+   "status": 0
+  },
+  "directory": {
+   "hash": "b6540b599167162a",
+   "stdout": "status 1\n",
+   "stderr": "sha1sum: dir: Is a directory\n",
+   "status": 0
+  },
+  "backslash-name": {
+   "hash": "1e5e997ab208ee06",
+   "stdout": "\\6fcf9dfbd479ed82697fee719b9f8c610a11ff2a  back\\\\slash\n\\SHA1 (back\\\\slash) = 6fcf9dfbd479ed82697fee719b9f8c610a11ff2a\n",
+   "stderr": "",
+   "status": 0
+  },
+  "check": {
+   "hash": "18d540eb27541a7b",
+   "stdout": "a.txt: OK\nb.txt: OK\nspace name.txt: OK\nstatus 0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "check-binary-lines": {
+   "hash": "7f1fc7fc719e3525",
+   "stdout": "a.txt: OK\nbin.dat: OK\n",
+   "stderr": "",
+   "status": 0
+  },
+  "check-tag": {
+   "hash": "532be6946f693127",
+   "stdout": "a.txt: OK\nb.txt: OK\n",
+   "stderr": "",
+   "status": 0
+  },
+  "check-stdin": {
+   "hash": "38591b2e02124901",
+   "stdout": "a.txt: OK\na.txt: OK\n",
+   "stderr": "",
+   "status": 0
+  },
+  "check-backslash": {
+   "hash": "7d6446d600c51430",
+   "stdout": "back\\slash: OK\n",
+   "stderr": "",
+   "status": 0
+  },
+  "check-failed": {
+   "hash": "6708568e48b4913b",
+   "stdout": "a.txt: FAILED\nb.txt: OK\nstatus 1\n",
+   "stderr": "sha1sum: WARNING: 1 computed checksum did NOT match\n",
+   "status": 0
+  },
+  "check-failed-quiet": {
+   "hash": "e07deeebbbddc06d",
+   "stdout": "a.txt: FAILED\nstatus 1\n",
+   "stderr": "sha1sum: WARNING: 1 computed checksum did NOT match\n",
+   "status": 0
+  },
+  "check-status": {
+   "hash": "a1fec0d45b623f4f",
+   "stdout": "status 1\nstatus 0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "check-missing-file": {
+   "hash": "d3a7e61a2ca532a7",
+   "stdout": "a.txt: OK\ngone.txt: FAILED open or read\nstatus 1\n",
+   "stderr": "sha1sum: gone.txt: No such file or directory\nsha1sum: WARNING: 1 listed file could not be read\n",
+   "status": 0
+  },
+  "check-ignore-missing": {
+   "hash": "49a7441c09d88a5c",
+   "stdout": "a.txt: OK\nstatus 0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "check-improper": {
+   "hash": "ef196fec9baa2308",
+   "stdout": "a.txt: OK\nstatus 0\n",
+   "stderr": "sha1sum: WARNING: 1 line is improperly formatted\n",
+   "status": 0
+  },
+  "check-improper-warn": {
+   "hash": "64caebd88a000768",
+   "stdout": "a.txt: OK\nstatus 0\n",
+   "stderr": "sha1sum: sums: 2: improperly formatted SHA1 checksum line\nsha1sum: WARNING: 1 line is improperly formatted\n",
+   "status": 0
+  },
+  "check-strict": {
+   "hash": "72e70e3bd738f05f",
+   "stdout": "a.txt: OK\nstatus 1\n",
+   "stderr": "sha1sum: WARNING: 1 line is improperly formatted\n",
+   "status": 0
+  },
+  "check-nothing": {
+   "hash": "2dc0c194ffa358cc",
+   "stdout": "status 1\n",
+   "stderr": "sha1sum: sums: no properly formatted checksum lines found\n",
+   "status": 0
+  },
+  "check-missing-list": {
+   "hash": "814a40e55b4fe965",
+   "stdout": "status 1\n",
+   "stderr": "sha1sum: nope: No such file or directory\n",
+   "status": 0
+  },
+  "check-option-without-check": {
+   "hash": "5d7a2ca5caddf1be",
+   "stdout": "status 1\n",
+   "stderr": "sha1sum: the --quiet option is meaningful only when verifying checksums\nTry 'sha1sum --help' for more information.\n",
+   "status": 0
+  },
+  "tag-with-check": {
+   "hash": "8af366ea9539ac73",
+   "stdout": "status 1\n",
+   "stderr": "sha1sum: the --tag option is meaningless when verifying checksums\nTry 'sha1sum --help' for more information.\n",
+   "status": 0
+  },
+  "bad-option": {
+   "hash": "0770d504729fdb55",
+   "stdout": "1\n",
+   "stderr": "sha1sum: invalid option -- 'x'\nTry 'sha1sum --help' for more information.\n",
+   "status": 0
+  }
+ }
+}
