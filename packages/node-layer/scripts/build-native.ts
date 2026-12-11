@@ -1,6 +1,6 @@
-// Builds native/node-native.wasm: Node v24.17.0's own zlib, brotli, and zstd sources (from the
-// release tarball vendor-node.ts pins) with native/compression.c, plus native/crypto.zig, by one
-// pinned Zig toolchain. The artifact is committed so tests and CI need neither Zig nor the network.
+// Builds native/node-native.wasm: Node v24.17.0's own zlib, brotli, zstd, and llhttp sources (from
+// the release tarball vendor-node.ts pins) with native/compression.c and native/http_parser.c, plus
+// native/crypto.zig, by one pinned Zig toolchain. The artifact is committed so tests and CI need neither Zig nor the network.
 // Usage: node packages/node-layer/scripts/build-native.ts [--tarball <path>] [--check | --integrity]
 //   --check rebuilds and compares bytes (needs Zig and the tarball); --integrity only compares the
 //   committed artifact with the hash PROVENANCE.md records, which is what CI can run.
@@ -25,9 +25,12 @@ const tarballArg = args.includes("--tarball") ? args[args.indexOf("--tarball") +
 const ZLIB_SOURCES = ["adler32", "compress", "cpu_features", "crc32", "deflate", "infback", "inffast", "inflate", "inftrees", "trees", "uncompr", "zutil"].map(
   (name) => `deps/zlib/${name}.c`
 );
+/** As deps/llhttp/llhttp.gyp lists them. */
+const LLHTTP_SOURCES = ["llhttp", "api", "http"].map((name) => `deps/llhttp/src/${name}.c`);
 const DEFINES = ["CPU_NO_SIMD", "HAVE_HIDDEN", "XXH_NAMESPACE=ZSTD_", "ZSTD_DISABLE_ASM"];
-const INCLUDES = ["deps/zlib", "deps/brotli/c/include", "deps/zstd/lib", "deps/zstd/lib/common"];
+const INCLUDES = ["deps/zlib", "deps/brotli/c/include", "deps/zstd/lib", "deps/zstd/lib/common", "deps/llhttp/include"];
 const CRYPTO_EXPORTS = ["hash_names", "hash_names_len", "hash_new", "hash_update", "hash_digest", "hash_copy", "hash_free", "hash_digest_size", "hash_block_size", "hash_is_xof"];
+const HTTP_PARSER_EXPORTS = ["hp_create", "hp_table", "hp_destroy", "hp_init", "hp_execute", "hp_errno_name", "hp_error_reason", "hp_pause", "hp_resume", "hp_remove", "hp_methods", "hp_methods_len", "hp_all_methods", "hp_all_methods_len"];
 
 function sha256(bytes: Uint8Array): string {
   return crypto.createHash("sha256").update(bytes).digest("hex");
@@ -41,6 +44,12 @@ function gypSources(gyp: string, list: string, prefix: string): string[] {
   return [...block.matchAll(/'([^']+\.c)'/g)].map((match) => `${prefix}/${match[1]}`);
 }
 
+/** LLHTTP_VERSION_MAJOR.MINOR.PATCH from deps/llhttp/include/llhttp.h. */
+function llhttpVersion(source: string): string {
+  const header = fs.readFileSync(path.join(source, "deps/llhttp/include/llhttp.h"), "utf8");
+  return ["MAJOR", "MINOR", "PATCH"].map((part) => new RegExp(`#define LLHTTP_VERSION_${part} (\\d+)`).exec(header)?.[1] ?? "?").join(".");
+}
+
 async function fetchTarball(into: string): Promise<string> {
   if (tarballArg !== undefined) return tarballArg;
   const file = path.join(into, path.basename(NODE_RELEASE.tarballUrl));
@@ -50,7 +59,7 @@ async function fetchTarball(into: string): Promise<string> {
   return file;
 }
 
-function provenance(wasm: Uint8Array, tarballSha: string, sources: number): string {
+function provenance(wasm: Uint8Array, tarballSha: string, sources: number, llhttpVersion: string): string {
   return [
     "# node-native.wasm",
     "",
@@ -61,10 +70,13 @@ function provenance(wasm: Uint8Array, tarballSha: string, sources: number): stri
     `- Toolchain: Zig ${ZIG_VERSION} (\`zig build-exe -target wasm32-wasi -O ReleaseFast -fstrip\`, wasi-libc as Zig bundles it)`,
     `- C sources: ${sources} files from ${NODE_RELEASE.tarballUrl} (sha256 ${tarballSha}), unmodified:`,
     "  deps/zlib (Chromium's zlib 1.3.1 fork, the CPU_NO_SIMD file set of zlib.gyp), deps/brotli (the brotli_sources of brotli.gyp),",
-    "  deps/zstd (the zstd_sources of zstd.gyp), compiled with " + DEFINES.map((define) => `-D${define}`).join(" ") + ".",
-    "- Glue: `compression.c` (the compression contexts of Node's src/node_zlib.cc in C) and `crypto.zig` (hashes from the Zig standard library).",
+    "  deps/zstd (the zstd_sources of zstd.gyp), deps/llhttp (llhttp " + llhttpVersion + ", the llhttp_sources of llhttp.gyp),",
+    "  compiled with " + DEFINES.map((define) => `-D${define}`).join(" ") + ".",
+    "- Glue: `compression.c` (the compression contexts of Node's src/node_zlib.cc in C), `http_parser.c` (the parser state of",
+    "  src/node_http_parser.cc in C), and `crypto.zig` (hashes from the Zig standard library).",
     "",
-    "Licenses: zlib (zlib license), brotli (MIT), zstd (BSD-3-Clause), Node.js (MIT), the Zig standard library and wasi-libc (MIT).",
+    "Licenses: zlib (zlib license), brotli (MIT), zstd (BSD-3-Clause), llhttp (MIT, deps/llhttp/LICENSE-MIT), Node.js (MIT),",
+    "the Zig standard library and wasi-libc (MIT).",
     "Their texts ship beside the vendored headers in `third_party/node` and in `third_party/node/LICENSE`; Zig's is at https://github.com/ziglang/zig/blob/master/LICENSE.",
     ""
   ].join("\n");
@@ -87,12 +99,13 @@ async function main(): Promise<void> {
     const tarballSha = sha256(fs.readFileSync(tarball));
     if (tarballSha !== NODE_RELEASE.tarballSha256) throw new Error(`tarball sha256 ${tarballSha}, expected ${NODE_RELEASE.tarballSha256}`);
     const top = `node-${NODE_RELEASE.version}`;
-    execFileSync("tar", ["-xzf", tarball, "-C", work, `${top}/deps/zlib`, `${top}/deps/brotli`, `${top}/deps/zstd`]);
+    execFileSync("tar", ["-xzf", tarball, "-C", work, `${top}/deps/zlib`, `${top}/deps/brotli`, `${top}/deps/zstd`, `${top}/deps/llhttp`]);
     const source = path.join(work, top);
     const sources = [
       ...ZLIB_SOURCES,
       ...gypSources(path.join(source, "deps/brotli/brotli.gyp"), "brotli_sources", "deps/brotli"),
-      ...gypSources(path.join(source, "deps/zstd/zstd.gyp"), "zstd_sources", "deps/zstd")
+      ...gypSources(path.join(source, "deps/zstd/zstd.gyp"), "zstd_sources", "deps/zstd"),
+      ...LLHTTP_SOURCES
     ];
     const out = path.join(work, "node-native.wasm");
     execFileSync(
@@ -113,8 +126,9 @@ async function main(): Promise<void> {
         ...INCLUDES.map((dir) => `-I${path.join(source, dir)}`),
         "--",
         path.join(nativeDir, "compression.c"),
+        path.join(nativeDir, "http_parser.c"),
         ...sources.map((file) => path.join(source, file)),
-        ...CRYPTO_EXPORTS.map((name) => `--export=${name}`),
+        ...[...CRYPTO_EXPORTS, ...HTTP_PARSER_EXPORTS].map((name) => `--export=${name}`),
         `-femit-bin=${out}`,
         "--cache-dir",
         path.join(work, "zig-cache"),
@@ -131,7 +145,7 @@ async function main(): Promise<void> {
       return;
     }
     fs.writeFileSync(wasmPath, wasm);
-    fs.writeFileSync(path.join(nativeDir, "PROVENANCE.md"), provenance(wasm, tarballSha, sources.length));
+    fs.writeFileSync(path.join(nativeDir, "PROVENANCE.md"), provenance(wasm, tarballSha, sources.length, llhttpVersion(source)));
     console.log(`wrote ${path.relative(process.cwd(), wasmPath)}: ${wasm.byteLength} bytes, sha256 ${sha256(wasm)}`);
   } finally {
     fs.rmSync(work, { recursive: true, force: true });

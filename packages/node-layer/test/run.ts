@@ -2,4 +2,5 @@
 await import("./lib-table.test.ts");
 await import("./scenarios.test.ts");
 await import("./pipeline.test.ts");
+await import("./net/fs-watch.test.ts");
 export {};

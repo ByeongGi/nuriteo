@@ -3,6 +3,7 @@ import type { BindingObject, BindingSpec } from "../registry.ts";
 import { requireBuiltin } from "../runtime.ts";
 import type { Runtime } from "../runtime.ts";
 import { bufferBinding, encodingBinding, stringDecoderBinding } from "./buffer.ts";
+import { caresBinding } from "./cares.ts";
 import {
   asyncContextFrameBinding,
   asyncWrapBinding,
@@ -24,12 +25,16 @@ import {
 import { childBindings } from "./child.ts";
 import { cryptoBinding } from "./crypto.ts";
 import { fsBinding, fsDirBinding } from "./fs.ts";
+import { fsEventBinding } from "./fs-event.ts";
+import { httpParserBinding } from "./http-parser.ts";
 import { messagingBinding } from "./messaging.ts";
 import { contextifyBinding, moduleWrapBinding, modulesBinding } from "./modules.ts";
 import type { ResourceProbe } from "./process.ts";
 import { constantsBinding, osBinding, processMethodsBinding, signalWrapBinding, uvBinding } from "./process.ts";
 import { serdesBinding } from "./serdes.ts";
 import { streamBindings } from "./stream.ts";
+import { tcpBinding } from "./tcp.ts";
+import { udpBinding } from "./udp.ts";
 import { urlBinding } from "./url.ts";
 import { wasiBinding } from "./wasi.ts";
 import { workerBinding } from "./worker.ts";
@@ -45,7 +50,8 @@ export type BindingHooks = {
 };
 
 const LATER = {
-  net: "sockets arrive with the kernel's socket syscalls (design 9.1)",
+  net: "the net unit gives Node TCP, Unix sockets, UDP, HTTP/1, and offline DNS; this binding is not part of it yet",
+  http2: "HTTP/2 and QUIC are outside the net unit; HTTP/1 over tcp_wrap is what exists",
   crypto: "ciphers, signatures, key objects, KDFs, X.509, and WebCrypto are the next crypto unit (design 8.5)",
   tls: "TLS needs a TLS stack bridged to the kernel's sockets (design 8.5)",
   worker: "worker_threads needs a kernel task and channel per thread (design 7.1)",
@@ -58,13 +64,6 @@ const LATER = {
 
 const stub = (reason: string, members?: () => BindingObject): BindingSpec =>
   members === undefined ? { kind: "stub", reason } : { kind: "stub", reason, members };
-
-/** HTTP methods as llhttp lists them; _http_common reads these at load. */
-const HTTP_METHODS = [
-  "DELETE", "GET", "HEAD", "POST", "PUT", "CONNECT", "OPTIONS", "TRACE", "COPY", "LOCK", "MKCOL", "MOVE", "PROPFIND", "PROPPATCH",
-  "SEARCH", "UNLOCK", "BIND", "REBIND", "UNBIND", "ACL", "REPORT", "MKACTIVITY", "CHECKOUT", "MERGE", "M-SEARCH", "NOTIFY",
-  "SUBSCRIBE", "UNSUBSCRIBE", "PATCH", "PURGE", "MKCALENDAR", "LINK", "UNLINK", "SOURCE", "QUERY"
-];
 
 export function bindingSpecs(rt: Runtime, hooks: BindingHooks): ReadonlyMap<string, BindingSpec> {
   const implemented = (create: () => BindingObject): BindingSpec => ({ kind: "implemented", create });
@@ -115,31 +114,13 @@ export function bindingSpecs(rt: Runtime, hooks: BindingHooks): ReadonlyMap<stri
     ["wasm_web_api", implemented(() => ({ setImplementation() {} }))],
     ["report", implemented(() => ({ shouldReportOnUncaughtException: () => false }))],
     ["inspector", implemented(() => ({ isEnabled: () => false, consoleCall: (_inspectorMethod: unknown, nodeMethod: (...args: unknown[]) => unknown, ...args: unknown[]) => nodeMethod(...args) }))],
-    [
-      "fs_event_wrap",
-      implemented(() => ({
-        // fs.watch turns a negative start() result into a UVException: ENOSYS until inotify exists.
-        FSEvent: class FSEvent {
-          initialized = false;
-          owner_symbol: unknown = undefined;
-          start(): number {
-            return -38;
-          }
-          close(): void {}
-          ref(): void {}
-          unref(): void {}
-          getAsyncId(): number {
-            return -1;
-          }
-        }
-      }))
-    ],
+    ["fs_event_wrap", implemented(() => fsEventBinding(rt))],
     ["process_wrap", implemented(() => children().process_wrap)],
     ["spawn_sync", implemented(() => children().spawn_sync)],
-    ["tcp_wrap", stub(LATER.net, () => ({ constants: { SOCKET: 0, SERVER: 1, UV_TCP_IPV6ONLY: 1, UV_TCP_REUSEPORT: 2 } }))],
-    ["udp_wrap", stub(LATER.net, () => ({ constants: { UV_UDP_IPV6ONLY: 1, UV_UDP_REUSEADDR: 4, UV_UDP_REUSEPORT: 64 } }))],
-    ["cares_wrap", stub(LATER.net, () => ({ AF_INET: 2, AF_INET6: 10, AF_UNSPEC: 0, AI_ADDRCONFIG: 0x20, AI_ALL: 0x10, AI_V4MAPPED: 0x8, DNS_ORDER_VERBATIM: 0, DNS_ORDER_IPV4_FIRST: 1, DNS_ORDER_IPV6_FIRST: 2 }))],
-    ["http_parser", stub(LATER.net, () => ({ methods: [...HTTP_METHODS], allMethods: [...HTTP_METHODS] }))],
+    ["tcp_wrap", implemented(() => tcpBinding(rt))],
+    ["udp_wrap", implemented(() => udpBinding(rt))],
+    ["cares_wrap", implemented(() => caresBinding(rt))],
+    ["http_parser", implemented(() => httpParserBinding(rt, hooks.native))],
     ["js_stream", stub(LATER.net)],
     ["js_udp_wrap", stub(LATER.net)],
     ["stream_pipe", stub(LATER.net)],
@@ -147,8 +128,8 @@ export function bindingSpecs(rt: Runtime, hooks: BindingHooks): ReadonlyMap<stri
     ["tls_wrap", stub(LATER.tls)],
     ["crypto", { kind: "implemented", create: () => cryptoBinding(rt, hooks.native), gaps: LATER.crypto }],
     ["zlib", implemented(() => zlibBinding(rt, hooks.native))],
-    ["http2", stub(LATER.net)],
-    ["quic", stub(LATER.net)],
+    ["http2", stub(LATER.http2)],
+    ["quic", stub(LATER.http2)],
     ["serdes", implemented(() => serdesBinding((id) => requireBuiltin(rt, id)))],
     ["heap_utils", stub(LATER.engine)],
     ["v8", stub(LATER.engine, () => ({ cachedDataVersionTag: () => 0, setFlagsFromString() {}, setHeapSnapshotNearHeapLimit() {} }))],

@@ -1,28 +1,28 @@
-// stream_wrap, pipe_wrap, and tty_wrap over kernel pipes and terminals: non-blocking descriptors
-// whose readiness comes from the loop's parked epoll_pwait.
+// stream_wrap, pipe_wrap, and tty_wrap: kernel pipes, Unix-domain sockets, and terminals as the
+// shared stream handle in stream-handle.ts, whose readiness comes from the loop's parked epoll_pwait.
 import { SyscallError } from "../../../protocol/src/kernel-channel/index.ts";
 import { ERRNO, SYSCALL_FLAGS } from "../../../protocol/src/syscall-abi.ts";
 import { Termios, Winsize } from "../../../protocol/src/sys/index.ts";
 
-import { isCallable } from "../builtins.ts";
 import { UV_ERRORS } from "../generated/node-data.ts";
 import type { BindingObject } from "../registry.ts";
 import { BindingNotImplementedError } from "../registry.ts";
 import type { Runtime } from "../runtime.ts";
-import { bytesOf, encodeString, encodingNamed } from "./buffer.ts";
 import { negativeErrno } from "./process.ts";
+import type { StreamRequest } from "./stream-handle.ts";
+import { STREAM_STATE, StreamHandle, streamContext, uvResult } from "./stream-handle.ts";
 
-const { at: AT, epoll: EPOLL, fcntl: F, open: O, termios: T } = SYSCALL_FLAGS;
+const { at: AT, fcntl: F, open: O, socket: SO, termios: T } = SYSCALL_FLAGS;
 const PTS = "/dev/pts/";
-const READ_SIZE = 65536;
-const EAGAIN = 11;
-const UV_EOF = -4095;
+/** `sizeof(sockaddr_un.sun_path)`, which holds the name and its NUL. */
+const SUN_PATH = 108;
+const utf8 = new TextEncoder();
 
-/** src/stream_base.h `StreamBaseStateFields`. */
-export const STREAM_STATE = { kReadBytesOrError: 0, kArrayBufferOffset: 1, kBytesWritten: 2, kLastWriteWasAsync: 3 } as const;
+function fitsSunPath(name: string): boolean {
+  return utf8.encode(name).byteLength < SUN_PATH;
+}
 
-/** Requests Node's stream code creates and the handle completes. */
-type StreamRequest = { oncomplete?: unknown; handle?: unknown; error?: unknown };
+export { STREAM_STATE };
 
 class WriteWrap {
   oncomplete: unknown = undefined;
@@ -36,270 +36,64 @@ class ShutdownWrap {
   error: unknown = undefined;
 }
 
-type PendingWrite = { bytes: Uint8Array; readonly request: StreamRequest };
-
 export function streamBindings(rt: Runtime): { stream_wrap: BindingObject; pipe_wrap: BindingObject; tty_wrap: BindingObject } {
-  const { sys } = rt.kernel;
-  const { loop } = rt;
-  const streamBaseState = new Int32Array(5);
+  const context = streamContext(rt);
+  const { sys, state: streamBaseState } = context;
 
-  const complete = (request: StreamRequest, handle: object, status: number): void => {
-    loop.post(() =>
-      loop.callback(() => {
-        const oncomplete = request.oncomplete;
-        if (isCallable(oncomplete)) Reflect.apply(oncomplete, request, [status, handle, undefined]);
-      })
-    );
-  };
+  /** uv_pipe_t: a kernel pipe adopted with `open`, or a Unix-domain socket bound, listening, or connected by path. */
+  class Pipe extends StreamHandle {
+    /** The bound path, which uv__pipe_close unlinks. */
+    #bound: string | undefined;
 
-  /** A libuv stream over one descriptor: reading, a write queue, and shutdown after the queue drains. */
-  class Pipe {
-    readonly isStreamBase = true;
-    reading = false;
-    onread: unknown = undefined;
-    bytesRead = 0;
-    bytesWritten = 0;
-    #fd = -1;
-    #refed = true;
-    #closed = false;
-    #writes: PendingWrite[] = [];
-    #shutdown: StreamRequest | undefined;
-
-    constructor(_type?: number) {}
-
-    get fd(): number {
-      return this.#fd;
+    constructor(_type?: number) {
+      super(context);
     }
 
-    get writeQueueSize(): number {
-      return this.#writes.reduce((sum, write) => sum + write.bytes.byteLength, 0);
-    }
-
-    open(fd: number): number {
-      this.#fd = fd;
-      return this.setBlocking(false);
-    }
-
-    setBlocking(blocking: boolean): number {
-      try {
-        const flags = sys.fcntl(this.#fd, F.F_GETFL, 0);
-        sys.fcntl(this.#fd, F.F_SETFL, blocking ? flags & ~O.O_NONBLOCK : flags | O.O_NONBLOCK);
-        return 0;
-      } catch (error) {
-        if (error instanceof SyscallError) return -error.errno;
-        throw error;
-      }
-    }
-
-    readStart(): number {
-      this.reading = true;
-      this.#update();
+    /** As uv_pipe_bind2 with UV_PIPE_NO_TRUNCATE: a name sun_path cannot hold is EINVAL; ENOENT becomes EACCES. */
+    bind(name: string): number {
+      if (!fitsSunPath(name)) return -ERRNO.EINVAL;
+      const fd = this.socketOf(SO.AF_UNIX);
+      if (fd < 0) return fd;
+      const failed = this.bindTo(fd, { family: "unix", path: name }, false);
+      if (failed !== 0) return failed === -ERRNO.ENOENT ? -ERRNO.EACCES : failed;
+      this.#bound = name;
       return 0;
     }
 
-    readStop(): number {
-      this.reading = false;
-      this.#update();
-      return 0;
+    /** As uv_pipe_connect2: every error reaches the request's callback. */
+    connect(request: StreamRequest, name: string): number {
+      if (!fitsSunPath(name)) return -ERRNO.EINVAL;
+      const fd = this.socketOf(SO.AF_UNIX);
+      if (fd < 0) return fd;
+      return this.connectTo(request, fd, { family: "unix", path: name }, true);
     }
 
-    useUserBuffer(): void {}
-
-    writeBuffer(request: StreamRequest, data: ArrayBufferView): number {
-      return this.#write(request, bytesOf(data));
+    /** As uv_pipe_chmod: the bound path's mode, for `readableAll` and `writableAll`. */
+    override fchmod(mode?: number): number {
+      const path = this.#bound;
+      if (path === undefined) return -ERRNO.EBADF;
+      const bits = ((mode ?? 0) & 1 ? 0o444 : 0) | ((mode ?? 0) & 2 ? 0o222 : 0);
+      return uvResult(() => sys.fchmodat(AT.AT_FDCWD, path, bits));
     }
 
-    writev(request: StreamRequest, chunks: readonly unknown[], allBuffers: boolean): number {
-      const parts: Uint8Array[] = [];
-      if (allBuffers) {
-        for (const chunk of chunks) if (ArrayBuffer.isView(chunk)) parts.push(bytesOf(chunk));
-      } else {
-        for (let i = 0; i < chunks.length; i += 2) {
-          const chunk = chunks[i];
-          if (ArrayBuffer.isView(chunk)) parts.push(bytesOf(chunk));
-          else parts.push(encodeString(String(chunk), encodingNamed(String(chunks[i + 1]))));
-        }
-      }
-      const joined = new Uint8Array(parts.reduce((sum, part) => sum + part.byteLength, 0));
-      let at = 0;
-      for (const part of parts) {
-        joined.set(part, at);
-        at += part.byteLength;
-      }
-      return this.#write(request, joined);
-    }
+    setPendingInstances(): void {}
 
     /** On an IPC channel lib passes a handle to send with the message; that needs SCM_RIGHTS, which this layer does not send yet. */
-    writeUtf8String(request: StreamRequest, value: string, sendHandle?: unknown): number {
+    override writeUtf8String(request: StreamRequest, value: string, sendHandle?: unknown): number {
       if (sendHandle !== undefined && sendHandle !== null) {
         throw new BindingNotImplementedError("pipe_wrap", "writeUtf8String with a handle", "sending a handle over IPC needs SCM_RIGHTS in the layer; the kernel has it");
       }
-      return this.#write(request, encodeString(value, "utf8"));
+      return super.writeUtf8String(request, value);
     }
 
-    writeLatin1String(request: StreamRequest, value: string): number {
-      return this.#write(request, encodeString(value, "latin1"));
+    protected override peer(): StreamHandle {
+      return new Pipe();
     }
 
-    writeAsciiString(request: StreamRequest, value: string): number {
-      return this.#write(request, encodeString(value, "ascii"));
-    }
-
-    writeUcs2String(request: StreamRequest, value: string): number {
-      return this.#write(request, encodeString(value, "utf16le"));
-    }
-
-    shutdown(request: StreamRequest): number {
-      this.#shutdown = request;
-      if (this.#writes.length === 0) this.#finishShutdown();
-      return 0;
-    }
-
-    close(callback?: unknown): void {
-      if (this.#closed) return;
-      this.#closed = true;
-      this.reading = false;
-      this.#writes = [];
-      this.#update();
-      // libuv never closes descriptors 0 to 2 (uv__stream_close).
-      if (this.#fd > 2) {
-        try {
-          sys.close(this.#fd);
-        } catch (error) {
-          if (!(error instanceof SyscallError)) throw error;
-        }
-      }
-      if (isCallable(callback)) loop.post(() => loop.callback(() => callback.call(this)));
-    }
-
-    ref(): void {
-      this.#refed = true;
-      this.#update();
-    }
-
-    unref(): void {
-      this.#refed = false;
-      this.#update();
-    }
-
-    hasRef(): boolean {
-      return this.#refed;
-    }
-
-    getAsyncId(): number {
-      return -1;
-    }
-
-    fchmod(): number {
-      return 0;
-    }
-
-    #write(request: StreamRequest, bytes: Uint8Array): number {
-      streamBaseState[STREAM_STATE.kBytesWritten] = bytes.byteLength;
-      if (this.#writes.length === 0) {
-        const written = this.#tryWrite(bytes);
-        if (written < 0) return written;
-        if (written === bytes.byteLength) {
-          streamBaseState[STREAM_STATE.kLastWriteWasAsync] = 0;
-          return 0;
-        }
-        this.#writes.push({ bytes: bytes.subarray(written), request });
-      } else {
-        this.#writes.push({ bytes, request });
-      }
-      streamBaseState[STREAM_STATE.kLastWriteWasAsync] = 1;
-      this.#update();
-      return 0;
-    }
-
-    /** Writes until done or EAGAIN; returns bytes written or a negative uv error. */
-    #tryWrite(bytes: Uint8Array): number {
-      let done = 0;
-      while (done < bytes.byteLength) {
-        try {
-          done += sys.write(this.#fd, bytes.subarray(done));
-        } catch (error) {
-          if (!(error instanceof SyscallError)) throw error;
-          if (error.errno === EAGAIN) break;
-          return -error.errno;
-        }
-      }
-      this.bytesWritten += done;
-      return done;
-    }
-
-    #flush(): void {
-      while (this.#writes.length > 0) {
-        const head = this.#writes[0];
-        if (head === undefined) break;
-        const written = this.#tryWrite(head.bytes);
-        if (written < 0) {
-          this.#writes.shift();
-          complete(head.request, this, written);
-          continue;
-        }
-        if (written < head.bytes.byteLength) {
-          head.bytes = head.bytes.subarray(written);
-          break;
-        }
-        this.#writes.shift();
-        complete(head.request, this, 0);
-      }
-      if (this.#writes.length === 0 && this.#shutdown !== undefined) this.#finishShutdown();
-      this.#update();
-    }
-
-    #finishShutdown(): void {
-      const request = this.#shutdown;
-      this.#shutdown = undefined;
-      if (request !== undefined) complete(request, this, 0);
-    }
-
-    #read(): void {
-      let chunk: Uint8Array;
-      try {
-        chunk = sys.read(this.#fd, READ_SIZE);
-      } catch (error) {
-        if (!(error instanceof SyscallError)) throw error;
-        if (error.errno === EAGAIN) return;
-        this.#deliver(-error.errno, undefined);
-        return;
-      }
-      if (chunk.byteLength === 0) {
-        this.reading = false;
-        this.#update();
-        this.#deliver(UV_EOF, undefined);
-        return;
-      }
-      this.bytesRead += chunk.byteLength;
-      const buffer = new ArrayBuffer(chunk.byteLength);
-      new Uint8Array(buffer).set(chunk);
-      this.#deliver(chunk.byteLength, buffer);
-    }
-
-    #deliver(nread: number, buffer: ArrayBuffer | undefined): void {
-      loop.callback(() => {
-        streamBaseState[STREAM_STATE.kReadBytesOrError] = nread;
-        streamBaseState[STREAM_STATE.kArrayBufferOffset] = 0;
-        const onread = this.onread;
-        if (isCallable(onread)) Reflect.apply(onread, this, [buffer]);
-      });
-    }
-
-    /** Recomputes epoll interest and whether this handle keeps the loop alive. */
-    #update(): void {
-      if (this.#fd < 0) return;
-      const events = (this.reading ? EPOLL.EPOLLIN : 0) | (this.#writes.length > 0 ? EPOLL.EPOLLOUT : 0);
-      if (events === 0 || this.#closed) loop.unwatch(this.#fd);
-      else {
-        loop.watch(this.#fd, events, (ready) => {
-          if (this.#closed) return;
-          if (ready & (EPOLL.EPOLLOUT | EPOLL.EPOLLERR) && this.#writes.length > 0) this.#flush();
-          if (ready & (EPOLL.EPOLLIN | EPOLL.EPOLLHUP | EPOLL.EPOLLERR) && this.reading) this.#read();
-        });
-      }
-      if (events !== 0 && this.#refed && !this.#closed) loop.ref(this);
-      else loop.unref(this);
+    protected override closed(): void {
+      const path = this.#bound;
+      this.#bound = undefined;
+      if (path !== undefined) uvResult(() => sys.unlinkat(AT.AT_FDCWD, path, 0));
     }
   }
 
