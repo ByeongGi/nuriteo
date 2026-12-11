@@ -29,7 +29,9 @@ export type PreviewSession = {
  */
 export async function openPreviewSession(options: { readonly profile?: string; readonly boot?: BootOptions; readonly ignoreHTTPSErrors?: boolean } = {}): Promise<PreviewSession> {
   const server = await startServer();
-  const launch = { headless: true, args: ARGS, ...(chromePath === undefined ? {} : { executablePath: chromePath }) };
+  const cdpPort = process.env["VK_CDP_PORT"];
+  const args = cdpPort === undefined ? ARGS : [...ARGS, `--remote-debugging-port=${cdpPort}`];
+  const launch = { headless: true, args, ...(chromePath === undefined ? {} : { executablePath: chromePath }) };
   const contextOptions = options.ignoreHTTPSErrors === true ? { ignoreHTTPSErrors: true } : {};
   const context = options.profile === undefined ? await (await chromium.launch(launch)).newContext(contextOptions) : await chromium.launchPersistentContext(options.profile, { ...launch, ...contextOptions });
   const console: string[] = [];

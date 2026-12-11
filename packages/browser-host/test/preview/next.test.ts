@@ -20,6 +20,7 @@ import { missingTarballs, NEXT_FIXTURE, NEXT_TARBALLS, nextRegistryPackages } fr
 import type { NodeRun } from "../../../module-loader/test/browser/page.ts";
 import type { Frame } from "@playwright/test";
 
+import { profileWorkers } from "./cdp-profile.ts";
 import { openPreviewSession } from "./harness.ts";
 
 const missing = missingTarballs();
@@ -179,10 +180,12 @@ async function journey(): Promise<void> {
   check(`next dev printed Ready ${timings["devReady"]} ms after spawn`);
   if (done("ready")) return;
 
+  const profiling = process.env["VK_NEXT_PROFILE"] === undefined ? undefined : await profileWorkers(Number(process.env["VK_CDP_PORT"]), process.env["VK_NEXT_PROFILE"]);
   await page.evaluate((port) => window.preview.open(port), PORT);
   const frame = await session.frame(PORT);
   const opened = Date.now();
   timings["devFirstPage"] = (await useApp(frame, dev, devLog, "next dev")) - opened;
+  if (profiling !== undefined) console.log(`  profiles of the first page: ${(await profiling()).join(" ")}`);
   check(`next dev: first page compiled and shown ${timings["devFirstPage"]} ms after the preview opened (${opened - started} ms after spawn)`);
   if (done("dev")) return;
 
