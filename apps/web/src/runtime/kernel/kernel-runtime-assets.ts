@@ -15,6 +15,7 @@ export const KERNEL_RUNTIME_FILES = {
   nodeNative: "node-native.wasm",
   moduleHelper: "module-helper.js",
   moduleServiceWorker: "module-sw.js",
+  npmImage: "npm-image.bin",
   kernelFrame: "kernel-frame.js"
 } as const;
 

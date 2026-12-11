@@ -10,6 +10,7 @@ import { SYSCALL_FLAGS } from "../../../protocol/src/syscall-abi.ts";
 import { asyncSys } from "../../../protocol/src/sys/index.ts";
 import type { AsyncSys, InotifyEvent } from "../../../protocol/src/sys/index.ts";
 import { shareLibTable } from "../../../node-layer/src/lib-table.ts";
+import { installNpm, NPM_RELEASE } from "../../../node-layer/src/npm-image.ts";
 import { startModuleService } from "../../../module-loader/src/helper/service.ts";
 import type { ModuleService } from "../../../module-loader/src/helper/service.ts";
 import type { FsChange } from "../../../module-loader/src/resolver/resolver.ts";
@@ -37,6 +38,8 @@ export type WorkbenchAssets = {
   readonly nodeNative: string;
   readonly moduleHelper: string;
   readonly moduleServiceWorker: string;
+  /** npm's image (node-layer's build-npm-image.ts), installed in the user's prefix on the first boot. */
+  readonly npmImage: string;
   /** Image paths the process worker has programs for; boot installs a placeholder at each. */
   readonly programs: readonly string[];
 };
@@ -86,6 +89,8 @@ async function fetchOk(url: string): Promise<Response> {
 function workerFailure(worker: Worker): Promise<string> {
   return new Promise((resolve) => worker.addEventListener("error", (event) => resolve(event.message || "the kernel worker failed to load"), { once: true }));
 }
+
+const NPM_MARKER = "/home/user/.local/state/nuriteo/npm-tree";
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -153,7 +158,11 @@ export class KernelWorkbench {
       }).catch((error: unknown) => {
         throw new WorkbenchError({ kind: "assets", message: `module service: ${describe(error)}` });
       });
-      return await KernelWorkbench.attach(client, { died, modules, terminate: () => worker.terminate(), pageHide: globalThis });
+      const workbench = await KernelWorkbench.attach(client, { died, modules, terminate: () => worker.terminate(), pageHide: globalThis });
+      await workbench.#installNpm(assets.npmImage).catch((error: unknown) => {
+        throw new WorkbenchError({ kind: "assets", message: `npm: ${describe(error)}` });
+      });
+      return workbench;
     } catch (error) {
       worker.terminate();
       throw error;
@@ -177,6 +186,14 @@ export class KernelWorkbench {
         await sleep(200);
       }
     }
+  }
+
+  /** The marker holds the tree's digest and is written last, so an interrupted or older install is redone. */
+  async #installNpm(url: string): Promise<void> {
+    const installed = await this.readFile(NPM_MARKER);
+    if (installed !== null && new TextDecoder().decode(installed) === NPM_RELEASE.treeSha256) return;
+    await installNpm(this.#sys, new Uint8Array(await (await fetchOk(url)).arrayBuffer()));
+    await this.writeFile(NPM_MARKER, new TextEncoder().encode(NPM_RELEASE.treeSha256));
   }
 
   openTerminal(options: TerminalOptions): Promise<KernelTerminal> {

@@ -37,6 +37,7 @@ async function loadAssets(project: string): Promise<WorkbenchAssets> {
     nodeNative: url(KERNEL_RUNTIME_FILES.nodeNative),
     moduleHelper: url(KERNEL_RUNTIME_FILES.moduleHelper),
     moduleServiceWorker: url(KERNEL_RUNTIME_FILES.moduleServiceWorker),
+    npmImage: url(KERNEL_RUNTIME_FILES.npmImage),
     programs: manifest.programs
   };
 }

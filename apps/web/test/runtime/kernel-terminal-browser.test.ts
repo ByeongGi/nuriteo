@@ -45,6 +45,10 @@ try {
   await until(page, mark, /node v24\.17\.0 42/u);
   check("node -e runs Node v24 in the kernel");
 
+  mark = await type(page, "npm --version");
+  await until(page, mark, /\r\n11\.13\.0\r\n/u);
+  check("npm is on the terminal's PATH: npm --version prints 11.13.0, the npm Node v24.17.0 ships");
+
   mark = await type(page, "echo made by the shell > from-shell.txt && mkdir -p gen/deep && echo deep > gen/deep/file.txt");
   await waitForPrompt(page, mark);
   await page.waitForFunction(() => {
