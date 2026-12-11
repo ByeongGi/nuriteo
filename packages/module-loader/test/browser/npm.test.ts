@@ -29,10 +29,12 @@ const { page } = session;
 const sh = (command: string): Promise<NodeRun> => page.evaluate(([line, env, cwd]) => window.vk.exec("/bin/sh", ["sh", "-c", line], { cwd, env }), [command, ENV, APP] as const);
 const ok = (run: NodeRun, label: string): void => assert.deepEqual(run.status, { kind: "exited", code: 0 }, `${label}:\n${run.stdout}\n${run.stderr}`);
 
-/** What npm should place for each fixture package: every file of its tarball, byte for byte. */
-function expectedFiles(): Map<string, string> {
+const INSTALLED = ["debug", "ms", "semver"];
+
+/** What npm should place for each of `names`: every file of its tarball, byte for byte. */
+function expectedFiles(names: readonly string[] = INSTALLED): Map<string, string> {
   const files = new Map<string, string>();
-  for (const pkg of registry.packages) {
+  for (const pkg of registry.packages.filter((candidate) => names.includes(candidate.name))) {
     for (const [file, { bytes }] of untar(fs.readFileSync(path.resolve(import.meta.dirname, "../../../../tests/fixtures/npm-registry/tarballs", pkg.file)))) {
       files.set(`${pkg.name}/${file}`, crypto.createHash("sha256").update(bytes).digest("hex"));
     }
@@ -63,7 +65,7 @@ try {
   assert.deepEqual(installedFiles(tree), expectedFiles(), "every file of every tarball, byte for byte, and nothing else");
   assert.deepEqual(tree[".bin/semver"], { kind: "link", target: "../semver/bin/semver.js" });
   const lock = JSON.parse(await page.evaluate((file) => window.vk.readText(file), `${APP}/package-lock.json`)) as { packages: Record<string, { integrity?: string; resolved?: string }> };
-  for (const pkg of registry.packages) {
+  for (const pkg of registry.packages.filter((candidate) => INSTALLED.includes(candidate.name))) {
     assert.equal(lock.packages[`node_modules/${pkg.name}`]?.integrity, pkg.integrity, `${pkg.name} is locked to its tarball's integrity`);
     assert.equal(lock.packages[`node_modules/${pkg.name}`]?.resolved, `${registry.url}${pkg.name}/-/${pkg.file}`);
   }
@@ -94,6 +96,14 @@ try {
   assert.equal(removed.stdout.split("\n").filter((line) => !line.startsWith("removed") && !line.startsWith("up to date") && line.trim() !== "").join(","), "semver");
   assert.ok(!(await page.evaluate((file) => window.vk.readText(file), `${APP}/package.json`)).includes("debug"));
   check(`npm ci rebuilds the same tree from the lockfile (${reinstall.ms.toFixed(0)} ms, from npm's cache); npm uninstall debug removes debug and ms`);
+
+  const scripts = await sh("npm install lifecycle-probe && cd node_modules/lifecycle-probe && cat install.txt postinstall.txt built.json");
+  ok(scripts, "a package with install and postinstall scripts");
+  assert.equal(scripts.stdout.split("\n").slice(-3).join("\n"), `installlifecycle-probe postinstall\n${JSON.stringify({ gz: true, sha: crypto.createHash("sha256").update("lifecycle-probe ".repeat(4096)).digest("hex") })}`);
+  const global = await sh("npm install --global semver && command -v semver && semver 2.0.0");
+  ok(global, "npm install --global");
+  assert.equal(global.stdout.split("\n").slice(-3).join("\n"), "/home/user/.local/bin/semver\n2.0.0\n");
+  check("install and postinstall scripts run through the shell (node, zlib and crypto in a child process); npm install --global links into ~/.local/bin, which is on PATH");
 
   const refused = await sh(`npm install left-pad --registry=${blocked.url}`);
   assert.notDeepEqual(refused.status, { kind: "exited", code: 0 });

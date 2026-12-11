@@ -85,8 +85,9 @@ export async function startFakeRegistry(host: string): Promise<FakeRegistry> {
       "dist-tags": { latest: versions.at(-1)?.version },
       versions: Object.fromEntries(
         versions.map((pkg) => {
-          const { dependencies, bin, engines, optionalDependencies, peerDependencies } = pkg.manifest;
-          return [pkg.version, { name, version: pkg.version, dependencies, optionalDependencies, peerDependencies, bin, engines, dist: { tarball: `${origin}${name}/-/${pkg.file}`, integrity: pkg.integrity } }];
+          const { dependencies, bin, engines, optionalDependencies, peerDependencies, scripts } = pkg.manifest;
+          const hasInstallScript = ["preinstall", "install", "postinstall"].some((event) => typeof Reflect.get(Object(scripts), event) === "string") || undefined;
+          return [pkg.version, { name, version: pkg.version, dependencies, optionalDependencies, peerDependencies, bin, engines, hasInstallScript, dist: { tarball: `${origin}${name}/-/${pkg.file}`, integrity: pkg.integrity } }];
         })
       )
     };

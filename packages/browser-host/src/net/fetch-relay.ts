@@ -43,6 +43,7 @@ export type FetchRelayOptions = {
 };
 
 type Request = {
+  readonly kind: "request";
   readonly head: RequestHead;
   readonly body: Uint8Array[];
   bodyBytes: number;
@@ -59,7 +60,8 @@ type Connection = {
   readonly port: number;
   stage: Stage;
   parser: RequestParser | undefined;
-  readonly requests: Request[];
+  /** In arrival order; `invalid` stands where llhttp rejected the bytes, after the requests before them. */
+  readonly requests: (Request | { readonly kind: "invalid"; readonly complete: true })[];
   serving: boolean;
   /** Bytes the guest's buffer refused so far, in order. */
   readonly outgoing: Uint8Array[];
@@ -177,16 +179,16 @@ export class FetchRelay implements NetRelay {
         bytes = joined;
       }
       c.parser = this.#parser({
-        head: (head) => c.requests.push({ head, body: [], bodyBytes: 0, complete: false, completedAt: 0 }),
+        head: (head) => c.requests.push({ kind: "request", head, body: [], bodyBytes: 0, complete: false, completedAt: 0 }),
         body: (chunk) => {
           const request = c.requests.at(-1);
-          if (request === undefined) return;
+          if (request?.kind !== "request") return;
           request.bodyBytes += chunk.byteLength;
           if (request.bodyBytes <= this.#options.policy.maxRequestBody) request.body.push(chunk.slice());
         },
         complete: () => {
           const request = c.requests.at(-1);
-          if (request === undefined) return;
+          if (request?.kind !== "request") return;
           request.complete = true;
           request.completedAt = performance.now();
           this.#serve(c);
@@ -196,8 +198,7 @@ export class FetchRelay implements NetRelay {
     if (bytes.byteLength === 0 || c.parser === undefined) return;
     const error = c.parser.execute(bytes);
     if (error !== undefined) {
-      // Requests before the bad bytes are still answered; the error answer follows them.
-      c.requests.push({ head: { method: "GET", target: "", headers: [], keepAlive: false, upgrade: false }, body: [], bodyBytes: -1, complete: true, completedAt: performance.now() });
+      c.requests.push({ kind: "invalid", complete: true });
       c.parser.close();
       c.parser = undefined;
       this.#serve(c);
@@ -212,7 +213,7 @@ export class FetchRelay implements NetRelay {
       try {
         for (let request = c.requests[0]; request?.complete === true && !c.gone && !c.ended; request = c.requests[0]) {
           c.requests.shift();
-          const keepAlive = await this.#answer(c, request);
+          const keepAlive = request.kind === "invalid" ? await this.#write(c, syntheticResponse(400, "the request is not valid HTTP/1.1", "GET", false)).then(() => false) : await this.#answer(c, request);
           if (!keepAlive) await this.#end(c);
         }
         if (c.guestEnded && c.requests.length === 0 && !c.gone) await this.#end(c);
@@ -225,10 +226,6 @@ export class FetchRelay implements NetRelay {
   /** Answers one request; resolves to whether the connection stays open for the next. */
   async #answer(c: Connection, request: Request): Promise<boolean> {
     const { head } = request;
-    if (request.bodyBytes < 0) {
-      await this.#write(c, syntheticResponse(400, "the request is not valid HTTP/1.1", "GET", false));
-      return false;
-    }
     if (c.stage.kind !== "http") return false;
     const keepAlive = head.keepAlive && !head.upgrade;
     const host = c.stage.servername ?? hostHeader(head.headers);
