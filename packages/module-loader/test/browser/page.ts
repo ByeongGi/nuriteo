@@ -10,9 +10,13 @@ import { asyncSys, waitStatus } from "../../../protocol/src/sys/index.ts";
 import type { AsyncSys } from "../../../protocol/src/sys/index.ts";
 import { KernelWorkerClient } from "../../../browser-host/src/kernel/kernel-worker-client.ts";
 import type { ProcessSnapshot } from "../../../browser-host/src/kernel/process-host.ts";
+import type { StorageConfig } from "../../../browser-host/src/kernel/kernel-worker-protocol.ts";
+import type { RelayEvent } from "../../../browser-host/src/net/fetch-relay.ts";
+import type { RelayPolicy } from "../../../browser-host/src/net/relay-policy.ts";
 import { NODE_PATH } from "../../../process-runtime/src/exec.ts";
 import { shareLibTable } from "../../../node-layer/src/lib-table.ts";
 import { PROGRAM_PATHS } from "../../../node-layer/test/programs.ts";
+import { installNpm } from "../../../node-layer/src/npm-image.ts";
 import { connectServiceWorker, servePort } from "../../src/helper/bridge.ts";
 import { ModuleHost } from "../../src/helper/module-host.ts";
 import { startModuleService } from "../../src/helper/service.ts";
@@ -28,7 +32,16 @@ const { at: AT, open: O } = SYSCALL_FLAGS;
 export type HelperPlacement = "worker" | "page";
 /** `serviceWorker` defaults to "/sw.js"; "/sw.js?cache=storage" is the code-cache experiment (server.ts). */
 /** `warm` is the runner's count of workers loaded ahead of demand; unset leaves the runner's default. */
-export type BootOptions = { readonly helper?: HelperPlacement; readonly processWorker?: string; readonly serviceWorker?: string; readonly warm?: number };
+/** `network` boots the kernel with the fetch relay under `policy` and tells Node it has a network. */
+export type BootOptions = {
+  readonly helper?: HelperPlacement;
+  readonly processWorker?: string;
+  readonly serviceWorker?: string;
+  readonly warm?: number;
+  readonly network?: { readonly policy?: Partial<RelayPolicy> };
+  /** Where `/` persists; without it `/` lives in the kernel's memory. */
+  readonly storage?: StorageConfig;
+};
 export type NodeRun = {
   readonly status: ReturnType<typeof waitStatus>;
   readonly stdout: string;
@@ -42,10 +55,15 @@ export type SpawnMarks = { readonly begun: number; readonly loaded: number; read
 export type SpawnSample = { readonly start: number; readonly reaped: number; readonly marks?: SpawnMarks };
 export type SpawnBatch = { readonly samples: readonly SpawnSample[]; readonly errors: number; readonly firstError?: string };
 export type HostStats = HostTimings & { readonly served: Record<string, number>; readonly cacheEntries: number; readonly cacheBytes: number };
+export type TreeEntry =
+  | { readonly kind: "dir"; readonly mode: number }
+  | { readonly kind: "file"; readonly mode: number; readonly sha256: string }
+  | { readonly kind: "link"; readonly target: string };
 type PackEntry = { readonly p: string; readonly k: "d" | "f" | "l"; readonly n?: number; readonly t?: string };
 
 let kernel: KernelWorkerClient | undefined;
 let sys: AsyncSys | undefined;
+const netEvents: RelayEvent[] = [];
 /** Records every request it answers, so a benchmark can replay the same list serially. */
 class RecordingHost extends ModuleHost {
   readonly requests: ModuleRequest[] = [];
@@ -148,7 +166,13 @@ const vk = {
     const native = await WebAssembly.compileStreaming(fetch("/packages/node-layer/native/node-native.wasm"));
     const lib = shareLibTable(new Uint8Array(await (await fetch("/packages/node-layer/dist/node-lib.bin")).arrayBuffer()));
     const entry = new URL(options.processWorker ?? "/packages/node-layer/dist/test-process-worker.js", location.href).href;
-    await client.boot(await WebAssembly.compileStreaming(fetch("/kernel_wasm.wasm")), { runner: { entry, programs: [...PROGRAM_PATHS], shared: { native, lib }, ...(options.warm === undefined ? {} : { warm: options.warm }) } });
+    const network = options.network === undefined ? undefined : { native, ...(options.network.policy === undefined ? {} : { policy: options.network.policy }) };
+    client.onNetEvent((event) => netEvents.push(event));
+    await client.boot(await WebAssembly.compileStreaming(fetch("/kernel_wasm.wasm")), {
+      runner: { entry, programs: [...PROGRAM_PATHS], shared: { native, lib, ...(network === undefined ? {} : { network: "bridge" }) }, ...(options.warm === undefined ? {} : { warm: options.warm }) },
+      ...(network === undefined ? {} : { network }),
+      ...(options.storage === undefined ? {} : { storage: options.storage })
+    });
     kernel = client;
     const opened = await client.spawn();
     sys = asyncSys(new AsyncClient(attachChannel(opened.endpoint)));
@@ -172,14 +196,19 @@ const vk = {
   },
 
   /** `node ...argv` as a kernel process with piped stdout and stderr; resolves when it exits. */
-  async node(argv: readonly string[], options: { readonly cwd?: string; readonly env?: readonly string[] } = {}): Promise<NodeRun> {
+  node(argv: readonly string[], options: { readonly cwd?: string; readonly env?: readonly string[] } = {}): Promise<NodeRun> {
+    return vk.exec(NODE_PATH, ["node", ...argv], options);
+  },
+
+  /** The program at `path` with `argv`, stdout and stderr piped; resolves when it exits. */
+  async exec(path: string, argv: readonly string[], options: { readonly cwd?: string; readonly env?: readonly string[] } = {}): Promise<NodeRun> {
     const { sys: main, readers: [outSide, errSide] } = booted();
     const [outRead, outWrite] = await main.pipe2(O.O_CLOEXEC);
     const [errRead, errWrite] = await main.pipe2(O.O_CLOEXEC);
     const started = performance.now();
     const watch = watchPageThread();
-    const pid = await main.nuriteo_spawn(AT.AT_FDCWD, NODE_PATH, {
-      argv: ["node", ...argv],
+    const pid = await main.nuriteo_spawn(AT.AT_FDCWD, path, {
+      argv: [...argv],
       envp: ["HOME=/home/user", "PATH=/usr/local/bin:/usr/bin:/bin", ...(options.env ?? [])],
       actions: [
         { kind: "dup2", from: outWrite, to: 1 },
@@ -342,6 +371,58 @@ const vk = {
     return out;
   },
 
+  /** Unpacks dist/npm-image.bin (build-npm-image.ts) into the user's prefix. */
+  async installNpm(): Promise<{ readonly files: number; readonly bytes: number; readonly ms: number }> {
+    const image = new Uint8Array(await (await fetch("/packages/node-layer/dist/npm-image.bin")).arrayBuffer());
+    const started = performance.now();
+    const installed = await installNpm(booted().sys, image);
+    return { ...installed, ms: performance.now() - started };
+  },
+
+  /**
+   * Every entry under `dir` in the kernel, by path relative to it: directories, regular files with
+   * their permission bits and hex SHA-256, and symlinks with their targets. Symlinks are not followed.
+   */
+  async tree(dir: string): Promise<Record<string, TreeEntry>> {
+    const { sys: target } = booted();
+    const out: Record<string, TreeEntry> = {};
+    const walk = async (relative: string): Promise<void> => {
+      const fd = await target.openat(AT.AT_FDCWD, relative === "" ? dir : `${dir}/${relative}`, O.O_RDONLY | O.O_DIRECTORY | O.O_CLOEXEC, 0);
+      const names: string[] = [];
+      try {
+        for (let batch = await target.getdents64(fd, 65536); batch.length > 0; batch = await target.getdents64(fd, 65536)) {
+          for (const entry of batch) if (entry.d_name !== "." && entry.d_name !== "..") names.push(entry.d_name);
+        }
+      } finally {
+        await target.close(fd);
+      }
+      for (const name of names.sort()) {
+        const path = relative === "" ? name : `${relative}/${name}`;
+        const full = `${dir}/${path}`;
+        const stat = await target.newfstatat(AT.AT_FDCWD, full, AT.AT_SYMLINK_NOFOLLOW);
+        const type = stat.st_mode & 0o170000;
+        if (type === 0o040000) {
+          out[path] = { kind: "dir", mode: stat.st_mode & 0o7777 };
+          await walk(path);
+        } else if (type === 0o120000) {
+          out[path] = { kind: "link", target: new TextDecoder().decode((await target.readlinkat(AT.AT_FDCWD, full, 4096)).slice()) };
+        } else {
+          const file = await target.openat(AT.AT_FDCWD, full, O.O_RDONLY | O.O_CLOEXEC, 0);
+          const parts: Uint8Array<ArrayBuffer>[] = [];
+          try {
+            for (let part = await target.read(file, 1 << 20); part.byteLength > 0; part = await target.read(file, 1 << 20)) parts.push(new Uint8Array(part));
+          } finally {
+            await target.close(file);
+          }
+          const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", await new Blob(parts).arrayBuffer()));
+          out[path] = { kind: "file", mode: stat.st_mode & 0o7777, sha256: [...hash].map((byte) => byte.toString(16).padStart(2, "0")).join("") };
+        }
+      }
+    };
+    await walk("");
+    return out;
+  },
+
   /** The host's processes, threads, channels and runners, for leak checks. */
   processes(): Promise<ProcessSnapshot> {
     return booted().kernel.processes();
@@ -378,6 +459,30 @@ const vk = {
 
   async mkdirs(path: string): Promise<void> {
     await mkdirs(booted().sys, path);
+  },
+
+  async symlink(target: string, path: string): Promise<void> {
+    await booted().sys.symlinkat(target, AT.AT_FDCWD, path);
+  },
+
+  /** What the relay did since the last call: every request it fetched or refused. */
+  takeNetEvents(): RelayEvent[] {
+    return netEvents.splice(0);
+  },
+
+  /** Kernel calls the server answered so far, for counting the calls a command makes. */
+  kernelStats() {
+    return booted().kernel.stats();
+  },
+
+  /** The kernel's heap and the storage device's calls so far. */
+  storageStats() {
+    return booted().kernel.storageStats();
+  },
+
+  /** Commits `/` to its device. */
+  sync(): Promise<void> {
+    return booted().kernel.sync();
   },
 
   async write(path: string, text: string, change: FsChange["kind"] = "content", mode = 0o644): Promise<void> {

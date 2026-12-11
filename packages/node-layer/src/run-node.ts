@@ -2,6 +2,7 @@ import { SYSCALL_FLAGS } from "../../protocol/src/syscall-abi.ts";
 import type { ProgramContext } from "../../process-runtime/src/runner.ts";
 
 import { bindingSpecs } from "./bindings/index.ts";
+import type { NetworkMode } from "./bindings/cares.ts";
 import type { ResourceProbe } from "./bindings/process.ts";
 import { Builtins, isCallable } from "./builtins.ts";
 import type { BuiltinSources } from "./builtins.ts";
@@ -143,6 +144,11 @@ function processObject(
  * Boots Node's lib/ as the kernel process `options.process` and runs its command line. Never
  * settles: the process ends with `exit_group`.
  */
+/** A host that relays outbound connections says so in its runners' shared data as `{ network: "bridge" }`. */
+function networkMode(shared: unknown): NetworkMode {
+  return typeof shared === "object" && shared !== null && Reflect.get(shared, "network") === "bridge" ? "bridge" : "offline";
+}
+
 export function runNode(options: RunNodeOptions): void {
   const { host, process: context } = options;
   const startNow = host.clock.now();
@@ -286,7 +292,8 @@ export function runNode(options: RunNodeOptions): void {
       },
       probe: options.probe,
       startNow,
-      native: options.native
+      native: options.native,
+      network: networkMode(options.process.shared)
     })
   );
 

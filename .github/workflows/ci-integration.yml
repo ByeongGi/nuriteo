@@ -74,6 +74,7 @@ jobs:
       - run: pnpm test:module-loader-browser
       - run: pnpm test:node-esm-chrome
       - run: pnpm test:worker-threads-chrome
+      - run: pnpm test:npm-chrome
       - run: SOAK_PROCESSES=1000 pnpm test:spawn-soak-chrome
       - run: pnpm test:node-suite-chrome
       - run: pnpm check:kernel-assets

@@ -128,8 +128,9 @@ export type TestServer = { readonly url: string; readonly moduleRequests: () => 
 /**
  * `no-store` (the default) refetches every runtime asset; `immutable` serves the node layer's
  * bundles, lib table and native module as the product serves its revisioned runtime assets.
+ * `port` fixes the page's origin across runs, as a product's is.
  */
-export type ServerOptions = { readonly runtimeCache?: "no-store" | "immutable" };
+export type ServerOptions = { readonly runtimeCache?: "no-store" | "immutable"; readonly port?: number };
 
 /** The node layer's build outputs, which the product serves under a revision path. */
 const RUNTIME_ASSET = /^\/packages\/node-layer\/(?:dist|native)\//;
@@ -168,7 +169,7 @@ export async function startServer(options: ServerOptions = {}): Promise<TestServ
     const type = file.endsWith(".js") || file.endsWith(".mjs") ? JS : file.endsWith(".wasm") ? "application/wasm" : file.endsWith(".json") ? "application/json" : "application/octet-stream";
     send(200, type, fs.readFileSync(file), caching);
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  await new Promise<void>((resolve) => server.listen(options.port ?? 0, "127.0.0.1", resolve));
   const address = server.address();
   if (address === null || typeof address === "string") throw new Error("server did not bind a TCP port");
   return {

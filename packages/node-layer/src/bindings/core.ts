@@ -425,8 +425,20 @@ const TYPE_CODE: Record<string, number> = {
 };
 
 /** Values as GetCLIOptionsValues serializes them: booleans also get their `--no-` form. */
+/**
+ * The string options an OpenSSL build adds, which tls reads at load and on every connect. The
+ * option table is generated as a build without OpenSSL; the TLS bridge (tls-wrap.ts) needs these.
+ * Values from host Node v24.17.0.
+ */
+const OPENSSL_STRING_OPTIONS: Readonly<Record<string, string>> = {
+  "--tls-cipher-list":
+    "TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_GCM_SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-AES256-GCM-SHA384:DHE-RSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-SHA256:DHE-RSA-AES128-SHA256:ECDHE-RSA-AES256-SHA384:DHE-RSA-AES256-SHA384:ECDHE-RSA-AES256-SHA256:DHE-RSA-AES256-SHA256:HIGH:!aNULL:!eNULL:!EXPORT:!DES:!RC4:!MD5:!PSK:!SRP:!CAMELLIA",
+  "--tls-keylog": "",
+  "--openssl-config": ""
+};
+
 function optionValues(overrides: ReadonlyMap<string, CliOptionValue>): Record<string, unknown> {
-  const values: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
+  const values: Record<string, unknown> = Object.assign(Object.create(null) as Record<string, unknown>, OPENSSL_STRING_OPTIONS);
   const copy = (value: CliOptionValue): unknown =>
     Array.isArray(value) ? [...value] : typeof value === "object" && value !== null ? { __proto__: null, ...value } : value;
   for (const option of CLI_OPTIONS) {

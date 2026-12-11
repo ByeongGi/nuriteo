@@ -6,4 +6,5 @@ await import("./preview.test.ts");
 await import("./inbound.test.ts");
 await import("./guest-http.test.ts");
 await import("./guest-websocket.test.ts");
+await import("./fetch-relay.test.ts");
 export {};

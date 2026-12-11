@@ -2,6 +2,10 @@
 // /etc/hosts on a host whose one interface is `lo`, and a name glibc would send to DNS fails as it
 // does when no server answers. c-ares queries fail as they do offline. Every answer here was taken
 // from Linux Node 24.17.0 in a container with no network and the kernel's /etc files.
+//
+// When the host relays outbound connections (`bridge`), getaddrinfo gives such a name a synthetic
+// address instead: the relay routes by the TLS server name or the Host header, never by address,
+// so the address only has to be one no real host has. Reverse lookups of it name the host again.
 import { isCallable } from "../builtins.ts";
 import { UV_ERRORS } from "../generated/node-data.ts";
 import type { BindingObject } from "../registry.ts";
@@ -43,6 +47,28 @@ const QUERY_FAILURE = { unreachable: "ECONNREFUSED", noServers: "UNKNOWN_ARES_ER
 const isOnion = (name: string): boolean => /(^|\.)onion\.?$/i.test(name);
 
 type Address = { readonly text: string; readonly family: 4 | 6 };
+
+/** `offline` answers as a host with only loopback; `bridge` as one whose outbound traffic the host relays. */
+export type NetworkMode = "offline" | "bridge";
+
+/** RFC 2544's benchmarking range 198.18.0.0/15 and a unique-local /64: no public host has these. */
+const SYNTHETIC_V6_PREFIX = "fd6e:7572:6974:6f00";
+const SYNTHETIC_NAMES = 4096;
+
+/** FNV-1a over the lower-cased name: the same name gets the same address in every process. */
+function fnv1a(text: string, seed: number): number {
+  let hash = seed >>> 0;
+  for (const byte of new TextEncoder().encode(text.toLowerCase())) hash = Math.imul(hash ^ byte, 0x01000193) >>> 0;
+  return hash;
+}
+
+function syntheticAddresses(name: string): { readonly v4: Address; readonly v6: Address } {
+  const low = fnv1a(name, 0x811c9dc5);
+  const high = fnv1a(name, 0x1b873593);
+  const v4 = `198.${18 + ((low >>> 16) & 1)}.${(low >>> 8) & 0xff}.${low & 0xff}`;
+  const words = [high >>> 16, high & 0xffff, low >>> 16, low & 0xffff].map((word) => word.toString(16));
+  return { v4: { text: v4, family: 4 }, v6: { text: ntop6(pton6(`${SYNTHETIC_V6_PREFIX}:${words.join(":")}`) ?? new Uint8Array(16)), family: 6 } };
+}
 type HostLine = { readonly address: Address; readonly names: readonly string[] };
 type Lookup = { readonly status: 0; readonly addresses: readonly Address[] } | { readonly status: number };
 
@@ -153,8 +179,24 @@ function ordered(addresses: readonly Address[], order: number): Address[] {
   return [...addresses];
 }
 
-export function caresBinding(rt: Runtime): BindingObject {
+export function caresBinding(rt: Runtime, network: NetworkMode = "offline"): BindingObject {
   const { loop } = rt;
+  /** Synthetic address to name, most recent last, for reverse lookups; bounded. */
+  const synthesized = new Map<string, string>();
+  const remember = (address: Address, name: string): void => {
+    synthesized.delete(address.text);
+    synthesized.set(address.text, name);
+    if (synthesized.size > SYNTHETIC_NAMES) synthesized.delete(synthesized.keys().next().value ?? "");
+  };
+  /** A name sent to DNS, answered for the relay; AI_ADDRCONFIG passes, since the relay is an outbound route for both families. */
+  const bridged = (hostname: string, family: number, hints: number): Lookup => {
+    const { v4, v6 } = syntheticAddresses(hostname);
+    remember(v4, hostname);
+    remember(v6, hostname);
+    if (family === 4) return { status: 0, addresses: [v4] };
+    if (family === 6) return { status: 0, addresses: hints & AI.V4MAPPED && hints & AI.ALL ? [v6, mapped(v4)] : [v6] };
+    return { status: 0, addresses: [v4, v6] };
+  };
   const hosts = (): HostLine[] => parseHosts(readText(rt, "/etc/hosts") ?? "");
   /** ada::idna::to_ascii, which GetAddrInfo applies first; a name it rejects becomes empty. */
   const toAscii = (name: string): string => {
@@ -193,7 +235,7 @@ export function caresBinding(rt: Runtime): BindingObject {
 
   function resolve(hostname: string, family: number, hints: number): Lookup {
     // AI_ADDRCONFIG does not count loopback, and loopback is all there is: a named family finds nothing.
-    if (hints & AI.ADDRCONFIG && family !== 0) return { status: uv("EAI_NONAME") };
+    if (hints & AI.ADDRCONFIG && family !== 0 && network === "offline") return { status: uv("EAI_NONAME") };
     const v4 = inetAton(hostname);
     if (v4 !== undefined) {
       if (family !== 6) return { status: 0, addresses: [{ text: v4, family: 4 }] };
@@ -206,7 +248,8 @@ export function caresBinding(rt: Runtime): BindingObject {
     }
     const found = fromHosts(hostname, family, hints);
     if (found.length > 0) return { status: 0, addresses: found };
-    return { status: sendableName(hostname) ? uv("EAI_AGAIN") : uv("EAI_NONAME") };
+    if (!sendableName(hostname)) return { status: uv("EAI_NONAME") };
+    return network === "bridge" && hostname.includes(".") ? bridged(hostname.replace(/\.$/, "").toLowerCase(), family, hints) : { status: uv("EAI_AGAIN") };
   }
 
   class GetAddrInfoReqWrap {
@@ -274,7 +317,8 @@ export function caresBinding(rt: Runtime): BindingObject {
         for (const name of line.names) if (!entry.names.some((known) => known.toLowerCase() === name.toLowerCase())) entry.names.push(name);
       }
       const entry = ip === undefined ? undefined : entries.find((e) => e.ips.includes(ip.text));
-      this.#start(request, entry === undefined ? ["ENOTFOUND"] : [0, entry.names.slice(1)]);
+      const name = ip === undefined ? undefined : synthesized.get(ip.text);
+      this.#start(request, entry !== undefined ? [0, entry.names.slice(1)] : name !== undefined ? [0, [name]] : ["ENOTFOUND"]);
       return 0;
     }
 
@@ -334,7 +378,8 @@ export function caresBinding(rt: Runtime): BindingObject {
     getnameinfo(request: object, address: string, port: number): number {
       const ip = parseIP(address);
       const line = ip === undefined ? undefined : hosts().find((entry) => entry.address.text === ip.text);
-      complete(request, line === undefined ? [uv("EAI_AGAIN"), null, null] : [0, line.names[0], String(port)]);
+      const name = line?.names[0] ?? (ip === undefined ? undefined : synthesized.get(ip.text));
+      complete(request, name === undefined ? [uv("EAI_AGAIN"), null, null] : [0, name, String(port)]);
       return 0;
     },
     canonicalizeIP: (ip: string): string | undefined => parseIP(ip)?.text,

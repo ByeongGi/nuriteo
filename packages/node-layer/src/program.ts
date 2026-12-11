@@ -60,16 +60,19 @@ function sharedLib(shared: unknown): BuiltinSources | undefined {
 function hostProbe(): ResourceProbe {
   if (isNodeWorker) {
     const memoryUsage = process.memoryUsage.bind(process);
-    return { memoryUsage: () => ({ ...memoryUsage() }) };
+    const { getHeapStatistics } = process.getBuiltinModule("node:v8");
+    return { memoryUsage: () => ({ ...memoryUsage() }), heapSizeLimit: () => getHeapStatistics().heap_size_limit };
   }
   const { performance } = globalThis;
+  const memory = (): object => Object(Reflect.get(performance, "memory"));
   return {
     memoryUsage: () => {
-      const memory: unknown = Reflect.get(performance, "memory");
-      const used = Number(Reflect.get(Object(memory), "usedJSHeapSize") ?? 0);
-      const total = Number(Reflect.get(Object(memory), "totalJSHeapSize") ?? 0);
+      const used = Number(Reflect.get(memory(), "usedJSHeapSize") ?? 0);
+      const total = Number(Reflect.get(memory(), "totalJSHeapSize") ?? 0);
       return { rss: total, heapTotal: total, heapUsed: used, external: 0, arrayBuffers: 0 };
-    }
+    },
+    // Chrome reports its limit; an engine that does not gets V8's 64-bit default of 4 GiB.
+    heapSizeLimit: () => Number(Reflect.get(memory(), "jsHeapSizeLimit") ?? 0) || 4 * 2 ** 30
   };
 }
 

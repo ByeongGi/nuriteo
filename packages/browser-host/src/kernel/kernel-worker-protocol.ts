@@ -3,6 +3,9 @@ import type { KernelServerStats, OpenedChannel, TaskId } from "../../../protocol
 import type { InotifyEvent, SockAddr } from "../../../protocol/src/sys/socket.ts";
 import type { DeviceTimings } from "../storage-opfs/device.ts";
 import type { BootFailure, PortEvent } from "./kernel-module.ts";
+import { DEFAULT_POLICY } from "../net/relay-policy.ts";
+import type { RelayPolicy } from "../net/relay-policy.ts";
+import type { RelayEvent } from "../net/fetch-relay.ts";
 import type { ProcessSnapshot } from "./process-host.ts";
 
 export type KernelWasmSource = WebAssembly.Module | ArrayBuffer | Uint8Array<ArrayBuffer>;
@@ -29,6 +32,13 @@ export type StorageConfig =
   | { readonly kind: "directory"; readonly path: string }
   | { readonly kind: "memory" };
 
+/**
+ * The outbound relay (design 9.1): guest connections outside the kernel become browser `fetch`es
+ * under `policy`. `native` is node-native.wasm, whose llhttp reads the guest's requests. Without
+ * a network config, outbound connects fail with ENETUNREACH.
+ */
+export type NetworkConfig = { readonly native: WebAssembly.Module; readonly policy?: Partial<RelayPolicy> };
+
 /** Messages to the kernel worker. Each but `panic` gets exactly one `reply` with its `id`. */
 export type KernelCommand =
   | {
@@ -38,6 +48,7 @@ export type KernelCommand =
       readonly cpuCount?: number;
       readonly runner?: RunnerConfig;
       readonly storage?: StorageConfig;
+      readonly network?: NetworkConfig;
     }
   | { readonly kind: "sync"; readonly id: number }
   | { readonly kind: "storage"; readonly id: number }
@@ -64,7 +75,8 @@ export type KernelEvent =
   | { readonly kind: "reply"; readonly id: number; readonly ok: false; readonly message: string; readonly failure?: BootFailure }
   | { readonly kind: "died"; readonly message: string }
   | ({ readonly kind: "port" } & PortEvent)
-  | { readonly kind: "watch"; readonly watch: number; readonly event: InotifyEvent };
+  | { readonly kind: "watch"; readonly watch: number; readonly event: InotifyEvent }
+  | { readonly kind: "net"; readonly event: RelayEvent };
 
 type Fields = Readonly<Record<string, unknown>>;
 
@@ -101,13 +113,15 @@ export function parseCommand(value: unknown): KernelCommand {
       const cpuCount = optionalInteger(record, "cpuCount");
       const runner = record["runner"] === undefined ? undefined : runnerConfig(record["runner"]);
       const storage = record["storage"] === undefined ? undefined : storageConfig(record["storage"]);
+      const network = record["network"] === undefined ? undefined : networkConfig(record["network"]);
       return {
         kind,
         id: integer(record, "id"),
         wasm: wasmSource(record["wasm"]),
         ...(cpuCount === undefined ? {} : { cpuCount }),
         ...(runner === undefined ? {} : { runner }),
-        ...(storage === undefined ? {} : { storage })
+        ...(storage === undefined ? {} : { storage }),
+        ...(network === undefined ? {} : { network })
       };
     }
     case "sync":
@@ -155,6 +169,32 @@ function storageConfig(value: unknown): StorageConfig {
   if (kind === "directory" && typeof path === "string" && path.length > 0) return { kind, path };
   if (kind === "memory") return { kind };
   throw new TypeError("storage needs an OPFS project, a directory path, or kind memory");
+}
+
+function strings(value: unknown, what: string): readonly string[] {
+  if (!Array.isArray(value) || !value.every((item) => typeof item === "string")) throw new TypeError(`${what} must be a list of strings`);
+  return value;
+}
+
+/** A policy from the page with DEFAULT_POLICY's value for each field it leaves out. */
+function networkConfig(value: unknown): NetworkConfig & { readonly policy: RelayPolicy } {
+  const record = fields(value);
+  const { native } = record;
+  if (!(native instanceof WebAssembly.Module)) throw new TypeError("network needs node-native.wasm compiled");
+  const policy = record["policy"] === undefined ? {} : fields(record["policy"]);
+  const relay = policy["serverRelay"] === undefined ? undefined : fields(policy["serverRelay"]);
+  if (relay !== undefined && typeof relay["endpoint"] !== "string") throw new TypeError("serverRelay needs an endpoint URL");
+  return {
+    native,
+    policy: {
+      allow: policy["allow"] === undefined ? DEFAULT_POLICY.allow : strings(policy["allow"], "allow"),
+      methods: policy["methods"] === undefined ? DEFAULT_POLICY.methods : strings(policy["methods"], "methods").map((method) => method.toUpperCase()),
+      headersTimeoutMs: optionalInteger(policy, "headersTimeoutMs") ?? DEFAULT_POLICY.headersTimeoutMs,
+      maxRequestBody: optionalInteger(policy, "maxRequestBody") ?? DEFAULT_POLICY.maxRequestBody,
+      allowPrivateNetwork: policy["allowPrivateNetwork"] === true,
+      ...(relay === undefined ? {} : { serverRelay: { endpoint: String(relay["endpoint"]), hosts: strings(relay["hosts"], "serverRelay hosts") } })
+    }
+  };
 }
 
 const BOOT_FAILURES: readonly BootFailure[] = ["held-elsewhere", "corrupt", "version", "device", "seed"];
@@ -214,6 +254,7 @@ export function parseEvent(value: unknown): KernelEvent {
   if (record["kind"] === "died") return { kind: "died", message: String(record["message"]) };
   if (record["kind"] === "port") return { kind: "port", addr: sockAddr(record["addr"]), pid: integer(record, "pid"), listening: record["listening"] === true };
   if (record["kind"] === "watch") return { kind: "watch", watch: integer(record, "watch"), event: inotifyEvent(record["event"]) };
+  if (record["kind"] === "net") return { kind: "net", event: fields(record["event"]) as RelayEvent };
   if (record["kind"] !== "reply") throw new TypeError(`unknown kernel event ${String(record["kind"])}`);
   const id = integer(record, "id");
   if (record["ok"] === true) return { kind: "reply", id, ok: true, value: record["value"] };

@@ -4,6 +4,7 @@ import { requireBuiltin } from "../runtime.ts";
 import type { Runtime } from "../runtime.ts";
 import { bufferBinding, encodingBinding, stringDecoderBinding } from "./buffer.ts";
 import { caresBinding } from "./cares.ts";
+import type { NetworkMode } from "./cares.ts";
 import {
   asyncContextFrameBinding,
   asyncWrapBinding,
@@ -30,10 +31,11 @@ import { httpParserBinding } from "./http-parser.ts";
 import { messagingBinding } from "./messaging.ts";
 import { contextifyBinding, moduleWrapBinding, modulesBinding } from "./modules.ts";
 import type { ResourceProbe } from "./process.ts";
-import { constantsBinding, osBinding, processMethodsBinding, signalWrapBinding, uvBinding } from "./process.ts";
+import { constantsBinding, heapStatisticsMembers, osBinding, processMethodsBinding, reportBinding, signalWrapBinding, uvBinding } from "./process.ts";
 import { serdesBinding } from "./serdes.ts";
 import { streamBindings } from "./stream.ts";
 import { tcpBinding } from "./tcp.ts";
+import { tlsWrapBinding } from "./tls-wrap.ts";
 import { udpBinding } from "./udp.ts";
 import { urlBinding } from "./url.ts";
 import { wasiBinding } from "./wasi.ts";
@@ -47,13 +49,14 @@ export type BindingHooks = {
   readonly startNow: number;
   /** native/node-native.wasm, compiled; each binding that needs it instantiates its own copy. */
   readonly native: WebAssembly.Module;
+  /** Whether the host relays outbound connections; see cares.ts. */
+  readonly network: NetworkMode;
 };
 
 const LATER = {
   net: "the net unit gives Node TCP, Unix sockets, UDP, HTTP/1, and offline DNS; this binding is not part of it yet",
   http2: "HTTP/2 and QUIC are outside the net unit; HTTP/1 over tcp_wrap is what exists",
   crypto: "ciphers, signatures, key objects, KDFs, X.509, and WebCrypto are the next crypto unit (design 8.5)",
-  tls: "TLS needs a TLS stack bridged to the kernel's sockets (design 8.5)",
   worker: "worker_threads needs a kernel task and channel per thread (design 7.1)",
   engine: "this needs V8 APIs that a worker cannot reach",
   esm: "the ES module loader is another unit (design 8.5)",
@@ -112,27 +115,28 @@ export function bindingSpecs(rt: Runtime, hooks: BindingHooks): ReadonlyMap<stri
     ["signal_wrap", implemented(() => signalWrapBinding(rt))],
     ["permission", implemented(() => ({ has: () => true }))],
     ["wasm_web_api", implemented(() => ({ setImplementation() {} }))],
-    ["report", implemented(() => ({ shouldReportOnUncaughtException: () => false }))],
+    ["report", implemented(() => reportBinding(rt))],
     ["inspector", implemented(() => ({ isEnabled: () => false, consoleCall: (_inspectorMethod: unknown, nodeMethod: (...args: unknown[]) => unknown, ...args: unknown[]) => nodeMethod(...args) }))],
     ["fs_event_wrap", implemented(() => fsEventBinding(rt))],
     ["process_wrap", implemented(() => children().process_wrap)],
     ["spawn_sync", implemented(() => children().spawn_sync)],
     ["tcp_wrap", implemented(() => tcpBinding(rt))],
     ["udp_wrap", implemented(() => udpBinding(rt))],
-    ["cares_wrap", implemented(() => caresBinding(rt))],
+    ["cares_wrap", implemented(() => caresBinding(rt, hooks.network))],
     ["http_parser", implemented(() => httpParserBinding(rt, hooks.native))],
     ["js_stream", stub(LATER.net)],
     ["js_udp_wrap", stub(LATER.net)],
     ["stream_pipe", stub(LATER.net)],
     ["block_list", stub(LATER.net, () => ({ AF_INET: 2, AF_INET6: 10 }))],
-    ["tls_wrap", stub(LATER.tls)],
+    ["tls_wrap", implemented(() => tlsWrapBinding(rt))],
     ["crypto", { kind: "implemented", create: () => cryptoBinding(rt, hooks.native), gaps: LATER.crypto }],
     ["zlib", implemented(() => zlibBinding(rt, hooks.native))],
-    ["http2", stub(LATER.http2)],
+    // undici, which npm bundles, loads node:http2 whether or not it speaks HTTP/2; loading registers callbacks and nothing more.
+    ["http2", stub(LATER.http2, () => ({ setCallbackFunctions() {} }))],
     ["quic", stub(LATER.http2)],
     ["serdes", implemented(() => serdesBinding((id) => requireBuiltin(rt, id)))],
     ["heap_utils", stub(LATER.engine)],
-    ["v8", stub(LATER.engine, () => ({ cachedDataVersionTag: () => 0, setFlagsFromString() {}, setHeapSnapshotNearHeapLimit() {} }))],
+    ["v8", stub(LATER.engine, () => ({ cachedDataVersionTag: () => 0, setFlagsFromString() {}, setHeapSnapshotNearHeapLimit() {}, ...heapStatisticsMembers(hooks.probe) }))],
     ["internal_only_v8", stub(LATER.engine)],
     ["profiler", stub(LATER.inspector)],
     ["watchdog", stub(LATER.engine)],
