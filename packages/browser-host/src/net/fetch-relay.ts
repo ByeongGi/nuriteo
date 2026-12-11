@@ -22,6 +22,8 @@ export type RelayEvent =
       readonly method: string;
       readonly url: string;
       readonly status: number;
+      /** When the guest's request was complete, on the relay's clock (`performance.now()`). */
+      readonly startedAt: number;
       /** From the guest's complete request to response headers, then to the body's last byte reaching the guest. */
       readonly headersMs: number;
       readonly totalMs: number;
@@ -310,6 +312,7 @@ export class FetchRelay implements NetRelay {
       method: planned.method,
       url: planned.url,
       status: response.status,
+      startedAt: request.completedAt,
       headersMs: headersAt - request.completedAt,
       totalMs: performance.now() - request.completedAt,
       bytes,

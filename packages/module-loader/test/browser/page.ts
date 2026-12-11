@@ -10,6 +10,7 @@ import { asyncSys, waitStatus } from "../../../protocol/src/sys/index.ts";
 import type { AsyncSys } from "../../../protocol/src/sys/index.ts";
 import { KernelWorkerClient } from "../../../browser-host/src/kernel/kernel-worker-client.ts";
 import type { ProcessSnapshot } from "../../../browser-host/src/kernel/process-host.ts";
+import type { StorageConfig } from "../../../browser-host/src/kernel/kernel-worker-protocol.ts";
 import type { RelayEvent } from "../../../browser-host/src/net/fetch-relay.ts";
 import type { RelayPolicy } from "../../../browser-host/src/net/relay-policy.ts";
 import { NODE_PATH } from "../../../process-runtime/src/exec.ts";
@@ -38,6 +39,8 @@ export type BootOptions = {
   readonly serviceWorker?: string;
   readonly warm?: number;
   readonly network?: { readonly policy?: Partial<RelayPolicy> };
+  /** Where `/` persists; without it `/` lives in the kernel's memory. */
+  readonly storage?: StorageConfig;
 };
 export type NodeRun = {
   readonly status: ReturnType<typeof waitStatus>;
@@ -167,7 +170,8 @@ const vk = {
     client.onNetEvent((event) => netEvents.push(event));
     await client.boot(await WebAssembly.compileStreaming(fetch("/kernel_wasm.wasm")), {
       runner: { entry, programs: [...PROGRAM_PATHS], shared: { native, lib, ...(network === undefined ? {} : { network: "bridge" }) }, ...(options.warm === undefined ? {} : { warm: options.warm }) },
-      ...(network === undefined ? {} : { network })
+      ...(network === undefined ? {} : { network }),
+      ...(options.storage === undefined ? {} : { storage: options.storage })
     });
     kernel = client;
     const opened = await client.spawn();
@@ -440,6 +444,16 @@ const vk = {
   /** Kernel calls the server answered so far, for counting the calls a command makes. */
   kernelStats() {
     return booted().kernel.stats();
+  },
+
+  /** The kernel's heap and the storage device's calls so far. */
+  storageStats() {
+    return booted().kernel.storageStats();
+  },
+
+  /** Commits `/` to its device. */
+  sync(): Promise<void> {
+    return booted().kernel.sync();
   },
 
   async write(path: string, text: string, change: FsChange["kind"] = "content", mode = 0o644): Promise<void> {
