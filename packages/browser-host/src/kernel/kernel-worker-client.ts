@@ -1,6 +1,7 @@
 import type { KernelServerStats, OpenedChannel, TaskId } from "../../../protocol/src/kernel-channel/index.ts";
 import { parseCounts, parseEvent, parseOpened, parseSnapshot, parseStats, parseStorageStats } from "./kernel-worker-protocol.ts";
-import type { KernelCommand, KernelWasmSource, RunnerConfig, StorageConfig, StorageStats } from "./kernel-worker-protocol.ts";
+import type { KernelCommand, KernelWasmSource, NetworkConfig, RunnerConfig, StorageConfig, StorageStats } from "./kernel-worker-protocol.ts";
+import type { RelayEvent } from "../net/fetch-relay.ts";
 import type { InotifyEvent } from "../../../protocol/src/sys/socket.ts";
 import { KernelBootError } from "./kernel-module.ts";
 import type { PortEvent } from "./kernel-module.ts";
@@ -31,6 +32,7 @@ export class KernelWorkerClient {
   readonly #pending = new Map<number, Pending>();
   readonly #portListeners = new Set<(event: PortEvent) => void>();
   readonly #watchListeners = new Map<number, (event: InotifyEvent) => void>();
+  readonly #netListeners = new Set<(event: RelayEvent) => void>();
   #nextId = 1;
 
   constructor(port: KernelWorkerPort) {
@@ -52,6 +54,10 @@ export class KernelWorkerClient {
         this.#watchListeners.get(event.watch)?.(event.event);
         return;
       }
+      if (event.kind === "net") {
+        for (const listener of this.#netListeners) listener(event.event);
+        return;
+      }
       const pending = this.#pending.get(event.id);
       if (pending === undefined) return;
       this.#pending.delete(event.id);
@@ -67,18 +73,20 @@ export class KernelWorkerClient {
    * `storage`, `/` is the project's OPFS store, which the worker holds a Web Lock on.
    *
    * @throws `KernelBootError` when another tab holds the project (`held-elsewhere`) or its store
-   * cannot be opened.
+   * cannot be opened. With `network`, guest connections outside the kernel become `fetch`es under
+   * its policy; see `onNetEvent`.
    */
   async boot(
     wasm: KernelWasmSource,
-    options: { readonly cpuCount?: number; readonly runner?: RunnerConfig; readonly storage?: StorageConfig } = {}
+    options: { readonly cpuCount?: number; readonly runner?: RunnerConfig; readonly storage?: StorageConfig; readonly network?: NetworkConfig } = {}
   ): Promise<void> {
     await this.#request({
       kind: "boot",
       wasm,
       ...(options.cpuCount === undefined ? {} : { cpuCount: options.cpuCount }),
       ...(options.runner === undefined ? {} : { runner: options.runner }),
-      ...(options.storage === undefined ? {} : { storage: options.storage })
+      ...(options.storage === undefined ? {} : { storage: options.storage }),
+      ...(options.network === undefined ? {} : { network: options.network })
     });
   }
 
@@ -141,6 +149,12 @@ export class KernelWorkerClient {
   onPortEvent(listener: (event: PortEvent) => void): () => void {
     this.#portListeners.add(listener);
     return () => this.#portListeners.delete(listener);
+  }
+
+  /** Every request the outbound relay fetched or refused, as it happens; returns the function that stops listening. */
+  onNetEvent(listener: (event: RelayEvent) => void): () => void {
+    this.#netListeners.add(listener);
+    return () => this.#netListeners.delete(listener);
   }
 
   /** inotify events on `path` whose bits are in `mask`, as `KernelHost.watch` delivers them; resolves to the function that ends it. */

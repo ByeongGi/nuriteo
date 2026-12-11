@@ -52,7 +52,38 @@ type FastBufferClass = new (length: number) => Uint8Array;
 /** CLOCK_MONOTONIC nanoseconds as uv_hrtime gives them; only differences matter here. */
 type Nanoseconds = number;
 
+/** What the parser classes need from their host: Node's realm in a process, plain values in a relay. */
+export type ParserEnvironment = {
+  /** A Buffer the guest can hold: FastBuffer in Node's realm. */
+  readonly newBuffer: (length: number) => Uint8Array;
+  /** `--max-http-header-size`, for parsers initialized without a limit. */
+  readonly maxHeaderSize: () => number;
+  /** CLOCK_MONOTONIC in nanoseconds; only differences matter. */
+  readonly nowNs: () => number;
+};
+
 export function httpParserBinding(rt: Runtime, module: WebAssembly.Module): BindingObject {
+  let fastBuffer: FastBufferClass | undefined;
+  let defaultMaxHeaderSize: number | undefined;
+  return httpParserClasses(module, {
+    newBuffer: (length) => {
+      fastBuffer ??= Reflect.get(Object(requireBuiltin(rt, "internal/buffer")), "FastBuffer") as FastBufferClass | undefined;
+      if (fastBuffer === undefined) throw new Error("internal/buffer has no FastBuffer");
+      return new fastBuffer(length);
+    },
+    maxHeaderSize: () => {
+      if (defaultMaxHeaderSize === undefined) {
+        const getOptionValue: unknown = Reflect.get(Object(requireBuiltin(rt, "internal/options")), "getOptionValue");
+        defaultMaxHeaderSize = typeof getOptionValue === "function" ? Number(getOptionValue("--max-http-header-size")) : 16384;
+      }
+      return defaultMaxHeaderSize;
+    },
+    nowNs: () => rt.host.clock.now() * 1e6
+  });
+}
+
+/** `internalBinding('http_parser')`'s members over one node-native.wasm instance. */
+export function httpParserClasses(module: WebAssembly.Module, environment: ParserEnvironment) {
   /** The parser whose execute() is on the stack; the imports only run inside one. */
   let running: Parser | undefined;
   const parserFor = (pointer: number): Parser => {
@@ -72,14 +103,7 @@ export function httpParserBinding(rt: Runtime, module: WebAssembly.Module): Bind
   const { exports: wasm } = native;
   const input = new NativeBuffer(native);
   let inputInUse = false;
-  const nowNs = (): Nanoseconds => rt.host.clock.now() * 1e6;
-
-  let fastBuffer: FastBufferClass | undefined;
-  const newBuffer = (length: number): Uint8Array => {
-    fastBuffer ??= Reflect.get(Object(requireBuiltin(rt, "internal/buffer")), "FastBuffer") as FastBufferClass | undefined;
-    if (fastBuffer === undefined) throw new Error("internal/buffer has no FastBuffer");
-    return new fastBuffer(length);
-  };
+  const { nowNs, newBuffer, maxHeaderSize: maxHeaderSizeOption } = environment;
   const bufferOf = (bytes: Uint8Array): Uint8Array => {
     const buffer = newBuffer(bytes.byteLength);
     buffer.set(bytes);
@@ -97,15 +121,6 @@ export function httpParserBinding(rt: Runtime, module: WebAssembly.Module): Bind
   const methodNames = (pointer: number, length: number): string[] => latin1(pointer, length).split("\0").slice(0, -1);
   const methods = methodNames(wasm.hp_methods(), wasm.hp_methods_len());
   const allMethods = methodNames(wasm.hp_all_methods(), wasm.hp_all_methods_len());
-
-  let defaultMaxHeaderSize: number | undefined;
-  const maxHeaderSizeOption = (): number => {
-    if (defaultMaxHeaderSize === undefined) {
-      const getOptionValue: unknown = Reflect.get(Object(requireBuiltin(rt, "internal/options")), "getOptionValue");
-      defaultMaxHeaderSize = typeof getOptionValue === "function" ? Number(getOptionValue("--max-http-header-size")) : 16384;
-    }
-    return defaultMaxHeaderSize;
-  };
 
   const finalizer = new FinalizationRegistry<number>((pointer) => wasm.hp_destroy(pointer));
   let created = 0;

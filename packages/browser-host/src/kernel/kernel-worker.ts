@@ -4,7 +4,8 @@ import { opfsSlotDirectory } from "../storage-opfs/opfs-directory.ts";
 import { SlotDevice } from "../storage-opfs/slot-device.ts";
 import { KernelBootError } from "./kernel-module.ts";
 import { parseCommand } from "./kernel-worker-protocol.ts";
-import type { KernelCommand, KernelEvent, RunnerConfig, StorageConfig } from "./kernel-worker-protocol.ts";
+import type { KernelCommand, KernelEvent, NetworkConfig, RunnerConfig, StorageConfig } from "./kernel-worker-protocol.ts";
+import type { KernelNet, NetRelay } from "./kernel-host.ts";
 import { ProcessHost, SpawnRefused } from "./process-host.ts";
 import type { RunnerFactory } from "./process-host.ts";
 import { browserWorkerRunners, nodeWorkerRunners } from "./worker-runner.ts";
@@ -93,6 +94,14 @@ async function openStorage(config: StorageConfig): Promise<OpenedStorage> {
   }
 }
 
+/** The fetch relay, loaded only by a kernel booted with a network; its events go to the page. */
+async function outboundRelay(network: NetworkConfig, post: (event: KernelEvent) => void): Promise<(net: KernelNet) => NetRelay> {
+  const [{ FetchRelay }, { DEFAULT_POLICY }] = await Promise.all([import("../net/fetch-relay.ts"), import("../net/relay-policy.ts")]);
+  const pageOrigin = typeof location === "object" ? location.origin : undefined;
+  const policy = { ...DEFAULT_POLICY, ...network.policy };
+  return (net) => new FetchRelay(net, { native: network.native, policy, ...(pageOrigin === undefined ? {} : { pageOrigin }), onEvent: (event) => post({ kind: "net", event }) });
+}
+
 const port = await workerPort();
 let host: ProcessHost | undefined;
 let deviceTimings: DeviceTimings | undefined;
@@ -113,7 +122,9 @@ async function execute(command: Exclude<KernelCommand, { kind: "panic" }>): Prom
       deviceTimings = timed?.timings;
       let booted: ProcessHost;
       try {
+        const relay = command.network === undefined ? undefined : await outboundRelay(command.network, port.post);
         booted = await ProcessHost.boot(command.wasm, {
+          ...(relay === undefined ? {} : { relay }),
           ...(command.cpuCount === undefined ? {} : { cpuCount: command.cpuCount }),
           ...(timed === undefined ? {} : { storage: timed.device }),
           factory: await runners(command.runner),

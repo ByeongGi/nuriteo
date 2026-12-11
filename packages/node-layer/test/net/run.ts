@@ -3,4 +3,5 @@ await import("./http-parser.test.ts");
 await import("./tcp.test.ts");
 await import("./http.test.ts");
 await import("./preview.test.ts");
+await import("./fetch-relay.test.ts");
 export {};
