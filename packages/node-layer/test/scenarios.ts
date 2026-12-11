@@ -431,13 +431,13 @@ console.log(typeof report);
     name: "esm-in-node-worker",
     main: "main.js",
     compare: "stdout",
-    divergence: "a Node worker has no module service, so import() fails with ERR_NODE_LAYER_ESM_NOT_SUPPORTED and require() of an ES module with ERR_VK_REQUIRE_ESM_NOT_LOADED; Chrome runs ES modules (tests/system/browser/node-esm.test.ts)",
+    divergence: "a Node worker has no module service, so import() fails with ERR_NODE_LAYER_ESM_NOT_SUPPORTED, while require() of an ES module evaluates it in the layer; Chrome runs ES modules (tests/system/browser/node-esm.test.ts)",
     files: {
       "main.js": `
 import('./x.mjs').then(() => console.log('loaded'), (e) => console.log('import()', e.code));
 new Function('return import("node:os")')().then((os) => console.log('HOST MODULE LOADED', os.platform()), (e) => console.log('Function import()', e.code));
 (0, eval)('import("node:fs")').then(() => console.log('HOST MODULE LOADED'), (e) => console.log('eval import()', e.code));
-try { require('./y.mjs'); } catch (e) { console.log('require mjs', e.code); }
+try { console.log('require mjs', require('./y.mjs').y); } catch (e) { console.log('require mjs', e.code); }
 `,
       "x.mjs": "export const x = 1;",
       "y.mjs": "export const y = 1;"
@@ -561,6 +561,57 @@ setTimeout(() => {
   console.log(out.filter((line) => !/^[ab]:/.test(line)).sort().join(" "));
 }, 100);
 `
+    }
+  },
+  {
+    name: "require-esm",
+    main: "main.js",
+    files: {
+      "main.js": `
+const lib = require('./lib.mjs');
+console.log(Object.keys(lib).join(), lib[Symbol.toStringTag], lib.__esModule, typeof lib.default);
+console.log(lib.count, lib.inc(), lib.count, lib.renamed, lib.fromCjs, lib.osOk, lib.starred, lib.reexported);
+console.log(lib.default(), lib.shadow(), lib.meta, lib.Klass.name);
+const cycle = require('./cycle-a.mjs');
+console.log(cycle.a, cycle.fromB());
+try { require('./tla.mjs'); } catch (error) { console.log(error.code); }
+console.log(require('dual').kind);
+console.log(require('./exports-name.mjs'));
+const Module = require('module');
+const m = new Module(__dirname + '/compiled.js', module);
+m.filename = __dirname + '/compiled.js';
+m.paths = Module._nodeModulePaths(__dirname);
+m._compile('import { count } from "./lib.mjs"; export default { reactStrictMode: true, count };', m.filename);
+console.log(JSON.stringify(m.exports.default), m.exports.__esModule);
+import('./lib.mjs').then((ns) => console.log('same instance', ns === lib || ns.inc === lib.inc), (error) => console.log('import()', error.code));
+`,
+      "lib.mjs": `
+import os, { platform } from 'node:os';
+import cjs from './plain.cjs';
+import * as helper from './helper.mjs';
+export let count = 0;
+export function inc() { count += 1; return count; }
+export { helper as ns };
+export { value as renamed } from './helper.mjs';
+export * from './star.mjs';
+export const fromCjs = cjs.answer;
+export const osOk = typeof platform === 'function' && typeof os.platform === 'function' ? 'os' : 'no';
+export const reexported = helper.value;
+export function shadow() { const helper = { value: 'inner' }; return helper.value; }
+export const meta = import.meta.url.endsWith('/lib.mjs') && typeof import.meta.resolve === 'function';
+export class Klass {}
+export default function () { return 'default ' + count; }
+`,
+      "helper.mjs": "export const value = 'helper';",
+      "star.mjs": "export const starred = 'star'; export default 'not re-exported';",
+      "plain.cjs": "module.exports = { answer: 42 };",
+      "cycle-a.mjs": "import { b } from './cycle-b.mjs'; export const a = 'a'; export function fromB() { return b; }",
+      "cycle-b.mjs": "import { a } from './cycle-a.mjs'; export const b = 'b'; export function seeA() { return a; }",
+      "tla.mjs": "await Promise.resolve(); export const x = 1;",
+      "exports-name.mjs": "const value = { cjs: true }; export { value as 'module.exports' };",
+      "node_modules/dual/package.json": JSON.stringify({ name: "dual", exports: { "module-sync": "./esm.mjs", default: "./cjs.cjs" } }),
+      "node_modules/dual/esm.mjs": "export const kind = 'esm';",
+      "node_modules/dual/cjs.cjs": "exports.kind = 'cjs';"
     }
   },
   ...NATIVE_SCENARIOS

@@ -8,6 +8,8 @@ import { syncKernelFs } from "../../module-loader/src/kernel-fs.ts";
 import { parseEsm } from "../../module-loader/src/transform/lexers.ts";
 
 import { scriptAwaitRewriter } from "./async-context.ts";
+import { RequireEsm } from "./require-esm.ts";
+import type { RequireEsmHost } from "./require-esm.ts";
 import { isCallable } from "./builtins.ts";
 import type { Runtime } from "./runtime.ts";
 import { requireBuiltin } from "./runtime.ts";
@@ -167,6 +169,26 @@ export function installEsm(rt: Runtime): NodeEsm {
 
   Object.defineProperty(globalThis, DYNAMIC_IMPORT_HOOK, { value: dynamicImport(undefined), configurable: true, writable: true });
   const awaits = scriptAwaitRewriter((id) => requireBuiltin(rt, id));
+  const createRequire = (Module as unknown as { createRequire: (filename: string) => ((id: string) => unknown) & { resolve: (id: string) => string } }).createRequire;
+  const { readFileSync } = Object(requireBuiltin(rt, "fs")) as { readFileSync: (path: string, encoding: string) => string };
+  const acornParse = Reflect.get(Object(requireBuiltin(rt, "internal/deps/acorn/acorn/dist/acorn")), "parse") as (source: string, options: object) => never;
+  const requireEsm = new RequireEsm({
+    parseModule: (source) => acornParse(source, { ecmaVersion: "latest", sourceType: "module", allowHashBang: true }),
+    fullAncestor: Reflect.get(Object(requireBuiltin(rt, "internal/deps/acorn/acorn-walk/dist/walk")), "fullAncestor") as RequireEsmHost["fullAncestor"],
+    require: (specifier, parent) => createRequire(parent)(specifier),
+    resolveFile: (specifier, parent) => {
+      const resolved = createRequire(parent).resolve(specifier);
+      return resolved.startsWith("/") ? resolved : undefined;
+    },
+    namespaceOf: (filename) => loader.namespaceOf(filename),
+    register: (filename, namespace) => loader.adopt(filename, namespace),
+    meta: (filename) => loader.meta(filename),
+    dynamicImport: (filename) => dynamicImport(filename),
+    finish: (source, filename) => {
+      const withFrames = awaits(source) ?? source;
+      return rewriteDynamicImports(withFrames, filename) ?? withFrames;
+    }
+  });
 
   installFunctionImports(dynamicImport, awaits);
 
@@ -211,8 +233,9 @@ export function installEsm(rt: Runtime): NodeEsm {
     eval(source: string, url: string): Promise<object> {
       return loader.evalModule(source, fileUrlPath(url));
     },
-    importSyncForRequire(_module: unknown, filename: string, _source: unknown, _isMain: unknown, parent: CjsModule | undefined) {
-      return { wrap: { url: `file://${filename}`, filename }, namespace: loader.requireNamespace(filename, parent?.filename ?? undefined) };
+    importSyncForRequire(_module: unknown, filename: string, source: unknown, _isMain: unknown, _parent: CjsModule | undefined) {
+      const namespace = loader.namespaceOf(filename) ?? requireEsm.evaluate(filename, typeof source === "string" ? source : String(readFileSync(filename, "utf8")));
+      return { wrap: { url: `file://${filename}`, filename }, namespace };
     },
     waitForAsyncLoaderHookInitialization(): void {},
     register(): never {

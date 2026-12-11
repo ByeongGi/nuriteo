@@ -143,6 +143,8 @@ export class EsmRuntime implements EsmLoader {
   readonly #namespaces = new Map<Filename, object>();
   readonly #metas = new Map<Filename, ImportMetaObject>();
   readonly #interop = new Map<Filename, object>();
+  /** Modules the CommonJS side evaluated for `require()` rather than the browser; `import()` of one returns it. */
+  readonly #adopted = new Set<Filename>();
   #main: Filename | undefined;
 
   constructor(options: RuntimeOptions) {
@@ -240,7 +242,9 @@ export class EsmRuntime implements EsmLoader {
     const attributes = attributesOf(options);
     const outcome = this.resolve({ specifier, parent, mode: "import" });
     if (!outcome.ok) throw toError(outcome.failure);
-    const target = importTarget(outcome.resolution, attributes, null);
+    const { resolution } = outcome;
+    if (resolution.kind === "file" && resolution.search === "" && this.#adopted.has(resolution.path)) return this.#namespaces.get(resolution.path) ?? {};
+    const target = importTarget(resolution, attributes, null);
     if (target.kind === "failure") throw toError(target.failure);
     try {
       return await import(new HostUrl(target.url, this.#origin).href);
@@ -294,6 +298,17 @@ export class EsmRuntime implements EsmLoader {
     } catch (error) {
       throw translateLinkError(error);
     }
+  }
+
+  /** The namespace of an ES module this worker evaluated, by either path. */
+  namespaceOf(filename: Filename): object | undefined {
+    return this.#namespaces.get(filename);
+  }
+
+  /** Records a module the CommonJS side evaluated itself for `require()`, before its body runs. */
+  adopt(filename: Filename, namespace: object): void {
+    this.#namespaces.set(filename, namespace);
+    this.#adopted.add(filename);
   }
 
   requireNamespace(filename: Filename, parent: Filename | undefined): object {
