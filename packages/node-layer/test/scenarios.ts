@@ -710,5 +710,39 @@ const fs = require('fs');
 `
     }
   },
+  {
+    name: "write-many-buffers",
+    main: "main.js",
+    files: {
+      "main.js": `
+const fs = require('fs');
+const zlib = require('zlib');
+const crypto = require('crypto');
+const file = __dirname + '/0.pack.gz';
+const data = [Buffer.from('header'), crypto.createHash('sha256').update('x').digest(), Buffer.alloc(300000, 7), Buffer.from('tail')];
+const gzip = zlib.createGzip({ chunkSize: 100 * 1024 * 1024, level: zlib.constants.Z_BEST_SPEED });
+const out = fs.createWriteStream(file + '_');
+gzip.pipe(out);
+out.on('error', (error) => console.log('error', error.code, error.syscall));
+out.on('finish', () => {
+  fs.renameSync(file + '_', file);
+  const back = zlib.gunzipSync(fs.readFileSync(file));
+  console.log('wrote', back.length, back.subarray(0, 6).toString(), back.subarray(-4).toString());
+});
+for (const chunk of data.slice(0, -1)) gzip.write(chunk);
+gzip.end(data.at(-1));
+const many = Array.from({ length: 3000 }, (_, i) => Buffer.from(String(i % 10)));
+const fd = fs.openSync(__dirname + '/many.txt', 'w');
+console.log('writev', fs.writevSync(fd, many), fs.writevSync(fd, many, 1), fs.fstatSync(fd).size);
+fs.closeSync(fd);
+const corked = fs.createWriteStream(__dirname + '/corked.txt');
+corked.cork();
+for (const chunk of many) corked.write(chunk);
+corked.end(() => console.log('corked', fs.readFileSync(__dirname + '/corked.txt', 'utf8').length, fs.readFileSync(__dirname + '/corked.txt', 'utf8').slice(0, 12)));
+const reads = Array.from({ length: 1500 }, () => Buffer.alloc(1));
+console.log('readv', fs.readvSync(fs.openSync(__dirname + '/many.txt', 'r'), reads, 0));
+`
+    }
+  },
   ...NATIVE_SCENARIOS
 ];
