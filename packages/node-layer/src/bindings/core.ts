@@ -1,5 +1,8 @@
 // Bindings that glue Node's bootstrap to the engine: builtins, errors, symbols, types, util,
 // async_wrap, task_queue, timers, and the small configuration bindings.
+import { SYSCALL_FLAGS } from "../../../protocol/src/syscall-abi.ts";
+import { readIntOption } from "../../../protocol/src/sys/index.ts";
+
 import {
   ASYNC_PROVIDERS,
   CLI_ALIASES,
@@ -236,7 +239,7 @@ export function utilBinding(rt: Runtime): BindingObject {
 /** lib/internal/util.js `handleTypes`: the binding answers with an index into it. */
 const HANDLE_TYPE = { TCP: 0, TTY: 1, UDP: 2, FILE: 3, PIPE: 4, UNKNOWN: 5 } as const;
 
-/** libuv's uv_guess_handle: a terminal first (isatty), then by `fstat`'s file type. */
+/** libuv's uv_guess_handle: a terminal first (isatty), then by `fstat`'s file type, a socket by its type and family. */
 export function guessHandleType(rt: Runtime, fd: number): number {
   try {
     rt.kernel.sys.ioctl(fd, "TCGETS");
@@ -251,8 +254,22 @@ export function guessHandleType(rt: Runtime, fd: number): number {
     return HANDLE_TYPE.UNKNOWN;
   }
   if (mode === 0o100000 || mode === 0o020000) return HANDLE_TYPE.FILE;
-  if (mode === 0o010000 || mode === 0o140000) return HANDLE_TYPE.PIPE;
+  if (mode === 0o010000) return HANDLE_TYPE.PIPE;
+  if (mode === 0o140000) return socketHandleType(rt, fd);
   return HANDLE_TYPE.UNKNOWN;
+}
+
+function socketHandleType(rt: Runtime, fd: number): number {
+  const SO = SYSCALL_FLAGS.socket;
+  try {
+    const type = readIntOption(rt.kernel.sys.getsockopt(fd, SO.SOL_SOCKET, SO.SO_TYPE, 4));
+    const family = rt.kernel.sys.getsockname(fd).family;
+    if (family === "unix") return type === SO.SOCK_STREAM ? HANDLE_TYPE.PIPE : HANDLE_TYPE.UNKNOWN;
+    if (type === SO.SOCK_DGRAM) return HANDLE_TYPE.UDP;
+    return type === SO.SOCK_STREAM ? HANDLE_TYPE.TCP : HANDLE_TYPE.UNKNOWN;
+  } catch {
+    return HANDLE_TYPE.UNKNOWN;
+  }
 }
 
 const ASYNC_CONSTANTS = {
