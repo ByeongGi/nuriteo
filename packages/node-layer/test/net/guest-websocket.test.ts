@@ -80,7 +80,7 @@ try {
   );
 
   const scope = { WebSocket: globalThis.WebSocket, location: { href: "http://p5173.preview.localhost:9000/app/" } };
-  const restore = installWebSocketShim(scope, { portOf: (url) => (url.hostname === "p5173.preview.localhost" ? PORT : undefined), connect: (port) => net.connect(port) });
+  const shim = installWebSocketShim(scope, { portOf: (url) => (url.hostname === "p5173.preview.localhost" ? PORT : undefined), connect: (port) => net.connect(port) });
   const socket = new scope.WebSocket("/hmr?token=1", "echo");
   assert.ok(socket instanceof GuestWebSocket, "a socket aimed at the preview's host goes to the guest");
   assert.equal(socket.readyState, 0);
@@ -126,7 +126,7 @@ try {
   assert.deepEqual([event.code, event.reason, event.wasClean, socket.readyState], [4000, "done", true, 3], "a clean close echoes the code and reason");
   console.log("  ok a clean close with code and reason");
 
-  restore();
+  shim.restore();
   assert.equal(scope.WebSocket, globalThis.WebSocket);
   assert.equal((await guest).code, 0);
 } finally {

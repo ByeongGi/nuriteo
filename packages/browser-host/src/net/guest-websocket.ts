@@ -159,6 +159,20 @@ export class GuestWebSocket extends EventTarget {
     setTimeout(() => this.#connection?.reset(), CLOSING_TIMEOUT_MS);
   }
 
+  /**
+   * The page is going away: what a browser does to its sockets on unload. The close frame (1001)
+   * and the end of stream go out now, without waiting for the server's answer.
+   */
+  goingAway(): void {
+    if (this.#state === 1 && this.#connection !== undefined) {
+      this.#closeSent = true;
+      void this.#connection.write(encodeFrame(OP.close, new Uint8Array([0x03, 0xe9])), true);
+      this.#connection.end();
+    }
+    this.#closed = true;
+    this.#state = 3;
+  }
+
   #queue(job: () => Promise<void>): void {
     this.#sending = this.#sending.then(job).catch(() => undefined);
   }
@@ -291,12 +305,19 @@ export type WebSocketShimOptions = {
   readonly connect: (port: number) => Promise<KernelConnection>;
 };
 
+export type WebSocketShim = {
+  /** Closes every guest socket as a browser does on unload; call it from `pagehide`. */
+  goingAway(): void;
+  restore(): void;
+};
+
 /**
  * Replaces `scope.WebSocket` so sockets aimed at guest ports go through the kernel and every
- * other socket opens as before. Returns the function that restores the original.
+ * other socket opens as before.
  */
-export function installWebSocketShim(scope: { WebSocket: typeof WebSocket; location: { href: string } }, options: WebSocketShimOptions): () => void {
+export function installWebSocketShim(scope: { WebSocket: typeof WebSocket; location: { href: string } }, options: WebSocketShimOptions): WebSocketShim {
   const Native = scope.WebSocket;
+  const open = new Set<GuestWebSocket>();
   const Shim = function WebSocket(this: unknown, url: string | URL, protocols?: string | string[]) {
     const resolved = new URL(url, scope.location.href);
     if (resolved.protocol === "http:") resolved.protocol = "ws:";
@@ -304,12 +325,21 @@ export function installWebSocketShim(scope: { WebSocket: typeof WebSocket; locat
     const port = options.portOf(resolved);
     const list = protocols === undefined ? [] : typeof protocols === "string" ? [protocols] : protocols;
     if (port === undefined) return new Native(resolved, list);
-    return new GuestWebSocket({ url: resolved, port, protocols: list, connect: () => options.connect(port) });
+    const socket = new GuestWebSocket({ url: resolved, port, protocols: list, connect: () => options.connect(port) });
+    open.add(socket);
+    socket.addEventListener("close", () => open.delete(socket));
+    return socket;
   } as unknown as typeof WebSocket;
   Object.assign(Shim, { CONNECTING: 0, OPEN: 1, CLOSING: 2, CLOSED: 3 });
   Object.defineProperty(Shim, "prototype", { value: Native.prototype });
   scope.WebSocket = Shim;
-  return () => {
-    scope.WebSocket = Native;
+  return {
+    goingAway() {
+      for (const socket of open) socket.goingAway();
+      open.clear();
+    },
+    restore() {
+      scope.WebSocket = Native;
+    }
   };
 }

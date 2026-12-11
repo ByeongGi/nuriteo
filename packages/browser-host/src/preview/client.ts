@@ -53,10 +53,12 @@ function controlled(): Promise<ServiceWorker> {
   return new Promise((resolve) => container.addEventListener("controllerchange", () => container.controller !== null && resolve(container.controller), { once: true }));
 }
 
-installWebSocketShim(window as unknown as { WebSocket: typeof WebSocket; location: { href: string } }, {
+const shim = installWebSocketShim(window as unknown as { WebSocket: typeof WebSocket; location: { href: string } }, {
   portOf: (url) => (url.host === location.host ? ownPort : LOOPBACK.has(url.hostname) && url.port !== "" ? Number(url.port) : undefined),
   connect: async (port) => (await kernelNet()).connect(port)
 });
+
+addEventListener("pagehide", () => shim.goingAway());
 
 navigator.serviceWorker?.addEventListener("message", (event) => {
   if (isRequest(event.data)) void grantWorker(event.source);
@@ -80,7 +82,8 @@ if (mode === "bootstrap") {
   const port = Number(tag?.dataset["port"]);
   const client = await kernelNet();
   const listening = (await client.listeners()).some((event) => event.addr.family !== "unix" && event.addr.port === port);
-  if (listening) location.reload();
+  // Already listening means the last attempt met a listener that closed before answering; retry shortly.
+  if (listening) setTimeout(() => location.reload(), 250);
   client.onPortEvent((event) => {
     if (event.listening && event.addr.family !== "unix" && event.addr.port === port) {
       status(`A server started on port ${port}; loading it…`);

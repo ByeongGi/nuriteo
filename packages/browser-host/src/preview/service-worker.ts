@@ -1,6 +1,6 @@
-import { ConnectionRefused, KernelNetClient } from "../net/connection.ts";
+import { ConnectionRefused, ConnectionReset, KernelNetClient } from "../net/connection.ts";
 import { GuestHttp } from "../net/guest-http.ts";
-import { HOP_BY_HOP } from "../net/http1.ts";
+import { HOP_BY_HOP, NoResponse } from "../net/http1.ts";
 import type { HeaderList } from "../net/http1.ts";
 import { ASSET_PREFIX, isGrant, NET_REQUEST, previewPortOf } from "./protocol.ts";
 
@@ -138,8 +138,10 @@ export function servePreview(scope: PreviewWorkerScope, options: PreviewWorkerOp
         signal: request.signal
       });
     } catch (error) {
-      if (error instanceof ConnectionRefused) {
-        return navigation ? page(502, `Port ${port}`, `Nothing is listening on port ${port}. The preview reloads when a server starts there.`, "wait-port") : new Response(error.message, { status: 502, headers: isolation });
+      // A listener that closed before answering (a dev server probing its port) is not serving yet either.
+      const notServing = error instanceof ConnectionRefused || ((error instanceof ConnectionReset || error instanceof NoResponse) && navigation);
+      if (notServing) {
+        return navigation ? page(502, `Port ${port}`, `Nothing is listening on port ${port}. The preview reloads when a server starts there.`, "wait-port") : new Response(String(error), { status: 502, headers: isolation });
       }
       return new Response(`the preview lost its connection to port ${port}: ${String(error)}`, { status: 502, headers: isolation });
     } finally {

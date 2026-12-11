@@ -39,6 +39,9 @@ export async function openPreviewSession(options: { readonly profile?: string } 
     const page = await context.newPage();
     page.on("console", (message) => console.push(`[${message.type()}] ${message.text()}`));
     page.on("pageerror", (error) => console.push(`[pageerror] ${error.stack ?? error.message}`));
+    page.on("response", (response) => {
+      if (response.status() >= 500) console.push(`[response] ${response.status()} ${response.url()}`);
+    });
     await page.goto(server.url);
     await page.waitForFunction(() => Reflect.get(globalThis, "__vkPageReady") === true);
     const booted = await page.evaluate(() => window.vk.boot());
