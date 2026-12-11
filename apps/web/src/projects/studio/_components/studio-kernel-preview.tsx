@@ -1,0 +1,161 @@
+"use client";
+
+import { useEffect, useReducer, useRef, useSyncExternalStore } from "react";
+
+import { NET_GRANT, isRequest } from "@nuriteo/browser-host/preview/protocol";
+
+import { PREVIEW_WINDOW_CLOSED_POLL_MS, type StudioShellSession } from "@/projects/studio/_utils/studio-shell-session.ts";
+import { INITIAL_KERNEL_PREVIEW, nextKernelPreview, paneUrl, RESTART_GRACE_MS } from "#src/runtime/kernel/kernel-preview-state.ts";
+import type { StudioKernel } from "#src/runtime/kernel/studio-kernel.ts";
+import { createPreviewOriginUrl, createPreviewWindowUrl } from "#src/runtime/preview-origin-contract.ts";
+import type { PreviewOriginConfiguration } from "#src/runtime/preview-origin-contract.ts";
+import { issueProjectBinding } from "#src/runtime/subdomain-preview-bridge.ts";
+
+const NO_PORTS: readonly number[] = [];
+const noPorts = (): readonly number[] => NO_PORTS;
+const never = (): (() => void) => () => undefined;
+
+/** A preview origin for guest `port`, minted by the app's binding route; the kernel's preview starts at `/`. */
+async function mintPreviewUrl(configuration: PreviewOriginConfiguration, project: StudioShellSession["project"], port: number): Promise<string> {
+  if (configuration.status === "disabled") throw new Error(configuration.message);
+  const { runtimeId } = await issueProjectBinding({ configuration, ownerId: project.ownerId, ownerType: project.ownerType, projectId: project.id }, port);
+  return `${new URL(createPreviewOriginUrl(configuration, runtimeId, port).url).origin}/`;
+}
+
+/**
+ * The Studio's preview pane on the virtual kernel: guest port events choose what it shows, each
+ * port gets a signed preview origin, and only that origin (or a preview window showing it) is
+ * granted a kernel net port, bound to that one port. Replaces the shipped run, stop and new-tab
+ * actions while the kernel is on; the pane, toolbar and ports list are the shipped ones.
+ */
+export function useKernelPreview(session: StudioShellSession): void {
+  const kernel: StudioKernel | undefined = session.virtualKernel === undefined ? undefined : session.kernel;
+  const ports = useSyncExternalStore(kernel?.subscribe ?? never, kernel?.getPorts ?? noPorts, kernel?.getPorts ?? noPorts);
+  const [state, dispatch] = useReducer(nextKernelPreview, INITIAL_KERNEL_PREVIEW);
+  const latest = useRef(session);
+  latest.current = session;
+  /** Preview origins this page minted, and the guest port each shows. */
+  const origins = useRef(new Map<string, number>());
+  /** Preview windows this page opened, and the guest port each shows. */
+  const windows = useRef(new Map<MessageEventSource, number>());
+  const { pane } = state;
+  const { previewConfiguration, project, setIsolatedPreviewUrl } = session;
+
+  useEffect(() => {
+    dispatch({ kind: "reset" });
+  }, [kernel]);
+
+  useEffect(() => {
+    if (kernel !== undefined) dispatch({ kind: "ports", ports });
+  }, [kernel, ports]);
+
+  const connectingPort = pane.status === "connecting" ? pane.port : undefined;
+  useEffect(() => {
+    if (connectingPort === undefined) return;
+    let current = true;
+    mintPreviewUrl(previewConfiguration, project, connectingPort).then(
+      (url) => {
+        origins.current.set(new URL(url).origin, connectingPort);
+        if (current) dispatch({ kind: "minted", port: connectingPort, url });
+      },
+      () => current && dispatch({ kind: "mint-failed", port: connectingPort })
+    );
+    return () => {
+      current = false;
+    };
+  }, [connectingPort, previewConfiguration, project]);
+
+  const restartingPort = pane.status === "restarting" ? pane.port : undefined;
+  useEffect(() => {
+    if (restartingPort === undefined) return;
+    const timer = setTimeout(() => dispatch({ kind: "grace-over", port: restartingPort }), RESTART_GRACE_MS);
+    return () => clearTimeout(timer);
+  }, [restartingPort]);
+
+  const url = paneUrl(pane);
+  useEffect(() => {
+    if (kernel !== undefined) setIsolatedPreviewUrl(url);
+  }, [kernel, url, setIsolatedPreviewUrl]);
+
+  useEffect(() => {
+    if (kernel === undefined) return;
+    const grant = (event: MessageEvent): void => {
+      const reply = event.ports[0];
+      if (!isRequest(event.data) || reply === undefined) return;
+      const port = origins.current.get(event.origin) ?? (event.origin === location.origin && event.source !== null ? windows.current.get(event.source) : undefined);
+      if (port === undefined) return;
+      kernel.netPort(port).then(
+        (granted) => reply.postMessage({ kind: NET_GRANT }, [granted]),
+        () => reply.close()
+      );
+    };
+    addEventListener("message", grant);
+    return () => removeEventListener("message", grant);
+  }, [kernel]);
+
+  if (kernel === undefined) {
+    session.kernelPreview = undefined;
+    return;
+  }
+  session.kernelPreview = state;
+
+  session.runPreview = async () => {
+    const current = latest.current;
+    current.setError(undefined);
+    current.setIsPreviewOpen(true);
+    current.setBottomPanel("terminal");
+    current.setIsTerminalOpen(true);
+    try {
+      await kernel.flushWorkspace();
+      (await kernel.terminal(current.terminal.activeSessionId, { cols: 80, rows: 24 })).input("npm run dev\r");
+    } catch {
+      current.setError("터미널이 준비되지 않아 개발 서버를 실행하지 못했습니다. 터미널이 열린 뒤 다시 시도하세요.");
+    }
+  };
+
+  session.stopPreviewPort = async (port: number) => {
+    latest.current.setError(undefined);
+    await kernel.stopPort(port).catch(() => latest.current.setError(`포트 ${port}의 개발 서버를 찾지 못했습니다.`));
+  };
+
+  session.openKernelPreviewWindow = (port: number) => {
+    const current = latest.current;
+    const configuration = current.previewConfiguration;
+    if (configuration.status === "disabled") return;
+    current.setError(undefined);
+    const previewWindowId = globalThis.crypto.randomUUID();
+    const popup = globalThis.open(createPreviewWindowUrl(configuration.applicationOrigin, previewWindowId), "_blank");
+    if (!popup) {
+      current.setError("새 탭을 열지 못했습니다. 브라우저의 팝업 차단 설정을 확인하세요.");
+      return;
+    }
+    windows.current.set(popup, port);
+    const known = state.urls.get(port);
+    const ready = (event: MessageEvent): void => {
+      const data = event.data as { type?: unknown; previewWindowId?: unknown; version?: unknown } | null;
+      if (event.source !== popup || event.origin !== configuration.applicationOrigin || data?.type !== "nuriteo-preview-window:ready" || data.previewWindowId !== previewWindowId || data.version !== 1) return;
+      removeEventListener("message", ready);
+      void (known === undefined ? mintPreviewUrl(configuration, current.project, port) : Promise.resolve(known)).then(
+        (previewUrl) => {
+          origins.current.set(new URL(previewUrl).origin, port);
+          popup.postMessage({ type: "nuriteo-preview-window:initialize", previewWindowId, projectName: current.project.name, url: previewUrl, version: 1 }, configuration.applicationOrigin);
+        },
+        () => {
+          popup.close();
+          latest.current.setError("새 탭 미리보기를 연결하지 못했습니다.");
+        }
+      );
+    };
+    addEventListener("message", ready);
+    const closed = setInterval(() => {
+      if (!popup.closed) return;
+      clearInterval(closed);
+      removeEventListener("message", ready);
+      windows.current.delete(popup);
+    }, PREVIEW_WINDOW_CLOSED_POLL_MS);
+  };
+
+  session.openPreviewWindow = () => {
+    if ("port" in pane) session.openKernelPreviewWindow(pane.port);
+  };
+}

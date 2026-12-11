@@ -173,7 +173,7 @@ export class FramedWorkbench {
         const pending = this.#pending.get(event.id);
         if (pending === undefined) {
           this.#rejected += 1;
-          event.ok && event.port?.close();
+          if (event.ok) event.port?.close();
           return;
         }
         this.#pending.delete(event.id);
@@ -283,6 +283,11 @@ export class FramedWorkbench {
     const reply = await this.#request({ op: "net", port });
     if (reply.port === undefined) throw new Error("the kernel frame granted no port");
     return reply.port;
+  }
+
+  /** Sends `signal` to guest process `pid`. */
+  async signal(pid: number, signal: number): Promise<void> {
+    await this.call({ op: "signal", pid, signal }, replies.none);
   }
 
   async sync(): Promise<void> {

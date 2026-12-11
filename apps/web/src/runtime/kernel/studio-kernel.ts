@@ -19,6 +19,7 @@ const SHELL_ENV = ["PATH=/usr/local/bin:/usr/bin:/bin", "HOME=/home/user", "TERM
 const SCROLLBACK_BYTES = 1 << 20;
 const WORKSPACE_POLL_MS = 250;
 const KERNEL_SETTLE_MS = 120;
+const SIGINT = 2;
 /** The workspace keeps files up to 1 MiB (runtime-workspace.ts). */
 const MAX_SYNCED_BYTES = 1024 * 1024;
 
@@ -112,7 +113,8 @@ export class StudioKernel {
   #workbench: FramedWorkbench | undefined;
   /** Guest TCP ports with a listener, ascending; a new array whenever it changes. */
   #ports: readonly number[] = [];
-  readonly #listening = new Map<number, number>();
+  /** Listening sockets and the process that last listened, by port. */
+  readonly #listening = new Map<number, { readonly sockets: number; readonly pid: number }>();
   #generation = 0;
   #stops: (() => void | Promise<void>)[] = [];
   /** Content both sides hold, by workspace path. */
@@ -143,6 +145,13 @@ export class StudioKernel {
   }
 
   readonly getPorts = (): readonly number[] => this.#ports;
+
+  /** Stops the server listening on `port` as Ctrl-C in its terminal would. */
+  async stopPort(port: number): Promise<void> {
+    const listener = this.#listening.get(port);
+    if (listener === undefined || this.#workbench === undefined) throw new Error(`nothing listens on port ${port}`);
+    await this.#workbench.signal(listener.pid, SIGINT);
+  }
 
   /** A kernel net port for guest port `port` alone, for that port's preview. */
   netPort(port: number): Promise<MessagePort> {
@@ -249,8 +258,8 @@ export class StudioKernel {
   #portChanged(event: PortEvent): void {
     if (event.addr.family === "unix") return;
     const { port } = event.addr;
-    const count = (this.#listening.get(port) ?? 0) + (event.listening ? 1 : -1);
-    if (count > 0) this.#listening.set(port, count);
+    const sockets = (this.#listening.get(port)?.sockets ?? 0) + (event.listening ? 1 : -1);
+    if (sockets > 0) this.#listening.set(port, { sockets, pid: event.listening ? event.pid : (this.#listening.get(port)?.pid ?? event.pid) });
     else this.#listening.delete(port);
     this.#setPorts();
   }

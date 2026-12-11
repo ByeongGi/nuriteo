@@ -4,10 +4,11 @@ import { createRoot } from "react-dom/client";
 import { ProjectIdeShell } from "../../src/projects/_components/project-ide-shell.tsx";
 import { createRuntimeAdapter as createBrowserRuntimeAdapter } from "../../src/runtime/runtime-adapter.ts";
 import { StudioKernel } from "../../src/runtime/kernel/studio-kernel.ts";
+import { FramedWorkbench } from "../../src/runtime/kernel/kernel-frame.ts";
 
 import "../runtime/kernel-terminal-harness-globals.ts";
 
-window.__kernelJourney = { StudioKernel, workers: [], serviceWorkers: [] };
+window.__kernelJourney = { StudioKernel, FramedWorkbench, workers: [], serviceWorkers: [] };
 const NativeWorker = globalThis.Worker;
 class TrackingWorker extends NativeWorker {
   constructor(scriptURL: string | URL, options?: WorkerOptions) {
@@ -48,7 +49,9 @@ const SAVED: Readonly<Record<string, string>> = {
 const named = document.getElementById("root")?.dataset["runtimeOrigin"];
 const runtimeOrigin = named === undefined || query.get("runtime") === "none" ? {} : { runtimeOrigin: named };
 
-const previewConfiguration = { status: "disabled" as const, code: "PREVIEW_WILDCARD_NOT_READY" as const, message: "fixture" };
+const previewConfiguration = query.get("preview") === "on"
+  ? { status: "enabled" as const, applicationOrigin: location.origin, baseDomain: "preview.localhost", protocol: "http:" as const, publicPort: location.port }
+  : { status: "disabled" as const, code: "PREVIEW_WILDCARD_NOT_READY" as const, message: "fixture" };
 
 function Fixture() {
   return <ProjectIdeShell

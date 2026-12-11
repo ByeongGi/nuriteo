@@ -28,6 +28,22 @@ export type PreviewWorkerOptions = {
   readonly embedderPolicy?: "require-corp" | "credentialless";
   /** How long a fetch waits for a document to supply a kernel port before the worker answers with a connecting page. */
   readonly portWaitMs?: number;
+  /** The worker's own pages in the product's language; English by default. */
+  readonly messages?: PreviewMessages;
+};
+
+/** What the worker's own pages say while the preview connects or waits for a server. */
+export type PreviewMessages = {
+  readonly connecting: string;
+  readonly notListening: (port: number) => string;
+  /** Shown by `client.ts` once a server starts on the waited-for port. */
+  readonly started: (port: number) => string;
+};
+
+const ENGLISH: PreviewMessages = {
+  connecting: "Connecting the preview to the project…",
+  notListening: (port) => `Nothing is listening on port ${port}. The preview reloads when a server starts there.`,
+  started: (port) => `A server started on port ${port}; loading it…`
 };
 
 /** `headMs` sums, per request, the time from the fetch event to the guest's response head. */
@@ -79,9 +95,10 @@ export function servePreview(scope: PreviewWorkerScope, options: PreviewWorkerOp
     return Promise.race([waiting.promise, timer]);
   };
 
+  const messages = options.messages ?? ENGLISH;
   const page = (status: number, title: string, body: string, mode: Exclude<PageMode, "bootstrap">): Response =>
     new Response(
-      `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(title)}</title><script type="module" src="${options.clientScript}" data-vk-preview="${mode}" data-port="${port}"></script></head>` +
+      `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(title)}</title><script type="module" src="${options.clientScript}" data-vk-preview="${mode}" data-port="${port}" data-started="${escapeHtml(messages.started(port))}"></script></head>` +
         `<body style="font:14px system-ui;margin:2em;color:#444"><p id="vk-preview-status">${escapeHtml(body)}</p></body></html>`,
       { status, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", ...isolation } }
     );
@@ -127,7 +144,7 @@ export function servePreview(scope: PreviewWorkerScope, options: PreviewWorkerOp
     const started = performance.now();
     const navigation = request.mode === "navigate";
     const client = await acquire();
-    if (client === undefined) return navigation ? page(503, "Connecting", "Connecting the preview to the project…", "connect") : new Response("the preview is not connected to the project", { status: 503, headers: isolation });
+    if (client === undefined) return navigation ? page(503, "Connecting", messages.connecting, "connect") : new Response("the preview is not connected to the project", { status: 503, headers: isolation });
     const url = new URL(request.url);
     const hasBody = request.method !== "GET" && request.method !== "HEAD";
     let response;
@@ -143,7 +160,7 @@ export function servePreview(scope: PreviewWorkerScope, options: PreviewWorkerOp
       // A listener that closed before answering (a dev server probing its port) is not serving yet either.
       const notServing = error instanceof ConnectionRefused || ((error instanceof ConnectionReset || error instanceof NoResponse) && navigation);
       if (notServing) {
-        return navigation ? page(502, `Port ${port}`, `Nothing is listening on port ${port}. The preview reloads when a server starts there.`, "wait-port") : new Response(String(error), { status: 502, headers: isolation });
+        return navigation ? page(502, `Port ${port}`, messages.notListening(port), "wait-port") : new Response(String(error), { status: 502, headers: isolation });
       }
       return new Response(`the preview lost its connection to port ${port}: ${String(error)}`, { status: 502, headers: isolation });
     } finally {

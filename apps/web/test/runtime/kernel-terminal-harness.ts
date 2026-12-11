@@ -15,6 +15,9 @@ import type { BrowserContext, Page } from "@playwright/test";
 import { build } from "esbuild";
 
 import { kernelRuntimeHeaders } from "../../src/runtime/kernel/kernel-runtime-assets.ts";
+import { KERNEL_PREVIEW_ROOT, kernelPreviewResponse } from "../../src/runtime/kernel/kernel-preview-origin.ts";
+import { issueSignedPreviewBinding, verifySignedPreviewBinding } from "../../src/lib/preview/signed-binding.ts";
+import { parsePreviewHost } from "../../src/runtime/preview-origin-contract.ts";
 import { parseRuntimeHost, RUNTIME_FRAME_PATH, RUNTIME_ISOLATION_HEADERS, runtimeFrameHeaders, runtimeHostLabel, verifyRuntimeHostLabel } from "../../src/runtime/kernel/runtime-origin.ts";
 import "./kernel-terminal-harness-globals.ts";
 
@@ -88,9 +91,46 @@ export const BROKEN_WORKER_PROJECT = "0199ee6c-c777-7000-8000-00000000c0f1";
 /** The test's stand-in for the preview signing key the server reads from NURITEO_PREVIEW_SIGNING_KEY_FILE. */
 export const TEST_SIGNING_KEY = "dGVzdC1vbmx5LWtleS1mb3ItdGhlLWtlcm5lbC10ZXM";
 export const RUNTIME_DOMAIN = "runtime.localhost";
+export const PREVIEW_DOMAIN = "preview.localhost";
+/** The double-submit CSRF cookie a signed-in browser holds in development. */
+const CSRF = `nrt_csrf_${"c".repeat(43)}`;
 /** The fixture project's owner, signed in. */
 export const FIXTURE_USER = "0199ee6c-c777-7000-8000-00000000c001";
 export const DEFAULT_PROJECT = "0199ee6c-c777-7000-8000-00000000c002";
+/** The project whose runtime origin serves a hostile frame instead of the kernel's. */
+export const HOSTILE_PROJECT = "0199ee6c-c777-7000-8000-00000000c0e1";
+/** The app's session cookie in this fixture. */
+export const SESSION_COOKIE = "nuriteo_session=fixture-secret";
+
+/** What a hostile frame does once the app connects: answers in ways the app must refuse, and pokes at the app's window. */
+const HOSTILE_FRAME = `<!doctype html><meta charset="utf-8"><script type="module">
+const app = new URL(location.href).searchParams.get("app");
+const junk = (id) => [null, "reply", 7, { kind: "reply", id: 999, ok: true, value: 1 }, { kind: "reply", id, ok: false, failure: { kind: "evil" } },
+  { kind: "changed", watch: 1, path: "../../etc/passwd" }, { kind: "changed", watch: 1, path: "/etc/passwd" }, { kind: "output", terminal: 1, bytes: new Uint8Array(2 * 1024 * 1024) },
+  { kind: "output", terminal: 9, bytes: new Uint8Array(1) }, { kind: "port", event: { listening: true, pid: 1, addr: { family: "inet", address: "1.2.3.4", port: 99999 } } },
+  { kind: "exit", terminal: 1, status: { kind: "exited", code: 4096 } }, { kind: "died", message: { toString: 1 } }, { kind: "eval", code: "alert(1)" }];
+window.__sent = 0;
+addEventListener("message", (event) => {
+  const port = event.ports[0];
+  if (port === undefined) return;
+  port.onmessage = ({ data: request }) => {
+    const send = (message, transfer = []) => { window.__sent += 1; port.postMessage(message, transfer); };
+    if (request.op === "boot") {
+      for (const message of junk(request.id)) send(message);
+      port.postMessage({ kind: "reply", id: request.id, ok: true, value: null });
+      parent.postMessage({ kind: "vk-preview-net-request" }, "*", [new MessageChannel().port2]);
+      parent.postMessage({ kind: "vk-runtime-ready", version: 1 }, "*");
+      parent.postMessage({ type: "nuriteo-preview:location", version: 1, path: "/evil" }, "*");
+      try { top.location.href = "https://evil.example/"; } catch {}
+      try { window.open("https://evil.example/"); } catch {}
+    } else if (request.op === "read") send({ kind: "reply", id: request.id, ok: true, value: "not bytes" });
+    else if (request.op === "list") send({ kind: "reply", id: request.id, ok: true, value: [{ path: "../../outside", kind: "file" }] });
+    else if (request.op === "net") send({ kind: "reply", id: request.id, ok: true, value: null });
+    else port.postMessage({ kind: "reply", id: request.id, ok: true, value: null });
+  };
+});
+parent.postMessage({ kind: "vk-runtime-ready", version: 1 }, app);
+</script>`;
 
 export type FixtureServer = {
   readonly origin: string;
@@ -98,6 +138,10 @@ export type FixtureServer = {
   readonly requests: string[];
   /** Hosts and paths runtime origins served. */
   readonly runtimeRequests: string[];
+  /** Preview hosts and paths that reached the server (a registered service worker answers the rest). */
+  readonly previewRequests: string[];
+  /** Requests that reached the app's /api/probe: what a frame on another site could send there. */
+  readonly probes: { readonly cookie: string; readonly site: string }[];
   /** The runtime origin the Studio page names for `project`. */
   runtimeOrigin(project?: string): Promise<string>;
   close(): Promise<void>;
@@ -115,6 +159,13 @@ function sendFile(response: http.ServerResponse, root: string, pathname: string)
 
 /** A runtime origin, as the middleware serves one: the kernel frame's document and the kernel's files. */
 async function serveRuntime(response: http.ServerResponse, url: URL, label: string, appOrigin: string): Promise<void> {
+  if (url.pathname === RUNTIME_FRAME_PATH && label === (await runtimeHostLabel(TEST_SIGNING_KEY, FIXTURE_USER, HOSTILE_PROJECT))) {
+    response.setHeader("Cross-Origin-Embedder-Policy", "require-corp");
+    for (const [name, value] of Object.entries(RUNTIME_ISOLATION_HEADERS)) response.setHeader(name, value);
+    response.setHeader("Content-Type", "text/html; charset=utf-8");
+    response.end(HOSTILE_FRAME);
+    return;
+  }
   response.setHeader("Cross-Origin-Embedder-Policy", "require-corp");
   response.setHeader("Cross-Origin-Opener-Policy", "same-origin");
   for (const [name, value] of Object.entries(RUNTIME_ISOLATION_HEADERS)) response.setHeader(name, value);
@@ -131,9 +182,45 @@ async function serveRuntime(response: http.ServerResponse, url: URL, label: stri
   sendFile(response, publicRoot, url.pathname);
 }
 
+/** The app's POST /api/runtime-preview/bindings, without the project check the API makes: origin, CSRF, then a signed binding. */
+async function issueBinding(request: http.IncomingMessage, response: http.ServerResponse, appOrigin: string): Promise<void> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of request) chunks.push(chunk as Buffer);
+  const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as { port?: unknown };
+  const csrf = /nuriteo_dev_csrf=([^;]+)/u.exec(request.headers.cookie ?? "")?.[1];
+  if (request.headers.origin !== appOrigin || csrf === undefined || request.headers["x-csrf-token"] !== csrf || typeof body.port !== "number") {
+    response.writeHead(403).end();
+    return;
+  }
+  const binding = await issueSignedPreviewBinding(TEST_SIGNING_KEY, body.port);
+  response.writeHead(201, { "Content-Type": "application/json", "Cache-Control": "no-store" }).end(JSON.stringify({ runtimeId: binding.runtimeId, ttlMs: Math.max(1, binding.expiresAt - Date.now()) }));
+}
+
+/** A signed preview host with the kernel on, as the middleware serves it. */
+async function servePreview(request: http.IncomingMessage, response: http.ServerResponse, url: URL, binding: { readonly runtimeId: string; readonly port: number }, appOrigin: string): Promise<void> {
+  response.setHeader("Cross-Origin-Embedder-Policy", "require-corp");
+  response.setHeader("Cross-Origin-Opener-Policy", "same-origin");
+  response.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
+  const verified = await verifySignedPreviewBinding(TEST_SIGNING_KEY, binding.runtimeId, binding.port);
+  if (verified !== "valid") {
+    response.writeHead(verified === "expired" ? 410 : 404, { "Cache-Control": "no-store" }).end();
+    return;
+  }
+  const answer = kernelPreviewResponse(url.pathname, String(request.headers["sec-fetch-dest"] ?? ""), appOrigin);
+  if (answer.kind === "not-found") {
+    response.writeHead(404, { "Cache-Control": "no-store" }).end();
+    return;
+  }
+  for (const [name, value] of Object.entries(answer.headers)) response.setHeader(name, value);
+  if (answer.kind === "page") response.end(answer.body);
+  else sendFile(response, publicRoot, url.pathname.startsWith(`${KERNEL_PREVIEW_ROOT}/`) ? url.pathname : "/missing");
+}
+
 export async function startServer(fixtureRoot: string): Promise<FixtureServer> {
   const requests: string[] = [];
   const runtimeRequests: string[] = [];
+  const probes: { cookie: string; site: string }[] = [];
+  const previewRequests: string[] = [];
   let appOrigin = "";
   const runtimeOrigin = async (project = DEFAULT_PROJECT): Promise<string> => `http://${await runtimeHostLabel(TEST_SIGNING_KEY, FIXTURE_USER, project)}.${RUNTIME_DOMAIN}:${new URL(appOrigin).port}`;
   const server = http.createServer(async (request, response) => {
@@ -146,7 +233,17 @@ export async function startServer(fixtureRoot: string): Promise<FixtureServer> {
       else await serveRuntime(response, url, label, appOrigin);
       return;
     }
+    const preview = parsePreviewHost(hostname, PREVIEW_DOMAIN);
+    if (preview !== null) {
+      previewRequests.push(`${hostname}${url.pathname}`);
+      await servePreview(request, response, url, preview, appOrigin);
+      return;
+    }
     requests.push(url.pathname);
+    if (url.pathname === "/api/runtime-preview/bindings" && request.method === "POST") {
+      await issueBinding(request, response, appOrigin);
+      return;
+    }
     if (url.pathname === "/" && url.searchParams.get("isolation") === "off") {
       response.setHeader("Cross-Origin-Resource-Policy", "same-origin");
     } else {
@@ -159,6 +256,12 @@ export async function startServer(fixtureRoot: string): Promise<FixtureServer> {
       response.end(pack(url.searchParams.get("dir") ?? "", url.searchParams.get("mount") ?? ""));
       return;
     }
+    if (url.pathname === "/api/probe") {
+      probes.push({ cookie: request.headers.cookie ?? "", site: String(request.headers["sec-fetch-site"] ?? "") });
+      response.setHeader("Content-Type", "application/json");
+      response.end(JSON.stringify({ session: request.headers.cookie ?? null }));
+      return;
+    }
     if (url.pathname.startsWith("/kernel-runtime/")) {
       response.writeHead(404).end("the kernel is served on runtime origins only");
       return;
@@ -167,6 +270,7 @@ export async function startServer(fixtureRoot: string): Promise<FixtureServer> {
       // The Studio page's server names the project's runtime origin.
       const page = fs.readFileSync(path.join(fixtureRoot, "index.html"), "utf8").replace("<div id=\"root\"", `<div id="root" data-runtime-origin="${await runtimeOrigin(url.searchParams.get("project") ?? undefined)}"`);
       response.setHeader("Content-Type", TYPES[".html"] ?? "text/html");
+      response.setHeader("Set-Cookie", [`${SESSION_COOKIE}; Path=/; SameSite=Lax; HttpOnly`, `nuriteo_dev_csrf=${CSRF}; Path=/; SameSite=Strict`]);
       response.end(page);
       return;
     }
@@ -182,6 +286,8 @@ export async function startServer(fixtureRoot: string): Promise<FixtureServer> {
     origin: appOrigin,
     requests,
     runtimeRequests,
+    previewRequests,
+    probes,
     runtimeOrigin,
     close: () =>
       new Promise((resolve) => {

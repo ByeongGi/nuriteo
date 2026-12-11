@@ -10,6 +10,7 @@
 /apps/*/dist/
 /apps/web/public/runtime/
 /apps/web/public/kernel-runtime/
+/apps/web/public/__vk_preview/
 /apps/docs/public/runtime/
 /apps/web/storybook-static/
 /apps/web/.next-e2e/

@@ -85,7 +85,7 @@ if (mode === "bootstrap") {
   if (listening) setTimeout(() => location.reload(), 250);
   client.onPortEvent((event) => {
     if (event.listening && event.addr.family !== "unix" && event.addr.port === port) {
-      status(`A server started on port ${port}; loading it…`);
+      status(tag?.dataset["started"] ?? `A server started on port ${port}; loading it…`);
       location.reload();
     }
   });

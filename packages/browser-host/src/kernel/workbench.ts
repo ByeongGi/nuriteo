@@ -127,7 +127,7 @@ export class KernelWorkbench {
     const { assets } = options;
     const worker = new Worker(assets.kernelWorker, { type: "module", name: "nuriteo-kernel" });
     const client = new KernelWorkerClient({
-      postMessage: (command) => worker.postMessage(command),
+      postMessage: (command, transfer = []) => worker.postMessage(command, transfer),
       onMessage: (listener) => worker.addEventListener("message", (event) => listener(event.data))
     });
     const died = Promise.race([client.died, workerFailure(worker)]);
@@ -345,6 +345,11 @@ export class KernelWorkbench {
   /** The module service caches resolutions until it is told a directory's entries or a package.json changed. */
   invalidateModules(change: FsChange): void {
     this.#parts.modules?.invalidate(change);
+  }
+
+  /** `kill(pid, sig)` from the page's own process, as a person stopping a server from a ports list does. */
+  async signal(pid: number, sig: number): Promise<void> {
+    await this.#sys.kill(pid, sig);
   }
 
   /** Memory the kernel's wasm heap holds now. */

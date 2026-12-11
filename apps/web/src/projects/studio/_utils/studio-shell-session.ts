@@ -18,6 +18,7 @@ import type { PreviewHistory } from "#src/runtime/preview-address.ts";
 import type { PreviewOriginConfiguration } from "#src/runtime/preview-origin-contract.ts";
 import type { PreviewChangeKind, SubdomainPreviewBridge } from "#src/runtime/subdomain-preview-bridge.ts";
 import type { StudioKernel } from "#src/runtime/kernel/studio-kernel.ts";
+import type { KernelPreviewState } from "#src/runtime/kernel/kernel-preview-state.ts";
 import type { VirtualKernelConfiguration } from "@/projects/studio/_components/studio-kernel-terminal.tsx";
 
 export const EMPTY_RUNTIME_STATE: RuntimeViewState = {
@@ -281,11 +282,14 @@ export interface StudioShellSession extends StudioShellData {
   handleSplitEditorChange: (nextValue: string) => void;
   hotUpdatePreviews: (path: string, changeKind?: PreviewChangeKind) => void;
   kernel: StudioKernel | undefined;
+  /** The preview pane's state on the virtual kernel; undefined on the shipped runtime. */
+  kernelPreview: KernelPreviewState | undefined;
   moveExplorerPath: (from: string, targetDirectory: string) => void;
   movePreview: (direction: -1 | 1) => void;
   noteEditorDraftChange: (path: string, content: string) => void;
   openInSplit: (path: string) => void;
   openPreviewWindow: () => void;
+  openKernelPreviewWindow: (port: number) => void;
   persistSelectedEditorToDraft: (adapter?: RuntimeAdapter) => void;
   persistSplitDraft: (adapter?: RuntimeAdapter) => void;
   postPreviewNavigation: (path: string) => void;

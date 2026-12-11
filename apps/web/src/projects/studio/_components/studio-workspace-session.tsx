@@ -172,7 +172,8 @@ export function bindStudioWorkspace(session: StudioShellSession): void {
         setResumeStatus(`이 브라우저에 서버 저장본 v${savedContent.descriptor.projectVersion}을 준비했습니다.`);
       }
       if (firstTextFile) session.selectFile(firstTextFile.path, materialized, "preview");
-      if (previewConfiguration.status === "enabled") void session.startPreview(adapter);
+      // With the virtual kernel the pane follows the kernel's listeners (studio-kernel-preview.tsx), not the shipped runtime.
+      if (previewConfiguration.status === "enabled" && session.virtualKernel === undefined) void session.startPreview(adapter);
     } catch (caught) {
       if (workspaceStartOperationRef.current !== operation) return;
       const contentCode = projectContentErrorCode(caught);

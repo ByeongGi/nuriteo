@@ -4,6 +4,7 @@ import type { NextRequest } from "next/server";
 import { previewOriginConfiguration, previewSigningKey } from "#src/lib/preview/config.ts";
 import { verifySignedPreviewBinding } from "#src/lib/preview/signed-binding.ts";
 import { KERNEL_RUNTIME_ROOT, kernelRuntimeHeaders } from "#src/runtime/kernel/kernel-runtime-assets.ts";
+import { KERNEL_PREVIEW_ROOT, kernelPreviewResponse } from "#src/runtime/kernel/kernel-preview-origin.ts";
 import { parseRuntimeHost, resolveRuntimeOriginConfiguration, RUNTIME_FRAME_PATH, RUNTIME_ISOLATION_HEADERS, runtimeFrameHeaders, verifyRuntimeHostLabel } from "#src/runtime/kernel/runtime-origin.ts";
 import { parsePreviewHost } from "#src/runtime/preview-origin-contract.ts";
 
@@ -45,7 +46,17 @@ export async function middleware(request: NextRequest): Promise<NextResponse> {
     response.headers.set("Service-Worker-Allowed", "/");
     return response;
   }
+  if (process.env.NURITEO_VIRTUAL_KERNEL === "1") return kernelPreview(request, configuration.applicationOrigin);
   return previewErrorResponse(null, 404);
+}
+
+/** The virtual kernel's preview on a verified preview host (kernel-preview-origin.ts). */
+function kernelPreview(request: NextRequest, applicationOrigin: string): NextResponse {
+  const answer = kernelPreviewResponse(request.nextUrl.pathname, request.headers.get("sec-fetch-dest"), applicationOrigin);
+  if (answer.kind === "not-found") return previewErrorResponse(null, 404);
+  const response = previewResponse(answer.kind === "file" ? NextResponse.next() : new NextResponse(answer.body, { status: 200 }));
+  for (const [name, value] of Object.entries(answer.headers)) response.headers.set(name, value);
+  return response;
 }
 
 export const config = {
@@ -70,7 +81,8 @@ function applicationRequestResponse(request: NextRequest): NextResponse {
     `${request.nextUrl.pathname}${request.nextUrl.search}`
   );
   // The kernel's files are served on runtime origins only: guest code never runs on the app's origin.
-  if (request.nextUrl.pathname.startsWith(`${KERNEL_RUNTIME_ROOT}/`)) return applicationResponse(new NextResponse(null, { status: 404 }));
+  const { pathname } = request.nextUrl;
+  if (pathname.startsWith(`${KERNEL_RUNTIME_ROOT}/`) || pathname.startsWith(`${KERNEL_PREVIEW_ROOT}/`)) return applicationResponse(new NextResponse(null, { status: 404 }));
   return applicationResponse(NextResponse.next({ request: { headers: requestHeaders } }));
 }
 

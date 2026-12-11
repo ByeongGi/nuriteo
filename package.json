@@ -181,7 +181,7 @@
     "test:dev-stack": "deploy/compose/test-dev-stack.sh",
     "build:web": "pnpm --filter @nuriteo/web build",
     "test:web": "pnpm --filter @nuriteo/web test",
-    "test:kernel-terminal-chrome": "pnpm --filter @nuriteo/web test:kernel-terminal-off-browser && pnpm --filter @nuriteo/web test:kernel-terminal-browser",
+    "test:kernel-terminal-chrome": "pnpm --filter @nuriteo/web test:kernel-terminal-off-browser && pnpm --filter @nuriteo/web test:kernel-terminal-browser && pnpm --filter @nuriteo/web test:kernel-sandbox-browser && pnpm --filter @nuriteo/web test:kernel-preview-browser && pnpm --filter @nuriteo/web test:kernel-preview-grant-browser",
     "check:kernel-assets": "NURITEO_VIRTUAL_KERNEL=1 pnpm --filter @nuriteo/web runtime:kernel-assets && pnpm --filter @nuriteo/web check:kernel-assets",
     "test:workspace-runtime": "pnpm --filter @nuriteo/workspace-runtime test",
     "check:nextjs-runtime": "node tooling/checks/check-nextjs-runtime.ts",

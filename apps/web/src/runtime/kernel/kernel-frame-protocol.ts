@@ -42,6 +42,7 @@ export type FrameRequest =
   | { readonly op: "terminal-resize"; readonly terminal: number; readonly cols: number; readonly rows: number }
   | { readonly op: "terminal-close"; readonly id: number; readonly terminal: number }
   | { readonly op: "net"; readonly id: number; readonly port: number }
+  | { readonly op: "signal"; readonly id: number; readonly pid: number; readonly signal: number }
   | { readonly op: "sync"; readonly id: number }
   | { readonly op: "stats"; readonly id: number }
   | { readonly op: "panic" }
@@ -115,7 +116,7 @@ export function ownedBytes(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
   return new Uint8Array(bytes);
 }
 
-const OPS_WITH_ID = new Set(["boot", "read", "write", "mkdir", "remove", "symlink", "list", "watch-tree", "watch-entries", "unwatch", "terminal-open", "terminal-close", "net", "sync", "stats", "close"]);
+const OPS_WITH_ID = new Set(["boot", "read", "write", "mkdir", "remove", "symlink", "list", "watch-tree", "watch-entries", "unwatch", "terminal-open", "terminal-close", "net", "signal", "sync", "stats", "close"]);
 
 export function parseRequest(value: unknown): FrameRequest {
   const fields = record(value);
@@ -163,6 +164,8 @@ export function parseRequest(value: unknown): FrameRequest {
       return { op, id, terminal: integer(fields, "terminal", 1) };
     case "net":
       return { op, id, port: integer(fields, "port", 1, 65_535) };
+    case "signal":
+      return { op, id, pid: integer(fields, "pid", 2), signal: integer(fields, "signal", 1, 64) };
     case "sync":
     case "stats":
     case "close":

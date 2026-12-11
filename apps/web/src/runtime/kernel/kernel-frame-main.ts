@@ -12,9 +12,6 @@ import type { FrameEvent, FrameRequest } from "#src/runtime/kernel/kernel-frame-
 import { KERNEL_RUNTIME_FILES, KERNEL_RUNTIME_MANIFEST, KERNEL_RUNTIME_ROOT, parseKernelRuntimeManifest } from "#src/runtime/kernel/kernel-runtime-assets.ts";
 import { isKernelOnlyName } from "#src/runtime/kernel/workspace-sync.ts";
 
-type Outgoing = DistributiveOmitPort<FrameEvent>;
-type DistributiveOmitPort<T> = T extends unknown ? Omit<T, "port"> : never;
-
 function describe(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -58,7 +55,8 @@ class Session {
     port.start();
   }
 
-  #post(event: Outgoing, transfer: Transferable[] = []): void {
+  /** A port travels in `transfer`, never in the event. */
+  #post(event: FrameEvent, transfer: Transferable[] = []): void {
     this.#port.postMessage(event, transfer);
   }
 
@@ -178,6 +176,9 @@ class Session {
         const port = await this.#running().netPort(request.port);
         return { value: null, transfer: [port] };
       }
+      case "signal":
+        await this.#running().signal(request.pid, request.signal);
+        return none;
       case "sync":
         await this.#running().sync();
         return none;

@@ -169,7 +169,7 @@ export function StudioTerminalDock({
     { count: editorDiagnostics.length, id: "problems", label: "문제" },
     { count: previewConsole.length, id: "console", label: "콘솔" },
     { count: 0, id: "output", label: "출력" },
-    { count: runtime.ports.length, id: "ports", label: "포트" },
+    { count: session.kernelPreview?.ports.length ?? runtime.ports.length, id: "ports", label: "포트" },
     { count: runtime.processes.length, id: "processes", label: "프로세스" }
   ] as const;
   return (
