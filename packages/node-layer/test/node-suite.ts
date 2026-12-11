@@ -25,9 +25,15 @@ type TestResult = {
 };
 
 function literalFixtures(source: string): string[] {
-  return [...source.matchAll(/fixtures\.(?:path|readSync|fileURL)\(\s*((?:'[^']*'|"[^"]*")(?:\s*,\s*(?:'[^']*'|"[^"]*"))*)/g)].map((match) =>
+  const paths = [...source.matchAll(/fixtures\.(?:path|readSync|fileURL)\(\s*((?:'[^']*'|"[^"]*")(?:\s*,\s*(?:'[^']*'|"[^"]*"))*)/g)].map((match) =>
     path.posix.join("test/fixtures", ...[...(match[1] ?? "").matchAll(/['"]([^'"]*)['"]/g)].map((part) => part[1] ?? ""))
   );
+  const keys = [...source.matchAll(/fixtures\.readKey\(\s*['"]([^'"]+)['"]/g)].map((match) => `test/fixtures/keys/${match[1]}`);
+  const modules = [...source.matchAll(/require\(['"]\.\.\/fixtures\/([^'"]+)['"]\)/g)].map((match) => {
+    const file = `test/fixtures/${match[1]}`;
+    return path.posix.extname(file) === "" ? `${file}.js` : file;
+  });
+  return [...paths, ...keys, ...modules];
 }
 
 /** An even stride over the sorted area files, so the sample spans each area instead of its alphabetical head. */

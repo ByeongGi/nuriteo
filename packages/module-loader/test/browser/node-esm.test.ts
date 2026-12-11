@@ -96,17 +96,7 @@ const SCENARIOS: readonly Scenario[] = [
   { name: "a .js entry in a type: module package", argv: ["typed/main.js"] },
   { name: "import() from CommonJS", argv: ["cjs-import.cjs"] },
   { name: "one cache for import and require: CommonJS, JSON, require(esm)", argv: ["mixed.mjs"] },
-  {
-    name: "require(esm) with a computed specifier",
-    argv: ["computed.cjs"],
-    differs: {
-      reason: "the module was not named by a literal require, so it was not loaded ahead of time",
-      ours: (run) => {
-        assert.equal(run.stdout, "ERR_VK_REQUIRE_ESM_NOT_LOADED\n");
-        assert.match(run.stderr, /start Node with --import \/workspace\/esm\/app\/esm-dep\.mjs/);
-      }
-    }
-  },
+  { name: "require(esm) with a computed specifier: evaluated synchronously, as Node does", argv: ["computed.cjs"] },
   { name: "--input-type=module -e", argv: ["--input-type=module", "-e", 'import { sep } from "node:path"; console.log(sep, import.meta.url.endsWith("/[eval1]"));'] },
   { name: "-e with import syntax is detected as a module", argv: ["-e", 'import { sep } from "node:path"; console.log("detected", sep);'] },
   { name: "-e with top-level await is detected as a module", argv: ["-e", 'await Promise.resolve(); console.log("awaited");'] },

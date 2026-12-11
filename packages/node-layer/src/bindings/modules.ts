@@ -3,6 +3,7 @@
 // of module_wrap is the builtin facades and require(esm)'s interop object.
 import { SyscallError } from "../../../protocol/src/kernel-channel/index.ts";
 
+import { scriptAwaitRewriter } from "../async-context.ts";
 import { compileWrapped, isCallable } from "../builtins.ts";
 import { DYNAMIC_IMPORT_HOOK, rewriteDynamicImports } from "../esm.ts";
 import { readWholeFile } from "../kernel.ts";
@@ -10,6 +11,7 @@ import type { BindingObject } from "../registry.ts";
 import { notImplemented } from "../registry.ts";
 import type { Runtime } from "../runtime.ts";
 import { requireBuiltin } from "../runtime.ts";
+import { VmContexts } from "./vm-context.ts";
 
 /** Thrown where an ES module would need a module record this realm cannot build: `vm.SourceTextModule`, or a worker with no module service. */
 export class EsmNotSupportedError extends Error {
@@ -161,8 +163,12 @@ export function contextifyBinding(rt: Runtime): BindingObject {
     }
   };
 
+  const awaits = scriptAwaitRewriter((id) => requireBuiltin(rt, id));
+  const withFrames = (source: string): string => awaits(source) ?? source;
+
   /** The module function, with `import(` bound to this file's own `import()` when the source has one. */
-  const compileModuleFunction = (source: string, filename: string): unknown => {
+  const compileModuleFunction = (original: string, filename: string): unknown => {
+    const source = withFrames(original);
     const rewritten = rt.esm === undefined ? null : rewriteDynamicImports(source, filename);
     if (rewritten === null || rt.esm === undefined) return compileWrapped(CJS_PARAMETERS, source, filename);
     const outer = compileWrapped([DYNAMIC_IMPORT_HOOK], `return function (${CJS_PARAMETERS.join(", ")}) {${rewritten}\n}`, filename);
@@ -170,7 +176,10 @@ export function contextifyBinding(rt: Runtime): BindingObject {
   };
 
   /** vm and eval code: `import(` resolves from the working directory, through the global hook. */
-  const scriptSource = (code: string, filename: string): string => (rt.esm === undefined ? null : rewriteDynamicImports(code, filename)) ?? code;
+  const scriptSource = (original: string, filename: string): string => {
+    const code = withFrames(original);
+    return (rt.esm === undefined ? null : rewriteDynamicImports(code, filename)) ?? code;
+  };
 
   function compileCommonJS(content: string, filename: string, shouldDetectModule: boolean): object {
     const source = withoutHashbang(content);
@@ -186,6 +195,15 @@ export function contextifyBinding(rt: Runtime): BindingObject {
   }
 
   const hostDefinedOption = rt.privateSymbols["host_defined_option_symbol"];
+  const contextMarker = rt.privateSymbols["contextify_context_private_symbol"];
+  if (typeof contextMarker !== "symbol") throw new Error("contextify_context_private_symbol is missing");
+  const contexts = new VmContexts(contextMarker, rt.perIsolateSymbols["vm_context_no_contextify"], (source) => {
+    try {
+      return acorn().parse(source, { ecmaVersion: "latest", sourceType: "script", allowHashBang: true }) as ReturnType<ConstructorParameters<typeof VmContexts>[2]>;
+    } catch {
+      return undefined;
+    }
+  });
 
   class ContextifyScript {
     readonly #code: string;
@@ -198,7 +216,7 @@ export function contextifyBinding(rt: Runtime): BindingObject {
       if (hostDefinedOption !== undefined) Object.defineProperty(this, hostDefinedOption, { value: rest[5] });
     }
     runInContext(context: unknown): unknown {
-      if (context !== null && context !== undefined) notImplemented("contextify", "ContextifyScript.runInContext", "a worker cannot create a second realm (design 8.5)")();
+      if (context !== null && context !== undefined) return contexts.run(context, `${scriptSource(this.#code, this.#filename)}\n//# sourceURL=${this.#filename}`);
       // `(0, eval)` stays an indirect (global-scope) eval through bundling; an alias can be folded into a direct one.
   const indirectEval = (code: string): unknown => (0, eval)(code);
       return indirectEval(`${scriptSource(this.#code, this.#filename)}\n//# sourceURL=${this.#filename}`);
@@ -214,13 +232,15 @@ export function contextifyBinding(rt: Runtime): BindingObject {
     compileFunctionForCJSLoader: (content: string, filename: string, _isSeaMain: boolean, shouldDetectModule: boolean) =>
       compileCommonJS(content, filename, shouldDetectModule),
     compileFunction(code: string, filename: string, _lineOffset: number, _columnOffset: number, _cachedData: unknown, _produce: boolean, context: unknown, extensions: unknown, params: readonly string[] | undefined) {
-      if (context !== undefined || (Array.isArray(extensions) && extensions.length > 0)) {
-        notImplemented("contextify", "compileFunction", "a worker cannot create a second realm (design 8.5)")();
+      if (Array.isArray(extensions) && extensions.length > 0) notImplemented("contextify", "compileFunction", "context extensions need a second realm (design 8.5)")();
+      if (typeof context === "object" && context !== null) {
+        const fn = contexts.run(context, `(function (${(params ?? []).join(", ")}) {${scriptSource(code, filename)}\n})\n//# sourceURL=${filename}`);
+        return { function: fn, sourceMapURL: undefined, cachedDataRejected: false };
       }
       return { function: compileWrapped(params ?? [], scriptSource(code, filename), filename), sourceMapURL: undefined, cachedDataRejected: false };
     },
     ContextifyScript,
-    makeContext: notImplemented("contextify", "makeContext", "a worker cannot create a second realm (design 8.5)"),
+    makeContext: (object: unknown, name: string) => contexts.make(object, name),
     startSigintWatchdog() {},
     stopSigintWatchdog: () => false,
     watchdogHasPendingSigint: () => false,

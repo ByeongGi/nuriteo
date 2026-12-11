@@ -3,6 +3,7 @@ import { chromium } from "@playwright/test";
 import type { BrowserContext, Frame, Page } from "@playwright/test";
 import fs from "node:fs";
 
+import type { BootOptions } from "../../../module-loader/test/browser/page.ts";
 import { startServer } from "../../../module-loader/test/browser/server.ts";
 import type { TestServer } from "../../../module-loader/test/browser/server.ts";
 
@@ -23,12 +24,16 @@ export type PreviewSession = {
 
 /**
  * `profile` runs Chrome with a persistent profile directory, as measurements need (the default
- * context is off the record, where OPFS is slow).
+ * context is off the record, where OPFS is slow). `boot` reaches the kernel's boot (the relay's
+ * network policy); `ignoreHTTPSErrors` lets the relay reach a local registry's self-signed certificate.
  */
-export async function openPreviewSession(options: { readonly profile?: string } = {}): Promise<PreviewSession> {
+export async function openPreviewSession(options: { readonly profile?: string; readonly boot?: BootOptions; readonly ignoreHTTPSErrors?: boolean } = {}): Promise<PreviewSession> {
   const server = await startServer();
-  const launch = { headless: true, args: ARGS, ...(chromePath === undefined ? {} : { executablePath: chromePath }) };
-  const context = options.profile === undefined ? await (await chromium.launch(launch)).newContext() : await chromium.launchPersistentContext(options.profile, launch);
+  const cdpPort = process.env["VK_CDP_PORT"];
+  const args = cdpPort === undefined ? ARGS : [...ARGS, `--remote-debugging-port=${cdpPort}`];
+  const launch = { headless: true, args, ...(chromePath === undefined ? {} : { executablePath: chromePath }) };
+  const contextOptions = options.ignoreHTTPSErrors === true ? { ignoreHTTPSErrors: true } : {};
+  const context = options.profile === undefined ? await (await chromium.launch(launch)).newContext(contextOptions) : await chromium.launchPersistentContext(options.profile, { ...launch, ...contextOptions });
   const console: string[] = [];
   const close = async (): Promise<void> => {
     await context.close();
@@ -44,7 +49,7 @@ export async function openPreviewSession(options: { readonly profile?: string } 
     });
     await page.goto(server.url);
     await page.waitForFunction(() => Reflect.get(globalThis, "__vkPageReady") === true);
-    const booted = await page.evaluate(() => window.vk.boot());
+    const booted = await page.evaluate((boot) => window.vk.boot(boot), options.boot ?? {});
     if (!booted.isolated || !booted.controlled) throw new Error(`page not ready: ${JSON.stringify(booted)}`);
     await page.evaluate(() => import("/packages/browser-host/test/preview/app.ts"));
     return {

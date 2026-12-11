@@ -1,5 +1,6 @@
 // Bindings that glue Node's bootstrap to the engine: builtins, errors, symbols, types, util,
 // async_wrap, task_queue, timers, and the small configuration bindings.
+import { asyncContextFrame } from "../async-context.ts";
 import { SYSCALL_FLAGS } from "../../../protocol/src/syscall-abi.ts";
 import { readIntOption } from "../../../protocol/src/sys/index.ts";
 
@@ -305,6 +306,10 @@ export function asyncWrapBinding(): BindingObject {
     Providers: Object.fromEntries(ASYNC_PROVIDERS.map((name, index) => [name, index])),
     setupHooks() {},
     setCallbackTrampoline() {},
+    // V8 reports promise lifecycle events to these; a worker's engine reports them to no one, so
+    // they are accepted and never called. React's development server build enables a promise hook
+    // for its async debug info, which then records no promises (design 8.5).
+    setPromiseHooks() {},
     pushAsyncContext(asyncId: number, triggerAsyncId: number) {
       const offset = hookFields[ASYNC_CONSTANTS.kStackLength] ?? 0;
       if (offset * 2 >= stack.length) {
@@ -400,7 +405,7 @@ export function configBinding(): BindingObject {
   return {
     hasIntl: false,
     hasSmallICU: false,
-    hasInspector: false,
+    hasInspector: true,
     hasOpenSSL: true,
     openSSLIsBoringSSL: false,
     fipsMode: false,
@@ -529,14 +534,29 @@ export function performanceBinding(rt: Runtime, startNow: number): BindingObject
   };
 }
 
-export function asyncContextFrameBinding(): BindingObject {
-  // V8 keeps this per continuation; a JS variable follows only synchronous code (design 8.5).
-  let frame: unknown;
+/**
+ * A Node built with the inspector that no debugger has attached to: `url()` is undefined and
+ * nothing is enabled. Opening one or connecting a session needs a V8 inspector, which a worker
+ * cannot reach, so those members stay absent and throw when called.
+ */
+export function inspectorBinding(): BindingObject {
   return {
-    getContinuationPreservedEmbedderData: () => frame,
-    setContinuationPreservedEmbedderData(value: unknown) {
-      frame = value;
-    }
+    isEnabled: () => false,
+    url: () => undefined,
+    waitForDebugger: () => false,
+    console: {},
+    consoleCall: (_inspectorMethod: unknown, nodeMethod: (...args: unknown[]) => unknown, ...args: unknown[]) => nodeMethod(...args),
+    setConsoleExtensionInstaller() {},
+    registerAsyncHook() {},
+    setupNetworkTracking() {},
+    emitProtocolEvent() {}
+  };
+}
+
+export function asyncContextFrameBinding(): BindingObject {
+  return {
+    getContinuationPreservedEmbedderData: asyncContextFrame.get,
+    setContinuationPreservedEmbedderData: asyncContextFrame.set
   };
 }
 

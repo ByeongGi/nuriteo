@@ -7,6 +7,9 @@ import type { Filename } from "../../module-loader/src/runtime/contract.ts";
 import { syncKernelFs } from "../../module-loader/src/kernel-fs.ts";
 import { parseEsm } from "../../module-loader/src/transform/lexers.ts";
 
+import { scriptAwaitRewriter } from "./async-context.ts";
+import { RequireEsm } from "./require-esm.ts";
+import type { RequireEsmHost } from "./require-esm.ts";
 import { isCallable } from "./builtins.ts";
 import type { Runtime } from "./runtime.ts";
 import { requireBuiltin } from "./runtime.ts";
@@ -62,12 +65,13 @@ function callerFile(stack: string | undefined): Filename | undefined {
  * entry this way. The body is compiled inside a function that binds the hook to the caller's
  * file; `this`, `arguments`, the name and the parameters stay the engine's own.
  */
-function installFunctionImports(dynamicImport: (parent: Filename | undefined) => DynamicImport): void {
+function installFunctionImports(dynamicImport: (parent: Filename | undefined) => DynamicImport, awaits: (source: string) => string | null): void {
   const NativeFunction = Function;
   const compile = (args: readonly unknown[], caller: Filename | undefined): unknown => {
-    const body = args.length === 0 ? "" : String(args[args.length - 1]);
+    const original = args.length === 0 ? "" : String(args[args.length - 1]);
+    const body = awaits(original) ?? original;
     const rewritten = rewriteDynamicImports(body, caller ?? "[function]");
-    if (rewritten === null) return Reflect.construct(NativeFunction, args);
+    if (rewritten === null) return Reflect.construct(NativeFunction, body === original ? args : [...args.slice(0, -1), body]);
     const parameters = args.slice(0, -1).map(String).join(",");
     const outer = Reflect.construct(NativeFunction, [DYNAMIC_IMPORT_HOOK, `return function anonymous(${parameters}\n) {\n${rewritten}\n}`]) as (hook: DynamicImport) => unknown;
     return outer(dynamicImport(caller));
@@ -164,7 +168,29 @@ export function installEsm(rt: Runtime): NodeEsm {
       loader.importModule(String(specifier), parent ?? evalParent(), options);
 
   Object.defineProperty(globalThis, DYNAMIC_IMPORT_HOOK, { value: dynamicImport(undefined), configurable: true, writable: true });
-  installFunctionImports(dynamicImport);
+  const awaits = scriptAwaitRewriter((id) => requireBuiltin(rt, id));
+  const createRequire = (Module as unknown as { createRequire: (filename: string) => ((id: string) => unknown) & { resolve: (id: string) => string } }).createRequire;
+  const { readFileSync } = Object(requireBuiltin(rt, "fs")) as { readFileSync: (path: string, encoding: string) => string };
+  const acornParse = Reflect.get(Object(requireBuiltin(rt, "internal/deps/acorn/acorn/dist/acorn")), "parse") as (source: string, options: object) => never;
+  const requireEsm = new RequireEsm({
+    parseModule: (source) => acornParse(source, { ecmaVersion: "latest", sourceType: "module", allowHashBang: true }),
+    fullAncestor: Reflect.get(Object(requireBuiltin(rt, "internal/deps/acorn/acorn-walk/dist/walk")), "fullAncestor") as RequireEsmHost["fullAncestor"],
+    require: (specifier, parent) => createRequire(parent)(specifier),
+    resolveFile: (specifier, parent) => {
+      const resolved = createRequire(parent).resolve(specifier);
+      return resolved.startsWith("/") ? resolved : undefined;
+    },
+    namespaceOf: (filename) => loader.namespaceOf(filename),
+    register: (filename, namespace) => loader.adopt(filename, namespace),
+    meta: (filename) => loader.meta(filename),
+    dynamicImport: (filename) => dynamicImport(filename),
+    finish: (source, filename) => {
+      const withFrames = awaits(source) ?? source;
+      return rewriteDynamicImports(withFrames, filename) ?? withFrames;
+    }
+  });
+
+  installFunctionImports(dynamicImport, awaits);
 
   const resolveFilename = Module._resolveFilename;
   Module._resolveFilename = function (request, parent, isMain, options) {
@@ -207,8 +233,9 @@ export function installEsm(rt: Runtime): NodeEsm {
     eval(source: string, url: string): Promise<object> {
       return loader.evalModule(source, fileUrlPath(url));
     },
-    importSyncForRequire(_module: unknown, filename: string, _source: unknown, _isMain: unknown, parent: CjsModule | undefined) {
-      return { wrap: { url: `file://${filename}`, filename }, namespace: loader.requireNamespace(filename, parent?.filename ?? undefined) };
+    importSyncForRequire(_module: unknown, filename: string, source: unknown, _isMain: unknown, _parent: CjsModule | undefined) {
+      const namespace = loader.namespaceOf(filename) ?? requireEsm.evaluate(filename, typeof source === "string" ? source : String(readFileSync(filename, "utf8")));
+      return { wrap: { url: `file://${filename}`, filename }, namespace };
     },
     waitForAsyncLoaderHookInitialization(): void {},
     register(): never {

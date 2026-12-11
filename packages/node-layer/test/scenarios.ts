@@ -431,13 +431,13 @@ console.log(typeof report);
     name: "esm-in-node-worker",
     main: "main.js",
     compare: "stdout",
-    divergence: "a Node worker has no module service, so import() fails with ERR_NODE_LAYER_ESM_NOT_SUPPORTED and require() of an ES module with ERR_VK_REQUIRE_ESM_NOT_LOADED; Chrome runs ES modules (tests/system/browser/node-esm.test.ts)",
+    divergence: "a Node worker has no module service, so import() fails with ERR_NODE_LAYER_ESM_NOT_SUPPORTED, while require() of an ES module evaluates it in the layer; Chrome runs ES modules (tests/system/browser/node-esm.test.ts)",
     files: {
       "main.js": `
 import('./x.mjs').then(() => console.log('loaded'), (e) => console.log('import()', e.code));
 new Function('return import("node:os")')().then((os) => console.log('HOST MODULE LOADED', os.platform()), (e) => console.log('Function import()', e.code));
 (0, eval)('import("node:fs")').then(() => console.log('HOST MODULE LOADED'), (e) => console.log('eval import()', e.code));
-try { require('./y.mjs'); } catch (e) { console.log('require mjs', e.code); }
+try { console.log('require mjs', require('./y.mjs').y); } catch (e) { console.log('require mjs', e.code); }
 `,
       "x.mjs": "export const x = 1;",
       "y.mjs": "export const y = 1;"
@@ -474,6 +474,278 @@ const watcher = fs.watch('watched', (eventType, filename) => {
 });
 watcher.on('close', () => console.log('closed'));
 fs.writeFileSync('watched/a', 'x');
+`
+    }
+  },
+  {
+    name: "vm-context",
+    main: "main.js",
+    files: {
+      "main.js": `
+const vm = require('vm');
+const context = vm.createContext({ seed: 2, log: [] });
+console.log(vm.isContext(context), vm.isContext({}));
+console.log(vm.runInContext('var x = seed * 21; function f() { return x + 1; } y = f(); log.push(typeof process, typeof require, typeof Array, typeof globalThis.seed); x', context));
+console.log(context.x, context.y, typeof context.f, context.log.join());
+console.log(vm.runInContext('f() + y', context));
+console.log(vm.runInNewContext('a + b', { a: 1, b: 2 }));
+console.log(vm.runInContext('(function(){return {webpackChunkName: "chunk", webpackPrefetch: true};})()', vm.createContext(undefined, { name: 'Magic Comment Parser', codeGeneration: { strings: false, wasm: false } })));
+console.log(vm.runInContext('this.z = 5; globalThis === this', context), context.z);
+const fn = vm.compileFunction('return seed + n', ['n'], { parsingContext: context });
+console.log(fn(40));
+const script = new vm.Script('seed += 1; seed');
+console.log(script.runInContext(context), script.runInContext(context), context.seed);
+try { vm.runInContext('throw new TypeError("inside")', context); } catch (error) { console.log(error.message); }
+try { vm.runInContext('(', context); } catch (error) { console.log(error.name); }
+const { AsyncLocalStorage } = require('async_hooks');
+const als = new AsyncLocalStorage();
+context.als = als;
+context.setTimeout = setTimeout;
+als.run('in context', () => vm.runInContext('(async () => { await null; await new Promise((resolve) => setTimeout(resolve, 1)); return [als.getStore(), seed].join(); })()', context)).then((value) => console.log('async', value));
+`
+    }
+  },
+  {
+    name: "async-local-storage",
+    main: "main.js",
+    files: {
+      "main.js": `
+const { AsyncLocalStorage } = require("node:async_hooks");
+const { Readable } = require("node:stream");
+const { setTimeout: sleep } = require("node:timers/promises");
+const als = new AsyncLocalStorage();
+const out = [];
+const seen = (label) => out.push(\`\${label}=\${als.getStore() ?? "-"}\`);
+
+async function* gen() {
+  seen("gen-start");
+  await null;
+  seen("gen-after-await");
+  yield 1;
+  seen("gen-after-yield");
+  yield 2;
+}
+
+async function request(id) {
+  seen(\`\${id}:sync\`);
+  await null;
+  seen(\`\${id}:await-null\`);
+  await new Promise((resolve) => setTimeout(resolve, id === "a" ? 5 : 1));
+  seen(\`\${id}:await-timer\`);
+  await Promise.all([sleep(1), Promise.resolve(1)]);
+  seen(\`\${id}:promise-all\`);
+  await { then: (resolve) => resolve(1) };
+  seen(\`\${id}:thenable\`);
+  await new Promise((resolve) => process.nextTick(() => { seen(\`\${id}:nextTick\`); resolve(); }));
+  await new Promise((resolve) => queueMicrotask(() => { seen(\`\${id}:queueMicrotask\`); resolve(); }));
+  await new Promise((resolve) => setImmediate(() => { seen(\`\${id}:setImmediate\`); resolve(); }));
+  for await (const chunk of Readable.from(["x", "y"])) seen(\`\${id}:stream-\${chunk}\`);
+  seen(\`\${id}:after-stream\`);
+  for await (const value of gen()) seen(\`\${id}:gen-\${value}\`);
+  seen(\`\${id}:after-gen\`);
+  await Promise.resolve().then(() => seen(\`\${id}:then\`));
+  await Promise.reject(new Error("x")).catch(() => seen(\`\${id}:catch\`)).finally(() => seen(\`\${id}:finally\`));
+  try {
+    await Promise.reject(new Error("y"));
+  } catch {
+    seen(\`\${id}:try-catch\`);
+  }
+  await eval("(async () => { await new Promise((resolve) => setTimeout(resolve, 2)); seen(id + ':eval-await'); })()");
+  const inner = async () => { await sleep(1); seen(\`\${id}:inner\`); return 1; };
+  await inner();
+  seen(\`\${id}:end\`);
+}
+
+als.run("a", () => request("a"));
+als.run("b", () => request("b"));
+seen("outside");
+setTimeout(() => {
+  seen("later");
+  const sorted = (prefix) => out.filter((line) => line.startsWith(prefix)).join(" ");
+  console.log(sorted("a:"));
+  console.log(sorted("b:"));
+  console.log(out.filter((line) => !/^[ab]:/.test(line)).sort().join(" "));
+}, 100);
+`
+    }
+  },
+  {
+    name: "require-esm",
+    main: "main.js",
+    files: {
+      "main.js": `
+const lib = require('./lib.mjs');
+console.log(Object.keys(lib).join(), lib[Symbol.toStringTag], lib.__esModule, typeof lib.default);
+console.log(lib.count, lib.inc(), lib.count, lib.renamed, lib.fromCjs, lib.osOk, lib.starred, lib.reexported);
+console.log(lib.default(), lib.shadow(), lib.meta, lib.Klass.name);
+const cycle = require('./cycle-a.mjs');
+console.log(cycle.a, cycle.fromB());
+try { require('./tla.mjs'); } catch (error) { console.log(error.code); }
+console.log(require('dual').kind);
+console.log(require('./exports-name.mjs'));
+const Module = require('module');
+const m = new Module(__dirname + '/compiled.js', module);
+m.filename = __dirname + '/compiled.js';
+m.paths = Module._nodeModulePaths(__dirname);
+m._compile('import { count } from "./lib.mjs"; export default { reactStrictMode: true, count };', m.filename);
+console.log(JSON.stringify(m.exports.default), m.exports.__esModule);
+import('./lib.mjs').then((ns) => console.log('same instance', ns === lib || ns.inc === lib.inc), (error) => console.log('import()', error.code));
+`,
+      "lib.mjs": `
+import os, { platform } from 'node:os';
+import cjs from './plain.cjs';
+import * as helper from './helper.mjs';
+export let count = 0;
+export function inc() { count += 1; return count; }
+export { helper as ns };
+export { value as renamed } from './helper.mjs';
+export * from './star.mjs';
+export const fromCjs = cjs.answer;
+export const osOk = typeof platform === 'function' && typeof os.platform === 'function' ? 'os' : 'no';
+export const reexported = helper.value;
+export function shadow() { const helper = { value: 'inner' }; return helper.value; }
+export const meta = import.meta.url.endsWith('/lib.mjs') && typeof import.meta.resolve === 'function';
+export class Klass {}
+export default function () { return 'default ' + count; }
+`,
+      "helper.mjs": "export const value = 'helper';",
+      "star.mjs": "export const starred = 'star'; export default 'not re-exported';",
+      "plain.cjs": "module.exports = { answer: 42 };",
+      "cycle-a.mjs": "import { b } from './cycle-b.mjs'; export const a = 'a'; export function fromB() { return b; }",
+      "cycle-b.mjs": "import { a } from './cycle-a.mjs'; export const b = 'b'; export function seeA() { return a; }",
+      "tla.mjs": "await Promise.resolve(); export const x = 1;",
+      "exports-name.mjs": "const value = { cjs: true }; export { value as 'module.exports' };",
+      "node_modules/dual/package.json": JSON.stringify({ name: "dual", exports: { "module-sync": "./esm.mjs", default: "./cjs.cjs" } }),
+      "node_modules/dual/esm.mjs": "export const kind = 'esm';",
+      "node_modules/dual/cjs.cjs": "exports.kind = 'cjs';"
+    }
+  },
+  {
+    name: "webcrypto-secret-keys",
+    main: "main.js",
+    files: {
+      "main.js": `
+const crypto = require('crypto');
+const { subtle } = crypto.webcrypto;
+const hex = (buffer) => Buffer.from(buffer).toString('hex');
+(async () => {
+  const raw = Buffer.from('000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f', 'hex');
+  const iv = Buffer.from('cafebabefacedbaddecaf888', 'hex');
+  const gcm = await subtle.importKey('raw', raw, 'AES-GCM', true, ['encrypt', 'decrypt']);
+  const sealed = await subtle.encrypt({ name: 'AES-GCM', iv, additionalData: Buffer.from('aad') }, gcm, Buffer.from('server action args'));
+  console.log('gcm', hex(sealed));
+  console.log('gcm open', Buffer.from(await subtle.decrypt({ name: 'AES-GCM', iv, additionalData: Buffer.from('aad') }, gcm, sealed)).toString());
+  const tampered = new Uint8Array(sealed.slice(0)); tampered[0] ^= 1;
+  await subtle.decrypt({ name: 'AES-GCM', iv, additionalData: Buffer.from('aad') }, gcm, tampered).catch((error) => console.log('tampered', error.name));
+  const cbc = await subtle.importKey('raw', raw.subarray(0, 16), 'AES-CBC', false, ['encrypt', 'decrypt']);
+  const cbcSealed = await subtle.encrypt({ name: 'AES-CBC', iv: raw.subarray(0, 16) }, cbc, Buffer.from('sixteen byte msg plus more'));
+  console.log('cbc', hex(cbcSealed), Buffer.from(await subtle.decrypt({ name: 'AES-CBC', iv: raw.subarray(0, 16) }, cbc, cbcSealed)).toString());
+  const ctr = await subtle.importKey('raw', raw.subarray(0, 24), 'AES-CTR', false, ['encrypt']);
+  console.log('ctr', hex(await subtle.encrypt({ name: 'AES-CTR', counter: raw.subarray(0, 16), length: 64 }, ctr, Buffer.from('counter mode'))));
+  const generated = await subtle.generateKey({ name: 'AES-GCM', length: 256 }, true, ['encrypt', 'decrypt']);
+  const exported = await subtle.exportKey('raw', generated);
+  console.log('generated', exported.byteLength, generated.algorithm.name, generated.algorithm.length, generated.extractable, generated.usages.join());
+  const jwk = await subtle.exportKey('jwk', gcm);
+  console.log('jwk', jwk.kty, jwk.k, jwk.alg);
+  const back = await subtle.importKey('jwk', jwk, 'AES-GCM', true, ['decrypt']);
+  console.log('jwk round trip', Buffer.from(await subtle.decrypt({ name: 'AES-GCM', iv, additionalData: Buffer.from('aad') }, back, sealed)).toString());
+  console.log('digest', hex(await subtle.digest('SHA-256', Buffer.from('abc'))), hex(await subtle.digest('SHA-512', new Uint8Array(0))).slice(0, 16));
+  const mac = await subtle.importKey('raw', raw, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']);
+  const signature = await subtle.sign('HMAC', mac, Buffer.from('payload'));
+  console.log('hmac', hex(signature), await subtle.verify('HMAC', mac, signature, Buffer.from('payload')), await subtle.verify('HMAC', mac, signature, Buffer.from('other')));
+  const secret = crypto.createSecretKey(raw);
+  console.log('secret', secret.type, secret.symmetricKeySize, secret.export().equals(raw), secret.equals(crypto.createSecretKey(raw)), secret.export({ format: 'jwk' }).kty);
+  console.log('keygen', crypto.generateKeySync('aes', { length: 128 }).symmetricKeySize);
+  crypto.generateKey('hmac', { length: 64 }, (error, key) => console.log('keygen async', error, key.symmetricKeySize));
+  console.log('uuid', /^[0-9a-f-]{36}$/.test(crypto.randomUUID()), crypto.getRandomValues(new Uint8Array(4)).length);
+})();
+`
+    }
+  },
+  {
+    name: "promise-hooks",
+    main: "main.js",
+    compare: "stdout",
+    divergence: "V8 reports promise lifecycle events to Node's promise hooks; a worker's engine reports them to no one, so the hooks are accepted and never called",
+    files: {
+      "main.js": `
+const { createHook } = require('async_hooks');
+const { promiseHooks } = require('v8');
+let promises = 0;
+const hook = createHook({ init(id, type) { if (type === 'PROMISE') promises += 1; }, promiseResolve() {} }).enable();
+const stop = promiseHooks.onInit(() => {});
+Promise.resolve(1).then(() => {
+  hook.disable();
+  stop();
+  console.log('enabled and disabled', promises > 0 ? 'saw promises' : 'saw none');
+});
+`
+    }
+  },
+  {
+    name: "blob",
+    main: "main.js",
+    files: {
+      "main.js": `
+const { Blob, File, resolveObjectURL } = require('buffer');
+const fs = require('fs');
+(async () => {
+  const blob = new Blob(['héllo ', new Uint8Array([119, 111]), new Blob(['rld'])], { type: 'text/plain' });
+  console.log(blob.size, blob.type, await blob.text());
+  console.log(await blob.slice(1, 5).text(), Buffer.from(await blob.slice(-3).arrayBuffer()).toString('hex'), (await blob.bytes()).length);
+  const chunks = [];
+  for await (const chunk of blob.stream()) chunks.push(Buffer.from(chunk));
+  console.log(Buffer.concat(chunks).toString());
+  console.log(await new Blob([]).text() === '', (await new Blob([]).arrayBuffer()).byteLength);
+  const file = new File(['abc'], 'a.txt', { type: 'text/plain', lastModified: 7 });
+  console.log(file.name, file.size, file.lastModified, await file.text());
+  const url = URL.createObjectURL(blob);
+  console.log(url.startsWith('blob:nodedata:'), await resolveObjectURL(url).text());
+  URL.revokeObjectURL(url);
+  console.log(resolveObjectURL(url));
+  fs.writeFileSync(__dirname + '/data.txt', 'from a file');
+  const opened = await fs.openAsBlob(__dirname + '/data.txt');
+  console.log(opened.size, await opened.text());
+  const response = new Response(blob);
+  console.log(await response.text());
+  const form = new FormData();
+  form.append('f', new Blob(['x']), 'x.txt');
+  console.log(form.get('f').name, await form.get('f').text());
+})();
+`
+    }
+  },
+  {
+    name: "write-many-buffers",
+    main: "main.js",
+    files: {
+      "main.js": `
+const fs = require('fs');
+const zlib = require('zlib');
+const crypto = require('crypto');
+const file = __dirname + '/0.pack.gz';
+const data = [Buffer.from('header'), crypto.createHash('sha256').update('x').digest(), Buffer.alloc(300000, 7), Buffer.from('tail')];
+const gzip = zlib.createGzip({ chunkSize: 100 * 1024 * 1024, level: zlib.constants.Z_BEST_SPEED });
+const out = fs.createWriteStream(file + '_');
+gzip.pipe(out);
+out.on('error', (error) => console.log('error', error.code, error.syscall));
+out.on('finish', () => {
+  fs.renameSync(file + '_', file);
+  const back = zlib.gunzipSync(fs.readFileSync(file));
+  console.log('wrote', back.length, back.subarray(0, 6).toString(), back.subarray(-4).toString());
+});
+for (const chunk of data.slice(0, -1)) gzip.write(chunk);
+gzip.end(data.at(-1));
+const many = Array.from({ length: 3000 }, (_, i) => Buffer.from(String(i % 10)));
+const fd = fs.openSync(__dirname + '/many.txt', 'w');
+console.log('writev', fs.writevSync(fd, many), fs.writevSync(fd, many, 1), fs.fstatSync(fd).size);
+fs.closeSync(fd);
+const corked = fs.createWriteStream(__dirname + '/corked.txt');
+corked.cork();
+for (const chunk of many) corked.write(chunk);
+corked.end(() => console.log('corked', fs.readFileSync(__dirname + '/corked.txt', 'utf8').length, fs.readFileSync(__dirname + '/corked.txt', 'utf8').slice(0, 12)));
+const reads = Array.from({ length: 1500 }, () => Buffer.alloc(1));
+console.log('readv', fs.readvSync(fs.openSync(__dirname + '/many.txt', 'r'), reads, 0));
 `
     }
   },

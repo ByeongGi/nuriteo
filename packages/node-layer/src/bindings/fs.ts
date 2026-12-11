@@ -16,6 +16,7 @@ import { bytesOf } from "./buffer.ts";
 import { statWatcherClass } from "./fs-event.ts";
 
 const { open: O, at: AT, mode: S, dirent: DT, statx: STATX } = SYSCALL_FLAGS;
+const IOV_MAX = SYSCALL_FLAGS.limits.UIO_MAXIOV;
 
 export const STAT_FIELDS = 18;
 const STATX_WANTED = STATX.STATX_BASIC_STATS | STATX.STATX_BTIME;
@@ -436,7 +437,8 @@ export function fsBinding(rt: Runtime): BindingObject {
       return settle(request, () =>
         op("read", undefined, () => {
           const at = positionOf(position);
-          const lengths = buffers.map((buffer) => buffer.byteLength);
+          // uv__fs_read reads into at most IOV_MAX buffers; the caller sees a short read.
+          const lengths = buffers.slice(0, IOV_MAX).map((buffer) => buffer.byteLength);
           const parts = at === null ? sys.readv(fd, lengths) : sys.preadv(fd, lengths, at);
           let total = 0;
           parts.forEach((part, index) => {
@@ -460,9 +462,20 @@ export function fsBinding(rt: Runtime): BindingObject {
     writeBuffers(fd: number, buffers: readonly ArrayBufferView[], position: unknown, request: Request) {
       return settle(request, () =>
         op("write", undefined, () => {
-          const views = buffers.map(bytesOf);
           const at = positionOf(position);
-          return at === null ? sys.writev(fd, views) : sys.pwritev(fd, views, at);
+          // uv__fs_write_all: more than IOV_MAX buffers go out IOV_MAX at a time until all are written.
+          const views = buffers.map(bytesOf);
+          let next = 0;
+          let total = 0;
+          while (next < views.length) {
+            let written = at === null ? sys.writev(fd, views.slice(next, next + IOV_MAX)) : sys.pwritev(fd, views.slice(next, next + IOV_MAX), at + total);
+            if (written === 0) break;
+            total += written;
+            while (next < views.length && written >= (views[next]?.byteLength ?? 0)) written -= views[next++]?.byteLength ?? 0;
+            const partial = views[next];
+            if (written > 0 && partial !== undefined) views[next] = partial.subarray(written);
+          }
+          return total;
         })
       );
     },

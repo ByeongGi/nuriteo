@@ -75,6 +75,12 @@ jobs:
       - run: pnpm test:node-esm-chrome
       - run: pnpm test:worker-threads-chrome
       - run: pnpm test:npm-chrome
+      - uses: actions/cache@v4
+        with:
+          path: tests/fixtures/next-app/.tarballs
+          key: next-tarballs-${{ hashFiles('tests/fixtures/next-app/tarballs.json') }}
+      - run: pnpm fetch:next-tarballs
+      - run: pnpm build:npm-image && pnpm test:next-chrome
       - run: SOAK_PROCESSES=1000 pnpm test:spawn-soak-chrome
       - run: pnpm test:node-suite-chrome
       - run: pnpm check:kernel-assets

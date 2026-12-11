@@ -31,13 +31,14 @@ export function untar(tgz: Uint8Array): Map<string, { readonly mode: number; rea
   return files;
 }
 
-export type FixturePackage = { readonly name: string; readonly version: string; readonly file: string; readonly integrity: string; readonly manifest: Record<string, unknown> };
+/** `path` is the tarball on disk, by default `file` under tests/fixtures/npm-registry; a package without one is listed but has no tarball. */
+export type FixturePackage = { readonly name: string; readonly version: string; readonly file: string; readonly integrity: string; readonly manifest: Record<string, unknown>; readonly path?: string };
 
 export function fixturePackages(): FixturePackage[] {
   return fs.readdirSync(TARBALLS).map((file) => {
     const bytes = fs.readFileSync(path.join(TARBALLS, file));
     const manifest = JSON.parse(untar(bytes).get("package.json")?.bytes.toString("utf8") ?? "{}") as Record<string, unknown>;
-    return { name: String(manifest["name"]), version: String(manifest["version"]), file, integrity: `sha512-${crypto.createHash("sha512").update(bytes).digest("base64")}`, manifest };
+    return { name: String(manifest["name"]), version: String(manifest["version"]), file, path: path.join(TARBALLS, file), integrity: `sha512-${crypto.createHash("sha512").update(bytes).digest("base64")}`, manifest };
   });
 }
 
@@ -62,8 +63,7 @@ function certificate(host: string): { readonly key: Buffer; readonly cert: Buffe
 }
 
 /** Serves on 127.0.0.1; Chrome resolves every `*.localhost` name there, so `host` must be one. */
-export async function startFakeRegistry(host: string): Promise<FakeRegistry> {
-  const packages = fixturePackages();
+export async function startFakeRegistry(host: string, packages: readonly FixturePackage[] = fixturePackages()): Promise<FakeRegistry> {
   const requests: FakeRegistry["requests"] = [];
   let origin = "";
   const server = https.createServer(certificate(host), (request, response) => {
@@ -73,9 +73,9 @@ export async function startFakeRegistry(host: string): Promise<FakeRegistry> {
     const cors = { "access-control-allow-origin": "*" };
     const tarball = /^\/(.+)\/-\/([^/]+\.tgz)$/.exec(decodeURIComponent(url.pathname));
     if (tarball !== null) {
-      const found = packages.find((pkg) => pkg.file === tarball[2]);
-      if (found === undefined) return void response.writeHead(404, cors).end();
-      return void response.writeHead(200, { ...cors, "content-type": "application/octet-stream", "cache-control": "public, immutable, max-age=31557600" }).end(fs.readFileSync(path.join(TARBALLS, found.file)));
+      const found = packages.find((pkg) => pkg.name === tarball[1] && pkg.file === tarball[2]);
+      if (found?.path === undefined) return void response.writeHead(404, cors).end();
+      return void response.writeHead(200, { ...cors, "content-type": "application/octet-stream", "cache-control": "public, immutable, max-age=31557600" }).end(fs.readFileSync(found.path));
     }
     const name = decodeURIComponent(url.pathname.slice(1));
     const versions = packages.filter((pkg) => pkg.name === name);
@@ -85,9 +85,9 @@ export async function startFakeRegistry(host: string): Promise<FakeRegistry> {
       "dist-tags": { latest: versions.at(-1)?.version },
       versions: Object.fromEntries(
         versions.map((pkg) => {
-          const { dependencies, bin, engines, optionalDependencies, peerDependencies, scripts } = pkg.manifest;
+          const { dependencies, bin, engines, optionalDependencies, peerDependencies, peerDependenciesMeta, os: platforms, cpu, libc, scripts } = pkg.manifest;
           const hasInstallScript = ["preinstall", "install", "postinstall"].some((event) => typeof Reflect.get(Object(scripts), event) === "string") || undefined;
-          return [pkg.version, { name, version: pkg.version, dependencies, optionalDependencies, peerDependencies, bin, engines, hasInstallScript, dist: { tarball: `${origin}${name}/-/${pkg.file}`, integrity: pkg.integrity } }];
+          return [pkg.version, { name, version: pkg.version, dependencies, optionalDependencies, peerDependencies, peerDependenciesMeta, os: platforms, cpu, libc, bin, engines, hasInstallScript, dist: { tarball: `${origin}${name}/-/${pkg.file}`, integrity: pkg.integrity } }];
         })
       )
     };

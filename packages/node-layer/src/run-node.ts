@@ -1,4 +1,5 @@
 import { SYSCALL_FLAGS } from "../../protocol/src/syscall-abi.ts";
+import { installAsyncContext } from "./async-context.ts";
 import type { ProgramContext } from "../../process-runtime/src/runner.ts";
 
 import { bindingSpecs } from "./bindings/index.ts";
@@ -325,6 +326,7 @@ export function runNode(options: RunNodeOptions): void {
     rejectionHandled: (promise) => runtime.promiseRejectCallback?.(PROMISE_REJECT_EVENTS.kPromiseHandlerAddedAfterReject, promise, undefined)
   });
 
+  installAsyncContext();
   const primordials: Record<string, unknown> = {};
   perContextExports["primordials"] = primordials;
   for (const id of ["internal/per_context/primordials", "internal/per_context/domexception", "internal/per_context/messageport"]) {

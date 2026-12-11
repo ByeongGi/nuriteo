@@ -19,17 +19,18 @@ const LAYER_EXPECTATIONS: Readonly<Record<string, (run: GuestRun) => void>> = {
     assert.equal(lines[0], "linux wasm32 v24.17.0 24.17.0 false string", "identity per design 5.1");
     assert.equal(lines[1], `3 ${NODE_PATH} extra-arg ${NODE_PATH} node`, "execPath is the image the kernel ran; argv0 is as spawned");
     assert.match(lines[2] ?? "", /^\/workspace\/process-identity \/home\/user number true node node$/);
-    assert.equal(lines[3], "wasm32 false bigint true true");
+    assert.equal(lines[3], "wasm32 true bigint true true", "built with an inspector no debugger is attached to (inspector.url() is undefined)");
     assert.equal(lines[4], "/tmp");
     assert.match(lines[5] ?? "", /^22 number \d$/);
   },
   "esm-in-node-worker": (run) => {
-    assert.match(run.stdout, /require mjs ERR_VK_REQUIRE_ESM_NOT_LOADED/);
+    assert.match(run.stdout, /^require mjs 1$/m, "require() of an ES module evaluates it synchronously, with no module service");
     assert.match(run.stdout, /^import\(\) ERR_NODE_LAYER_ESM_NOT_SUPPORTED$/m);
     assert.match(run.stdout, /^Function import\(\) ERR_NODE_LAYER_ESM_NOT_SUPPORTED$/m, "code built by new Function cannot reach the worker's own loader");
     assert.match(run.stdout, /^eval import\(\) ERR_NODE_LAYER_ESM_NOT_SUPPORTED$/m, "nor can code built by eval");
     assert.doesNotMatch(run.stdout, /HOST MODULE LOADED/);
   },
+  "promise-hooks": (run) => assert.equal(run.stdout, "enabled and disabled saw none\n", "promise hooks register; the engine reports no promise events"),
   "microtask-drain-divergence": (run) => assert.equal(run.stdout, "after tickCallback,micro,t1,t2,p1,i1,i2,ip1\n", "the documented ordering divergence"),
   "fs-watch": (run) => assert.equal(run.stdout, "rename a\nclosed\n", "Node 24.17.0 on Linux prints this"),
   "fs-linux-errors": (run) =>
