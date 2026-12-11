@@ -614,6 +614,17 @@ Rolldown의 wasm 바인딩이 Chrome에서 로드되고 `vite build`가 호스�
 
 서비스 워커는 WebSocket을 가로챌 수 없다. Vite의 HMR은 WebSocket을 쓴다. 미리보기 페이지에 `WebSocket`을 감싸는 스크립트를 넣어 `MessagePort`로 커널 소켓에 연결한다. 미리보기 출처에는 이미 주입되는 스크립트가 있다(확인, `apps/web/public/runtime-preview/bootstrap.js`와 `hmr.js`). 다만 지금의 `hmr.js`는 서비스 워커 메시지를 듣는 방식이고 `WebSocket`을 감싸지 않는다(검토 에이전트의 보고). 감싸는 부분은 새로 만든다.
 
+#### 구현한 경로 (vk/preview)
+
+위 1단계의 "메인 스레드로 보낸다"는 바뀌었다. 서비스 워커가 커널 워커와 직접 말한다. 메인 스레드는 포트를 한 번 건네줄 뿐이다.
+
+- **전송.** 커널 워커의 `net` 명령이 제어용 `MessagePort`를 받는다(`packages/browser-host/src/net/inbound.ts`). 연결마다 `MessagePort`를 하나 따로 쓰고 바이트는 옮겨지는 `ArrayBuffer`로 간다. 흐름 제어는 바이트 단위 신용이다. 읽는 쪽은 4 MiB를, 커널 워커는 중계 버퍼와 같은 256 KiB를 내준다. 읽지 않는 쪽은 게스트의 `write`를 멈추고, 읽지 않는 게스트는 올리는 쪽을 멈춘다(확인, `pnpm test:node-layer-net`의 `inbound.test.ts`). 공유 링 버퍼는 택하지 않았다. 서비스 워커는 커널 워커와 같은 에이전트 클러스터에 있지 않다(추론). 또 이 방식은 작은 응답에서 호스트 Chrome이 호스트 Node를 부를 때와 차이가 측정되지 않았다(`pnpm bench:preview-chrome`).
+- **HTTP.** 서비스 워커가 HTTP/1.1을 직접 쓴다(`net/http1.ts`, `net/guest-http.ts`). 응답 문법만 해석하므로 1.4 MB인 `node-native.wasm`의 llhttp를 서비스 워커에 싣지 않았다. 포트마다 유휴 연결을 16개까지 재사용한다. 게스트가 본 `Host`는 `localhost:<port>`다. 안전하지 않은 메서드에는 `Origin: http://localhost:<port>`를 붙인다. 서비스 워커에는 `Origin`이 보이지 않기 때문이다. `Location`이 `localhost:<port>`를 가리키면 미리보기 출처로 되돌린다. `accept-encoding`은 떼고 `Set-Cookie`는 버린다.
+- **WebSocket.** 미리보기 문서에 넣는 `preview/client.ts`가 `WebSocket`을 바꾼다. 미리보기 출처나 `localhost:<port>`를 향한 소켓만 커널로 보내고 나머지는 원래 `WebSocket`이 연다(`net/guest-websocket.ts`). `pagehide`에서 브라우저처럼 1001로 닫는다. 닫지 않으면 다시 연 페이지의 오류를 Vite가 죽은 클라이언트로 보낸다(확인, 오버레이 테스트). 미리보기가 만든 워커 안의 소켓은 덮지 못한다.
+- **출처.** 포트마다 출처가 따로 있다. 실험실은 `p<port>.preview.localhost`, 제품은 `r-<서명>-p<port>`를 쓴다. 둘 다 `previewPortOf`가 읽는다. 커널 포트는 앱의 `servePreviewFrames`만 내주며, 받아들인 미리보기 출처에만 준다.
+- **수명.** 리스너가 없거나 답하기 전에 닫히면(Vite는 시작할 때 포트를 열었다 닫는다) 내비게이션은 "port N에서 듣는 서버가 없다" 페이지가 된다. 그 페이지는 포트 이벤트가 오면 다시 읽는다. 서비스 워커가 다시 시작되면 문서에 포트를 다시 요청한다. 문서가 없으면 연결 페이지가 포트를 건넨 뒤 다시 읽는다.
+- **측정** (Chrome, 6라운드 교대, 중앙값과 범위). 작은 응답의 초당 요청은 동시 1개에서 미리보기 1853(1704–2560), 호스트 2078(1743–2852)이다. 동시 16개에서는 7439(5796–8566)와 7071(5804–7367)이다. 100 MB 내려받기는 미리보기 182 ms(132–225), 게스트끼리 73 ms, 호스트 36 ms다. React 개발 페이지 첫 로드는 391 ms(369–887)와 74 ms이고, 다시 읽기는 112 ms와 29 ms다. HMR은 15 ms(8–26)와 130 ms다.
+
 ## 10. 스냅샷
 
 커널 상태 중 파일 시스템만 스냅샷 대상이다. 실행 중인 프로세스는 JS 힙을 저장할 수 없으므로 대상이 아니다.
