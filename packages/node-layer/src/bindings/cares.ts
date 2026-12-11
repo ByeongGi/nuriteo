@@ -7,6 +7,7 @@ import { UV_ERRORS } from "../generated/node-data.ts";
 import type { BindingObject } from "../registry.ts";
 import type { Runtime } from "../runtime.ts";
 import { requireBuiltin } from "../runtime.ts";
+import { codedError } from "./errors.ts";
 import { readText } from "./process.ts";
 
 const UV = new Map(UV_ERRORS.map(([name, code]) => [name, code]));
@@ -37,6 +38,9 @@ const QUERIES = ["queryAny", "queryA", "queryAaaa", "queryCaa", "queryCname", "q
  * ARES_ENOSERVER has no name in Node's ToErrorCodeString, so it reaches JS as UNKNOWN_ARES_ERROR.
  */
 const QUERY_FAILURE = { unreachable: "ECONNREFUSED", noServers: "UNKNOWN_ARES_ERROR" } as const;
+
+/** RFC 7686: c-ares refuses `.onion` names with ENOTFOUND before asking a server. */
+const isOnion = (name: string): boolean => /(^|\.)onion\.?$/i.test(name);
 
 type Address = { readonly text: string; readonly family: 4 | 6 };
 type HostLine = { readonly address: Address; readonly names: readonly string[] };
@@ -240,7 +244,16 @@ export function caresBinding(rt: Runtime): BindingObject {
       return 0;
     }
 
-    setLocalAddress(): void {}
+    /** SetLocalAddress: one address, or one of each family. The channel never sends, so nothing is kept. */
+    setLocalAddress(first: string, second?: string): void {
+      const familyOf = (ip: string): 4 | 6 => {
+        const family = pton4(ip) !== undefined ? 4 : pton6(ip) !== undefined ? 6 : undefined;
+        if (family === undefined) throw codedError(TypeError, "ERR_INVALID_ARG_VALUE", "Invalid IP address.");
+        return family;
+      };
+      const family = familyOf(first);
+      if (second !== undefined && familyOf(second) === family) throw codedError(TypeError, "ERR_INVALID_ARG_VALUE", `Cannot specify two IPv${family} addresses.`);
+    }
 
     cancel(): void {
       for (const request of this.#pending) this.#finish(request, ["ECANCELLED"]);
@@ -287,8 +300,8 @@ export function caresBinding(rt: Runtime): BindingObject {
     static {
       for (const name of QUERIES) {
         Object.defineProperty(ChannelWrap.prototype, name, {
-          value(this: ChannelWrap, request: object): number {
-            this.#start(request, [this.#queryFailure()]);
+          value(this: ChannelWrap, request: object, query: string): number {
+            this.#start(request, [isOnion(query) ? "ENOTFOUND" : this.#queryFailure()]);
             return 0;
           },
           writable: true,

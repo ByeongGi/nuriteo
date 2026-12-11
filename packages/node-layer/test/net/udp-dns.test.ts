@@ -175,7 +175,8 @@ v4.bind(0, '127.0.0.1', () => {
 const unrefd = `
 const dgram = require('node:dgram');
 const socket = dgram.createSocket('udp4');
-socket.bind(0, '127.0.0.1', () => {
+socket.bind(() => {
+  console.log('bound with only a callback', socket.address().address, socket.address().port > 0);
   socket.unref();
   console.log('unref\\'d: the process may exit');
   process.on('exit', () => console.log('exited'));
@@ -234,6 +235,10 @@ const settle = (start) => new Promise((resolve) => start((error, ...rest) => res
   out('cancel', await pending);
   const promises = new dns.promises.Resolver();
   out('promises.Resolver', await promises.resolveMx('example.com').catch((error) => [error.code, error.syscall]));
+  out('onion', await settle((cb) => dns.resolveMx('foo.onion', cb)));
+  for (const pair of [['127.0.0.1'], ['127.0.0.1', '::1'], ['::1', '::1'], ['bad']]) {
+    try { resolver.setLocalAddress(...pair); out('setLocalAddress ' + pair, 'ok'); } catch (error) { out('setLocalAddress ' + pair, [error.code, error.message]); }
+  }
   const cert = (san) => ({ subject: {}, subjectaltname: san });
   for (const [host, san] of [['::1', 'IP Address:0:0:0:0:0:0:0:1'], ['127.0.0.1', 'IP Address:127.0.0.1'], ['::ffff:127.0.0.1', 'IP Address:0:0:0:0:0:FFFF:7F00:1'], ['::1', 'IP Address:::2']]) {
     out('checkServerIdentity ' + host, tls.checkServerIdentity(host, cert(san))?.code ?? 'ok');
