@@ -2,7 +2,8 @@
  * The Studio as a person meets it, without the backend: the real ProjectIdeShell with the real
  * runtime adapter, a saved project served by a stand-in resume loader, and the app's runtime
  * assets served from public/ with the headers the app's middleware gives them. With the flag on
- * the terminal runs on the virtual kernel.
+ * the terminal runs on the virtual kernel, in a frame on the project's runtime origin
+ * (`k-<label>.runtime.localhost`), which this server routes as the middleware does, with a test key.
  */
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -14,6 +15,7 @@ import type { BrowserContext, Page } from "@playwright/test";
 import { build } from "esbuild";
 
 import { kernelRuntimeHeaders } from "../../src/runtime/kernel/kernel-runtime-assets.ts";
+import { parseRuntimeHost, RUNTIME_FRAME_PATH, RUNTIME_ISOLATION_HEADERS, runtimeFrameHeaders, runtimeHostLabel, verifyRuntimeHostLabel } from "../../src/runtime/kernel/runtime-origin.ts";
 import "./kernel-terminal-harness-globals.ts";
 
 const webRoot = path.resolve(import.meta.dirname, "../..");
@@ -83,14 +85,68 @@ const TYPES: Readonly<Record<string, string>> = {
 /** The project whose process worker this server refuses, for the failure a person meets when it does not load. */
 export const BROKEN_WORKER_PROJECT = "0199ee6c-c777-7000-8000-00000000c0f1";
 
-export type FixtureServer = { readonly origin: string; readonly requests: string[]; close(): Promise<void> };
+/** The test's stand-in for the preview signing key the server reads from NURITEO_PREVIEW_SIGNING_KEY_FILE. */
+export const TEST_SIGNING_KEY = "dGVzdC1vbmx5LWtleS1mb3ItdGhlLWtlcm5lbC10ZXM";
+export const RUNTIME_DOMAIN = "runtime.localhost";
+/** The fixture project's owner, signed in. */
+export const FIXTURE_USER = "0199ee6c-c777-7000-8000-00000000c001";
+export const DEFAULT_PROJECT = "0199ee6c-c777-7000-8000-00000000c002";
+
+export type FixtureServer = {
+  readonly origin: string;
+  /** Paths the app's origin served. */
+  readonly requests: string[];
+  /** Hosts and paths runtime origins served. */
+  readonly runtimeRequests: string[];
+  /** The runtime origin the Studio page names for `project`. */
+  runtimeOrigin(project?: string): Promise<string>;
+  close(): Promise<void>;
+};
+
+function sendFile(response: http.ServerResponse, root: string, pathname: string): void {
+  const resolved = path.resolve(root, pathname.slice(1));
+  if (!resolved.startsWith(`${root}${path.sep}`) || !fs.existsSync(resolved) || !fs.statSync(resolved).isFile()) {
+    response.writeHead(404).end("not found");
+    return;
+  }
+  response.setHeader("Content-Type", TYPES[path.extname(resolved)] ?? "application/octet-stream");
+  response.end(fs.readFileSync(resolved));
+}
+
+/** A runtime origin, as the middleware serves one: the kernel frame's document and the kernel's files. */
+async function serveRuntime(response: http.ServerResponse, url: URL, label: string, appOrigin: string): Promise<void> {
+  response.setHeader("Cross-Origin-Embedder-Policy", "require-corp");
+  response.setHeader("Cross-Origin-Opener-Policy", "same-origin");
+  for (const [name, value] of Object.entries(RUNTIME_ISOLATION_HEADERS)) response.setHeader(name, value);
+  const headers = url.pathname === RUNTIME_FRAME_PATH ? runtimeFrameHeaders(appOrigin) : kernelRuntimeHeaders(url.pathname);
+  if (!(await verifyRuntimeHostLabel(TEST_SIGNING_KEY, label)) || headers === undefined) {
+    response.writeHead(404).end("not found");
+    return;
+  }
+  if (url.pathname.endsWith("/process-worker.js") && url.searchParams.get("project") === BROKEN_WORKER_PROJECT) {
+    response.writeHead(404).end("gone");
+    return;
+  }
+  for (const [name, value] of Object.entries(headers)) response.setHeader(name, value);
+  sendFile(response, publicRoot, url.pathname);
+}
 
 export async function startServer(fixtureRoot: string): Promise<FixtureServer> {
   const requests: string[] = [];
-  const server = http.createServer((request, response) => {
+  const runtimeRequests: string[] = [];
+  let appOrigin = "";
+  const runtimeOrigin = async (project = DEFAULT_PROJECT): Promise<string> => `http://${await runtimeHostLabel(TEST_SIGNING_KEY, FIXTURE_USER, project)}.${RUNTIME_DOMAIN}:${new URL(appOrigin).port}`;
+  const server = http.createServer(async (request, response) => {
     const url = new URL(request.url ?? "/", "http://localhost");
+    const hostname = (request.headers.host ?? "").replace(/:\d+$/u, "");
+    const label = parseRuntimeHost(hostname, RUNTIME_DOMAIN);
+    if (label !== null || hostname.endsWith(`.${RUNTIME_DOMAIN}`)) {
+      runtimeRequests.push(`${hostname}${url.pathname}`);
+      if (label === null) response.writeHead(404).end("not found");
+      else await serveRuntime(response, url, label, appOrigin);
+      return;
+    }
     requests.push(url.pathname);
-    const origin = `http://${request.headers.host ?? ""}`;
     if (url.pathname === "/" && url.searchParams.get("isolation") === "off") {
       response.setHeader("Cross-Origin-Resource-Policy", "same-origin");
     } else {
@@ -103,29 +159,30 @@ export async function startServer(fixtureRoot: string): Promise<FixtureServer> {
       response.end(pack(url.searchParams.get("dir") ?? "", url.searchParams.get("mount") ?? ""));
       return;
     }
-    if (url.pathname.endsWith("/process-worker.js") && url.searchParams.get("project") === BROKEN_WORKER_PROJECT) {
-      response.writeHead(404).end("gone");
+    if (url.pathname.startsWith("/kernel-runtime/")) {
+      response.writeHead(404).end("the kernel is served on runtime origins only");
       return;
     }
-    const root = url.pathname.startsWith("/runtime/") || url.pathname.startsWith("/kernel-runtime/")
-      ? publicRoot
-      : url.pathname.startsWith("/node_modules/monaco-editor/") ? webRoot : fixtureRoot;
-    const resolved = path.resolve(root, url.pathname === "/" ? "index.html" : url.pathname.slice(1));
-    if (!resolved.startsWith(`${root}${path.sep}`) || !fs.existsSync(resolved) || !fs.statSync(resolved).isFile()) {
-      response.writeHead(404).end("not found");
+    if (url.pathname === "/") {
+      // The Studio page's server names the project's runtime origin.
+      const page = fs.readFileSync(path.join(fixtureRoot, "index.html"), "utf8").replace("<div id=\"root\"", `<div id="root" data-runtime-origin="${await runtimeOrigin(url.searchParams.get("project") ?? undefined)}"`);
+      response.setHeader("Content-Type", TYPES[".html"] ?? "text/html");
+      response.end(page);
       return;
     }
+    const root = url.pathname.startsWith("/runtime/") ? publicRoot : url.pathname.startsWith("/node_modules/monaco-editor/") ? webRoot : fixtureRoot;
     if (url.pathname.endsWith("preview-sw.js")) response.setHeader("Service-Worker-Allowed", "/");
-    for (const [name, value] of Object.entries(kernelRuntimeHeaders(url.pathname, origin) ?? {})) response.setHeader(name, value);
-    response.setHeader("Content-Type", TYPES[path.extname(resolved)] ?? "application/octet-stream");
-    response.end(fs.readFileSync(resolved));
+    sendFile(response, root, url.pathname);
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const address = server.address();
   if (address === null || typeof address === "string") throw new Error("the fixture server did not bind a port");
+  appOrigin = `http://127.0.0.1:${address.port}`;
   return {
-    origin: `http://127.0.0.1:${address.port}`,
+    origin: appOrigin,
     requests,
+    runtimeRequests,
+    runtimeOrigin,
     close: () =>
       new Promise((resolve) => {
         server.close(() => resolve());

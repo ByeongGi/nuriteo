@@ -45,6 +45,9 @@ const SAVED: Readonly<Record<string, string>> = {
   "notes.txt": "first draft\n"
 };
 
+const named = document.getElementById("root")?.dataset["runtimeOrigin"];
+const runtimeOrigin = named === undefined || query.get("runtime") === "none" ? {} : { runtimeOrigin: named };
+
 const previewConfiguration = { status: "disabled" as const, code: "PREVIEW_WILDCARD_NOT_READY" as const, message: "fixture" };
 
 function Fixture() {
@@ -54,7 +57,7 @@ function Fixture() {
       projectEtag='"kernel-v1"'
       resumeProjectContentLoader={loadResumeFeature}
       runtimeFeatureLoader={loadRuntimeFeature}
-      {...(query.get("kernel") === "off" ? {} : { virtualKernel: { onKernel: (kernel: StudioKernel) => { window.__kernelJourney.kernel = kernel; } } })}
+      {...(query.get("kernel") === "off" ? {} : { virtualKernel: { ...runtimeOrigin, onKernel: (kernel: StudioKernel) => { window.__kernelJourney.kernel = kernel; } } })}
       workspaceScope={project.ownerId}
     />;
 }

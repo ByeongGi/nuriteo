@@ -5,7 +5,9 @@ import { EntryUnavailable } from "#src/app/_components/entry-unavailable.tsx";
 import { ProjectStudioScreen } from "@/app/(studio)/projects/[projectId]/studio/_components/project-studio-screen.tsx";
 import { isExplicitlySignedOut, safeRequestReference } from "#src/lib/api/presentation-error.ts";
 import { loadProjectContext } from "@/app/(workspace)/workspaces/[workspaceId]/projects/[projectId]/_utils/project-context.ts";
-import { previewOriginConfiguration } from "#src/lib/preview/config.ts";
+import { getCurrentUser } from "@/services/session/api.ts";
+import { previewOriginConfiguration, previewSigningKey } from "#src/lib/preview/config.ts";
+import { resolveRuntimeOriginConfiguration, runtimeHostLabel, runtimeOrigin } from "#src/runtime/kernel/runtime-origin.ts";
 
 const CONTENT_HASH = /^[0-9a-f]{64}$/u;
 
@@ -26,12 +28,13 @@ export default async function WorkspaceProjectStudioPage({ params }: Props) {
   const { projectId, workspaceId } = await params;
 
   try {
-    const { project, workspace } = await loadProjectContext(workspaceId, projectId);
+    const { client, project, workspace } = await loadProjectContext(workspaceId, projectId);
+    const virtualKernel = await virtualKernelProps(async () => (await getCurrentUser(client)).data.user.id, project.data.id);
 
     return (
       <ProjectStudioScreen
         {...runtimeAssetRevisionProps()}
-        {...virtualKernelProps()}
+        {...virtualKernel}
         previewConfiguration={previewOriginConfiguration()}
         project={project.data}
         projectEtag={project.etag}
@@ -55,11 +58,16 @@ export default async function WorkspaceProjectStudioPage({ params }: Props) {
 
 /**
  * NURITEO_VIRTUAL_KERNEL=1 runs the Studio terminal on the virtual kernel; the build must have
- * run with the same setting so public/kernel-runtime/ exists. Off by default: guest code then
- * runs on the app's origin (see studio-kernel-terminal.tsx).
+ * run with the same setting so public/kernel-runtime/ exists. The kernel runs on this user's
+ * runtime origin for the project (runtime-origin.ts); without a runtime domain or signing key the
+ * terminal says the deployment has no kernel. Off by default.
  */
-function virtualKernelProps(): { readonly virtualKernel?: Record<string, never> } {
-  return process.env.NURITEO_VIRTUAL_KERNEL === "1" ? { virtualKernel: {} } : {};
+async function virtualKernelProps(userId: () => Promise<string>, projectId: string): Promise<{ readonly virtualKernel?: { readonly runtimeOrigin?: string } }> {
+  if (process.env.NURITEO_VIRTUAL_KERNEL !== "1") return {};
+  const configuration = resolveRuntimeOriginConfiguration(process.env);
+  const key = previewSigningKey();
+  if (configuration.status !== "enabled" || key === undefined) return { virtualKernel: {} };
+  return { virtualKernel: { runtimeOrigin: runtimeOrigin(configuration, await runtimeHostLabel(key, await userId(), projectId)) } };
 }
 
 function runtimeAssetRevisionProps(): { readonly runtimeAssetRevision?: string } {

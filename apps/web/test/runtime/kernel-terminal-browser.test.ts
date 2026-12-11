@@ -114,7 +114,7 @@ const raw = (name) => { for (let o = Object.getPrototypeOf(globalThis); o; o = O
   await page.getByRole("navigation", { name: "프로젝트 파일" }).getByRole("button", { name: "notes.txt", exact: true }).click();
   await page.locator(".monaco-editor .view-lines").waitFor();
   for (let attempt = 0; !(await page.evaluate(() => document.activeElement?.closest(".monaco-editor") !== null && document.activeElement?.closest(".monaco-editor") !== undefined)); attempt += 1) {
-    assert.ok(attempt < 10, "the editor never took focus");
+    assert.ok(attempt < 10, `the editor never took focus: ${await page.evaluate(() => `${document.activeElement?.tagName} ${document.activeElement?.className} ${document.hasFocus()}`)}`);
     await page.locator(".monaco-editor .view-line").first().click({ force: true });
     await page.waitForTimeout(100);
   }
@@ -179,7 +179,7 @@ const raw = (name) => { for (let o = Object.getPrototypeOf(globalThis); o; o = O
     await isolated.goto(`${server.origin}/?isolation=off&project=0199ee6c-c777-7000-8000-00000000c0f2`);
     assert.equal(await isolated.evaluate(() => crossOriginIsolated), false);
     const failure = await isolated.evaluate(async () => {
-      const kernel = new window.__kernelJourney.StudioKernel({ projectKey: "not-isolated", workspace: () => undefined, onWorkspaceChanged: () => undefined });
+      const kernel = new window.__kernelJourney.StudioKernel({ projectKey: "not-isolated", runtimeOrigin: document.getElementById("root")?.dataset["runtimeOrigin"], workspace: () => undefined, onWorkspaceChanged: () => undefined });
       await kernel.start();
       return kernel.getState();
     });

@@ -1,7 +1,8 @@
 // Builds the virtual kernel's runtime assets into public/kernel-runtime/<revision>/ with a
-// manifest, from source every time: the kernel wasm (cargo), Node's lib table and the bundled
-// process worker (packages/node-layer/scripts), and the kernel, module helper and module service
-// workers (esbuild). Nothing here is checked in.
+// manifest and the kernel frame's document, from source every time: the kernel wasm (cargo),
+// Node's lib table and the bundled process worker (packages/node-layer/scripts), and the kernel
+// frame, kernel, module helper and module service workers (esbuild). A runtime origin serves them
+// (src/runtime/kernel/runtime-origin.ts). Nothing here is checked in.
 //
 //   NURITEO_VIRTUAL_KERNEL=1 node tooling/build-kernel-runtime-assets.ts   build (without the flag: remove)
 //   node tooling/build-kernel-runtime-assets.ts --check                     fail unless the output on disk is what the sources build
@@ -15,6 +16,7 @@ import { build } from "esbuild";
 import { NODE_PATH } from "../../../packages/process-runtime/src/exec.ts";
 import { systemPrograms } from "../../../packages/process-runtime/src/system-programs.ts";
 import { KERNEL_RUNTIME_FILES, parseKernelRuntimeManifest } from "../src/runtime/kernel/kernel-runtime-assets.ts";
+import { RUNTIME_FRAME_PATH } from "../src/runtime/kernel/runtime-origin.ts";
 import type { KernelRuntimeManifest } from "../src/runtime/kernel/kernel-runtime-assets.ts";
 
 const webRoot = path.resolve(import.meta.dirname, "..");
@@ -69,7 +71,8 @@ const assets = new Map<string, Uint8Array>([
   [KERNEL_RUNTIME_FILES.nodeLib, read("packages/node-layer/dist/node-lib.bin")],
   [KERNEL_RUNTIME_FILES.nodeNative, read("packages/node-layer/native/node-native.wasm")],
   [KERNEL_RUNTIME_FILES.moduleHelper, await bundle("packages/module-loader/src/helper/helper-worker.ts")],
-  [KERNEL_RUNTIME_FILES.moduleServiceWorker, await bundle("packages/module-loader/src/service-worker/module-service-worker.ts")]
+  [KERNEL_RUNTIME_FILES.moduleServiceWorker, await bundle("packages/module-loader/src/service-worker/module-service-worker.ts")],
+  [KERNEL_RUNTIME_FILES.kernelFrame, await bundle("apps/web/src/runtime/kernel/kernel-frame-main.ts")]
 ]);
 // The paths only: a stand-in for Node, since the list is all the page needs.
 const programs = [...systemPrograms(new Map([[NODE_PATH, () => 0]])).keys()].sort();
@@ -81,12 +84,15 @@ const files = [...assets]
 const revision = sha256(Buffer.from(JSON.stringify({ files, programs })));
 const manifest: KernelRuntimeManifest = { schemaVersion: 1, revision, files, programs };
 const manifestText = `${JSON.stringify(manifest, null, 2)}\n`;
+const frameDocument = `<!doctype html>\n<meta charset="utf-8">\n<title>nuriteo kernel</title>\n<script type="module" src="/kernel-runtime/${revision}/${KERNEL_RUNTIME_FILES.kernelFrame}"></script>\n`;
+const framePath = path.join(webRoot, "public", RUNTIME_FRAME_PATH);
 
 if (check) {
   const onDisk = fs.existsSync(path.join(outputRoot, "manifest.json")) ? parseKernelRuntimeManifest(JSON.parse(fs.readFileSync(path.join(outputRoot, "manifest.json"), "utf8"))) : null;
   const stale: string[] = [];
   if (onDisk === null) stale.push("manifest.json is missing or invalid");
   else if (onDisk.revision !== revision) stale.push(`manifest revision ${onDisk.revision} is not ${revision}`);
+  if (!fs.existsSync(framePath) || fs.readFileSync(framePath, "utf8") !== frameDocument) stale.push(RUNTIME_FRAME_PATH);
   for (const file of files) {
     const target = path.join(outputRoot, revision, file.path);
     if (!fs.existsSync(target) || sha256(fs.readFileSync(target)) !== file.sha256) stale.push(`${revision}/${file.path}`);
@@ -105,4 +111,5 @@ for (const [assetPath, bytes] of assets) {
   fs.writeFileSync(path.join(outputRoot, revision, assetPath), bytes);
 }
 fs.writeFileSync(path.join(outputRoot, "manifest.json"), manifestText);
+fs.writeFileSync(framePath, frameDocument);
 console.log(`kernel runtime assets ${revision} (${files.length} files, ${programs.length} programs)`);

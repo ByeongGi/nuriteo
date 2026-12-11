@@ -1,17 +1,16 @@
 /**
- * The Studio's virtual kernel for one open project: it boots the kernel with the project's files
- * persisted in this browser's OPFS, keeps the kernel's /workspace and the Studio workspace in step
- * (workspace-sync.ts), and owns the interactive shells behind the terminal tabs.
- *
- * Not a security boundary: guest processes run as workers on the app's own origin (see the note
- * at the flag, studio-kernel-terminal.tsx).
+ * The Studio's virtual kernel for one open project: it boots the kernel in a frame on the
+ * project's runtime origin (kernel-frame.ts), with the project's files persisted in that origin's
+ * OPFS store, keeps the kernel's /workspace and the Studio workspace in step (workspace-sync.ts),
+ * owns the interactive shells behind the terminal tabs, and knows which guest ports listen.
  */
-import { KernelWorkbench, WorkbenchError } from "@nuriteo/browser-host/kernel";
-import type { KernelTerminal, TerminalSize, WaitStatus, WorkbenchAssets, WorkbenchFailure } from "@nuriteo/browser-host/kernel";
+import { WorkbenchError } from "@nuriteo/browser-host/kernel";
+import type { PortEvent, TerminalSize, WaitStatus, WorkbenchFailure } from "@nuriteo/browser-host/kernel";
 
 import type { RuntimeTerminalFileChange, RuntimeWorkspacePort } from "#src/runtime/runtime-adapter.ts";
-import { KERNEL_RUNTIME_FILES, KERNEL_RUNTIME_MANIFEST, KERNEL_RUNTIME_ROOT, parseKernelRuntimeManifest } from "#src/runtime/kernel/kernel-runtime-assets.ts";
-import { asText, decodeBaseline, digest, encodeBaseline, isKernelOnlyName, isSyncedPath, reconcile } from "#src/runtime/kernel/workspace-sync.ts";
+import { FramedWorkbench } from "#src/runtime/kernel/kernel-frame.ts";
+import type { FramedTerminal } from "#src/runtime/kernel/kernel-frame.ts";
+import { asText, decodeBaseline, digest, encodeBaseline, isSyncedPath, reconcile } from "#src/runtime/kernel/workspace-sync.ts";
 
 export const KERNEL_WORKSPACE = "/workspace";
 const BASELINE_PATH = "/home/user/.local/state/nuriteo/studio-baseline.json";
@@ -41,6 +40,8 @@ type WorkspacePort = Pick<RuntimeWorkspacePort, "createText" | "currentRevision"
 export type StudioKernelOptions = {
   /** Names the project's OPFS store and Web Lock. */
   readonly projectKey: string;
+  /** The project's runtime origin (runtime-origin.ts); without one this deployment has no kernel. */
+  readonly runtimeOrigin: string | undefined;
   readonly workspace: () => WorkspacePort | undefined;
   /** Files a terminal process changed, already applied to the workspace. */
   readonly onWorkspaceChanged: (changes: readonly RuntimeTerminalFileChange[]) => void;
@@ -49,12 +50,12 @@ export type StudioKernelOptions = {
 /** One terminal tab's shell, kept running while the tab is hidden. */
 export class StudioTerminal {
   readonly exited: Promise<WaitStatus>;
-  readonly #terminal: KernelTerminal;
+  readonly #terminal: FramedTerminal;
   readonly #history: Uint8Array[] = [];
   readonly #listeners = new Set<(bytes: Uint8Array) => void>();
   #historyBytes = 0;
 
-  constructor(terminal: KernelTerminal) {
+  constructor(terminal: FramedTerminal) {
     this.#terminal = terminal;
     this.exited = terminal.exited;
     terminal.onOutput((bytes) => {
@@ -90,28 +91,10 @@ export class StudioTerminal {
   }
 }
 
-async function loadAssets(projectKey: string): Promise<WorkbenchAssets> {
-  const response = await fetch(KERNEL_RUNTIME_MANIFEST, { cache: "no-store", credentials: "same-origin" });
-  const manifest = response.ok ? parseKernelRuntimeManifest(await response.json()) : null;
-  if (manifest === null) throw new WorkbenchError({ kind: "assets", message: "the kernel runtime manifest is missing" });
-  const base = new URL(`${KERNEL_RUNTIME_ROOT}/${manifest.revision}/`, location.origin);
-  const url = (file: string) => new URL(file, base).href;
-  const processWorker = new URL(KERNEL_RUNTIME_FILES.processWorker, base);
-  // The module service worker's scope is this URL; the query keeps one project's guests off another tab's files.
-  processWorker.searchParams.set("project", projectKey);
-  return {
-    kernelWorker: url(KERNEL_RUNTIME_FILES.kernelWorker),
-    kernelWasm: url(KERNEL_RUNTIME_FILES.kernelWasm),
-    processWorker: processWorker.href,
-    nodeLib: url(KERNEL_RUNTIME_FILES.nodeLib),
-    nodeNative: url(KERNEL_RUNTIME_FILES.nodeNative),
-    moduleHelper: url(KERNEL_RUNTIME_FILES.moduleHelper),
-    moduleServiceWorker: url(KERNEL_RUNTIME_FILES.moduleServiceWorker),
-    programs: manifest.programs
-  };
-}
+class UnavailableError extends Error {}
 
 function asFailure(error: unknown): StudioKernelFailure {
+  if (error instanceof UnavailableError) return { kind: "unavailable" };
   if (error instanceof WorkbenchError) return error.failure;
   return { kind: "crashed", message: error instanceof Error ? error.message : String(error) };
 }
@@ -126,7 +109,10 @@ export class StudioKernel {
   readonly #listeners = new Set<() => void>();
   readonly #terminals = new Map<number, Promise<StudioTerminal>>();
   #state: StudioKernelState = { status: "starting" };
-  #workbench: KernelWorkbench | undefined;
+  #workbench: FramedWorkbench | undefined;
+  /** Guest TCP ports with a listener, ascending; a new array whenever it changes. */
+  #ports: readonly number[] = [];
+  readonly #listening = new Map<number, number>();
   #generation = 0;
   #stops: (() => void | Promise<void>)[] = [];
   /** Content both sides hold, by workspace path. */
@@ -152,19 +138,25 @@ export class StudioKernel {
   readonly getState = (): StudioKernelState => this.#state;
 
   /** The booted workbench, for measurements and test fixtures. */
-  get workbench(): KernelWorkbench | undefined {
+  get workbench(): FramedWorkbench | undefined {
     return this.#workbench;
+  }
+
+  readonly getPorts = (): readonly number[] => this.#ports;
+
+  /** A kernel net port for guest port `port` alone, for that port's preview. */
+  netPort(port: number): Promise<MessagePort> {
+    const workbench = this.#workbench;
+    return workbench === undefined ? Promise.reject(new Error("the kernel is not ready")) : workbench.netPort(port);
   }
 
   async start(storage: StudioKernelStorage = "persistent"): Promise<void> {
     const generation = ++this.#generation;
     this.#set({ status: "starting" });
     try {
-      const assets = await loadAssets(this.#options.projectKey);
-      const workbench = await KernelWorkbench.open({
-        assets,
-        storage: storage === "persistent" ? { kind: "opfs", project: this.#options.projectKey } : { kind: "memory" }
-      });
+      const { runtimeOrigin } = this.#options;
+      if (runtimeOrigin === undefined) throw new UnavailableError();
+      const workbench = await FramedWorkbench.open({ runtimeOrigin, project: this.#options.projectKey, storage });
       if (generation !== this.#generation) {
         await workbench.close();
         return;
@@ -173,9 +165,10 @@ export class StudioKernel {
       void workbench.died.then((message) => {
         if (generation === this.#generation) this.#fail({ kind: "crashed", message });
       });
+      this.#stops.push(workbench.onPortEvent((event) => this.#portChanged(event)));
       await this.#workbench.makeDirectory(KERNEL_WORKSPACE);
       const notices = await this.#reconcileOnOpen(workbench);
-      this.#stops.push(await workbench.watchTree(KERNEL_WORKSPACE, isKernelOnlyName, (path) => this.#kernelChanged(path)));
+      this.#stops.push(await workbench.watchTree(KERNEL_WORKSPACE, (path) => this.#kernelChanged(path)));
       await this.#watchPackages(workbench);
       const poll = setInterval(() => this.#workspaceMaybeChanged(), WORKSPACE_POLL_MS);
       this.#stops.push(() => clearInterval(poll));
@@ -249,6 +242,24 @@ export class StudioKernel {
     this.#kernelOnly = new Set();
     this.#revision = -1;
     this.#watchingPackages = false;
+    this.#listening.clear();
+    this.#setPorts();
+  }
+
+  #portChanged(event: PortEvent): void {
+    if (event.addr.family === "unix") return;
+    const { port } = event.addr;
+    const count = (this.#listening.get(port) ?? 0) + (event.listening ? 1 : -1);
+    if (count > 0) this.#listening.set(port, count);
+    else this.#listening.delete(port);
+    this.#setPorts();
+  }
+
+  #setPorts(): void {
+    const ports = [...this.#listening.keys()].sort((left, right) => left - right);
+    if (ports.length === this.#ports.length && ports.every((port, index) => port === this.#ports[index])) return;
+    this.#ports = ports;
+    for (const listener of this.#listeners) listener();
   }
 
   #set(state: StudioKernelState): void {
@@ -271,7 +282,7 @@ export class StudioKernel {
     return next;
   }
 
-  async #reconcileOnOpen(workbench: KernelWorkbench): Promise<StudioKernelNotice[]> {
+  async #reconcileOnOpen(workbench: FramedWorkbench): Promise<StudioKernelNotice[]> {
     const workspace = this.#options.workspace();
     if (workspace === undefined) return [];
     this.#revision = workspace.currentRevision();
@@ -280,7 +291,7 @@ export class StudioKernel {
     for (const [path, bytes] of workspaceBytes) workspaceDigests.set(path, await digest(bytes));
     const kernelDigests = new Map<string, string>();
     const kernelBytes = new Map<string, Uint8Array>();
-    for (const entry of await workbench.listTree(KERNEL_WORKSPACE, isKernelOnlyName)) {
+    for (const entry of await workbench.listTree(KERNEL_WORKSPACE)) {
       if (entry.kind !== "file") continue;
       const bytes = await workbench.readFile(`${KERNEL_WORKSPACE}/${entry.path}`);
       if (bytes === null) continue;
@@ -422,7 +433,7 @@ export class StudioKernel {
       workbench.invalidateModules({ kind: "content", path: absolute });
       const bytes = await workbench.readFile(absolute);
       if (bytes === null) {
-        const inside = await workbench.listTree(absolute, isKernelOnlyName).catch(() => null);
+        const inside = await workbench.listTree(absolute).catch(() => null);
         if (inside === null) changes.push(...this.#deleteInWorkspace(workspace, path));
         else for (const entry of inside) if (entry.kind === "file") await visit(`${path}/${entry.path}`);
         return;
@@ -443,7 +454,7 @@ export class StudioKernel {
   }
 
   /** Installs change node_modules' entries, which the module service's resolver caches; watched once it exists. */
-  async #watchPackages(workbench: KernelWorkbench | undefined): Promise<void> {
+  async #watchPackages(workbench: FramedWorkbench | undefined): Promise<void> {
     if (workbench === undefined || this.#watchingPackages) return;
     const modules = `${KERNEL_WORKSPACE}/node_modules`;
     this.#watchingPackages = true;

@@ -4,6 +4,7 @@ import type { NextRequest } from "next/server";
 import { previewOriginConfiguration, previewSigningKey } from "#src/lib/preview/config.ts";
 import { verifySignedPreviewBinding } from "#src/lib/preview/signed-binding.ts";
 import { KERNEL_RUNTIME_ROOT, kernelRuntimeHeaders } from "#src/runtime/kernel/kernel-runtime-assets.ts";
+import { parseRuntimeHost, resolveRuntimeOriginConfiguration, RUNTIME_FRAME_PATH, RUNTIME_ISOLATION_HEADERS, runtimeFrameHeaders, verifyRuntimeHostLabel } from "#src/runtime/kernel/runtime-origin.ts";
 import { parsePreviewHost } from "#src/runtime/preview-origin-contract.ts";
 
 const PREVIEW_ASSET_PREFIX = "/runtime-preview/";
@@ -13,6 +14,8 @@ export async function middleware(request: NextRequest): Promise<NextResponse> {
   const hostname = requestHostname(request.headers.get("host"));
   const configuredDomain = process.env.NURITEO_PREVIEW_BASE_DOMAIN?.trim().toLowerCase().replace(/\.$/u, "");
   const mightBePreview = configuredDomain !== undefined && hostname.endsWith(`.${configuredDomain}`);
+  const runtime = await runtimeHostResponse(request, hostname);
+  if (runtime !== undefined) return runtime;
 
   if (configuration.status === "disabled") {
     return mightBePreview
@@ -66,22 +69,31 @@ function applicationRequestResponse(request: NextRequest): NextResponse {
     "x-nuriteo-request-path",
     `${request.nextUrl.pathname}${request.nextUrl.search}`
   );
-  const response = applicationResponse(NextResponse.next({ request: { headers: requestHeaders } }));
-  if (request.nextUrl.pathname.startsWith(`${KERNEL_RUNTIME_ROOT}/`)) {
-    for (const [name, value] of Object.entries(kernelRuntimeHeaders(request.nextUrl.pathname, applicationOrigin(request)) ?? {})) response.headers.set(name, value);
-  }
-  return response;
+  // The kernel's files are served on runtime origins only: guest code never runs on the app's origin.
+  if (request.nextUrl.pathname.startsWith(`${KERNEL_RUNTIME_ROOT}/`)) return applicationResponse(new NextResponse(null, { status: 404 }));
+  return applicationResponse(NextResponse.next({ request: { headers: requestHeaders } }));
 }
 
 /**
- * The origin the browser sees, which a process worker's CSP names. A proxy may change the Host
- * header, and Next reports 127.0.0.1 as localhost, so the configured URL wins, then the Host header.
+ * A project's runtime origin (NURITEO_VIRTUAL_KERNEL=1 and NURITEO_RUNTIME_BASE_DOMAIN): the
+ * kernel frame's document and the kernel's files, nothing else. Undefined for any other host.
  */
-function applicationOrigin(request: NextRequest): string {
-  const external = process.env.NURITEO_EXTERNAL_URL;
-  if (external !== undefined && URL.canParse(external)) return new URL(external).origin;
-  const host = request.headers.get("host");
-  return host === null ? request.nextUrl.origin : `${request.nextUrl.protocol}//${host}`;
+async function runtimeHostResponse(request: NextRequest, hostname: string): Promise<NextResponse | undefined> {
+  if (process.env.NURITEO_VIRTUAL_KERNEL !== "1") return undefined;
+  const configuration = resolveRuntimeOriginConfiguration(process.env);
+  if (configuration.status !== "enabled") return undefined;
+  const label = parseRuntimeHost(hostname, configuration.baseDomain);
+  if (label === null) return hostname.endsWith(`.${configuration.baseDomain}`) ? runtimeResponse(new NextResponse(null, { status: 404 }), { "Cache-Control": "no-store" }) : undefined;
+  if (!(await verifyRuntimeHostLabel(previewSigningKey() ?? "", label))) return runtimeResponse(new NextResponse(null, { status: 404 }), { "Cache-Control": "no-store" });
+  const { pathname } = request.nextUrl;
+  const headers = pathname === RUNTIME_FRAME_PATH ? runtimeFrameHeaders(configuration.applicationOrigin) : kernelRuntimeHeaders(pathname);
+  if (headers === undefined) return runtimeResponse(new NextResponse(null, { status: 404 }), { "Cache-Control": "no-store" });
+  return runtimeResponse(NextResponse.next(), headers);
+}
+
+function runtimeResponse(response: NextResponse, headers: Readonly<Record<string, string>>): NextResponse {
+  for (const [name, value] of Object.entries({ ...RUNTIME_ISOLATION_HEADERS, ...headers })) response.headers.set(name, value);
+  return response;
 }
 
 function previewResponse(response: NextResponse): NextResponse {

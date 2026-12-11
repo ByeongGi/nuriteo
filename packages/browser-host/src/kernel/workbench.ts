@@ -22,6 +22,7 @@ import type { StorageConfig } from "./kernel-worker-protocol.ts";
 export { KernelTerminal } from "./kernel-terminal.ts";
 export type { TerminalOptions, TerminalSize } from "./kernel-terminal.ts";
 export type { WaitStatus } from "../../../protocol/src/sys/index.ts";
+export type { PortEvent } from "./kernel-module.ts";
 
 const { at: AT, open: O, mode: MODE, inotify: IN } = SYSCALL_FLAGS;
 
