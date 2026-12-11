@@ -15,6 +15,7 @@ import type { RelayPolicy } from "../../../browser-host/src/net/relay-policy.ts"
 import { NODE_PATH } from "../../../process-runtime/src/exec.ts";
 import { shareLibTable } from "../../../node-layer/src/lib-table.ts";
 import { PROGRAM_PATHS } from "../../../node-layer/test/programs.ts";
+import { installNpm } from "../../../node-layer/src/npm-image.ts";
 import { connectServiceWorker, servePort } from "../../src/helper/bridge.ts";
 import { ModuleHost } from "../../src/helper/module-host.ts";
 import { startModuleService } from "../../src/helper/service.ts";
@@ -51,6 +52,10 @@ export type SpawnMarks = { readonly begun: number; readonly loaded: number; read
 export type SpawnSample = { readonly start: number; readonly reaped: number; readonly marks?: SpawnMarks };
 export type SpawnBatch = { readonly samples: readonly SpawnSample[]; readonly errors: number; readonly firstError?: string };
 export type HostStats = HostTimings & { readonly served: Record<string, number>; readonly cacheEntries: number; readonly cacheBytes: number };
+export type TreeEntry =
+  | { readonly kind: "dir"; readonly mode: number }
+  | { readonly kind: "file"; readonly mode: number; readonly sha256: string }
+  | { readonly kind: "link"; readonly target: string };
 type PackEntry = { readonly p: string; readonly k: "d" | "f" | "l"; readonly n?: number; readonly t?: string };
 
 let kernel: KernelWorkerClient | undefined;
@@ -187,14 +192,19 @@ const vk = {
   },
 
   /** `node ...argv` as a kernel process with piped stdout and stderr; resolves when it exits. */
-  async node(argv: readonly string[], options: { readonly cwd?: string; readonly env?: readonly string[] } = {}): Promise<NodeRun> {
+  node(argv: readonly string[], options: { readonly cwd?: string; readonly env?: readonly string[] } = {}): Promise<NodeRun> {
+    return vk.exec(NODE_PATH, ["node", ...argv], options);
+  },
+
+  /** The program at `path` with `argv`, stdout and stderr piped; resolves when it exits. */
+  async exec(path: string, argv: readonly string[], options: { readonly cwd?: string; readonly env?: readonly string[] } = {}): Promise<NodeRun> {
     const { sys: main, readers: [outSide, errSide] } = booted();
     const [outRead, outWrite] = await main.pipe2(O.O_CLOEXEC);
     const [errRead, errWrite] = await main.pipe2(O.O_CLOEXEC);
     const started = performance.now();
     const watch = watchPageThread();
-    const pid = await main.nuriteo_spawn(AT.AT_FDCWD, NODE_PATH, {
-      argv: ["node", ...argv],
+    const pid = await main.nuriteo_spawn(AT.AT_FDCWD, path, {
+      argv: [...argv],
       envp: ["HOME=/home/user", "PATH=/usr/local/bin:/usr/bin:/bin", ...(options.env ?? [])],
       actions: [
         { kind: "dup2", from: outWrite, to: 1 },
@@ -351,6 +361,58 @@ const vk = {
         const bytes = new Uint8Array(await new Blob(parts).arrayBuffer());
         const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
         out[path] = { sha256: [...hash].map((byte) => byte.toString(16).padStart(2, "0")).join(""), size: bytes.byteLength };
+      }
+    };
+    await walk("");
+    return out;
+  },
+
+  /** Unpacks dist/npm-image.bin (build-npm-image.ts) into the user's prefix. */
+  async installNpm(): Promise<{ readonly files: number; readonly bytes: number; readonly ms: number }> {
+    const image = new Uint8Array(await (await fetch("/packages/node-layer/dist/npm-image.bin")).arrayBuffer());
+    const started = performance.now();
+    const installed = await installNpm(booted().sys, image);
+    return { ...installed, ms: performance.now() - started };
+  },
+
+  /**
+   * Every entry under `dir` in the kernel, by path relative to it: directories, regular files with
+   * their permission bits and hex SHA-256, and symlinks with their targets. Symlinks are not followed.
+   */
+  async tree(dir: string): Promise<Record<string, TreeEntry>> {
+    const { sys: target } = booted();
+    const out: Record<string, TreeEntry> = {};
+    const walk = async (relative: string): Promise<void> => {
+      const fd = await target.openat(AT.AT_FDCWD, relative === "" ? dir : `${dir}/${relative}`, O.O_RDONLY | O.O_DIRECTORY | O.O_CLOEXEC, 0);
+      const names: string[] = [];
+      try {
+        for (let batch = await target.getdents64(fd, 65536); batch.length > 0; batch = await target.getdents64(fd, 65536)) {
+          for (const entry of batch) if (entry.d_name !== "." && entry.d_name !== "..") names.push(entry.d_name);
+        }
+      } finally {
+        await target.close(fd);
+      }
+      for (const name of names.sort()) {
+        const path = relative === "" ? name : `${relative}/${name}`;
+        const full = `${dir}/${path}`;
+        const stat = await target.newfstatat(AT.AT_FDCWD, full, AT.AT_SYMLINK_NOFOLLOW);
+        const type = stat.st_mode & 0o170000;
+        if (type === 0o040000) {
+          out[path] = { kind: "dir", mode: stat.st_mode & 0o7777 };
+          await walk(path);
+        } else if (type === 0o120000) {
+          out[path] = { kind: "link", target: new TextDecoder().decode((await target.readlinkat(AT.AT_FDCWD, full, 4096)).slice()) };
+        } else {
+          const file = await target.openat(AT.AT_FDCWD, full, O.O_RDONLY | O.O_CLOEXEC, 0);
+          const parts: Uint8Array<ArrayBuffer>[] = [];
+          try {
+            for (let part = await target.read(file, 1 << 20); part.byteLength > 0; part = await target.read(file, 1 << 20)) parts.push(new Uint8Array(part));
+          } finally {
+            await target.close(file);
+          }
+          const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", await new Blob(parts).arrayBuffer()));
+          out[path] = { kind: "file", mode: stat.st_mode & 0o7777, sha256: [...hash].map((byte) => byte.toString(16).padStart(2, "0")).join("") };
+        }
       }
     };
     await walk("");
