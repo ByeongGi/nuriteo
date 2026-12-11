@@ -94,6 +94,8 @@ export function servePreview(scope: PreviewWorkerScope, options: PreviewWorkerOp
       else out.push([name, value]);
     });
     if (request.referrer.startsWith(`${self.origin}/`) && !out.some(([name]) => name === "referer")) out.push(["referer", localOrigin + request.referrer.slice(self.origin.length)]);
+    // A service worker never sees Origin; a browser on localhost sends it with unsafe methods.
+    if (request.method !== "GET" && request.method !== "HEAD" && !out.some(([name]) => name === "origin")) out.push(["origin", localOrigin]);
     return out;
   };
 
