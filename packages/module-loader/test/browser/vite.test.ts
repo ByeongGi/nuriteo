@@ -37,35 +37,42 @@ const load = Module._load;
 Module._load = function (request, ...rest) { return request === "node:http2" || request === "http2" ? http2 : Reflect.apply(load, this, [request, ...rest]); };
 `;
 
+/** The module script a project's index.html loads, as a root-relative URL. */
+const ENTRY = /<script[^>]*type="module"[^>]*src="([^"]+)"/;
+
 /**
- * The dev server in a guest: it listens, serves the page, a transformed module, and its client, and
- * after main.js changes on disk its HMR socket carries the reload that fs.watch set off.
+ * The dev server in a guest: it listens, serves the page, the transformed entry module, and its
+ * client, and after the entry changes on disk its HMR socket carries the reload fs.watch set off.
+ * The edit waits for the watcher's ready event, so the change cannot land before the watch exists.
  */
 const DEV_PROBE = `
 import fs from 'node:fs';
 import http from 'node:http';
 import { createServer } from 'vite';
 setTimeout(() => { console.log('timed out'); process.exit(3); }, 30000).unref();
+const entry = /<script[^>]*type="module"[^>]*src="([^"]+)"/.exec(fs.readFileSync('index.html', 'utf8'))[1];
 const get = (path) => new Promise((resolve) => http.get({ host: '127.0.0.1', port: 5173, path }, (res) => {
   let body = '';
   res.setEncoding('utf8').on('data', (d) => (body += d)).on('end', () => resolve(res.statusCode + ' ' + res.headers['content-type'] + ' ' + (body.includes('edited') ? 'edited' : 'original')));
 }));
 const server = await createServer({ configFile: false, root: process.cwd(), logLevel: 'silent', server: { host: '127.0.0.1', port: 5173, strictPort: true } });
+const watching = new Promise((resolve) => server.watcher.once('ready', resolve));
 await server.listen();
 console.log(server.resolvedUrls.local.join(','));
-for (const path of ['/', '/main.js', '/@vite/client']) console.log(path, await get(path));
+for (const path of ['/', entry, '/@vite/client']) console.log(path, await get(path));
+await watching;
 const reload = await new Promise((resolve) => {
   const ws = new WebSocket('ws://127.0.0.1:5173/', 'vite-hmr');
   const seen = [];
   ws.onmessage = (message) => {
     const { type } = JSON.parse(String(message.data));
     seen.push(type);
-    if (type === 'connected') setTimeout(() => fs.appendFileSync('main.js', ';console.log("edited");'), 200);
+    if (type === 'connected') fs.appendFileSync('.' + entry, ';console.log("edited");');
     if (type === 'full-reload' || type === 'update') { ws.close(); resolve(seen.join(' ')); }
   };
 });
 console.log('hmr', reload);
-console.log('/main.js', await get('/main.js'));
+console.log(entry, await get(entry));
 await server.close();
 `;
 
@@ -122,20 +129,22 @@ if (present.length > 0) {
         await page.evaluate(([file, text]) => window.vk.write(file, text, "entries"), [`${mount}/dev-probe.mjs`, DEV_PROBE] as const);
         const dev = await runNode(page, ["-r", STANDINS, "dev-probe.mjs"], { cwd: mount });
         assert.deepEqual(dev.status, { kind: "exited", code: 0 }, `vite dev server in Chrome:\n${dev.stdout}${dev.stderr}`);
+        const entry = ENTRY.exec(fs.readFileSync(path.join(project.dir, "index.html"), "utf8"))?.[1];
+        assert.ok(entry !== undefined, `${project.name}: index.html loads no module script`);
         assert.equal(
           dev.stdout,
           [
             "http://127.0.0.1:5173/",
             "/ 200 text/html original",
-            "/main.js 200 text/javascript original",
+            `${entry} 200 text/javascript original`,
             "/@vite/client 200 text/javascript original",
             "hmr connected full-reload",
-            "/main.js 200 text/javascript edited",
+            `${entry} 200 text/javascript edited`,
             ""
           ].join("\n"),
           "the dev server serves, transforms, and reloads over its HMR WebSocket after an edit"
         );
-        check(`${project.name}: vite's dev server listens, serves /, /main.js, and /@vite/client, and an edit to main.js reaches its HMR socket as full-reload (${dev.ms.toFixed(0)} ms)`);
+        check(`${project.name}: vite's dev server listens, serves /, ${entry}, and /@vite/client, and an edit to ${entry} reaches its HMR socket as full-reload (${dev.ms.toFixed(0)} ms)`);
       }
     }
   } finally {
