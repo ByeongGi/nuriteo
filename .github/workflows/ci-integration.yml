@@ -78,6 +78,7 @@ jobs:
       - run: pnpm test:node-suite-chrome
       - run: pnpm check:kernel-assets
       - run: pnpm test:kernel-terminal-chrome
+      - run: pnpm test:preview-chrome
 
   extended:
     name: Extended runtime evidence (serial)

@@ -2,6 +2,7 @@ import { MemoryDevice, timedDevice } from "../storage-opfs/device.ts";
 import type { DeviceTimings, StorageDevice } from "../storage-opfs/device.ts";
 import { opfsSlotDirectory } from "../storage-opfs/opfs-directory.ts";
 import { SlotDevice } from "../storage-opfs/slot-device.ts";
+import { InboundNet } from "../net/inbound.ts";
 import { KernelBootError } from "./kernel-module.ts";
 import { parseCommand } from "./kernel-worker-protocol.ts";
 import type { KernelCommand, KernelEvent, RunnerConfig, StorageConfig } from "./kernel-worker-protocol.ts";
@@ -97,6 +98,7 @@ const port = await workerPort();
 let host: ProcessHost | undefined;
 let deviceTimings: DeviceTimings | undefined;
 const watches = new Map<number, () => void>();
+const inbound = new InboundNet();
 let lastWatch = 0;
 
 function running(): ProcessHost {
@@ -118,7 +120,11 @@ async function execute(command: Exclude<KernelCommand, { kind: "panic" }>): Prom
           ...(timed === undefined ? {} : { storage: timed.device }),
           factory: await runners(command.runner),
           onDeath: (error, panic) => port.post({ kind: "died", message: panic ?? describe(error) }),
-          onPortEvent: (event) => port.post({ kind: "port", ...event })
+          onPortEvent: (event) => {
+            port.post({ kind: "port", ...event });
+            inbound.portEvent(event);
+          },
+          relay: inbound.relay()
         });
       } catch (error) {
         storage?.close();
@@ -161,6 +167,10 @@ async function execute(command: Exclude<KernelCommand, { kind: "panic" }>): Prom
       watches.set(watch, running().kernel.watch(command.path, command.mask, (event) => port.post({ kind: "watch", watch, event })));
       return watch;
     }
+    case "net":
+      running();
+      inbound.serve(command.port);
+      return null;
     case "unwatch": {
       const stop = watches.get(command.watch);
       watches.delete(command.watch);

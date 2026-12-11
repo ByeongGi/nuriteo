@@ -36,7 +36,7 @@ export async function bootKernel(options: BootOptions = {}): Promise<Kernel> {
     workerData: options.workerData,
     transferList: [...(options.transferList ?? [])]
   });
-  const client = new KernelWorkerClient({ postMessage: (command) => worker.postMessage(command), onMessage: (listener) => worker.on("message", listener) });
+  const client = new KernelWorkerClient({ postMessage: (command, transfer) => worker.postMessage(command, (transfer ?? []) as readonly Transferable[]), onMessage: (listener) => worker.on("message", listener) });
   await client.boot(kernelWasmBytes(), options.runner === undefined ? {} : { runner: options.runner });
   return { client, worker };
 }
