@@ -67,18 +67,29 @@ type Node = {
 export type Parse = (source: string) => Node;
 export type FullAncestor = (node: Node, callback: (node: Node, state: unknown, ancestors: readonly Node[]) => void) => void;
 
-/** Inserts `text` at `at`, or replaces up to `end` when it is set. */
-type Edit = { readonly at: number; readonly text: string; readonly close: boolean; readonly span: number; readonly end?: number };
+/** The text the rewrite inserts, by the index a plan step names. */
+const PIECES = [`${RESTORE_HOOK}(${CAPTURE_HOOK}(),`, ")", `{const __vkf=${CAPTURE_HOOK}();`, `${RESTORE_HOOK}(__vkf,0);}`, `{${RESTORE_HOOK}(__vkf,0);`, "}"] as const;
+const [AWAIT_OPEN, AWAIT_CLOSE, LOOP_OPEN, LOOP_CLOSE, BODY_OPEN, BODY_CLOSE] = [0, 1, 2, 3, 4, 5] as const;
 
 /**
- * `source` with each `await x` as `__vkA(__vkF(), await x)` and each `for await` loop putting the
- * frame back at the top of its body and after it; null when there is nothing to rewrite or the
- * source does not parse (the engine then reports its own error). Inserts no line breaks.
+ * The rewrite of one source as data, in source order: `[at, piece]` inserts `PIECES[piece]` at
+ * `at`; `[at, end, inner]` replaces the JSON string literal `source[at, end)` with its value
+ * rewritten by `inner`; `[at, end, text]` replaces it with `text`, for a literal JSON cannot read.
+ */
+export type AwaitPlan = readonly PlanStep[];
+type PlanStep = readonly [at: number, piece: number] | readonly [at: number, end: number, inner: AwaitPlan] | readonly [at: number, end: number, text: string];
+
+type Edit = { readonly at: number; readonly step: PlanStep; readonly close: boolean; readonly span: number };
+
+/**
+ * Where `source` changes so each `await x` becomes `__vkA(__vkF(), await x)` and each `for await`
+ * loop puts the frame back at the top of its body and after it; null when there is nothing to
+ * rewrite or the source does not parse (the engine then reports its own error).
  *
  * Code a direct `eval` runs from a string literal is rewritten inside the literal: webpack's
  * `eval-source-map` devtool, which next dev uses for its server bundles, puts every module there.
  */
-export function rewriteAwaits(source: string, parse: Parse, walk: FullAncestor): string | null {
+export function planAwaits(source: string, parse: Parse, walk: FullAncestor): AwaitPlan | null {
   if (!source.includes("await")) return null;
   let program: Node;
   try {
@@ -87,44 +98,145 @@ export function rewriteAwaits(source: string, parse: Parse, walk: FullAncestor):
     return null;
   }
   const edits: Edit[] = [];
-  const wrap = (node: Node, open: string, close: string): void => {
-    edits.push({ at: node.start, text: open, close: false, span: node.end - node.start }, { at: node.end, text: close, close: true, span: node.end - node.start });
+  const wrap = (node: Node, open: number, close: number): void => {
+    const span = node.end - node.start;
+    edits.push({ at: node.start, step: [node.start, open], close: false, span }, { at: node.end, step: [node.end, close], close: true, span });
   };
   walk(program, (node, _state, ancestors) => {
-    if (node.type === "AwaitExpression") wrap(node, `${RESTORE_HOOK}(${CAPTURE_HOOK}(),`, ")");
+    if (node.type === "AwaitExpression") wrap(node, AWAIT_OPEN, AWAIT_CLOSE);
     const code = node.arguments?.[0];
     if (node.type === "CallExpression" && node.callee?.type === "Identifier" && node.callee.name === "eval" && code?.type === "Literal" && typeof code.value === "string") {
-      const rewritten = rewriteAwaits(code.value, parse, walk);
-      if (rewritten !== null) edits.push({ at: code.start, end: code.end, text: JSON.stringify(rewritten), close: false, span: 0 });
+      const inner = planAwaits(code.value, parse, walk);
+      if (inner !== null) {
+        const step: PlanStep = jsonString(source.slice(code.start, code.end)) === code.value ? [code.start, code.end, inner] : [code.start, code.end, JSON.stringify(applyPlan(code.value, inner))];
+        edits.push({ at: code.start, step, close: false, span: 0 });
+      }
     }
     if (node.type !== "ForOfStatement" || node.await !== true || node.body === undefined) return;
     let statement = node;
     for (let index = ancestors.length - 2; index >= 0 && ancestors[index]?.type === "LabeledStatement"; index--) statement = ancestors[index] ?? statement;
-    wrap(statement, `{const __vkf=${CAPTURE_HOOK}();`, `${RESTORE_HOOK}(__vkf,0);}`);
-    wrap(node.body, `{${RESTORE_HOOK}(__vkf,0);`, "}");
+    wrap(statement, LOOP_OPEN, LOOP_CLOSE);
+    wrap(node.body, BODY_OPEN, BODY_CLOSE);
   });
   if (edits.length === 0) return null;
   edits.sort((a, b) => a.at - b.at || Number(b.close) - Number(a.close) || (a.close ? a.span - b.span : b.span - a.span));
+  return edits.map((edit) => edit.step);
+}
+
+/** The value of `literal` when it is a JSON string, else undefined. */
+function jsonString(literal: string): string | undefined {
+  if (!literal.startsWith('"')) return undefined;
+  try {
+    const value: unknown = JSON.parse(literal);
+    return typeof value === "string" ? value : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * `source` with `plan` applied. Inserts no line breaks. Throws on a plan that does not fit
+ * `source` (out of order, out of range, an await piece not at `await`), as a damaged stored plan would.
+ */
+export function applyPlan(source: string, plan: AwaitPlan): string {
   let out = "";
   let at = 0;
-  for (const edit of edits) {
-    out += source.slice(at, edit.at) + edit.text;
-    at = edit.end ?? edit.at;
+  for (const step of plan) {
+    const [where, second, third] = step;
+    if (!Number.isInteger(where) || where < at || where > source.length) throw new RangeError("await plan out of order");
+    if (third === undefined) {
+      const piece = PIECES[second];
+      if (typeof piece !== "string" || (second === AWAIT_OPEN && !source.startsWith("await", where))) throw new RangeError("await plan names no piece here");
+      out += source.slice(at, where) + piece;
+      at = where;
+      continue;
+    }
+    if (!Number.isInteger(second) || second < where || second > source.length) throw new RangeError("await plan out of range");
+    let text: string;
+    if (typeof third === "string") text = third;
+    else {
+      const value = jsonString(source.slice(where, second));
+      if (value === undefined) throw new RangeError("await plan names no string literal here");
+      text = JSON.stringify(applyPlan(value, third));
+    }
+    out += source.slice(at, where) + text;
+    at = second;
   }
   return out + source.slice(at);
 }
 
-/** `rewriteAwaits` with Node's own acorn, parsing as a script (a CommonJS body, vm code, a Function body). */
-export function scriptAwaitRewriter(load: (id: string) => unknown): (source: string) => string | null {
-  let tools: { parse: Parse; walk: FullAncestor } | undefined;
+/** `source` rewritten as `planAwaits` describes, or null when it needs no rewrite. */
+export function rewriteAwaits(source: string, parse: Parse, walk: FullAncestor): string | null {
+  const plan = planAwaits(source, parse, walk);
+  return plan === null ? null : applyPlan(source, plan);
+}
+
+/**
+ * Plans kept by content, shared by every process. `read` answers undefined when it holds nothing
+ * usable for `key`, null for a source that needs no rewrite.
+ */
+export type AwaitPlanStore = {
+  read(key: string): AwaitPlan | null | undefined;
+  write(key: string, plan: AwaitPlan | null): void;
+};
+
+/** Sources shorter than this are rewritten each time: in Chrome a stored plan's round trip (about 45 µs) costs what rewriting them does. */
+export const STORE_MIN_LENGTH = 1024;
+
+/**
+ * `rewriteAwaits` with Node's own acorn, parsing as a script (a CommonJS body, vm code, a Function
+ * body). With `store`, a plan another process (or an earlier session) made for the same text is
+ * reused; the key covers the text, the rewriter's own code and acorn's version.
+ */
+export function scriptAwaitRewriter(load: (id: string) => unknown, store?: AwaitPlanStore): (source: string) => string | null {
+  let tools: { parse: Parse; walk: FullAncestor; version: string } | undefined;
   return (source) => {
     if (!source.includes("await")) return null;
     if (tools === undefined) {
-      const parse = Reflect.get(Object(load("internal/deps/acorn/acorn/dist/acorn")), "parse") as (source: string, options: object) => Node;
+      const acorn = Object(load("internal/deps/acorn/acorn/dist/acorn"));
+      const parse = Reflect.get(acorn, "parse") as (source: string, options: object) => Node;
       const walk = Reflect.get(Object(load("internal/deps/acorn/acorn-walk/dist/walk")), "fullAncestor") as FullAncestor;
       const options = { ecmaVersion: "latest", sourceType: "script", allowHashBang: true, allowReturnOutsideFunction: true };
-      tools = { parse: (text) => parse(text, options), walk };
+      const version = contentHash(`${String(Reflect.get(acorn, "version"))}\n${JSON.stringify(options)}\n${PIECES.join("\n")}\n${planAwaits.toString()}\n${applyPlan.toString()}\n${jsonString.toString()}`);
+      tools = { parse: (text) => parse(text, options), walk, version };
     }
-    return rewriteAwaits(source, tools.parse, tools.walk);
+    if (store === undefined || source.length < STORE_MIN_LENGTH) return rewriteAwaits(source, tools.parse, tools.walk);
+    const key = `${tools.version}-${contentHash(source)}`;
+    const stored = store.read(key);
+    if (stored === null) return null;
+    if (stored !== undefined) {
+      try {
+        return applyPlan(source, stored);
+      } catch {
+        // A plan that does not fit is planned again and replaced.
+      }
+    }
+    const plan = planAwaits(source, tools.parse, tools.walk);
+    store.write(key, plan);
+    return plan === null ? null : applyPlan(source, plan);
   };
+}
+
+/**
+ * 64 bits of `text` and its length as hex: FNV-1a over the even and the odd UTF-16 units, each
+ * finished with murmur3's mix. Not cryptographic; it tells apart the sources one machine loads,
+ * and a stored plan is checked against the source it is applied to.
+ */
+export function contentHash(text: string): string {
+  let even = 0x811c9dc5 | 0;
+  let odd = 0x9747b28c | 0;
+  const length = text.length;
+  let index = 0;
+  for (; index + 1 < length; index += 2) {
+    even = Math.imul(even ^ text.charCodeAt(index), 0x01000193);
+    odd = Math.imul(odd ^ text.charCodeAt(index + 1), 0x5bd1e995);
+  }
+  if (index < length) even = Math.imul(even ^ text.charCodeAt(index), 0x01000193);
+  const finish = (lane: number): string => {
+    let h = lane ^ length;
+    h = Math.imul(h ^ (h >>> 16), 0x85ebca6b);
+    h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
+    return ((h ^ (h >>> 16)) >>> 0).toString(16).padStart(8, "0");
+  };
+  return `${finish(even)}${finish(odd)}${length.toString(16)}`;
 }

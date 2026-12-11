@@ -8,6 +8,7 @@ import { syncKernelFs } from "../../module-loader/src/kernel-fs.ts";
 import { parseEsm } from "../../module-loader/src/transform/lexers.ts";
 
 import { scriptAwaitRewriter } from "./async-context.ts";
+import { guestAwaitStore } from "./await-store.ts";
 import { RequireEsm } from "./require-esm.ts";
 import type { RequireEsmHost } from "./require-esm.ts";
 import { isCallable } from "./builtins.ts";
@@ -168,7 +169,7 @@ export function installEsm(rt: Runtime): NodeEsm {
       loader.importModule(String(specifier), parent ?? evalParent(), options);
 
   Object.defineProperty(globalThis, DYNAMIC_IMPORT_HOOK, { value: dynamicImport(undefined), configurable: true, writable: true });
-  const awaits = scriptAwaitRewriter((id) => requireBuiltin(rt, id));
+  const awaits = scriptAwaitRewriter((id) => requireBuiltin(rt, id), guestAwaitStore(rt.kernel.sys));
   const createRequire = (Module as unknown as { createRequire: (filename: string) => ((id: string) => unknown) & { resolve: (id: string) => string } }).createRequire;
   const { readFileSync } = Object(requireBuiltin(rt, "fs")) as { readFileSync: (path: string, encoding: string) => string };
   const acornParse = Reflect.get(Object(requireBuiltin(rt, "internal/deps/acorn/acorn/dist/acorn")), "parse") as (source: string, options: object) => never;
