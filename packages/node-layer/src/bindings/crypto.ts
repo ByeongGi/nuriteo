@@ -1,7 +1,7 @@
 // internalBinding('crypto'), first slice: digests, HMAC, CSPRNG, and timingSafeEqual, as
-// src/crypto/crypto_{hash,hmac,random,timing,util}.cc expose them. Digests run synchronously in
+// src/crypto/crypto_{hash,hmac,random,timing,util}.cc expose them, and secret keys (webcrypto.ts). Digests run synchronously in
 // node-native.wasm (native/crypto.zig); random bytes come from the kernel's getrandom. TLS contexts
-// are the fetch bridge's (tls-wrap.ts). Ciphers, signatures, KDFs, and keys are members this object
+// are the fetch bridge's (tls-wrap.ts). Ciphers, signatures, KDFs, and asymmetric keys are members this object
 // leaves out, so they stay typed stubs.
 import { ENCODINGS } from "../generated/node-data.ts";
 import { Native, NativeBuffer } from "../native.ts";
@@ -11,6 +11,7 @@ import { requireBuiltin } from "../runtime.ts";
 import { bytesOf, decodeBytes, encodeString } from "./buffer.ts";
 import { codedError } from "./errors.ts";
 import { tlsCryptoMembers } from "./tls-wrap.ts";
+import { secretKeyMembers } from "./webcrypto.ts";
 
 type Encoding = (typeof ENCODINGS)[number];
 
@@ -287,9 +288,37 @@ export function cryptoBinding(rt: Runtime, module: WebAssembly.Module): BindingO
     }
   }
 
+  const digestOf = (algorithm: string, data: Uint8Array, length: number | undefined): Uint8Array => {
+    const digest = lookup(algorithm, -1, undefined);
+    if (digest === undefined || digest === null) throw new Error(`Digest method ${algorithm} is not supported`);
+    const handle = newHandle(digest);
+    try {
+      update(handle, data);
+      return final(handle, outputLength(digest, length));
+    } finally {
+      wasm.hash_free(handle);
+    }
+  };
+  const secretKeys = secretKeyMembers(rt, {
+    fillRandom,
+    digest: digestOf,
+    hmac: (algorithm, key, data) => {
+      const mac = new Hmac();
+      mac.init(algorithm, key);
+      mac.update(data, undefined);
+      return mac.digest() as Uint8Array;
+    },
+    bytes: (source) => {
+      check(isBufferSource(source), "data must be an ArrayBuffer or ArrayBufferView");
+      return sourceBytes(source);
+    },
+    toBuffer
+  });
+
   return {
     ...CRYPTO_BINDING_CONSTANTS,
     ...tlsCryptoMembers(),
+    ...secretKeys,
     Hash,
     Hmac,
     RandomBytesJob,

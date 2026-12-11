@@ -614,5 +614,47 @@ export default function () { return 'default ' + count; }
       "node_modules/dual/cjs.cjs": "exports.kind = 'cjs';"
     }
   },
+  {
+    name: "webcrypto-secret-keys",
+    main: "main.js",
+    files: {
+      "main.js": `
+const crypto = require('crypto');
+const { subtle } = crypto.webcrypto;
+const hex = (buffer) => Buffer.from(buffer).toString('hex');
+(async () => {
+  const raw = Buffer.from('000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f', 'hex');
+  const iv = Buffer.from('cafebabefacedbaddecaf888', 'hex');
+  const gcm = await subtle.importKey('raw', raw, 'AES-GCM', true, ['encrypt', 'decrypt']);
+  const sealed = await subtle.encrypt({ name: 'AES-GCM', iv, additionalData: Buffer.from('aad') }, gcm, Buffer.from('server action args'));
+  console.log('gcm', hex(sealed));
+  console.log('gcm open', Buffer.from(await subtle.decrypt({ name: 'AES-GCM', iv, additionalData: Buffer.from('aad') }, gcm, sealed)).toString());
+  const tampered = new Uint8Array(sealed.slice(0)); tampered[0] ^= 1;
+  await subtle.decrypt({ name: 'AES-GCM', iv, additionalData: Buffer.from('aad') }, gcm, tampered).catch((error) => console.log('tampered', error.name));
+  const cbc = await subtle.importKey('raw', raw.subarray(0, 16), 'AES-CBC', false, ['encrypt', 'decrypt']);
+  const cbcSealed = await subtle.encrypt({ name: 'AES-CBC', iv: raw.subarray(0, 16) }, cbc, Buffer.from('sixteen byte msg plus more'));
+  console.log('cbc', hex(cbcSealed), Buffer.from(await subtle.decrypt({ name: 'AES-CBC', iv: raw.subarray(0, 16) }, cbc, cbcSealed)).toString());
+  const ctr = await subtle.importKey('raw', raw.subarray(0, 24), 'AES-CTR', false, ['encrypt']);
+  console.log('ctr', hex(await subtle.encrypt({ name: 'AES-CTR', counter: raw.subarray(0, 16), length: 64 }, ctr, Buffer.from('counter mode'))));
+  const generated = await subtle.generateKey({ name: 'AES-GCM', length: 256 }, true, ['encrypt', 'decrypt']);
+  const exported = await subtle.exportKey('raw', generated);
+  console.log('generated', exported.byteLength, generated.algorithm.name, generated.algorithm.length, generated.extractable, generated.usages.join());
+  const jwk = await subtle.exportKey('jwk', gcm);
+  console.log('jwk', jwk.kty, jwk.k, jwk.alg);
+  const back = await subtle.importKey('jwk', jwk, 'AES-GCM', true, ['decrypt']);
+  console.log('jwk round trip', Buffer.from(await subtle.decrypt({ name: 'AES-GCM', iv, additionalData: Buffer.from('aad') }, back, sealed)).toString());
+  console.log('digest', hex(await subtle.digest('SHA-256', Buffer.from('abc'))), hex(await subtle.digest('SHA-512', new Uint8Array(0))).slice(0, 16));
+  const mac = await subtle.importKey('raw', raw, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']);
+  const signature = await subtle.sign('HMAC', mac, Buffer.from('payload'));
+  console.log('hmac', hex(signature), await subtle.verify('HMAC', mac, signature, Buffer.from('payload')), await subtle.verify('HMAC', mac, signature, Buffer.from('other')));
+  const secret = crypto.createSecretKey(raw);
+  console.log('secret', secret.type, secret.symmetricKeySize, secret.export().equals(raw), secret.equals(crypto.createSecretKey(raw)), secret.export({ format: 'jwk' }).kty);
+  console.log('keygen', crypto.generateKeySync('aes', { length: 128 }).symmetricKeySize);
+  crypto.generateKey('hmac', { length: 64 }, (error, key) => console.log('keygen async', error, key.symmetricKeySize));
+  console.log('uuid', /^[0-9a-f-]{36}$/.test(crypto.randomUUID()), crypto.getRandomValues(new Uint8Array(4)).length);
+})();
+`
+    }
+  },
   ...NATIVE_SCENARIOS
 ];
