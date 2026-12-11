@@ -3,6 +3,7 @@ import type { NextRequest } from "next/server";
 
 import { previewOriginConfiguration, previewSigningKey } from "#src/lib/preview/config.ts";
 import { verifySignedPreviewBinding } from "#src/lib/preview/signed-binding.ts";
+import { KERNEL_RUNTIME_ROOT, kernelRuntimeHeaders } from "#src/runtime/kernel/kernel-runtime-assets.ts";
 import { parsePreviewHost } from "#src/runtime/preview-origin-contract.ts";
 
 const PREVIEW_ASSET_PREFIX = "/runtime-preview/";
@@ -65,7 +66,17 @@ function applicationRequestResponse(request: NextRequest): NextResponse {
     "x-nuriteo-request-path",
     `${request.nextUrl.pathname}${request.nextUrl.search}`
   );
-  return applicationResponse(NextResponse.next({ request: { headers: requestHeaders } }));
+  const response = applicationResponse(NextResponse.next({ request: { headers: requestHeaders } }));
+  if (request.nextUrl.pathname.startsWith(`${KERNEL_RUNTIME_ROOT}/`)) {
+    for (const [name, value] of Object.entries(kernelRuntimeHeaders(request.nextUrl.pathname, applicationOrigin(request)) ?? {})) response.headers.set(name, value);
+  }
+  return response;
+}
+
+/** The origin the browser sees, which a process worker's CSP names; a proxy may change the Host header. */
+function applicationOrigin(request: NextRequest): string {
+  const external = process.env.NURITEO_EXTERNAL_URL;
+  return external !== undefined && URL.canParse(external) ? new URL(external).origin : request.nextUrl.origin;
 }
 
 function previewResponse(response: NextResponse): NextResponse {

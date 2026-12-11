@@ -1,0 +1,455 @@
+/**
+ * The Studio's virtual kernel for one open project: it boots the kernel with the project's files
+ * persisted in this browser's OPFS, keeps the kernel's /workspace and the Studio workspace in step
+ * (workspace-sync.ts), and owns the interactive shells behind the terminal tabs.
+ *
+ * Not a security boundary: guest processes run as workers on the app's own origin (see the note
+ * at the flag, studio-kernel-terminal.tsx).
+ */
+import { KernelWorkbench, WorkbenchError } from "@nuriteo/browser-host/kernel";
+import type { KernelTerminal, TerminalSize, WaitStatus, WorkbenchAssets, WorkbenchFailure } from "@nuriteo/browser-host/kernel";
+
+import type { RuntimeTerminalFileChange, RuntimeWorkspacePort } from "#src/runtime/runtime-adapter.ts";
+import { KERNEL_RUNTIME_FILES, KERNEL_RUNTIME_MANIFEST, KERNEL_RUNTIME_ROOT, parseKernelRuntimeManifest } from "#src/runtime/kernel/kernel-runtime-assets.ts";
+import { asText, decodeBaseline, digest, encodeBaseline, isKernelOnlyName, isSyncedPath, reconcile } from "#src/runtime/kernel/workspace-sync.ts";
+
+export const KERNEL_WORKSPACE = "/workspace";
+const BASELINE_PATH = "/home/user/.local/state/nuriteo/studio-baseline.json";
+const SHELL_ENV = ["PATH=/usr/local/bin:/usr/bin:/bin", "HOME=/home/user", "TERM=xterm-256color", "LANG=C.UTF-8"] as const;
+/** Output kept for a terminal tab while it is not on screen. */
+const SCROLLBACK_BYTES = 1 << 20;
+const WORKSPACE_POLL_MS = 250;
+const KERNEL_SETTLE_MS = 120;
+/** The workspace keeps files up to 1 MiB (runtime-workspace.ts). */
+const MAX_SYNCED_BYTES = 1024 * 1024;
+
+export type StudioKernelFailure = WorkbenchFailure | { readonly kind: "unavailable" };
+
+export type StudioKernelState =
+  | { readonly status: "starting" }
+  | { readonly status: "ready"; readonly notices: readonly StudioKernelNotice[] }
+  | { readonly status: "failed"; readonly failure: StudioKernelFailure };
+
+export type StudioKernelNotice =
+  | { readonly kind: "conflict"; readonly paths: readonly string[] }
+  | { readonly kind: "not-synced"; readonly paths: readonly string[] };
+
+export type StudioKernelStorage = "persistent" | "memory";
+
+type WorkspacePort = Pick<RuntimeWorkspacePort, "createText" | "currentRevision" | "deletePath" | "exportBundleFiles" | "getState" | "writeText">;
+
+export type StudioKernelOptions = {
+  /** Names the project's OPFS store and Web Lock. */
+  readonly projectKey: string;
+  readonly workspace: () => WorkspacePort | undefined;
+  /** Files a terminal process changed, already applied to the workspace. */
+  readonly onWorkspaceChanged: (changes: readonly RuntimeTerminalFileChange[]) => void;
+};
+
+/** One terminal tab's shell, kept running while the tab is hidden. */
+export class StudioTerminal {
+  readonly exited: Promise<WaitStatus>;
+  readonly #terminal: KernelTerminal;
+  readonly #history: Uint8Array[] = [];
+  readonly #listeners = new Set<(bytes: Uint8Array) => void>();
+  #historyBytes = 0;
+
+  constructor(terminal: KernelTerminal) {
+    this.#terminal = terminal;
+    this.exited = terminal.exited;
+    terminal.onOutput((bytes) => {
+      this.#history.push(bytes);
+      this.#historyBytes += bytes.byteLength;
+      while (this.#historyBytes > SCROLLBACK_BYTES && this.#history.length > 1) this.#historyBytes -= this.#history.shift()?.byteLength ?? 0;
+      for (const listener of this.#listeners) listener(bytes);
+    });
+  }
+
+  /** Whether the shell printed anything; one that exits 127 without printing never started. */
+  get printed(): boolean {
+    return this.#history.length > 0;
+  }
+
+  /** Replays what the tab printed so far, then streams; returns the function that detaches. */
+  attach(listener: (bytes: Uint8Array) => void): () => void {
+    for (const bytes of this.#history) listener(bytes);
+    this.#listeners.add(listener);
+    return () => this.#listeners.delete(listener);
+  }
+
+  input(data: string): void {
+    this.#terminal.input(data);
+  }
+
+  resize(size: TerminalSize): void {
+    this.#terminal.resize(size);
+  }
+
+  close(): Promise<void> {
+    return this.#terminal.close();
+  }
+}
+
+async function loadAssets(projectKey: string): Promise<WorkbenchAssets> {
+  const response = await fetch(KERNEL_RUNTIME_MANIFEST, { cache: "no-store", credentials: "same-origin" });
+  const manifest = response.ok ? parseKernelRuntimeManifest(await response.json()) : null;
+  if (manifest === null) throw new WorkbenchError({ kind: "assets", message: "the kernel runtime manifest is missing" });
+  const base = new URL(`${KERNEL_RUNTIME_ROOT}/${manifest.revision}/`, location.origin);
+  const url = (file: string) => new URL(file, base).href;
+  const processWorker = new URL(KERNEL_RUNTIME_FILES.processWorker, base);
+  // The module service worker's scope is this URL; the query keeps one project's guests off another tab's files.
+  processWorker.searchParams.set("project", projectKey);
+  return {
+    kernelWorker: url(KERNEL_RUNTIME_FILES.kernelWorker),
+    kernelWasm: url(KERNEL_RUNTIME_FILES.kernelWasm),
+    processWorker: processWorker.href,
+    nodeLib: url(KERNEL_RUNTIME_FILES.nodeLib),
+    nodeNative: url(KERNEL_RUNTIME_FILES.nodeNative),
+    moduleHelper: url(KERNEL_RUNTIME_FILES.moduleHelper),
+    moduleServiceWorker: url(KERNEL_RUNTIME_FILES.moduleServiceWorker),
+    programs: manifest.programs
+  };
+}
+
+function asFailure(error: unknown): StudioKernelFailure {
+  if (error instanceof WorkbenchError) return error.failure;
+  return { kind: "crashed", message: error instanceof Error ? error.message : String(error) };
+}
+
+function parentOf(path: string): string {
+  const slash = path.lastIndexOf("/");
+  return slash === -1 ? KERNEL_WORKSPACE : `${KERNEL_WORKSPACE}/${path.slice(0, slash)}`;
+}
+
+export class StudioKernel {
+  readonly #options: StudioKernelOptions;
+  readonly #listeners = new Set<() => void>();
+  readonly #terminals = new Map<number, Promise<StudioTerminal>>();
+  #state: StudioKernelState = { status: "starting" };
+  #workbench: KernelWorkbench | undefined;
+  #generation = 0;
+  #stops: (() => void | Promise<void>)[] = [];
+  /** Content both sides hold, by workspace path. */
+  #agreed = new Map<string, string>();
+  /** Kernel files the workspace cannot hold (binary or too large); not offered again. */
+  #kernelOnly = new Set<string>();
+  /** Every sync step runs here, one at a time: the one writer between workspace and kernel. */
+  #queue: Promise<void> = Promise.resolve();
+  #revision = -1;
+  #pending = new Set<string>();
+  #settle: ReturnType<typeof setTimeout> | undefined;
+  #watchingPackages = false;
+
+  constructor(options: StudioKernelOptions) {
+    this.#options = options;
+  }
+
+  readonly subscribe = (listener: () => void): (() => void) => {
+    this.#listeners.add(listener);
+    return () => this.#listeners.delete(listener);
+  };
+
+  readonly getState = (): StudioKernelState => this.#state;
+
+  /** The booted workbench, for measurements and test fixtures. */
+  get workbench(): KernelWorkbench | undefined {
+    return this.#workbench;
+  }
+
+  async start(storage: StudioKernelStorage = "persistent"): Promise<void> {
+    const generation = ++this.#generation;
+    this.#set({ status: "starting" });
+    try {
+      const assets = await loadAssets(this.#options.projectKey);
+      const workbench = await KernelWorkbench.open({
+        assets,
+        storage: storage === "persistent" ? { kind: "opfs", project: this.#options.projectKey } : { kind: "memory" }
+      });
+      if (generation !== this.#generation) {
+        await workbench.close();
+        return;
+      }
+      this.#workbench = workbench;
+      void workbench.died.then((message) => {
+        if (generation === this.#generation) this.#fail({ kind: "crashed", message });
+      });
+      await this.#workbench.makeDirectory(KERNEL_WORKSPACE);
+      const notices = await this.#reconcileOnOpen(workbench);
+      this.#stops.push(await workbench.watchTree(KERNEL_WORKSPACE, isKernelOnlyName, (path) => this.#kernelChanged(path)));
+      await this.#watchPackages(workbench);
+      const poll = setInterval(() => this.#workspaceMaybeChanged(), WORKSPACE_POLL_MS);
+      this.#stops.push(() => clearInterval(poll));
+      if (generation === this.#generation) this.#set({ status: "ready", notices });
+    } catch (error) {
+      if (generation !== this.#generation) return;
+      this.#fail(asFailure(error));
+    }
+  }
+
+  /** Starts over after a failure, with a fresh kernel; `memory` keeps nothing past the page. */
+  async restart(storage: StudioKernelStorage = "persistent"): Promise<void> {
+    await this.#teardown();
+    await this.start(storage);
+  }
+
+  /** The shell behind terminal tab `id`, started at `size` the first time. */
+  terminal(id: number, size: TerminalSize): Promise<StudioTerminal> {
+    const existing = this.#terminals.get(id);
+    if (existing !== undefined) return existing;
+    const workbench = this.#workbench;
+    if (workbench === undefined || this.#state.status !== "ready") return Promise.reject(new Error("the kernel is not ready"));
+    const opened = workbench.openTerminal({ ...size, cwd: KERNEL_WORKSPACE, env: SHELL_ENV }).then((terminal) => new StudioTerminal(terminal));
+    this.#terminals.set(id, opened);
+    opened.catch(() => this.#terminals.delete(id));
+    return opened;
+  }
+
+  /** Hangs up tab `id`'s shell; the next `terminal(id)` starts a new one. */
+  async closeTerminal(id: number): Promise<void> {
+    const terminal = this.#terminals.get(id);
+    this.#terminals.delete(id);
+    await (await terminal?.catch(() => undefined))?.close();
+  }
+
+  /** Copies workspace changes into the kernel now, as a shell command is about to read them. */
+  async flushWorkspace(): Promise<void> {
+    this.#workspaceMaybeChanged();
+    await this.#queue;
+  }
+
+  /** The server now holds what the workspace holds: that content is the next open's baseline. */
+  noteSaved(): void {
+    const workbench = this.#workbench;
+    const workspace = this.#options.workspace();
+    if (workbench === undefined || workspace === undefined) return;
+    this.#enqueue(async () => {
+      const baseline = new Map<string, string>();
+      for (const file of workspace.exportBundleFiles()) if (isSyncedPath(file.path)) baseline.set(file.path, await digest(file.bytes));
+      await workbench.writeFile(BASELINE_PATH, encodeBaseline(baseline));
+    });
+  }
+
+  async dispose(): Promise<void> {
+    this.#generation += 1;
+    await this.#teardown();
+    this.#listeners.clear();
+  }
+
+  async #teardown(): Promise<void> {
+    clearTimeout(this.#settle);
+    for (const stop of this.#stops.splice(0)) await stop();
+    const terminals = [...this.#terminals.values()];
+    this.#terminals.clear();
+    await this.#queue;
+    await Promise.all(terminals.map(async (terminal) => (await terminal.catch(() => undefined))?.close()));
+    const workbench = this.#workbench;
+    this.#workbench = undefined;
+    await workbench?.close();
+    this.#agreed = new Map();
+    this.#kernelOnly = new Set();
+    this.#revision = -1;
+    this.#watchingPackages = false;
+  }
+
+  #set(state: StudioKernelState): void {
+    this.#state = state;
+    for (const listener of this.#listeners) listener();
+  }
+
+  #fail(failure: StudioKernelFailure): void {
+    this.#set({ status: "failed", failure });
+  }
+
+  #notify(notice: StudioKernelNotice): void {
+    if (this.#state.status !== "ready" || notice.paths.length === 0) return;
+    this.#set({ status: "ready", notices: [...this.#state.notices.filter((existing) => existing.kind !== notice.kind), notice] });
+  }
+
+  #enqueue(step: () => Promise<void>): Promise<void> {
+    const next = this.#queue.then(step);
+    this.#queue = next.catch(() => undefined);
+    return next;
+  }
+
+  async #reconcileOnOpen(workbench: KernelWorkbench): Promise<StudioKernelNotice[]> {
+    const workspace = this.#options.workspace();
+    if (workspace === undefined) return [];
+    this.#revision = workspace.currentRevision();
+    const workspaceBytes = new Map(workspace.exportBundleFiles().filter((file) => isSyncedPath(file.path)).map((file) => [file.path, file.bytes]));
+    const workspaceDigests = new Map<string, string>();
+    for (const [path, bytes] of workspaceBytes) workspaceDigests.set(path, await digest(bytes));
+    const kernelDigests = new Map<string, string>();
+    const kernelBytes = new Map<string, Uint8Array>();
+    for (const entry of await workbench.listTree(KERNEL_WORKSPACE, isKernelOnlyName)) {
+      if (entry.kind !== "file") continue;
+      const bytes = await workbench.readFile(`${KERNEL_WORKSPACE}/${entry.path}`);
+      if (bytes === null) continue;
+      kernelBytes.set(entry.path, bytes);
+      kernelDigests.set(entry.path, await digest(bytes));
+    }
+    const baseline = decodeBaseline(await workbench.readFile(BASELINE_PATH));
+    const actions = reconcile(baseline, workspaceDigests, kernelDigests);
+    const changes: RuntimeTerminalFileChange[] = [];
+    const notSynced: string[] = [];
+    this.#agreed = new Map([...workspaceDigests].filter(([path, sum]) => kernelDigests.get(path) === sum));
+    for (const action of actions) {
+      const target = `${KERNEL_WORKSPACE}/${action.path}`;
+      switch (action.kind) {
+        case "to-kernel":
+          await workbench.writeFile(target, workspaceBytes.get(action.path) ?? new Uint8Array());
+          this.#agreed.set(action.path, workspaceDigests.get(action.path) ?? "");
+          break;
+        case "delete-in-kernel":
+          await workbench.remove(target);
+          break;
+        case "to-workspace": {
+          const change = this.#toWorkspace(workspace, action.path, kernelBytes.get(action.path) ?? new Uint8Array());
+          if (change === null) notSynced.push(action.path);
+          else {
+            changes.push(change);
+            this.#agreed.set(action.path, kernelDigests.get(action.path) ?? "");
+          }
+          break;
+        }
+        case "delete-in-workspace":
+          changes.push(...this.#deleteInWorkspace(workspace, action.path));
+          break;
+      }
+    }
+    await workbench.writeFile(BASELINE_PATH, encodeBaseline(workspaceDigests));
+    this.#revision = workspace.currentRevision();
+    if (changes.length > 0) this.#options.onWorkspaceChanged(changes);
+    const conflicts = actions.filter((action) => action.conflict).map((action) => action.path);
+    return [
+      ...(conflicts.length > 0 ? [{ kind: "conflict" as const, paths: conflicts }] : []),
+      ...(notSynced.length > 0 ? [{ kind: "not-synced" as const, paths: notSynced }] : [])
+    ];
+  }
+
+  /** Writes kernel bytes into the workspace; null when the workspace cannot hold them. */
+  #toWorkspace(workspace: WorkspacePort, path: string, bytes: Uint8Array): RuntimeTerminalFileChange | null {
+    const text = bytes.byteLength <= MAX_SYNCED_BYTES ? asText(bytes) : null;
+    if (text === null) {
+      this.#kernelOnly.add(path);
+      return null;
+    }
+    try {
+      if (workspace.getState().files.some((file) => file.path === path)) {
+        workspace.writeText(path, text);
+        return { kind: "content", path };
+      }
+      workspace.createText(path, text);
+      return { kind: "create", path };
+    } catch {
+      this.#kernelOnly.add(path);
+      return null;
+    }
+  }
+
+  /** Removes `path` and anything the workspace has under it. */
+  #deleteInWorkspace(workspace: WorkspacePort, path: string): RuntimeTerminalFileChange[] {
+    const changes: RuntimeTerminalFileChange[] = [];
+    const state = workspace.getState();
+    for (const file of state.files) {
+      if (file.path !== path && !file.path.startsWith(`${path}/`)) continue;
+      try {
+        workspace.deletePath(file.path);
+        changes.push({ kind: "delete", path: file.path });
+      } catch {
+        // Already gone, or the workspace refused; the next change to the path tries again.
+      }
+    }
+    if (workspace.getState().directories.includes(path)) {
+      try {
+        workspace.deletePath(path);
+      } catch {
+        // An empty directory left behind is harmless.
+      }
+    }
+    for (const agreed of [...this.#agreed.keys()]) if (agreed === path || agreed.startsWith(`${path}/`)) this.#agreed.delete(agreed);
+    this.#kernelOnly.delete(path);
+    return changes;
+  }
+
+  #workspaceMaybeChanged(): void {
+    const workspace = this.#options.workspace();
+    const workbench = this.#workbench;
+    if (workspace === undefined || workbench === undefined || workspace.currentRevision() === this.#revision) return;
+    this.#revision = workspace.currentRevision();
+    void this.#enqueue(async () => {
+      const present = new Set<string>();
+      for (const file of workspace.exportBundleFiles()) {
+        if (!isSyncedPath(file.path)) continue;
+        present.add(file.path);
+        const sum = await digest(file.bytes);
+        if (this.#agreed.get(file.path) === sum) continue;
+        await workbench.writeFile(`${KERNEL_WORKSPACE}/${file.path}`, file.bytes);
+        this.#agreed.set(file.path, sum);
+        workbench.invalidateModules({ kind: "entries", path: parentOf(file.path) });
+        workbench.invalidateModules({ kind: "content", path: `${KERNEL_WORKSPACE}/${file.path}` });
+      }
+      for (const path of [...this.#agreed.keys()]) {
+        if (present.has(path)) continue;
+        await workbench.remove(`${KERNEL_WORKSPACE}/${path}`);
+        this.#agreed.delete(path);
+        workbench.invalidateModules({ kind: "entries", path: parentOf(path) });
+      }
+    }).catch(() => undefined);
+  }
+
+  #kernelChanged(path: string): void {
+    if (path === "node_modules") void this.#watchPackages(this.#workbench);
+    this.#pending.add(path);
+    clearTimeout(this.#settle);
+    // A build writes many files in a burst; take them in one pass once it pauses.
+    this.#settle = setTimeout(() => {
+      const paths = [...this.#pending].sort();
+      this.#pending.clear();
+      void this.#enqueue(() => this.#pullFromKernel(paths)).catch(() => undefined);
+    }, KERNEL_SETTLE_MS);
+  }
+
+  async #pullFromKernel(paths: readonly string[]): Promise<void> {
+    const workspace = this.#options.workspace();
+    const workbench = this.#workbench;
+    if (workspace === undefined || workbench === undefined) return;
+    const changes: RuntimeTerminalFileChange[] = [];
+    const notSynced: string[] = [];
+    const visit = async (path: string): Promise<void> => {
+      if (!isSyncedPath(path)) return;
+      const absolute = `${KERNEL_WORKSPACE}/${path}`;
+      workbench.invalidateModules({ kind: "entries", path: parentOf(path) });
+      workbench.invalidateModules({ kind: "content", path: absolute });
+      const bytes = await workbench.readFile(absolute);
+      if (bytes === null) {
+        const inside = await workbench.listTree(absolute, isKernelOnlyName).catch(() => null);
+        if (inside === null) changes.push(...this.#deleteInWorkspace(workspace, path));
+        else for (const entry of inside) if (entry.kind === "file") await visit(`${path}/${entry.path}`);
+        return;
+      }
+      const sum = await digest(bytes);
+      if (this.#agreed.get(path) === sum || this.#kernelOnly.has(path)) return;
+      const change = this.#toWorkspace(workspace, path, bytes);
+      if (change === null) notSynced.push(path);
+      else {
+        this.#agreed.set(path, sum);
+        changes.push(change);
+      }
+    };
+    for (const path of paths) await visit(path);
+    this.#revision = workspace.currentRevision();
+    if (changes.length > 0) this.#options.onWorkspaceChanged(changes);
+    if (notSynced.length > 0) this.#notify({ kind: "not-synced", paths: notSynced });
+  }
+
+  /** Installs change node_modules' entries, which the module service's resolver caches; watched once it exists. */
+  async #watchPackages(workbench: KernelWorkbench | undefined): Promise<void> {
+    if (workbench === undefined || this.#watchingPackages) return;
+    const modules = `${KERNEL_WORKSPACE}/node_modules`;
+    this.#watchingPackages = true;
+    const stop = await workbench.watchEntries(modules, () => workbench.invalidateModules({ kind: "entries", path: modules })).catch(() => undefined);
+    if (stop === undefined) this.#watchingPackages = false;
+    else this.#stops.push(stop);
+    workbench.invalidateModules({ kind: "entries", path: modules });
+  }
+}

@@ -208,10 +208,10 @@ export class KernelWorkbench {
     }
   }
 
-  /** Writes the whole file, creating missing parent directories. */
-  async writeFile(path: string, bytes: Uint8Array): Promise<void> {
+  /** Writes the whole file, creating missing parent directories; `mode` applies to a new file. */
+  async writeFile(path: string, bytes: Uint8Array, mode = 0o644): Promise<void> {
     await this.makeDirectory(path.slice(0, path.lastIndexOf("/")));
-    const fd = await this.#sys.openat(AT.AT_FDCWD, path, O.O_CREAT | O.O_WRONLY | O.O_TRUNC | O.O_CLOEXEC, 0o644);
+    const fd = await this.#sys.openat(AT.AT_FDCWD, path, O.O_CREAT | O.O_WRONLY | O.O_TRUNC | O.O_CLOEXEC, mode);
     try {
       for (let done = 0; done < bytes.byteLength; ) done += await this.#sys.write(fd, bytes.subarray(done));
     } finally {
@@ -247,6 +247,11 @@ export class KernelWorkbench {
     }
     for (const name of await this.#names(path)) await this.remove(`${path}/${name}`);
     await this.#sys.unlinkat(AT.AT_FDCWD, path, AT.AT_REMOVEDIR);
+  }
+
+  async symlink(target: string, path: string): Promise<void> {
+    await this.makeDirectory(path.slice(0, path.lastIndexOf("/")));
+    await this.#sys.symlinkat(target, AT.AT_FDCWD, path);
   }
 
   async rename(from: string, to: string): Promise<void> {
@@ -321,9 +326,8 @@ export class KernelWorkbench {
     };
   }
 
-  /** Watches one directory's entries, as `node_modules` is watched so the module service sees installs. */
-  async watchEntries(path: string, onChange: () => void): Promise<() => Promise<void>> {
-    await this.makeDirectory(path);
+  /** Watches one existing directory's entries, as `node_modules` is watched so the module service sees installs. */
+  watchEntries(path: string, onChange: () => void): Promise<() => Promise<void>> {
     return this.#client.watch(path, IN.IN_CREATE | IN.IN_DELETE | IN.IN_MOVED_FROM | IN.IN_MOVED_TO, () => onChange());
   }
 
@@ -344,6 +348,11 @@ export class KernelWorkbench {
 
   async sync(): Promise<void> {
     await this.#client.sync();
+  }
+
+  /** Fault injection: the kernel panics as a bug would make it. */
+  injectPanic(): void {
+    this.#client.injectPanic();
   }
 
   /** Commits `/`, stops the kernel and its workers; terminals hang up with it. */

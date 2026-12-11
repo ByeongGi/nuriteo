@@ -57,6 +57,7 @@ await import("./studio/studio-editor-language.test.ts");
 await import("./runtime/runtime-adapter.test.ts");
 await import("./runtime/workspace-start.test.ts");
 await import("./runtime/runtime-assets.test.ts");
+await import("./runtime/kernel-workspace-sync.test.ts");
 await import("./client/server-client.test.ts");
 
 console.log("web tests ok");

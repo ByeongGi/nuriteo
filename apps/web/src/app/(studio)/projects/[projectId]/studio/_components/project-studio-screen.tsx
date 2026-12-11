@@ -13,6 +13,7 @@ import { StudioIcon } from "@/projects/studio/_components/studio-icon.tsx";
 import { studioBarStyles } from "@/projects/studio/_components/studio-ide-styles.ts";
 import { StudioNavigationContext } from "@/projects/studio/_components/studio-navigation.ts";
 import type { PreviewOriginConfiguration } from "@/runtime/preview-origin-contract.ts";
+import type { VirtualKernelConfiguration } from "@/projects/studio/_components/studio-kernel-terminal.tsx";
 
 const barStyles = studioBarStyles();
 const menuLinkClass = "block content-center pl-[2.125rem] text-foreground no-underline";
@@ -40,6 +41,7 @@ interface Props {
   readonly project: Project;
   readonly projectEtag: string;
   readonly runtimeAssetRevision?: string;
+  readonly virtualKernel?: VirtualKernelConfiguration;
   readonly workspaceLabel: string;
   readonly workspaceScope: string;
 }
@@ -57,6 +59,7 @@ export function ProjectStudioScreen(props: Props) {
         projectEtag={etag}
         onProjectCommit={commitProject}
         onProjectReload={reopenProject}
+        {...(props.virtualKernel === undefined ? {} : { virtualKernel: props.virtualKernel })}
         workspaceScope={props.workspaceScope}
       />
     </ProjectStudioFrame>

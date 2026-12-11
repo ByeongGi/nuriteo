@@ -6,31 +6,16 @@ import { Button } from "#src/components/ui/button.tsx";
 import { ProjectTerminalView } from "@/projects/_components/project-terminal-view.tsx";
 import { StudioIcon } from "@/projects/studio/_components/studio-icon.tsx";
 import { StudioIconButton } from "@/projects/studio/_components/studio-icon-button.tsx";
+import { StudioKernelTerminal } from "@/projects/studio/_components/studio-kernel-terminal.tsx";
 import { closeEditorFile, forgetEditorDraft, openEditorFile, renameEditorDraft, renameEditorPath } from "@/projects/studio/_utils/editor-tabs.ts";
 import { MAX_TERMINAL_COMMAND_CHARS, type StudioShellSession } from "@/projects/studio/_utils/studio-shell-session.ts";
+import type { RuntimeAdapter, RuntimeTerminalFileChange } from "#src/runtime/runtime-adapter.ts";
 import { previewModuleRefreshPath } from "#src/runtime/preview-import-version.ts";
 
 const MONACO_ERROR_SEVERITY = 8;
 
 export function bindStudioTerminal(session: StudioShellSession): void {
-  const {
-    adapterRef,
-    editorDraftsRef,
-    editorTabsRef,
-    selectedPath,
-    setEditorDiagnostics,
-    setEditorDrafts,
-    setEditorStatus,
-    setEditorTabs,
-    setError,
-    setHasUnpublishedChanges,
-    setIsEditorSplit,
-    setSelectedPath,
-    setSplitPath,
-    setWorkspace,
-    splitPathRef,
-    terminal
-  } = session;
+  const { adapterRef, setError, terminal } = session;
   async function runCommand(command: string): Promise<void> {
     if (!command) return;
     if (command.length > MAX_TERMINAL_COMMAND_CHARS) {
@@ -46,69 +31,11 @@ export function bindStudioTerminal(session: StudioShellSession): void {
       session.persistSelectedEditorToDraft(adapter);
       const result = await adapter.terminal.run(command, `ide-terminal-${sessionId}`, (chunk) => terminal.append(sessionId, chunk.data));
       const changedFiles = result.changedFiles ?? [];
-      for (const change of changedFiles) {
-        session.hotUpdatePreviews(change.path, change.kind);
-      }
+      hotUpdateChangedFiles(session, changedFiles);
       if (/^(?:npm|pnpm|yarn)\s+(?:install|i|add|update|up)(?:\s|$)/u.test(command.trim()) && result.exitCode === 0) {
         session.hotUpdatePreviews(previewModuleRefreshPath(adapter.workspace.getState().files.map((file) => file.path)));
       }
-      if (changedFiles.length > 0) {
-        const nextWorkspace = adapter.workspace.getState();
-        setWorkspace(nextWorkspace);
-        setHasUnpublishedChanges(true);
-        let nextTabs = editorTabsRef.current;
-        let nextDrafts = editorDraftsRef.current;
-        let nextSplitPath = splitPathRef.current;
-        for (const change of changedFiles) {
-          if (change.kind === "rename" && change.previousPath) {
-            nextTabs = renameEditorPath(nextTabs, change.previousPath, change.path);
-            nextDrafts = renameEditorDraft(nextDrafts, change.previousPath, change.path);
-            if (nextSplitPath === change.previousPath) nextSplitPath = change.path;
-          } else if (change.kind === "delete") {
-            nextTabs = closeEditorFile(nextTabs, change.path);
-            nextDrafts = forgetEditorDraft(nextDrafts, change.path);
-            if (nextSplitPath === change.path) nextSplitPath = undefined;
-          } else if (change.kind === "content") {
-            nextDrafts = forgetEditorDraft(nextDrafts, change.path);
-          }
-        }
-        editorDraftsRef.current = nextDrafts;
-        setEditorDrafts(nextDrafts);
-        if (nextSplitPath !== splitPathRef.current) {
-          setSplitPath(nextSplitPath);
-          if (!nextSplitPath) {
-            setIsEditorSplit(false);
-            session.showSplitText("");
-          }
-        }
-        const selectedRename = changedFiles.find((change) => change.kind === "rename" && change.previousPath === selectedPath);
-        if (selectedRename) {
-          setEditorTabs(nextTabs);
-          setSelectedPath(selectedRename.path);
-          session.showEditorText(adapter.workspace.readText(selectedRename.path));
-          setEditorStatus("터미널에서 파일 이름 변경됨 · 로컬 초안");
-        } else if (selectedPath && changedFiles.some((change) => change.path === selectedPath && change.kind === "content")) {
-          setEditorTabs(nextTabs);
-          session.showEditorText(adapter.workspace.readText(selectedPath));
-          setEditorStatus("터미널 변경 반영됨 · 로컬 초안");
-        } else if (selectedPath && changedFiles.some((change) => change.path === selectedPath && change.kind === "delete")) {
-          const availablePaths = new Set(nextWorkspace.files.filter((file) => file.kind === "text").map((file) => file.path));
-          const fallback = nextTabs.openPaths.at(-1) ?? nextWorkspace.files.find((file) => file.kind === "text")?.path;
-          const nextPath = fallback && availablePaths.has(fallback) ? fallback : undefined;
-          if (nextPath && !nextTabs.openPaths.includes(nextPath)) nextTabs = openEditorFile(nextTabs, nextPath, "preview");
-          setEditorTabs(nextTabs);
-          setSelectedPath(nextPath);
-          session.showEditorText(nextPath ? adapter.workspace.readText(nextPath) : "");
-          setEditorDiagnostics([]);
-          setEditorStatus("터미널에서 파일 삭제됨 · 로컬 초안");
-        } else {
-          setEditorTabs(nextTabs);
-        }
-        const selectedAfter = selectedRename?.path ?? selectedPath;
-        if (nextSplitPath && nextSplitPath !== selectedAfter && changedFiles.some((change) => change.path === nextSplitPath && (change.kind === "content" || change.kind === "rename"))) {
-          session.showSplitText(adapter.workspace.readText(nextSplitPath));
-        }
-      }
+      applyRuntimeFileChanges(session, adapter, changedFiles);
     } catch {
       setError("터미널 명령을 완료하지 못했습니다.");
     }
@@ -124,6 +51,88 @@ export function bindStudioTerminal(session: StudioShellSession): void {
   }
   session.runCommand = runCommand;
   session.stopTerminalProcess = stopTerminalProcess;
+}
+
+export function hotUpdateChangedFiles(session: StudioShellSession, changedFiles: readonly RuntimeTerminalFileChange[]): void {
+  for (const change of changedFiles) {
+    session.hotUpdatePreviews(change.path, change.kind);
+  }
+}
+
+/** Brings the file tree, tabs, drafts and open buffers up to date with files a terminal changed in the workspace. */
+export function applyRuntimeFileChanges(session: StudioShellSession, adapter: RuntimeAdapter, changedFiles: readonly RuntimeTerminalFileChange[]): void {
+  const {
+    editorDraftsRef,
+    editorTabsRef,
+    selectedPath,
+    setEditorDiagnostics,
+    setEditorDrafts,
+    setEditorStatus,
+    setEditorTabs,
+    setHasUnpublishedChanges,
+    setIsEditorSplit,
+    setSelectedPath,
+    setSplitPath,
+    setWorkspace,
+    splitPathRef
+  } = session;
+  if (changedFiles.length > 0) {
+    const nextWorkspace = adapter.workspace.getState();
+    setWorkspace(nextWorkspace);
+    setHasUnpublishedChanges(true);
+    let nextTabs = editorTabsRef.current;
+    let nextDrafts = editorDraftsRef.current;
+    let nextSplitPath = splitPathRef.current;
+    for (const change of changedFiles) {
+      if (change.kind === "rename" && change.previousPath) {
+        nextTabs = renameEditorPath(nextTabs, change.previousPath, change.path);
+        nextDrafts = renameEditorDraft(nextDrafts, change.previousPath, change.path);
+        if (nextSplitPath === change.previousPath) nextSplitPath = change.path;
+      } else if (change.kind === "delete") {
+        nextTabs = closeEditorFile(nextTabs, change.path);
+        nextDrafts = forgetEditorDraft(nextDrafts, change.path);
+        if (nextSplitPath === change.path) nextSplitPath = undefined;
+      } else if (change.kind === "content") {
+        nextDrafts = forgetEditorDraft(nextDrafts, change.path);
+      }
+    }
+    editorDraftsRef.current = nextDrafts;
+    setEditorDrafts(nextDrafts);
+    if (nextSplitPath !== splitPathRef.current) {
+      setSplitPath(nextSplitPath);
+      if (!nextSplitPath) {
+        setIsEditorSplit(false);
+        session.showSplitText("");
+      }
+    }
+    const selectedRename = changedFiles.find((change) => change.kind === "rename" && change.previousPath === selectedPath);
+    if (selectedRename) {
+      setEditorTabs(nextTabs);
+      setSelectedPath(selectedRename.path);
+      session.showEditorText(adapter.workspace.readText(selectedRename.path));
+      setEditorStatus("터미널에서 파일 이름 변경됨 · 로컬 초안");
+    } else if (selectedPath && changedFiles.some((change) => change.path === selectedPath && change.kind === "content")) {
+      setEditorTabs(nextTabs);
+      session.showEditorText(adapter.workspace.readText(selectedPath));
+      setEditorStatus("터미널 변경 반영됨 · 로컬 초안");
+    } else if (selectedPath && changedFiles.some((change) => change.path === selectedPath && change.kind === "delete")) {
+      const availablePaths = new Set(nextWorkspace.files.filter((file) => file.kind === "text").map((file) => file.path));
+      const fallback = nextTabs.openPaths.at(-1) ?? nextWorkspace.files.find((file) => file.kind === "text")?.path;
+      const nextPath = fallback && availablePaths.has(fallback) ? fallback : undefined;
+      if (nextPath && !nextTabs.openPaths.includes(nextPath)) nextTabs = openEditorFile(nextTabs, nextPath, "preview");
+      setEditorTabs(nextTabs);
+      setSelectedPath(nextPath);
+      session.showEditorText(nextPath ? adapter.workspace.readText(nextPath) : "");
+      setEditorDiagnostics([]);
+      setEditorStatus("터미널에서 파일 삭제됨 · 로컬 초안");
+    } else {
+      setEditorTabs(nextTabs);
+    }
+    const selectedAfter = selectedRename?.path ?? selectedPath;
+    if (nextSplitPath && nextSplitPath !== selectedAfter && changedFiles.some((change) => change.path === nextSplitPath && (change.kind === "content" || change.kind === "rename"))) {
+      session.showSplitText(adapter.workspace.readText(nextSplitPath));
+    }
+  }
 }
 
 export function StudioTerminalDock({
@@ -222,7 +231,20 @@ export function StudioTerminalDock({
           {runtime.processes.length === 0 && <p className={css.panelEmpty()}>실행 중인 터미널 프로세스가 없습니다.</p>}
         </div>
       )}
-      {bottomPanel === "terminal" ? (
+      {bottomPanel === "terminal" && session.kernel !== undefined ? (
+        <StudioKernelTerminal
+          key={`kernel-${terminal.activeSession.id}`}
+          beforeCommand={async () => {
+            const adapter = adapterRef.current;
+            if (adapter) session.persistSelectedEditorToDraft(adapter);
+            await session.kernel?.flushWorkspace();
+          }}
+          kernel={session.kernel}
+          sessionId={terminal.activeSession.id}
+          sessionName={terminal.activeSession.name}
+        />
+      ) : null}
+      {bottomPanel === "terminal" && session.virtualKernel === undefined ? (
         <ProjectTerminalView
           key={terminal.activeSession.id}
           output={terminal.activeSession.output}
