@@ -782,6 +782,15 @@ packages/sdk/               비동기 클라이언트 위의 공개 API
 
 통과 기준: 브라우저에서 터미널이 전과 같이 동작한다. `a | b`가 두 워커에서 파이프로 연결되어 동작한다. Ctrl+C가 포그라운드 그룹을 끝낸다. 커널을 강제로 죽이면 걸려 있던 호출이 `EIO`로 끝난다.
 
+#### 제품 연결 (구현, 스위치 뒤)
+
+- **스위치.** `NURITEO_VIRTUAL_KERNEL=1`을 빌드와 실행에 함께 준다. 빌드는 `public/kernel-runtime/<revision>/`을 만들고(`apps/web/tooling/build-kernel-runtime-assets.ts`, `--check`), Studio 페이지가 같은 값을 읽어 터미널을 커널로 바꾼다. 기본은 꺼짐이고, 꺼져 있으면 브라우저가 받는 런타임 자산이 바뀌지 않는다.
+- **조각.** `KernelWorkbench`(`packages/browser-host/src/kernel/workbench.ts`)가 커널 워커, OPFS 저장소, 모듈 서비스, 파일 접근, 재귀 감시, PTY 셸을 묶는다. `StudioKernel`(`apps/web/src/runtime/kernel/studio-kernel.ts`)이 Studio 작업 공간과 커널 `/workspace`를 맞춘다.
+- **파일 동기화.** 서로 다른 두 저장소를 쓰는 쪽은 하나다. 열 때 마지막 서버 기준(`/home/user/.local/state/nuriteo/studio-baseline.json`)으로 세 방향 비교를 하고, 둘 다 바뀐 경로는 커널 쪽을 남기고 알린다. 이후 편집기 쪽은 작업 공간 판 번호를 250 ms마다 보고 커널에 쓰고, Enter 직전에도 비운다. 커널 쪽은 inotify로 받아 120 ms 모은 뒤 작업 공간에 쓴다. `node_modules`와 `.git`은 커널에만 있다. 작업 공간이 담지 못하는 파일(이진, 1 MiB 초과, 파일 256개 또는 8 MiB 초과)은 커널에만 남고 알린다.
+- **서비스 워커.** 모듈 서비스 워커는 프로세스 워커 URL(`...process-worker.js?project=<id>`)을 범위로 등록한다. 앱의 `/` 범위 서비스 워커(미리보기)를 바꾸지 않고, 프로젝트마다 범위가 달라 다른 탭의 게스트에게 파일을 주지 않는다.
+- **안전하지 않다.** 게스트 워커가 앱과 같은 출처에서 돈다. 프로세스 워커의 CSP가 연결을 막지만 OPFS, IndexedDB, Cache Storage, BroadcastChannel, Web Lock은 막지 못한다. 별도 샌드박스 출처가 필요하다.
+- **미리보기 자리.** 커널 포트로 미리보기를 붙이는 일은 `vk/preview`가 한다. 붙일 자리는 `StudioKernel.workbench`(커널 클라이언트)와 Studio의 `startPreview`다.
+
 ### 단계 3. Node 계층을 커널 위로
 
 - Node v24의 `lib/`를 들여오고 부트스트랩을 프로세스 워커에서 돌림

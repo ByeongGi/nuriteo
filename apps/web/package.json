@@ -46,6 +46,7 @@
     "test:gate-project-runtime-browser": "node --experimental-strip-types test/gate-project-runtime-browser.test.ts",
     "test:bundle-boundary": "node test/bundle-boundary.test.ts",
     "test:kernel-terminal-browser": "node --experimental-strip-types test/runtime/kernel-terminal-browser.test.ts",
+    "bench:kernel-terminal": "node --experimental-strip-types test/runtime/kernel-terminal-bench.ts",
     "test:kernel-terminal-off-browser": "node --experimental-strip-types test/runtime/kernel-terminal-off-browser.test.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
