@@ -78,30 +78,43 @@ export class NativeBuffer {
 }
 
 /**
- * One instance of node-native.wasm with its own memory, as one binding uses it. An import the binding
- * does not pass throws when called: the http_parser callbacks in a zlib instance, or the stdio calls
- * libc's exit() keeps for brotli's out-of-memory path, which ends in proc_exit anyway.
+ * One instance of node-native.wasm with its own memory. A runtime makes one and every binding that
+ * needs it shares it (each wasm32 memory reserves about 8 GiB of the renderer's address space,
+ * whatever its size): each keeps its own allocations in the one heap. Imports are looked up when
+ * called, so a binding can provide its own after the instance exists (http_parser's callbacks). An
+ * import nobody provided throws when called: the http_parser callbacks before that binding loads,
+ * or the stdio calls libc's exit() keeps for brotli's out-of-memory path, which ends in proc_exit anyway.
  */
 export class Native {
   readonly exports: NativeExports;
+  readonly #imports: Record<string, Readonly<Record<string, (...args: never[]) => unknown>>> = {};
 
   constructor(module: WebAssembly.Module, imports: NativeImports = {}) {
+    this.provide(imports);
     const linked: Record<string, Record<string, unknown>> = {};
     for (const { module: from, name, kind } of WebAssembly.Module.imports(module)) {
       if (kind !== "function") continue;
-      (linked[from] ??= {})[name] =
-        imports[from]?.[name] ??
-        (from === "wasi_snapshot_preview1" && name === "proc_exit"
+      const missing =
+        from === "wasi_snapshot_preview1" && name === "proc_exit"
           ? (code: number) => {
               throw new Error(`node-native.wasm aborted (${code})`);
             }
           : () => {
-              throw new Error(`node-native.wasm called ${from}.${name}, which this binding does not provide`);
-            });
+              throw new Error(`node-native.wasm called ${from}.${name}, which no binding provides`);
+            };
+      (linked[from] ??= {})[name] = (...args: never[]): unknown => (this.#imports[from]?.[name] ?? missing)(...args);
     }
     const instance = new WebAssembly.Instance(module, linked as WebAssembly.Imports);
     this.exports = instance.exports as unknown as NativeExports;
     this.exports._initialize();
+  }
+
+  /** Adds the functions of import modules no one provided yet; a module is provided once. */
+  provide(imports: NativeImports): void {
+    for (const [from, functions] of Object.entries(imports)) {
+      if (this.#imports[from] !== undefined) throw new Error(`node-native.wasm's ${from} imports are already provided`);
+      this.#imports[from] = functions;
+    }
   }
 
   alloc(size: number): number {

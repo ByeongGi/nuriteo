@@ -2,7 +2,8 @@
 // compression.c holds the per-library contexts. An async write runs as its own loop task, which is
 // where libuv's threadpool completion would run it.
 import { ZLIB_CONSTANTS } from "../generated/node-data.ts";
-import { Native, NativeBuffer } from "../native.ts";
+import { NativeBuffer } from "../native.ts";
+import type { Native } from "../native.ts";
 import type { BindingObject } from "../registry.ts";
 import type { Runtime } from "../runtime.ts";
 import { bytesOf, encodeString } from "./buffer.ts";
@@ -44,8 +45,7 @@ type PendingWrite = { readonly flush: number; readonly input: ArrayBufferView | 
 /** What a collected handle still owns in wasm memory. */
 type Owned = { readonly ctx: number; readonly input: NativeBuffer; readonly output: NativeBuffer };
 
-export function zlibBinding(rt: Runtime, module: WebAssembly.Module): BindingObject {
-  const native = new Native(module);
+export function zlibBinding(rt: Runtime, native: Native): BindingObject {
   const { exports: wasm } = native;
   const errorSlot = native.alloc(12);
   const scratch = new NativeBuffer(native);

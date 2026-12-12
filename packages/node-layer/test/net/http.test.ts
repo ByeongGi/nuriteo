@@ -33,6 +33,17 @@ const server = http.createServer((req, res) => {
     req.on('end', () => res.end(JSON.stringify({ length, sum, expect: req.headers.expect ?? null })));
     return;
   }
+  if (req.url === '/native') {
+    // Runs inside the parser's execute(): zlib and the digests share its node-native.wasm instance,
+    // and 8 MiB through gzip grows that memory while the parser is on the wasm stack.
+    const zlib = require('node:zlib');
+    const crypto = require('node:crypto');
+    const data = Buffer.alloc(8 * 1024 * 1024);
+    for (let i = 0; i < data.length; i++) data[i] = (i * 7919) % 253;
+    const packed = zlib.gzipSync(data);
+    const digest = (bytes) => crypto.createHash('sha256').update(bytes).digest('hex');
+    return res.end(JSON.stringify({ data: digest(data), roundTrip: digest(zlib.gunzipSync(packed)) === digest(data), headers: Object.keys(req.headers).length }));
+  }
   if (req.url === '/close') { res.end('bye'); server.close(() => console.log('server closed')); return; }
   res.statusCode = 404;
   res.end();
@@ -76,6 +87,9 @@ waitFor('port').then(async (text) => {
   const upload = Buffer.alloc(1024 * 1024 + 7, 'x');
   const echoed = await request(port, { path: '/echo', method: 'POST' }, upload);
   console.log('post 1 MiB', echoed.body.toString());
+
+  const native = await request(port, { path: '/native', headers: { 'x-one': '1', 'x-two': '2' } });
+  console.log('native in a request handler', native.body.toString());
 
   const big = await request(port, { path: '/big' });
   let intact = true;

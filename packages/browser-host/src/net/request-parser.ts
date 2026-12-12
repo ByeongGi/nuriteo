@@ -1,6 +1,7 @@
 // HTTP/1.1 requests parsed by the llhttp build Node's http_parser binding uses (node-native.wasm),
 // so the relay reads a guest's bytes exactly as a Node server would.
 import { httpParserClasses } from "../../../node-layer/src/bindings/http-parser.ts";
+import { Native } from "../../../node-layer/src/native.ts";
 
 export type RequestHead = {
   readonly method: string;
@@ -27,7 +28,7 @@ const MAX_HEADER_SIZE = 65_536;
 
 /** Makes request parsers over one instance of node-native.wasm. */
 export function requestParsers(module: WebAssembly.Module): (events: RequestEvents) => RequestParser {
-  const classes = httpParserClasses(module, { newBuffer: (length) => new Uint8Array(length), maxHeaderSize: () => MAX_HEADER_SIZE, nowNs: () => performance.now() * 1e6 });
+  const classes = httpParserClasses(new Native(module), { newBuffer: (length) => new Uint8Array(length), maxHeaderSize: () => MAX_HEADER_SIZE, nowNs: () => performance.now() * 1e6 });
   const Parser = classes.HTTPParser as unknown as ParserClass;
   return (events) => new RequestParser(Parser, classes.methods, events);
 }

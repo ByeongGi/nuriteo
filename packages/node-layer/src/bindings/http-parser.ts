@@ -2,7 +2,8 @@
 // node-native.wasm. native/http_parser.c keeps the parser state and calls the imports below exactly
 // where the C++ binding calls into JS. consume() is a no-op: the server keeps its 'data' listener,
 // so every read reaches execute() from JS rather than through a StreamBase listener.
-import { Native, NativeBuffer } from "../native.ts";
+import { NativeBuffer } from "../native.ts";
+import type { Native } from "../native.ts";
 import type { BindingObject } from "../registry.ts";
 import type { Runtime } from "../runtime.ts";
 import { requireBuiltin } from "../runtime.ts";
@@ -62,10 +63,10 @@ export type ParserEnvironment = {
   readonly nowNs: () => number;
 };
 
-export function httpParserBinding(rt: Runtime, module: WebAssembly.Module): BindingObject {
+export function httpParserBinding(rt: Runtime, native: Native): BindingObject {
   let fastBuffer: FastBufferClass | undefined;
   let defaultMaxHeaderSize: number | undefined;
-  return httpParserClasses(module, {
+  return httpParserClasses(native, {
     newBuffer: (length) => {
       fastBuffer ??= Reflect.get(Object(requireBuiltin(rt, "internal/buffer")), "FastBuffer") as FastBufferClass | undefined;
       if (fastBuffer === undefined) throw new Error("internal/buffer has no FastBuffer");
@@ -82,8 +83,8 @@ export function httpParserBinding(rt: Runtime, module: WebAssembly.Module): Bind
   });
 }
 
-/** `internalBinding('http_parser')`'s members over one node-native.wasm instance. */
-export function httpParserClasses(module: WebAssembly.Module, environment: ParserEnvironment) {
+/** `internalBinding('http_parser')`'s members over a node-native.wasm instance, which provides its callbacks. */
+export function httpParserClasses(native: Native, environment: ParserEnvironment) {
   /** The parser whose execute() is on the stack; the imports only run inside one. */
   let running: Parser | undefined;
   const parserFor = (pointer: number): Parser => {
@@ -91,7 +92,7 @@ export function httpParserClasses(module: WebAssembly.Module, environment: Parse
     return running;
   };
 
-  const native = new Native(module, {
+  native.provide({
     http_parser: {
       message_begin: (pointer: number) => parserFor(pointer).onMessageBegin(),
       headers: (pointer: number) => parserFor(pointer).onHeaders(),

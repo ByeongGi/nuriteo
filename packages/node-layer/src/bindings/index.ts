@@ -1,4 +1,5 @@
 // Every binding Node's lib/ asks for, as implemented or as a stub naming the unit that fills it.
+import { Native } from "../native.ts";
 import type { BindingObject, BindingSpec } from "../registry.ts";
 import { requireBuiltin } from "../runtime.ts";
 import type { Runtime } from "../runtime.ts";
@@ -49,7 +50,7 @@ export type BindingHooks = {
   readonly onStackEnhancers: (before: unknown, after: unknown) => void;
   readonly probe: ResourceProbe;
   readonly startNow: number;
-  /** native/node-native.wasm, compiled; each binding that needs it instantiates its own copy. */
+  /** native/node-native.wasm, compiled; the runtime's bindings share one instance, made when the first needs it. */
   readonly native: WebAssembly.Module;
   /** Whether the host relays outbound connections; see cares.ts. */
   readonly network: NetworkMode;
@@ -76,6 +77,8 @@ export function bindingSpecs(rt: Runtime, hooks: BindingHooks): ReadonlyMap<stri
   const stream = (): ReturnType<typeof streamBindings> => (streams ??= streamBindings(rt));
   let child: ReturnType<typeof childBindings> | undefined;
   const children = (): ReturnType<typeof childBindings> => (child ??= childBindings(rt));
+  let instance: Native | undefined;
+  const native = (): Native => (instance ??= new Native(hooks.native));
   const errors = errorsBinding(hooks.onFatal);
   errors["setEnhanceStackForFatalException"] = hooks.onStackEnhancers;
 
@@ -125,14 +128,14 @@ export function bindingSpecs(rt: Runtime, hooks: BindingHooks): ReadonlyMap<stri
     ["tcp_wrap", implemented(() => tcpBinding(rt))],
     ["udp_wrap", implemented(() => udpBinding(rt))],
     ["cares_wrap", implemented(() => caresBinding(rt, hooks.network))],
-    ["http_parser", implemented(() => httpParserBinding(rt, hooks.native))],
+    ["http_parser", implemented(() => httpParserBinding(rt, native()))],
     ["js_stream", stub(LATER.net)],
     ["js_udp_wrap", stub(LATER.net)],
     ["stream_pipe", stub(LATER.net)],
     ["block_list", stub(LATER.net, () => ({ AF_INET: 2, AF_INET6: 10 }))],
     ["tls_wrap", implemented(() => tlsWrapBinding(rt))],
-    ["crypto", { kind: "implemented", create: () => cryptoBinding(rt, hooks.native), gaps: LATER.crypto }],
-    ["zlib", implemented(() => zlibBinding(rt, hooks.native))],
+    ["crypto", { kind: "implemented", create: () => cryptoBinding(rt, native()), gaps: LATER.crypto }],
+    ["zlib", implemented(() => zlibBinding(rt, native()))],
     // undici, which npm bundles, loads node:http2 whether or not it speaks HTTP/2; loading registers callbacks and nothing more.
     ["http2", stub(LATER.http2, () => ({ setCallbackFunctions() {} }))],
     ["quic", stub(LATER.http2)],

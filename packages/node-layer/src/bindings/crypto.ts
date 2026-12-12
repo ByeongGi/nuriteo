@@ -4,7 +4,8 @@
 // kernel's getrandom. TLS contexts are the fetch bridge's (tls-wrap.ts). Ciphers, signatures, KDFs,
 // and asymmetric keys are members this object leaves out, so they stay typed stubs.
 import { ENCODINGS } from "../generated/node-data.ts";
-import { Native, NativeBuffer } from "../native.ts";
+import { NativeBuffer } from "../native.ts";
+import type { Native } from "../native.ts";
 import type { BindingObject } from "../registry.ts";
 import type { Runtime } from "../runtime.ts";
 import { requireBuiltin } from "../runtime.ts";
@@ -100,8 +101,7 @@ function check(condition: boolean, what: string): asserts condition {
 /** A digest the native module implements: its id and sizes. */
 type Digest = { readonly id: number; readonly size: number; readonly blockSize: number; readonly xof: boolean };
 
-export function cryptoBinding(rt: Runtime, module: WebAssembly.Module): BindingObject {
-  const native = new Native(module);
+export function cryptoBinding(rt: Runtime, native: Native): BindingObject {
   const { exports: wasm } = native;
   const io = new NativeBuffer(native);
   const finalizer = new FinalizationRegistry<number>((handle) => wasm.hash_free(handle));
