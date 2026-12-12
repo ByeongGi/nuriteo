@@ -78,7 +78,14 @@ export function bindingSpecs(rt: Runtime, hooks: BindingHooks): ReadonlyMap<stri
   let child: ReturnType<typeof childBindings> | undefined;
   const children = (): ReturnType<typeof childBindings> => (child ??= childBindings(rt));
   let instance: Native | undefined;
-  const native = (): Native => (instance ??= new Native(hooks.native));
+  const native = (): Native =>
+    (instance ??= new Native(hooks.native, {}, (into) => {
+      for (let at = 0; at < into.byteLength; ) {
+        const bytes = rt.kernel.sys.getrandom(into.byteLength - at, 0);
+        into.set(bytes, at);
+        at += bytes.byteLength;
+      }
+    }));
   const errors = errorsBinding(hooks.onFatal);
   errors["setEnhanceStackForFatalException"] = hooks.onStackEnhancers;
 

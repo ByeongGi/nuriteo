@@ -50,6 +50,56 @@ export type NativeExports = {
 /** Functions the module calls back into, by import module and name; native/http_parser.c imports `http_parser.*`. */
 export type NativeImports = Readonly<Record<string, Readonly<Record<string, (...args: never[]) => unknown>>>>;
 
+const WASI_EBADF = 8;
+const WASI_ENOTCAPABLE = 76;
+
+/**
+ * The WASI calls wasi-libc makes for OpenSSL: no files, no environment, a wall clock, and
+ * `random_get` from `random` (the kernel's CSPRNG), which seeds OpenSSL's DRBG. wasi-libc asks for
+ * preopened directories when it starts and gets none. Without `random`, random_get throws.
+ */
+function wasiImports(native: () => Native, random: ((into: Uint8Array) => void) | undefined): NativeImports {
+  const memory = (): ArrayBuffer => native().exports.memory.buffer as ArrayBuffer;
+  return {
+    wasi_snapshot_preview1: {
+      random_get: (pointer: number, length: number): number => {
+        if (random === undefined) throw new Error("node-native.wasm asked for random bytes, which this instance has no source for");
+        // The kernel's bytes land in a private copy: a view of wasm memory may be shared, and memory can grow meanwhile.
+        const bytes = new Uint8Array(length);
+        random(bytes);
+        new Uint8Array(memory(), pointer, length).set(bytes);
+        return 0;
+      },
+      clock_time_get: (_id: number, _precision: bigint, out: number): number => {
+        new DataView(memory()).setBigUint64(out, BigInt(Date.now()) * 1_000_000n, true);
+        return 0;
+      },
+      environ_sizes_get: (count: number, size: number): number => {
+        const view = new DataView(memory());
+        view.setUint32(count, 0, true);
+        view.setUint32(size, 0, true);
+        return 0;
+      },
+      environ_get: (): number => 0,
+      fd_prestat_get: (): number => WASI_EBADF,
+      fd_prestat_dir_name: (): number => WASI_EBADF,
+      fd_fdstat_get: (): number => WASI_EBADF,
+      fd_fdstat_set_flags: (): number => WASI_EBADF,
+      fd_filestat_get: (): number => WASI_EBADF,
+      fd_read: (): number => WASI_EBADF,
+      fd_readdir: (): number => WASI_EBADF,
+      fd_seek: (): number => WASI_EBADF,
+      fd_write: (): number => WASI_EBADF,
+      fd_close: (): number => WASI_EBADF,
+      path_filestat_get: (): number => WASI_ENOTCAPABLE,
+      path_open: (): number => WASI_ENOTCAPABLE,
+      proc_exit: (code: number): never => {
+        throw new Error(`node-native.wasm aborted (${code})`);
+      }
+    }
+  };
+}
+
 /** A heap region in the instance's memory, grown on demand and reused across calls. */
 export class NativeBuffer {
   readonly #native: Native;
@@ -83,25 +133,22 @@ export class NativeBuffer {
  * whatever its size): each keeps its own allocations in the one heap. Imports are looked up when
  * called, so a binding can provide its own after the instance exists (http_parser's callbacks). An
  * import nobody provided throws when called: the http_parser callbacks before that binding loads,
- * or the stdio calls libc's exit() keeps for brotli's out-of-memory path, which ends in proc_exit anyway.
+ * and the WASI calls are answered by wasiImports.
  */
 export class Native {
   readonly exports: NativeExports;
   readonly #imports: Record<string, Readonly<Record<string, (...args: never[]) => unknown>>> = {};
 
-  constructor(module: WebAssembly.Module, imports: NativeImports = {}) {
+  /** `random` fills a buffer from the kernel's CSPRNG, for OpenSSL's seed. */
+  constructor(module: WebAssembly.Module, imports: NativeImports = {}, random?: (into: Uint8Array) => void) {
     this.provide(imports);
+    this.provide(wasiImports(() => this, random));
     const linked: Record<string, Record<string, unknown>> = {};
     for (const { module: from, name, kind } of WebAssembly.Module.imports(module)) {
       if (kind !== "function") continue;
-      const missing =
-        from === "wasi_snapshot_preview1" && name === "proc_exit"
-          ? (code: number) => {
-              throw new Error(`node-native.wasm aborted (${code})`);
-            }
-          : () => {
-              throw new Error(`node-native.wasm called ${from}.${name}, which no binding provides`);
-            };
+      const missing = (): never => {
+        throw new Error(`node-native.wasm called ${from}.${name}, which no binding provides`);
+      };
       (linked[from] ??= {})[name] = (...args: never[]): unknown => (this.#imports[from]?.[name] ?? missing)(...args);
     }
     const instance = new WebAssembly.Instance(module, linked as WebAssembly.Imports);
