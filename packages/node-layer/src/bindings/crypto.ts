@@ -11,6 +11,9 @@ import type { Runtime } from "../runtime.ts";
 import { requireBuiltin } from "../runtime.ts";
 import { bytesOf, decodeBytes, encodeString } from "./buffer.ts";
 import { cipherMembers } from "./crypto-cipher.ts";
+import { kdfMembers } from "./crypto-kdf.ts";
+import { keyMembers } from "./crypto-keys.ts";
+import { signMembers } from "./crypto-sign.ts";
 import { codedError } from "./errors.ts";
 import { OpenSSL } from "./openssl.ts";
 import { tlsCryptoMembers } from "./tls-wrap.ts";
@@ -128,6 +131,18 @@ export function cryptoBinding(rt: Runtime, native: Native): BindingObject {
     if (fastBuffer === undefined) throw new Error("internal/buffer has no FastBuffer");
     return new fastBuffer(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   };
+  const openssl = new OpenSSL(native);
+  const bufferBytes = (value: unknown): Uint8Array => {
+    check(isBufferSource(value), "expected an ArrayBuffer or ArrayBufferView");
+    return sourceBytes(value);
+  };
+  const keys = keyMembers(rt, openssl, { bufferBytes, isBufferSource, toBuffer: (bytes) => toBuffer(bytes), fillRandom: (into) => fillRandom(into) });
+  /** A secret KeyObjectHandle's or KeyObject's bytes. */
+  const secretOfKey = (value: unknown): Uint8Array => {
+    const handle = keys.handleOf(value);
+    check(handle !== undefined, "expected a KeyObjectHandle");
+    return handle.secret;
+  };
   /** StringBytes::Encode: a new Buffer for BUFFER, else a string. */
   const encodeOutput = (bytes: Uint8Array, encoding: Encoding): Uint8Array | string => (encoding === "buffer" ? toBuffer(bytes.slice()) : decodeBytes(bytes, encoding));
 
@@ -210,8 +225,7 @@ export function cryptoBinding(rt: Runtime, native: Native): BindingObject {
       const digest = byName.get(name.toLowerCase());
       if (digest === undefined) throw codedError(TypeError, "ERR_CRYPTO_INVALID_DIGEST", `Invalid digest: ${name}`);
       if (digest === null) throw codedError(Error, "ERR_NODE_LAYER_BINDING_NOT_IMPLEMENTED", `the ${name} digest is not implemented by the node layer`);
-      if (!isBufferSource(key)) throw codedError(Error, "ERR_NODE_LAYER_BINDING_NOT_IMPLEMENTED", "an HMAC key from a KeyObject is not implemented by the node layer");
-      let block = sourceBytes(key);
+      let block = isBufferSource(key) ? sourceBytes(key) : secretOfKey(key);
       if (block.byteLength > digest.blockSize) {
         const hashed = newHandle(digest);
         update(hashed, block);
@@ -301,8 +315,9 @@ export function cryptoBinding(rt: Runtime, native: Native): BindingObject {
       wasm.hash_free(handle);
     }
   };
-  const secretKeys = secretKeyMembers(rt, {
-    fillRandom,
+  const secretKeys = secretKeyMembers(rt, openssl, {
+    handleOf: (value) => keys.handleOf(value),
+    isBufferSource,
     digest: digestOf,
     hmac: (algorithm, key, data) => {
       const mac = new Hmac();
@@ -313,18 +328,11 @@ export function cryptoBinding(rt: Runtime, native: Native): BindingObject {
     bytes: (source) => {
       check(isBufferSource(source), "data must be an ArrayBuffer or ArrayBufferView");
       return sourceBytes(source);
-    },
-    toBuffer
+    }
   });
 
-  const openssl = new OpenSSL(native);
-  const bufferBytes = (value: unknown): Uint8Array => {
-    check(isBufferSource(value), "expected an ArrayBuffer or ArrayBufferView");
-    return sourceBytes(value);
-  };
-  const KeyHandle = secretKeys["KeyObjectHandle"] as { new (): { readonly secret: Uint8Array } };
   const ciphers = cipherMembers(openssl, {
-    secretKeyBytes: (value) => (value instanceof KeyHandle ? value.secret : bufferBytes(value)),
+    secretKeyBytes: (value) => (isBufferSource(value) ? sourceBytes(value) : secretOfKey(value)),
     bufferBytes,
     inputBytes,
     toBuffer,
@@ -334,11 +342,20 @@ export function cryptoBinding(rt: Runtime, native: Native): BindingObject {
     }
   });
 
+  const kdfs = kdfMembers(rt, openssl, {
+    bufferBytes,
+    secretOf: secretOfKey
+  });
+  const signs = signMembers(rt, openssl, keys, { bufferBytes, inputBytes, toBuffer });
+
   return {
     ...CRYPTO_BINDING_CONSTANTS,
     ...ciphers,
+    ...kdfs,
     ...tlsCryptoMembers(),
+    ...keys.members,
     ...secretKeys,
+    ...signs,
     Hash,
     Hmac,
     RandomBytesJob,
@@ -380,15 +397,6 @@ export function cryptoBinding(rt: Runtime, native: Native): BindingObject {
     getFipsCrypto: (): number => 0,
     // tls.js starts reading the system CA store at load; there is none to read yet.
     startLoadingCertificatesOffThread: (): void => {},
-    testFipsCrypto: (): boolean => false,
-    createNativeKeyObjectClass(callback: unknown): unknown {
-      check(typeof callback === "function", "callback must be a function");
-      class NativeKeyObject {
-        constructor(handle: unknown) {
-          check(typeof handle === "object" && handle !== null, "NativeKeyObject takes a KeyObjectHandle");
-        }
-      }
-      return Reflect.apply(callback, undefined, [NativeKeyObject]);
-    }
+    testFipsCrypto: (): boolean => false
   };
 }

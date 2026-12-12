@@ -50,6 +50,7 @@ const NODE_ERRORS: Readonly<Record<string, readonly [ErrorClass, string]>> = {
   ERR_CRYPTO_UNKNOWN_DH_GROUP: [Error, "Unknown DH group"],
   ERR_CRYPTO_UNSUPPORTED_OPERATION: [Error, "Unsupported crypto operation"],
   ERR_CRYPTO_JOB_INIT_FAILED: [Error, "Failed to initialize crypto job config"],
+  ERR_INVALID_ARG_TYPE: [TypeError, ""],
   ERR_INVALID_ARG_VALUE: [TypeError, ""],
   ERR_OSSL_EVP_INVALID_DIGEST: [Error, "Invalid digest used"],
   ERR_MISSING_ARGS: [TypeError, ""],
@@ -71,6 +72,9 @@ export function nodeError(code: string, message = ""): Error {
   return codedError(type, code, message === "" ? predefined : message);
 }
 
+/** Glue calls that read or leave the error queue as it is. */
+const KEEPS_ERRORS: ReadonlySet<string> = new Set(["oc_job_failed", "oc_out_release", "oc_free", "oc_malloc"]);
+
 export class OpenSSL {
   readonly native: Native;
   readonly wasm: OpenSSLExports;
@@ -80,10 +84,15 @@ export class OpenSSL {
     this.wasm = native.exports as unknown as OpenSSLExports;
   }
 
-  /** Calls the glue export `name`, which takes and returns wasm32 numbers. */
+  /**
+   * Calls the glue export `name`, which takes and returns wasm32 numbers. An operation starts with an
+   * empty OpenSSL error queue, as src/crypto's MarkPopErrorOnReturn and ClearErrorOnReturn leave it;
+   * oc_job_failed is the exception, as it reads what the failed call before it queued.
+   */
   call(name: `oc_${string}`, ...args: number[]): number {
     const fn = (this.native.exports as unknown as Record<string, ((...values: number[]) => number) | undefined>)[name];
     if (fn === undefined) throw new Error(`node-native.wasm has no ${name}`);
+    if (!KEEPS_ERRORS.has(name)) this.wasm.oc_clear_errors();
     return fn(...args);
   }
 
