@@ -6,8 +6,9 @@ import { ProjectStudioScreen } from "@/app/(studio)/projects/[projectId]/studio/
 import { isExplicitlySignedOut, safeRequestReference } from "#src/lib/api/presentation-error.ts";
 import { loadProjectContext } from "@/app/(workspace)/workspaces/[workspaceId]/projects/[projectId]/_utils/project-context.ts";
 import { getCurrentUser } from "@/services/session/api.ts";
-import { previewOriginConfiguration, previewSigningKey } from "#src/lib/preview/config.ts";
-import { resolveRuntimeOriginConfiguration, runtimeHostLabel, runtimeOrigin } from "#src/runtime/kernel/runtime-origin.ts";
+import { previewOriginConfiguration } from "#src/lib/preview/config.ts";
+import { virtualKernelSetup } from "#src/runtime/kernel/runtime-config.ts";
+import { runtimeHostLabel, runtimeOrigin } from "#src/runtime/kernel/runtime-origin.ts";
 
 const CONTENT_HASH = /^[0-9a-f]{64}$/u;
 
@@ -59,15 +60,15 @@ export default async function WorkspaceProjectStudioPage({ params }: Props) {
 /**
  * NURITEO_VIRTUAL_KERNEL=1 runs the Studio terminal on the virtual kernel; the build must have
  * run with the same setting so public/kernel-runtime/ exists. The kernel runs on this user's
- * runtime origin for the project (runtime-origin.ts); without a runtime domain or signing key the
- * terminal says the deployment has no kernel. Off by default.
+ * runtime origin for the project (runtime-origin.ts), named with the runtime signing key
+ * (runtime-config.ts); without a runtime domain or that key the terminal says the deployment has
+ * no kernel. Off by default.
  */
 async function virtualKernelProps(userId: () => Promise<string>, projectId: string): Promise<{ readonly virtualKernel?: { readonly runtimeOrigin?: string } }> {
   if (process.env.NURITEO_VIRTUAL_KERNEL !== "1") return {};
-  const configuration = resolveRuntimeOriginConfiguration(process.env);
-  const key = previewSigningKey();
-  if (configuration.status !== "enabled" || key === undefined) return { virtualKernel: {} };
-  return { virtualKernel: { runtimeOrigin: runtimeOrigin(configuration, await runtimeHostLabel(key, await userId(), projectId)) } };
+  const setup = virtualKernelSetup();
+  if (setup.status !== "ready") return { virtualKernel: {} };
+  return { virtualKernel: { runtimeOrigin: runtimeOrigin(setup.origin, await runtimeHostLabel(setup.signingKey, await userId(), projectId)) } };
 }
 
 function runtimeAssetRevisionProps(): { readonly runtimeAssetRevision?: string } {

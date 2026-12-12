@@ -31,7 +31,7 @@ const PROJECT = "0199ee6c-c777-7000-8000-00000000c002";
 
 {
   const loopback = resolveRuntimeOriginConfiguration({ NURITEO_EXTERNAL_URL: "http://127.0.0.1:3000/", NURITEO_RUNTIME_BASE_DOMAIN: "runtime.localhost" });
-  assert.deepEqual(loopback, { status: "enabled", applicationOrigin: "http://127.0.0.1:3000", baseDomain: "runtime.localhost", protocol: "http:", publicPort: "3000" });
+  assert.deepEqual(loopback, { status: "enabled", applicationOrigin: "http://127.0.0.1:3000", baseDomain: "runtime.localhost", protocol: "http:", publicPort: "3000", development: true });
   assert.equal(runtimeOrigin(loopback.status === "enabled" ? loopback : assert.fail(), "k-x"), "http://k-x.runtime.localhost:3000");
   assert.equal(resolveRuntimeOriginConfiguration({ NURITEO_EXTERNAL_URL: "http://localhost:3000/", NURITEO_RUNTIME_BASE_DOMAIN: "runtime.localhost" }).status, "enabled", "Chrome puts *.localhost names on sites of their own");
   assert.deepEqual(resolveRuntimeOriginConfiguration({ NURITEO_EXTERNAL_URL: "https://studio.example.com/" }), { status: "disabled", reason: "not-configured" });

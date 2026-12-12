@@ -2,7 +2,8 @@
  * A project's runtime origin: `k-<label>.<NURITEO_RUNTIME_BASE_DOMAIN>`, on another site than the
  * app, where its kernel frame, workers and OPFS store live (docs/design/virtual-kernel.md,
  * "샌드박스 출처"). The label is stable per user and project, since the project's stored files
- * are keyed by it, and carries a MAC the middleware checks with the signing key alone.
+ * are keyed by it, and carries a MAC the middleware checks with the signing key alone. The key is
+ * NURITEO_RUNTIME_SIGNING_KEY_FILE, used for nothing else (chooseRuntimeSigningKey).
  */
 export const RUNTIME_FRAME_PATH = "/kernel-runtime/frame.html";
 
@@ -14,7 +15,7 @@ const SIGNING_KEY = /^[A-Za-z0-9_-]{43}$/u;
 const encoder = new TextEncoder();
 
 export type RuntimeOriginConfiguration =
-  | { readonly status: "enabled"; readonly applicationOrigin: string; readonly baseDomain: string; readonly protocol: "http:" | "https:"; readonly publicPort: string }
+  | { readonly status: "enabled"; readonly applicationOrigin: string; readonly baseDomain: string; readonly protocol: "http:" | "https:"; readonly publicPort: string; readonly development: boolean }
   | { readonly status: "disabled"; readonly reason: "not-configured" | "same-site" | "wildcard-not-ready" | "invalid" };
 
 /**
@@ -32,7 +33,7 @@ export function resolveRuntimeOriginConfiguration(environment: Readonly<Record<s
   if (sameSite(app.hostname, rawDomain)) return { status: "disabled", reason: "same-site" };
   const loopback = isLoopback(app.hostname) && rawDomain.endsWith("localhost");
   if (!loopback && (app.protocol !== "https:" || environment["NURITEO_RUNTIME_WILDCARD_READY"] !== "true")) return { status: "disabled", reason: "wildcard-not-ready" };
-  return { status: "enabled", applicationOrigin: app.origin, baseDomain: rawDomain, protocol: app.protocol, publicPort: app.port };
+  return { status: "enabled", applicationOrigin: app.origin, baseDomain: rawDomain, protocol: app.protocol, publicPort: app.port, development: loopback };
 }
 
 function isLoopback(hostname: string): boolean {
@@ -51,6 +52,33 @@ export function sameSite(appHostname: string, runtimeDomain: string): boolean {
   if (/^[\d.]+$/u.test(app) || app.startsWith("[")) return false;
   const tail = (name: string) => name.split(".").slice(-2).join(".");
   return app.includes(".") && tail(app) === tail(runtimeDomain);
+}
+
+export function validRuntimeSigningKey(value: string | null | undefined): value is string {
+  return typeof value === "string" && SIGNING_KEY.test(value);
+}
+
+export type RuntimeSigningKey =
+  | { readonly status: "ok"; readonly key: string; readonly source: "runtime" | "preview-in-development" }
+  | { readonly status: "missing" }
+  | { readonly status: "invalid"; readonly problem: string };
+
+/**
+ * The key that signs runtime host labels. `runtime` is the content of NURITEO_RUNTIME_SIGNING_KEY_FILE:
+ * null when the variable is unset, undefined when the file cannot be read. A deployment that sets
+ * it gets that key or a refusal, never another key. Only in `development` (a loopback app with a
+ * `.localhost` runtime domain) may an unset key fall back to the preview key, so local stacks and
+ * tests run unchanged; the purpose prefixes in the MAC input keep the two uses apart even then.
+ * Anywhere else the key is required and must differ from the preview key, which Core also holds.
+ */
+export function chooseRuntimeSigningKey(runtime: string | null | undefined, preview: string | undefined, development: boolean): RuntimeSigningKey {
+  if (runtime === null) {
+    if (!development) return { status: "invalid", problem: "NURITEO_RUNTIME_SIGNING_KEY_FILE is required: a file holding 32 random bytes as unpadded base64url, used only for runtime origins" };
+    return validRuntimeSigningKey(preview) ? { status: "ok", key: preview, source: "preview-in-development" } : { status: "missing" };
+  }
+  if (!validRuntimeSigningKey(runtime)) return { status: "invalid", problem: "NURITEO_RUNTIME_SIGNING_KEY_FILE must be an absolute path to a readable file holding 32 random bytes as unpadded base64url (43 characters)" };
+  if (runtime === preview) return { status: "invalid", problem: "NURITEO_RUNTIME_SIGNING_KEY_FILE must hold a different key from NURITEO_PREVIEW_SIGNING_KEY_FILE" };
+  return { status: "ok", key: runtime, source: "runtime" };
 }
 
 async function hmac(signingKey: string, parts: readonly (string | Uint8Array)[]): Promise<Uint8Array> {

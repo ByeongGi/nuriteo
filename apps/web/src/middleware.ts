@@ -5,7 +5,8 @@ import { previewOriginConfiguration, previewSigningKey } from "#src/lib/preview/
 import { verifySignedPreviewBinding } from "#src/lib/preview/signed-binding.ts";
 import { KERNEL_RUNTIME_ROOT, kernelRuntimeHeaders } from "#src/runtime/kernel/kernel-runtime-assets.ts";
 import { KERNEL_PREVIEW_ROOT, kernelPreviewResponse } from "#src/runtime/kernel/kernel-preview-origin.ts";
-import { parseRuntimeHost, resolveRuntimeOriginConfiguration, RUNTIME_FRAME_PATH, RUNTIME_ISOLATION_HEADERS, runtimeFrameHeaders, verifyRuntimeHostLabel } from "#src/runtime/kernel/runtime-origin.ts";
+import { virtualKernelSetup } from "#src/runtime/kernel/runtime-config.ts";
+import { parseRuntimeHost, RUNTIME_FRAME_PATH, RUNTIME_ISOLATION_HEADERS, runtimeFrameHeaders, verifyRuntimeHostLabel } from "#src/runtime/kernel/runtime-origin.ts";
 import { parsePreviewHost } from "#src/runtime/preview-origin-contract.ts";
 
 const PREVIEW_ASSET_PREFIX = "/runtime-preview/";
@@ -92,11 +93,12 @@ function applicationRequestResponse(request: NextRequest): NextResponse {
  */
 async function runtimeHostResponse(request: NextRequest, hostname: string): Promise<NextResponse | undefined> {
   if (process.env.NURITEO_VIRTUAL_KERNEL !== "1") return undefined;
-  const configuration = resolveRuntimeOriginConfiguration(process.env);
-  if (configuration.status !== "enabled") return undefined;
+  const setup = virtualKernelSetup();
+  if (setup.status !== "ready") return undefined;
+  const configuration = setup.origin;
   const label = parseRuntimeHost(hostname, configuration.baseDomain);
   if (label === null) return hostname.endsWith(`.${configuration.baseDomain}`) ? runtimeResponse(new NextResponse(null, { status: 404 }), { "Cache-Control": "no-store" }) : undefined;
-  if (!(await verifyRuntimeHostLabel(previewSigningKey() ?? "", label))) return runtimeResponse(new NextResponse(null, { status: 404 }), { "Cache-Control": "no-store" });
+  if (!(await verifyRuntimeHostLabel(setup.signingKey, label))) return runtimeResponse(new NextResponse(null, { status: 404 }), { "Cache-Control": "no-store" });
   const { pathname } = request.nextUrl;
   const headers = pathname === RUNTIME_FRAME_PATH ? runtimeFrameHeaders(configuration.applicationOrigin) : kernelRuntimeHeaders(pathname);
   if (headers === undefined) return runtimeResponse(new NextResponse(null, { status: 404 }), { "Cache-Control": "no-store" });

@@ -91,6 +91,8 @@ export const BROKEN_WORKER_PROJECT = "0199ee6c-c777-7000-8000-00000000c0f1";
 
 /** The test's stand-in for the preview signing key the server reads from NURITEO_PREVIEW_SIGNING_KEY_FILE. */
 export const TEST_SIGNING_KEY = "dGVzdC1vbmx5LWtleS1mb3ItdGhlLWtlcm5lbC10ZXM";
+/** The test's stand-in for the runtime signing key the server reads from NURITEO_RUNTIME_SIGNING_KEY_FILE: runtime labels only. */
+export const TEST_RUNTIME_SIGNING_KEY = "dGVzdC1vbmx5LXJ1bnRpbWUtb3JpZ2luLWxhYmVsLWs";
 export const RUNTIME_DOMAIN = "runtime.localhost";
 export const PREVIEW_DOMAIN = "preview.localhost";
 /** The double-submit CSRF cookie a signed-in browser holds in development. */
@@ -160,7 +162,7 @@ function sendFile(response: http.ServerResponse, root: string, pathname: string)
 
 /** A runtime origin, as the middleware serves one: the kernel frame's document and the kernel's files. */
 async function serveRuntime(response: http.ServerResponse, url: URL, label: string, appOrigin: string): Promise<void> {
-  if (url.pathname === RUNTIME_FRAME_PATH && label === (await runtimeHostLabel(TEST_SIGNING_KEY, FIXTURE_USER, HOSTILE_PROJECT))) {
+  if (url.pathname === RUNTIME_FRAME_PATH && label === (await runtimeHostLabel(TEST_RUNTIME_SIGNING_KEY, FIXTURE_USER, HOSTILE_PROJECT))) {
     response.setHeader("Cross-Origin-Embedder-Policy", "require-corp");
     for (const [name, value] of Object.entries(RUNTIME_ISOLATION_HEADERS)) response.setHeader(name, value);
     response.setHeader("Content-Type", "text/html; charset=utf-8");
@@ -171,7 +173,7 @@ async function serveRuntime(response: http.ServerResponse, url: URL, label: stri
   response.setHeader("Cross-Origin-Opener-Policy", "same-origin");
   for (const [name, value] of Object.entries(RUNTIME_ISOLATION_HEADERS)) response.setHeader(name, value);
   const headers = url.pathname === RUNTIME_FRAME_PATH ? runtimeFrameHeaders(appOrigin) : kernelRuntimeHeaders(url.pathname);
-  if (!(await verifyRuntimeHostLabel(TEST_SIGNING_KEY, label)) || headers === undefined) {
+  if (!(await verifyRuntimeHostLabel(TEST_RUNTIME_SIGNING_KEY, label)) || headers === undefined) {
     response.writeHead(404).end("not found");
     return;
   }
@@ -223,7 +225,7 @@ export async function startServer(fixtureRoot: string): Promise<FixtureServer> {
   const probes: { cookie: string; site: string }[] = [];
   const previewRequests: string[] = [];
   let appOrigin = "";
-  const runtimeOrigin = async (project = DEFAULT_PROJECT): Promise<string> => `http://${await runtimeHostLabel(TEST_SIGNING_KEY, FIXTURE_USER, project)}.${RUNTIME_DOMAIN}:${new URL(appOrigin).port}`;
+  const runtimeOrigin = async (project = DEFAULT_PROJECT): Promise<string> => `http://${await runtimeHostLabel(TEST_RUNTIME_SIGNING_KEY, FIXTURE_USER, project)}.${RUNTIME_DOMAIN}:${new URL(appOrigin).port}`;
   const server = http.createServer(async (request, response) => {
     const url = new URL(request.url ?? "/", "http://localhost");
     const hostname = (request.headers.host ?? "").replace(/:\d+$/u, "");
