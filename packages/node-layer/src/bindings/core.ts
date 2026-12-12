@@ -290,8 +290,24 @@ const ASYNC_CONSTANTS = {
 } as const;
 
 /** async_wrap over src/async_wrap.cc's field layout; the stack grows here when JS overflows it. */
-export function asyncWrapBinding(): BindingObject {
+export function asyncWrapBinding(rt: Runtime): BindingObject {
   const hookFields = new Uint32Array(9);
+  /** lib/'s `nativeHooks`; `destroy` is emitDestroyNative. */
+  let nativeHooks: { readonly destroy?: (asyncId: number) => void } = {};
+  /**
+   * Env::destroy_async_id_list: ids lib/ queued for its destroy hooks (a timer that fired or was
+   * cleared, a tick or immediate that ran, `AsyncResource#emitDestroy`). An async_hooks user such as
+   * React's development server deletes what it tracks per resource only when destroy comes.
+   */
+  let destroyIds: number[] = [];
+  const destroyQueued = (): void => {
+    // AsyncWrap::DestroyAsyncIdsCallback: ids queued by these destroy hooks run in the same pass.
+    while (destroyIds.length > 0) {
+      const ids = destroyIds;
+      destroyIds = [];
+      for (const id of ids) nativeHooks.destroy?.(id);
+    }
+  };
   let stack = new Float64Array(32);
   const idFields = new Float64Array(4);
   idFields[ASYNC_CONSTANTS.kAsyncIdCounter] = 1;
@@ -304,7 +320,9 @@ export function asyncWrapBinding(): BindingObject {
     execution_async_resources: resources,
     constants: ASYNC_CONSTANTS,
     Providers: Object.fromEntries(ASYNC_PROVIDERS.map((name, index) => [name, index])),
-    setupHooks() {},
+    setupHooks(hooks: { readonly destroy?: (asyncId: number) => void }) {
+      nativeHooks = hooks;
+    },
     setCallbackTrampoline() {},
     // V8 reports promise lifecycle events to these; a worker's engine reports them to no one, so
     // they are accepted and never called. React's development server build enables a promise hook
@@ -341,7 +359,12 @@ export function asyncWrapBinding(): BindingObject {
       idFields[ASYNC_CONSTANTS.kTriggerAsyncId] = 0;
       resources.length = 0;
     },
-    queueDestroyAsyncId() {},
+    // AsyncWrap::EmitDestroy: the first id queued schedules the pass, which Node runs as an immediate.
+    queueDestroyAsyncId(asyncId: number) {
+      if (hookFields[ASYNC_CONSTANTS.kDestroy] === 0) return;
+      if (destroyIds.length === 0) rt.loop.post(() => rt.loop.callback(null, destroyQueued));
+      destroyIds.push(asyncId);
+    },
     // V8's PromiseHook API has no JS equivalent.
     getPromiseHooks: () => [undefined, undefined, undefined, undefined],
     registerDestroyHook() {}

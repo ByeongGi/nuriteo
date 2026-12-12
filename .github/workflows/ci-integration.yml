@@ -97,6 +97,7 @@ jobs:
       - run: pnpm check:kernel-assets
       - run: pnpm test:kernel-terminal-chrome
       - run: pnpm test:preview-chrome
+      - run: pnpm test:request-soak-chrome
 
   extended:
     name: Extended runtime evidence (serial)

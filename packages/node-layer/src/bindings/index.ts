@@ -95,7 +95,7 @@ export function bindingSpecs(rt: Runtime, hooks: BindingHooks): ReadonlyMap<stri
     ["symbols", implemented(() => symbolsBinding(rt))],
     ["types", implemented(typesBinding)],
     ["util", implemented(() => utilBinding(rt))],
-    ["async_wrap", implemented(asyncWrapBinding)],
+    ["async_wrap", implemented(() => asyncWrapBinding(rt))],
     ["task_queue", implemented(() => taskQueueBinding(rt))],
     ["timers", implemented(() => timersBinding(rt))],
     ["trace_events", implemented(traceEventsBinding)],
