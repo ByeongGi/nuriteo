@@ -20,6 +20,14 @@ export const WORKER_BUNDLES = {
   "test/marked-process-worker.ts": "dist/marked-process-worker.js"
 } as const;
 
+/**
+ * Every process and thread worker holds the bundle's source for as long as it lives (Blink keeps
+ * it for V8 to compile functions lazily), so its size is paid once per worker: 1.6 MB as written,
+ * 1.0 MB with local names shortened and whitespace and comments dropped. Function and class
+ * names are kept, as is the code's shape: no compression, which rewrites expressions.
+ */
+const MINIFY = { compress: false, mangle: true, codegen: { removeWhitespace: true } } as const;
+
 for (const [entry, output] of Object.entries(WORKER_BUNDLES)) {
   const bundle = await rolldown({
     input: path.join(packageRoot, entry),
@@ -28,7 +36,7 @@ for (const [entry, output] of Object.entries(WORKER_BUNDLES)) {
     external: [/^node:/],
     logLevel: "warn"
   });
-  await bundle.write({ file: path.join(packageRoot, output), format: "esm", codeSplitting: false, sourcemap: false });
+  await bundle.write({ file: path.join(packageRoot, output), format: "esm", codeSplitting: false, sourcemap: false, minify: MINIFY, keepNames: true });
   await bundle.close();
   const text = fs.readFileSync(path.join(packageRoot, output), "utf8");
   const imports = [...text.matchAll(/^\s*import\b[^(]*?from\s*["']([^"']+)["']/gm)].map((match) => match[1]);
