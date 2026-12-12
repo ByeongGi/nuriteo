@@ -1,0 +1,4 @@
+node_modules/
+.next/
+.tarballs/
+package-lock.json

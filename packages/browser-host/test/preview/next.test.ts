@@ -8,8 +8,14 @@
  * overlay. A plain `next build`, which the kernel runs with webpack, and `next start` serve the same
  * app. Skipped with a message when the tarball cache is incomplete.
  *
+ * With --turbopack (`pnpm test:next-turbopack-chrome`) the same journey runs on Turbopack as a user
+ * opts in: the install line from that message adds @swissspidy/next-turbopack-wasi (registry pins:
+ * tests/fixtures/next-app-turbopack), then `next dev --turbopack` and `next build --turbopack`, and
+ * a plain `next build` that still runs webpack.
+ *
  * VK_NEXT_STOP_AFTER=install|version|ready|dev|edits|build stops early; VK_NEXT_TRACE=1 streams the
- * server's log; VK_PROFILE runs Chrome on a persistent profile; VK_NEXT_TIMINGS writes step timings.
+ * server's log; VK_PROFILE runs Chrome on a persistent profile; VK_NEXT_TIMINGS writes step timings;
+ * VK_NEXT_IDLE_MS waits that long after the first page, between "idle from" and "idle to" lines.
  */
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -17,14 +23,17 @@ import path from "node:path";
 
 import { check } from "../../../module-loader/test/report.ts";
 import { startFakeRegistry } from "../../../module-loader/test/browser/npm-registry.ts";
-import { missingTarballs, NEXT_FIXTURE, NEXT_TARBALLS, nextRegistryPackages } from "../../../module-loader/test/browser/next-tarballs.ts";
+import { missingTarballs, NEXT_FIXTURE, NEXT_TARBALLS, NEXT_TURBOPACK_FIXTURE, nextRegistryPackages } from "../../../module-loader/test/browser/next-tarballs.ts";
 import type { NodeRun } from "../../../module-loader/test/browser/page.ts";
 import type { Frame } from "@playwright/test";
 
 import { profileWorkers } from "./cdp-profile.ts";
 import { openPreviewSession } from "./harness.ts";
 
-const missing = missingTarballs();
+const TURBOPACK = process.argv.includes("--turbopack");
+/** The app's files are always next-app's; the opted-in fixture adds the WASI build's pins to the registry. */
+const PINS = TURBOPACK ? NEXT_TURBOPACK_FIXTURE : NEXT_FIXTURE;
+const missing = missingTarballs(PINS);
 if (missing.length > 0) {
   console.log(`  skip next: ${missing.length} pinned tarballs are missing from ${NEXT_TARBALLS}; run node packages/module-loader/test/browser/next-tarballs.ts`);
   process.exit(0);
@@ -38,6 +47,8 @@ const TRACE = process.env["VK_NEXT_TRACE"] === "1";
 const ENV = ["HOME=/home/user", "PATH=/home/user/.local/bin:/usr/bin:/bin", "TERM=dumb", "NEXT_TELEMETRY_DISABLED=1"];
 /** The bundler Next names after its version when dev or build starts: `▲ Next.js 16.5.1 (webpack)`. */
 const WEBPACK_BANNER = /Next\.js [^\n]*\(webpack\)/;
+const TURBOPACK_BANNER = /Next\.js [^\n]*\(Turbopack\)/;
+const BUNDLER = TURBOPACK ? { flag: "--turbopack", name: "Turbopack", banner: TURBOPACK_BANNER } : { flag: "--webpack", name: "webpack", banner: WEBPACK_BANNER };
 const SKIPPED = new Set([".tarballs", "tarballs.json", "README.md", ".gitignore", "node_modules", ".next"]);
 
 function fixtureFiles(dir = NEXT_FIXTURE, prefix = ""): [string, string][] {
@@ -48,7 +59,7 @@ function fixtureFiles(dir = NEXT_FIXTURE, prefix = ""): [string, string][] {
   });
 }
 
-const registry = await startFakeRegistry(HOST, nextRegistryPackages());
+const registry = await startFakeRegistry(HOST, nextRegistryPackages(PINS));
 const session = await openPreviewSession({
   boot: { network: { policy: { allow: [HOST], allowPrivateNetwork: true } } },
   ignoreHTTPSErrors: true,
@@ -183,17 +194,30 @@ async function journey(): Promise<void> {
   assert.doesNotMatch(unbound.stdout, /Next\.js/, "Next did not start");
   check(`next build --turbopack without the WASI build exits 1 in ${unbound.ms.toFixed(0)} ms with the platform's message:\n${unbound.stderr.trim()}`);
 
+  if (TURBOPACK) {
+    const optIn = await sh(installLine);
+    ok(optIn, installLine);
+    timings["optIn"] = optIn.ms;
+    assert.match(await read(`${APP}/package.json`), /"@swissspidy\/next-turbopack-wasi": "\^16\.5\.0-sandburg\.7"/);
+    check(`opted in with the message's line in ${optIn.ms.toFixed(0)} ms: ${optIn.stdout.trim().split("\n").at(-1)}`);
+  }
+
   const devLog = "/tmp/next-dev.log";
   logs.push(devLog);
   const dev = await page.evaluate(
-    ([port, cwd, env, url, log]) => window.vk.spawnNode(["node_modules/next/dist/bin/next", "dev", "--webpack", "--port", String(port)], { cwd, log, env: [...env, `npm_config_registry=${url}`] }),
-    [PORT, APP, ENV, registry.url, devLog] as const
+    ([port, cwd, env, url, log, flag]) => window.vk.spawnNode(["node_modules/next/dist/bin/next", "dev", flag, "--port", String(port)], { cwd, log, env: [...env, `npm_config_registry=${url}`] }),
+    [PORT, APP, ENV, registry.url, devLog, BUNDLER.flag] as const
   );
   const started = Date.now();
   const ready = await waitForLog(devLog, /Ready in/, dev);
   timings["devReady"] = Date.now() - started;
-  assert.match(ready, WEBPACK_BANNER, "next dev --webpack names webpack in its banner");
-  check(`next dev --webpack printed Ready ${timings["devReady"]} ms after spawn, on webpack`);
+  assert.match(ready, BUNDLER.banner, `next dev ${BUNDLER.flag} names ${BUNDLER.name} in its banner`);
+  check(`next dev ${BUNDLER.flag} printed Ready ${timings["devReady"]} ms after spawn, on ${BUNDLER.name}`);
+  if (TURBOPACK) {
+    const skew = /^@swissspidy\/next-turbopack-wasi .* is Turbopack from Next\.js 16\.5\.0; this project has Next\.js 16\.5\.1\.$/m.exec(ready)?.[0];
+    assert.ok(skew !== undefined, "the platform names the Next release the WASI build came from");
+    check(`the dev log names the version skew: ${skew}`);
+  }
   if (done("ready")) return;
 
   const profiling = process.env["VK_NEXT_PROFILE"] === undefined ? undefined : await profileWorkers(Number(process.env["VK_CDP_PORT"]), process.env["VK_NEXT_PROFILE"]);
@@ -204,6 +228,12 @@ async function journey(): Promise<void> {
   if (profiling !== undefined) console.log(`  profiles of the first page: ${(await profiling()).join(" ")}`);
   check(`next dev: first page compiled and shown ${timings["devFirstPage"]} ms after the preview opened (${opened - started} ms after spawn)`);
   if (done("dev")) return;
+  const idle = Number(process.env["VK_NEXT_IDLE_MS"] ?? 0);
+  if (idle > 0) {
+    console.log(`  idle from ${Date.now()}`);
+    await whileAlive(dev, devLog, delay(idle));
+    console.log(`  idle to ${Date.now()}`);
+  }
 
   await frame.evaluate(() => Reflect.set(globalThis, "__noReload", true));
   const counted = (await frame.textContent("#counter")) ?? "";
@@ -237,13 +267,13 @@ async function journey(): Promise<void> {
 
   const png = await sh("mkdir -p public && node -e \"require('fs').writeFileSync('public/dot.png', Buffer.from('iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAL0lEQVR4nO3OIQEAAAgDsCd5/yi0ghiYifll2v0UAQEBAQEBAQEBAQEBAQGB78ABU20MeTVK9EEAAAAASUVORK5CYII=', 'base64'))\"");
   ok(png, "public/dot.png");
-  // No --webpack: the kernel's Node defaults Next to webpack, and the banner says which bundler ran.
-  const build = await sh("npx next build");
+  // Without --webpack: the kernel's Node defaults Next to webpack, and the banner says which bundler ran.
+  const build = await sh(TURBOPACK ? "npx next build --turbopack" : "npx next build");
   ok(build, "next build");
   timings["build"] = build.ms;
-  assert.match(build.stdout, WEBPACK_BANNER, "plain next build runs on webpack");
+  assert.match(build.stdout, BUNDLER.banner, `next build ${TURBOPACK ? "--turbopack" : "(no flag)"} runs on ${BUNDLER.name}`);
   assert.match(build.stdout, /Route \(app\)/);
-  check(`next build (no flag) on webpack in ${build.ms.toFixed(0)} ms:\n${build.stdout.slice(build.stdout.indexOf("Route (app)")).trim()}`);
+  check(`next build ${TURBOPACK ? "--turbopack" : "(no flag)"} on ${BUNDLER.name} in ${build.ms.toFixed(0)} ms:\n${build.stdout.slice(build.stdout.indexOf("Route (app)")).trim()}`);
   if (done("build")) return;
 
   const startLog = "/tmp/next-start.log";
@@ -269,6 +299,14 @@ async function journey(): Promise<void> {
   check(`next start: /_next/image optimizes public/dot.png (${image.type}, ${image.bytes} bytes) with the wasm build of @next/safe-image-optimization in a worker thread`);
   check(`next start printed Ready ${timings["startReady"]} ms after spawn; its first page showed ${timings["startFirstPage"]} ms after the preview opened`);
   await page.evaluate((pid) => window.vk.kill(pid, 15), served);
+
+  if (TURBOPACK) {
+    // The WASI build installed changes nothing for a command that does not ask for Turbopack.
+    const plain = await sh("npx next build");
+    ok(plain, "next build with the WASI build installed");
+    assert.match(plain.stdout, WEBPACK_BANNER, "plain next build still runs on webpack");
+    check(`with the WASI build installed, a plain next build still runs on webpack (${plain.ms.toFixed(0)} ms)`);
+  }
 
   const events = await page.evaluate(() => window.vk.takeNetEvents());
   const elsewhere = events.filter((event) => new URL(event.url).hostname !== HOST);
