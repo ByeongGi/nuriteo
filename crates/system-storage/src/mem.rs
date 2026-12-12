@@ -110,13 +110,21 @@ impl Pieces {
             self.pieces.push(Vec::new());
         }
         let first = self.pieces.len() == 1;
-        let last = self.pieces.last_mut().expect("a piece with room was just ensured");
+        let last = self
+            .pieces
+            .last_mut()
+            .expect("a piece with room was just ensured");
         let more = more.min(PIECE - last.len());
         let need = last.len() + more;
         // The first piece holds exactly the file's bytes, as most files fit in it; a later piece,
         // of a file that keeps growing, doubles.
-        let want = if first { need } else { need.max(2 * last.len()).min(PIECE) };
-        last.try_reserve_exact(want - last.len()).map_err(|_| Error::NoSpace)?;
+        let want = if first {
+            need
+        } else {
+            need.max(2 * last.len()).min(PIECE)
+        };
+        last.try_reserve_exact(want - last.len())
+            .map_err(|_| Error::NoSpace)?;
         last.resize(last.len() + more, 0);
         self.len += more;
         Ok(())
@@ -309,7 +317,9 @@ mod tests {
             seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
             let start = (seed as usize >> 3) % (3 * PIECE);
             let len = (seed as usize >> 11) % (PIECE + 9);
-            let data: Vec<u8> = (0..len).map(|i| (i ^ seed as usize).to_le_bytes()[0]).collect();
+            let data: Vec<u8> = (0..len)
+                .map(|i| (i ^ seed as usize).to_le_bytes()[0])
+                .collect();
             file.write(start, &data).unwrap();
             if model.len() < start + len {
                 model.resize(start + len, 0);
@@ -339,7 +349,14 @@ mod tests {
         let mut whole = Pieces::default();
         whole.write(0, &[1; 200_000]).unwrap();
         assert_eq!(grown, whole);
-        assert!(grown.pieces.iter().rev().skip(1).all(|piece| piece.len() == PIECE));
+        assert!(
+            grown
+                .pieces
+                .iter()
+                .rev()
+                .skip(1)
+                .all(|piece| piece.len() == PIECE)
+        );
         grown.resize(PIECE).unwrap();
         assert_eq!(grown.pieces.len(), 1);
         grown.resize(0).unwrap();
