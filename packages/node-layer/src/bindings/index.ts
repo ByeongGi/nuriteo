@@ -39,6 +39,7 @@ import type { ResourceProbe } from "./process.ts";
 import { constantsBinding, heapStatisticsMembers, osBinding, processMethodsBinding, reportBinding, signalWrapBinding, uvBinding } from "./process.ts";
 import { serdesBinding } from "./serdes.ts";
 import { streamBindings } from "./stream.ts";
+import { streamPipeBinding } from "./stream-pipe.ts";
 import { tcpBinding } from "./tcp.ts";
 import { tlsWrapBinding } from "./tls-wrap.ts";
 import { udpBinding } from "./udp.ts";
@@ -140,7 +141,7 @@ export function bindingSpecs(rt: Runtime, hooks: BindingHooks): ReadonlyMap<stri
     ["http_parser", implemented(() => httpParserBinding(rt, native()))],
     ["js_stream", implemented(() => jsStreamBinding(rt))],
     ["js_udp_wrap", stub(LATER.net)],
-    ["stream_pipe", stub(LATER.net)],
+    ["stream_pipe", implemented(() => streamPipeBinding(rt))],
     ["block_list", stub(LATER.net, () => ({ AF_INET: 2, AF_INET6: 10 }))],
     ["tls_wrap", implemented(() => tlsWrapBinding(rt))],
     ["crypto", { kind: "implemented", create: () => cryptoBinding(rt, native()), gaps: LATER.crypto }],

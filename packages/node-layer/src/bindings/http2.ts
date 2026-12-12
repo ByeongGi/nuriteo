@@ -17,6 +17,8 @@ import { AsyncWrap, asResource } from "./async-wrap.ts";
 import { bytesOf, encodeString, encodingNamed } from "./buffer.ts";
 import { STREAM_STATE, UV_EOF, streamContext } from "./stream-handle.ts";
 import type { StreamRequest } from "./stream-handle.ts";
+import { PIPE_SINK } from "./stream-pipe.ts";
+import type { PipeSink } from "./stream-pipe.ts";
 
 const UV_EPIPE = -32;
 const UV_ECANCELED = -125;
@@ -1260,6 +1262,31 @@ export function http2Binding(rt: Runtime, nativeOf: () => Native): BindingObject
     #headersLength = 0;
     readonly #maxHeaderPairs: number;
     readonly #maxHeaderLength: number;
+    /** A StreamPipe writing into this stream (respondWithFile), told when nghttp2 wants more. */
+    #pipe: { readonly wantsWrite: (size: number) => void; readonly destroyed: () => void } | undefined;
+
+    readonly [PIPE_SINK]: PipeSink = {
+      write: (bytes, done) => {
+        const ret = scope(() =>
+          this.#session.h2scope(() => {
+            if (!this.#isWritable() || this.#destroyed) return UV_EOF;
+            this.#queue.push({ bytes, request: { oncomplete: (status: unknown) => done(Number(status) | 0) } });
+            this.#available += bytes.byteLength;
+            this.#session.addMemory(bytes.byteLength);
+            this.#session.with(0, (h) => wasmCall("h2_resume_data", h, this.#id));
+            return 0;
+          })
+        );
+        if (ret === 0) this.bytesWritten += bytes.byteLength;
+        return { async: ret === 0, status: ret };
+      },
+      shutdown: () => {
+        if (!this.#destroyed) this.#doShutdown();
+      },
+      attach: (listener) => {
+        this.#pipe = listener;
+      }
+    };
 
     constructor(key?: unknown, session?: Http2Session, id?: number, category?: number) {
       super();
@@ -1490,6 +1517,9 @@ export function http2Binding(rt: Runtime, nativeOf: () => Native): BindingObject
       if (this.#destroyed) return;
       if (this.#session.hasPendingRst(this.#id)) this.flushRstStream();
       this.#destroyed = true;
+      const pipe = this.#pipe;
+      this.#pipe = undefined;
+      pipe?.destroyed();
       if (this.#session.removeStream(this.#id) === undefined) return;
       setImmediate(() => {
         const queue = this.#queue;
@@ -1606,7 +1636,12 @@ export function http2Binding(rt: Runtime, nativeOf: () => Native): BindingObject
           this.#session.addMemory(-amount);
         }
       }
-      if (amount === 0 && this.#isWritable()) return { amount: NG.ERR_DEFERRED, flags: 0 };
+      if (amount === 0 && this.#isWritable()) {
+        // EmitWantsWrite: a pipe feeding this stream may queue more at once.
+        this.#pipe?.wantsWrite(length);
+        if (this.#available > 0 || !this.#isWritable()) return this.provide(length);
+        return { amount: NG.ERR_DEFERRED, flags: 0 };
+      }
       if (this.#available === 0 && !this.#isWritable()) {
         flags |= NG.DATA_FLAG_EOF;
         if (this.#trailers) {

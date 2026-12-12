@@ -15,6 +15,9 @@ import { FIRST_READ, READ_CHUNK, readWholeFile } from "../kernel.ts";
 import { bytesOf } from "./buffer.ts";
 import { statWatcherClass } from "./fs-event.ts";
 import { AsyncWrap, asResource, requestWrap } from "./async-wrap.ts";
+import { STREAM_STATE, UV_EOF, streamContext } from "./stream-handle.ts";
+import { PIPE_SOURCE } from "./stream-pipe.ts";
+import type { PipeSource } from "./stream-pipe.ts";
 
 const { open: O, at: AT, mode: S, dirent: DT, statx: STATX } = SYSCALL_FLAGS;
 const IOV_MAX = SYSCALL_FLAGS.limits.UIO_MAXIOV;
@@ -376,13 +379,81 @@ export function fsBinding(rt: Runtime): BindingObject {
     }
   }
 
-  class FileHandle {
+  const { loop } = rt;
+  const streamBaseState = streamContext(rt).state;
+
+  /**
+   * FileHandle: an open descriptor for fs/promises, and a StreamBase a StreamPipe reads from (http2's
+   * respondWithFile): `length` bytes from `offset` (-1: the file position, everything), read in
+   * 64 KiB chunks as libuv requests complete, one per loop turn.
+   */
+  class FileHandle extends AsyncWrap {
     #fd: number;
-    constructor(fd: number) {
+    #offset: number;
+    #length: number;
+    #reading = false;
+    #scheduled = false;
+    #onRead: ((nread: number, bytes: Uint8Array | undefined) => void) | undefined;
+    onread: unknown = undefined;
+    readonly isStreamBase = true;
+
+    constructor(fd: number, offset?: number, length?: number) {
+      super();
       this.#fd = fd;
+      this.#offset = typeof offset === "number" ? offset : -1;
+      this.#length = typeof length === "number" ? length : -1;
     }
     get fd(): number {
       return this.#fd;
+    }
+
+    readonly [PIPE_SOURCE]: PipeSource = {
+      start: (onRead) => {
+        this.#onRead = onRead;
+        this.#reading = true;
+        this.#schedule();
+      },
+      stop: () => {
+        this.#reading = false;
+      },
+      passRead: (nread) => {
+        const onread = this.onread;
+        if (!isCallable(onread)) return;
+        loop.callback(this, () => {
+          streamBaseState[STREAM_STATE.kReadBytesOrError] = nread;
+          streamBaseState[STREAM_STATE.kArrayBufferOffset] = 0;
+          Reflect.apply(onread, this, [undefined]);
+        });
+      }
+    };
+
+    #schedule(): void {
+      if (this.#scheduled) return;
+      this.#scheduled = true;
+      loop.post(() => {
+        this.#scheduled = false;
+        this.#readChunk();
+      });
+    }
+
+    /** FileHandle::ReadStart's uv_fs_read and its callback. */
+    #readChunk(): void {
+      const deliver = this.#onRead;
+      if (!this.#reading || deliver === undefined) return;
+      if (this.#fd < 0 || this.#length === 0) return deliver(UV_EOF, undefined);
+      const size = this.#length >= 0 && this.#length <= 65536 ? this.#length : 65536;
+      let bytes: Uint8Array;
+      try {
+        bytes = this.#offset >= 0 ? sys.pread64(this.#fd, size, this.#offset) : sys.read(this.#fd, size);
+      } catch (error) {
+        if (error instanceof SyscallError) return deliver(-error.errno, undefined);
+        throw error;
+      }
+      if (bytes.byteLength === 0) return deliver(UV_EOF, undefined);
+      if (this.#length >= 0) this.#length -= bytes.byteLength;
+      if (this.#offset >= 0) this.#offset += bytes.byteLength;
+      deliver(bytes.byteLength, bytes);
+      if (this.#reading) this.#schedule();
     }
     getAsyncId(): number {
       return -1;
