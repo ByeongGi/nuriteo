@@ -12,6 +12,8 @@ const mark = (label) => seen.set(label, als.getStore() ?? "-");
 const noise = () => { for (let i = 0; i < 3; i++) als.run(`noise${i}`, () => setTimeout(() => {}, i)); };
 const file = `${__dirname}/data.txt`;
 fs.writeFileSync(file, "hello");
+// A server's close callback is left out: it runs in the frame of whichever connection closes last,
+// and the order of the two ends' closes is not one Node guarantees.
 const steps = [];
 const step = (name, run) => steps.push([name, run]);
 step("fs", () => new Promise((done) => {
@@ -38,7 +40,7 @@ step("net", () => new Promise((done) => {
   server.once("listening", () => als.run("net-client", () => {
     const client = net.connect(server.address().port, "127.0.0.1", () => { mark("net connect callback"); client.write("hi", () => mark("net write callback")); });
     client.on("data", () => mark("net client data"));
-    client.on("close", () => { mark("net client close"); server.close(() => { mark("net server close callback"); done(); }); });
+    client.on("close", () => { mark("net client close"); server.close(() => done()); });
   }));
 }));
 step("http", () => new Promise((done) => {
@@ -55,7 +57,7 @@ step("http", () => new Promise((done) => {
     const req = http.request({ port: server.address().port, host: "127.0.0.1", method: "POST", agent: false }, (res) => {
       mark("http response callback");
       res.on("data", () => mark("http response data"));
-      res.on("end", () => { mark("http response end"); server.close(() => { mark("http server close callback"); done(); }); });
+      res.on("end", () => { mark("http response end"); server.close(() => done()); });
     });
     req.end("body");
   }));
