@@ -198,10 +198,13 @@ export function keyMembers(rt: Runtime, openssl: OpenSSL, deps: KeyDeps) {
         if (isPrivate && names.slice(3).some((name) => typeof fields[name] !== "string")) throw nodeError("ERR_CRYPTO_INVALID_JWK", "Invalid JWK RSA key");
         const values = (isPrivate ? names : names.slice(0, 2)).map((name) => decodeBase64(String(fields[name])));
         const key = openssl.scoped((a) => {
+          // Every allocation first: one can grow wasm memory and detach an earlier view of it.
           const parts = a.ints(16);
+          const pointers = values.map((bytes) => a.bytes(bytes));
+          const view = new DataView(openssl.native.exports.memory.buffer);
           values.forEach((bytes, i) => {
-            new DataView(openssl.native.exports.memory.buffer).setInt32(parts + i * 8, a.bytes(bytes), true);
-            new DataView(openssl.native.exports.memory.buffer).setInt32(parts + i * 8 + 4, bytes.byteLength, true);
+            view.setInt32(parts + i * 8, pointers[i] ?? 0, true);
+            view.setInt32(parts + i * 8 + 4, bytes.byteLength, true);
           });
           return openssl.call("oc_key_from_jwk_rsa", parts, isPrivate ? 1 : 0);
         });

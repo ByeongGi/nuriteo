@@ -175,5 +175,37 @@ export function secretKeyMembers(rt: Runtime, openssl: OpenSSL, deps: SecretKeyD
     }
   }
 
-  return { HashJob, HmacJob, AESCipherJob, ChaCha20Poly1305CipherJob };
+  /** KmacJob: (mode, signMode, handle, algorithm, customization, length in bytes, data, signature). */
+  class KmacJob {
+    ondone: unknown = undefined;
+    readonly #run: () => unknown;
+    constructor(mode: number, signMode: unknown, handle: unknown, algorithm: unknown, customization: unknown, length: unknown, data: unknown, signature?: unknown) {
+      const key = secretOf(handle).slice();
+      check(algorithm === "KMAC128" || algorithm === "KMAC256", "KMAC variant");
+      const custom = customization === undefined ? new Uint8Array(0) : sized(customization, "customization is too big");
+      check(isUint32(length), "KMAC length");
+      const input = sized(data, "data is too big");
+      const expected = signature === undefined ? new Uint8Array(0) : sized(signature, "signature is too big");
+      this.#run = () =>
+        runJob(rt, this, mode, () => {
+          const ok = openssl.scoped((a) =>
+            openssl.call("oc_kmac", algorithm === "KMAC256" ? 1 : 0, a.bytes(key), key.byteLength, a.bytes(custom), custom.byteLength, length, a.bytes(input), input.byteLength)
+          );
+          if (ok === 0) {
+            openssl.call("oc_job_failed", 0);
+            openssl.fail();
+          }
+          const mac = openssl.takeOut();
+          if (signMode === 0) return mac.buffer;
+          let difference = mac.byteLength === expected.byteLength && mac.byteLength > 0 ? 0 : 1;
+          for (let i = 0; i < Math.min(mac.byteLength, expected.byteLength); i += 1) difference |= (mac[i] ?? 0) ^ (expected[i] ?? 0);
+          return difference === 0;
+        });
+    }
+    run(): unknown {
+      return this.#run();
+    }
+  }
+
+  return { HashJob, HmacJob, AESCipherJob, ChaCha20Poly1305CipherJob, KmacJob };
 }

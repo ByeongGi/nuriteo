@@ -347,6 +347,30 @@ export function cryptoBinding(rt: Runtime, native: Native): BindingObject {
     secretOf: secretOfKey
   });
   const signs = signMembers(rt, openssl, keys, { bufferBytes, inputBytes, toBuffer });
+  /** crypto_spkac.cc: an empty input gives "", as does a challenge or key that cannot be read. */
+  const spkacMembers = (): Record<string, unknown> => {
+    const spkac = (which: number, input: unknown): Uint8Array | number | undefined => {
+      const bytes = bufferBytes(input);
+      if (bytes.byteLength === 0) return undefined;
+      if (bytes.byteLength > 0x7fffffff) throw codedError(RangeError, "ERR_OUT_OF_RANGE", "spkac is too large");
+      const result = openssl.scoped((a) => openssl.call("oc_spkac", which, a.bytes(bytes), bytes.byteLength));
+      return which === 0 ? result : result === 0 ? undefined : openssl.takeOut();
+    };
+    return {
+      certVerifySpkac: (input: unknown): boolean | string => {
+        const result = spkac(0, input);
+        return result === undefined ? "" : result === 1;
+      },
+      certExportPublicKey: (input: unknown): Uint8Array | string => {
+        const result = spkac(1, input);
+        return result instanceof Uint8Array ? toBuffer(result) : "";
+      },
+      certExportChallenge: (input: unknown): Uint8Array | string => {
+        const result = spkac(2, input);
+        return result instanceof Uint8Array ? toBuffer(result) : "";
+      }
+    };
+  };
 
   return {
     ...CRYPTO_BINDING_CONSTANTS,
@@ -394,7 +418,11 @@ export function cryptoBinding(rt: Runtime, native: Native): BindingObject {
     },
     secureBuffer: (size: unknown): Uint8Array => new Uint8Array(Number(size)),
     secureHeapUsed: (): undefined => undefined,
-    getFipsCrypto: (): number => 0,
+    getFipsCrypto: (): number => openssl.call("oc_fips_enabled"),
+    setFipsCrypto(enable: unknown): void {
+      if (openssl.call("oc_set_fips", enable ? 1 : 0) === 0) openssl.fail();
+    },
+    ...spkacMembers(),
     // tls.js starts reading the system CA store at load; there is none to read yet.
     startLoadingCertificatesOffThread: (): void => {},
     testFipsCrypto: (): boolean => false

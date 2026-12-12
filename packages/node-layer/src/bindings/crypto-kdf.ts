@@ -169,5 +169,29 @@ export function kdfMembers(rt: Runtime, openssl: OpenSSL, deps: KdfDeps): Record
     }
   }
 
-  return { PBKDF2Job, ScryptJob, HKDFJob, RandomPrimeJob, CheckPrimeJob };
+  class Argon2Job {
+    ondone: unknown = undefined;
+    readonly #mode: number;
+    readonly #work: () => ArrayBuffer;
+    constructor(mode: number, ...args: unknown[]) {
+      const [pass, salt, secret, ad] = [args[0], args[1], args[6], args[7]].map((value, i) =>
+        sized(value === undefined ? new Uint8Array(0) : deps.bufferBytes(value), ["pass", "salt", "secret", "ad"][i] ?? "")
+      );
+      const [lanes, keylen, memcost, iter, type] = [args[2], args[3], args[4], args[5], args[8]];
+      check(isUint32(lanes) && isUint32(keylen) && isUint32(memcost) && isUint32(iter) && isUint32(type), "Argon2Job arguments");
+      const [p, sa, se, a] = [pass, salt, secret, ad].map((bytes) => bytes ?? new Uint8Array(0)) as [Uint8Array, Uint8Array, Uint8Array, Uint8Array];
+      this.#mode = mode;
+      this.#work = () =>
+        derived(
+          openssl.scoped((a2) =>
+            openssl.call("oc_argon2", a2.bytes(p), p.byteLength, a2.bytes(sa), sa.byteLength, lanes, keylen, memcost, iter, a2.bytes(se), se.byteLength, a2.bytes(a), a.byteLength, type)
+          )
+        );
+    }
+    run(): unknown {
+      return runJob(rt, this, this.#mode, this.#work);
+    }
+  }
+
+  return { PBKDF2Job, ScryptJob, HKDFJob, RandomPrimeJob, CheckPrimeJob, Argon2Job };
 }

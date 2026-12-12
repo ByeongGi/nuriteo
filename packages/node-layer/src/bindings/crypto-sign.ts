@@ -177,11 +177,11 @@ export function signMembers(rt: Runtime, openssl: OpenSSL, keys: Keys, deps: Sig
     }
   }
 
-  /** PublicKeyCipher::Cipher<operation, cipher>. */
+  /** PublicKeyCipher::Cipher<operation, cipher>, which reads every key with GetPublicOrPrivateKeyFromJs. */
   const publicKeyCipher =
-    (op: number, privateKey: boolean) =>
+    (op: number) =>
     (...args: unknown[]): Uint8Array => {
-      const key = privateKey ? keys.parsePrivate(args, 0, true) : keys.parsePublicOrPrivate(args, 0);
+      const key = keys.parsePublicOrPrivate(args, 0);
       return keys.withKey(key, (pointer) => {
         const data = deps.bufferBytes(args[4]);
         const padding = Number(args[5]) >>> 0;
@@ -413,10 +413,10 @@ export function signMembers(rt: Runtime, openssl: OpenSSL, keys: Keys, deps: Sig
     Sign,
     Verify,
     SignJob,
-    publicEncrypt: publicKeyCipher(0, false),
-    privateDecrypt: publicKeyCipher(1, true),
-    privateEncrypt: publicKeyCipher(2, true),
-    publicDecrypt: publicKeyCipher(3, false),
+    publicEncrypt: publicKeyCipher(0),
+    privateDecrypt: publicKeyCipher(1),
+    privateEncrypt: publicKeyCipher(2),
+    publicDecrypt: publicKeyCipher(3),
     ECDH,
     ECDHConvertKey(key: unknown, curve: unknown, form: unknown): Uint8Array | string {
       const bytes = deps.bufferBytes(key);
