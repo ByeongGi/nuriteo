@@ -120,6 +120,19 @@ try {
   await expectOutput(/status 130/);
   check("^C ends a foreground job: SIGINT reaches its process group, the shell survives");
 
+  // As `npm run dev` runs `sh -c "next dev"`: the program in the inner shell catches SIGINT and
+  // writes once it has cleaned up. dash, Linux's sh, waits for its child and only then dies of the
+  // SIGINT, so bash prints "LATE" before the prompt and `outer went on` never runs.
+  await type(`sh -c "sh -c 'trap \\"sleep 0.3; echo LATE; exit 0\\" INT; echo child ready; while :; do sleep 1; done'; echo outer went on"\r`);
+  await screen.until("child ready\r\n", 10_000);
+  await type("\x03");
+  const afterInterrupt = await screen.until(prompt, 5_000);
+  assert.match(afterInterrupt, /LATE\r\n/, `the job's last output comes before the prompt: ${JSON.stringify(afterInterrupt)}`);
+  assert.doesNotMatch(afterInterrupt, /outer went on/);
+  await type("echo status $?\r");
+  await expectOutput(/status 130/);
+  check("^C to sh -c waits for its child to finish before the shell dies of SIGINT and prompts, as dash does");
+
   await type("cat\r");
   await sleep(300);
   await type("\x1a");

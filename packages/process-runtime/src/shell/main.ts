@@ -96,9 +96,11 @@ async function finish(shell: Shell, run: () => Promise<number>): Promise<number>
     else if (error instanceof ShellFatal) {
       shell.error(error.message);
       status = error.status;
-    } else if (error instanceof Interrupt) status = 130;
+    } else if (error instanceof Interrupt) throw new Killed(SIG.SIGINT);
     else throw error;
   }
+  // A SIGINT the shell held while it waited for a child: now it dies of it, as dash does.
+  if (shell.interrupted) throw new Killed(SIG.SIGINT);
   if (shell.execed) return status;
   shell.status = status;
   try {
@@ -226,6 +228,7 @@ export function shProgram(programs: () => Programs, bash: boolean): Program {
       const { interactive } = await import("./interactive.ts");
       return interactive(shell, invocation.source);
     }
+    if (invocation.kind !== "stdin") shell.deferInterrupts();
     return finish(shell, () => runTopLevel(shell, invocation.source ?? readAllFd(context, 0)));
   };
 }

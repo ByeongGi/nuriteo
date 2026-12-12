@@ -31,6 +31,7 @@ import { signalName, signalNumber } from "./signals.ts";
 const { at: AT, fcntl: F, open: O, signal: SIG, seek: SEEK } = SYSCALL_FLAGS;
 const SAVED_FD_MIN = 10;
 const SIGSET_SIZE = 8;
+const SIG_DFL = 0n;
 const SIG_IGN = 1n;
 const ALL_SIGNALS = ((1n << 64n) - 1n) & ~(1n << BigInt(SIG.SIGKILL - 1)) & ~(1n << BigInt(SIG.SIGSTOP - 1));
 const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -211,8 +212,9 @@ export class Shell implements ExpandHost {
   optindSeen = 0;
   /** Background children not yet waited for. */
   readonly children = new Set<number>();
-  /** Set by the interactive ^C handler. */
+  /** Set by the interactive ^C handler, and by the SIGINT handler `deferInterrupts` installs. */
   interrupted = false;
+  #defersInterrupts = false;
   /** Job control hooks, installed by the interactive front end. */
   jobs: JobControl | undefined;
 
@@ -657,7 +659,10 @@ export class Shell implements ExpandHost {
       this.error(`exec: ${name}: ${pid === "ENOENT" ? "not found" : "Permission denied"}`);
       throw new ExitSignal(pid === "ENOENT" ? 127 : 126);
     }
-    throw new ExitSignal(this.waitPid(pid));
+    const status = this.waitPid(pid);
+    // The program replaced the shell, so its status is the process's, whatever SIGINT the shell held.
+    this.interrupted = false;
+    throw new ExitSignal(status);
   }
 
   /** Set once `exec` replaced the shell: its EXIT trap no longer runs. */
@@ -829,6 +834,8 @@ export class Shell implements ExpandHost {
       trapFaults: () => undefined
     };
     const sigpipe = this.sys.rt_sigaction(SIG.SIGPIPE, { sa_handler: SIG_IGN, sa_flags: 0n, sa_restorer: 0n, sa_mask: 0n }, SIGSET_SIZE);
+    // A forked child would start with SIGINT at its default action and die of it, then so would the shell.
+    const sigint = this.#defersInterrupts && !this.state.traps.has("INT") ? this.sys.rt_sigaction(SIG.SIGINT, { sa_handler: SIG_DFL, sa_flags: 0n, sa_restorer: 0n, sa_mask: 0n }, SIGSET_SIZE) : undefined;
     try {
       return (await program(context)) & 0xff;
     } catch (error) {
@@ -837,6 +844,7 @@ export class Shell implements ExpandHost {
       throw error;
     } finally {
       this.sys.rt_sigaction(SIG.SIGPIPE, sigpipe, SIGSET_SIZE);
+      if (sigint !== undefined) this.sys.rt_sigaction(SIG.SIGINT, sigint, SIGSET_SIZE);
     }
   }
 
@@ -1374,7 +1382,8 @@ export class Shell implements ExpandHost {
     if (action === undefined) {
       this.state.traps.delete(name);
       this.#ignored.delete(signal);
-      this.jobs?.resetSignal(signal) ?? this.context.signals.reset(signal);
+      if (signal === SIG.SIGINT && this.#defersInterrupts) this.#catchInterrupt();
+      else this.jobs?.resetSignal(signal) ?? this.context.signals.reset(signal);
     } else if (action === "") {
       this.state.traps.set(name, "");
       this.#ignored.add(signal);
@@ -1388,6 +1397,23 @@ export class Shell implements ExpandHost {
 
   markIgnored(signal: number): void {
     this.#ignored.add(signal);
+  }
+
+  /**
+   * dash's SIGINT for `sh -c` and scripts: caught, so a foreground child the shell is waiting for
+   * finishes first, and the shell dies of the signal at its next step (`Interrupt`, which `finish`
+   * turns into the death). A shell that started with SIGINT ignored keeps ignoring it.
+   */
+  deferInterrupts(): void {
+    if (this.#ignored.has(SIG.SIGINT)) return;
+    this.#defersInterrupts = true;
+    this.#catchInterrupt();
+  }
+
+  #catchInterrupt(): void {
+    this.context.signals.handle(SIG.SIGINT, () => {
+      this.interrupted = true;
+    });
   }
 
   /** Runs the EXIT trap once; the exit status stays the shell's unless the trap exits. */

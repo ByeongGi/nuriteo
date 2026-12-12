@@ -860,6 +860,7 @@ const wait: Builtin = (shell, args) => {
       } catch (error) {
         if (!(error instanceof SyscallError)) throw error;
         if (error.errno === ERRNO.EINTR) {
+          if (shell.interrupted) throw new Interrupt();
           if (shell.hasPendingTraps) return 129;
           continue;
         }
