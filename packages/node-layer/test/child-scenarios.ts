@@ -211,6 +211,9 @@ child.on('exit', (code, signal) => console.log('detached exit', code, signal));
   {
     name: "child-fork-ipc",
     main: "main.js",
+    // The child's and the parent's disconnect events race: Node 24.17.0 on Linux printed the
+    // child's line first in 9 of 300 runs idle and 143 of 300 under CPU load.
+    unorderedLines: ["child disconnected", "parent saw disconnect"],
     files: {
       "child.js": `
 process.on('message', (m) => {

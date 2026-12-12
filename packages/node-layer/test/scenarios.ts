@@ -16,6 +16,11 @@ export type Scenario = {
   /** Files written with mode 0755, such as `#!` scripts. */
   readonly executables?: readonly string[];
   readonly divergence?: string;
+  /**
+   * Lines that separate processes print to one stdout with no order Node guarantees between them.
+   * Their positions are compared as one set; every other line keeps its place.
+   */
+  readonly unorderedLines?: readonly string[];
 };
 
 const big = (lines: number): string => Array.from({ length: lines }, (_value, i) => `line ${i} ${"x".repeat(i % 97)}`).join("\n");

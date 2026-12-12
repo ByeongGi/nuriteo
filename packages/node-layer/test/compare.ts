@@ -45,5 +45,16 @@ export function assertMatchesHost(scenario: Scenario, layer: GuestRun, host: Hos
     assert.ok(firstErrorLine !== undefined && layer.stderr.includes(firstErrorLine), `stderr names the error: ${layer.stderr}`);
     assert.match(layer.stderr, /Node\.js v24\.17\.0/);
   }
-  assert.equal(layer.stdout, host.stdout, "stdout matches host Node");
+  const settle = (stdout: string): string => settleUnordered(stdout, scenario.unorderedLines ?? []);
+  assert.equal(settle(layer.stdout), settle(host.stdout), "stdout matches host Node");
+}
+
+/** Sorts the lines in `unordered` among the positions they occupy, leaving every other line in place. */
+function settleUnordered(stdout: string, unordered: readonly string[]): string {
+  if (unordered.length === 0) return stdout;
+  const lines = stdout.split("\n");
+  const at = lines.flatMap((line, index) => (unordered.includes(line) ? [index] : []));
+  const sorted = at.map((index) => lines[index] ?? "").sort();
+  at.forEach((index, k) => (lines[index] = sorted[k] ?? ""));
+  return lines.join("\n");
 }
