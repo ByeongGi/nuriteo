@@ -86,8 +86,10 @@ export async function startFakeRegistry(host: string, packages: readonly Fixture
       versions: Object.fromEntries(
         versions.map((pkg) => {
           const { dependencies, bin, engines, optionalDependencies, peerDependencies, peerDependenciesMeta, os: platforms, cpu, libc, scripts } = pkg.manifest;
+          // As the registry's abbreviated packument: without it npm fetches bundled dependencies as ordinary ones.
+          const bundleDependencies = pkg.manifest["bundleDependencies"] ?? pkg.manifest["bundledDependencies"];
           const hasInstallScript = ["preinstall", "install", "postinstall"].some((event) => typeof Reflect.get(Object(scripts), event) === "string") || undefined;
-          return [pkg.version, { name, version: pkg.version, dependencies, optionalDependencies, peerDependencies, peerDependenciesMeta, os: platforms, cpu, libc, bin, engines, hasInstallScript, dist: { tarball: `${origin}${name}/-/${pkg.file}`, integrity: pkg.integrity } }];
+          return [pkg.version, { name, version: pkg.version, dependencies, optionalDependencies, bundleDependencies, peerDependencies, peerDependenciesMeta, os: platforms, cpu, libc, bin, engines, hasInstallScript, dist: { tarball: `${origin}${name}/-/${pkg.file}`, integrity: pkg.integrity } }];
         })
       )
     };
