@@ -7,7 +7,7 @@ The consumer covers Version create/replay/list, bounded pagination, Recovery lis
 Run from the repository root with Node 24.17.0 available through mise:
 
 ```sh
-CARGO_TARGET_DIR=/private/tmp/nuriteo-client006-target packages/api-client/test/fixtures/core-history/run.sh
+CARGO_TARGET_DIR="${TMPDIR:-/tmp}/nuriteo-client006-target" packages/api-client/test/fixtures/core-history/run.sh
 ```
 
 Set `CONTAINER_RUNTIME=docker` when Podman is unavailable.

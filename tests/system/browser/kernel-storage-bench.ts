@@ -15,10 +15,12 @@ import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
+import { requireTree } from "../../../packages/module-loader/test/browser/test-inputs.ts";
+
 const chromePath = process.env.CHROME_PATH || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const wasmPath = process.env.KERNEL_WASM ? pathToFileURL(path.resolve(process.env.KERNEL_WASM)) : new URL("../../../target/wasm32-unknown-unknown/release/kernel_wasm.wasm", import.meta.url);
 if (!fs.existsSync(wasmPath)) throw new Error(`${wasmPath.pathname} is missing; run pnpm build:kernel-wasm`);
-const TREE = process.env.TREE ?? "/private/tmp/claude-501/s/683499648818/scratchpad/unkernel-bench/vite/native/node_modules";
+const TREE = process.env.TREE ?? `${requireTree("vite-react-kernel")}/node_modules`;
 const runs = Number(process.env.RUNS ?? 5);
 const durationMs = Number(process.env.DURATION_MS ?? 400);
 const PROFILE = process.env.PROFILE ?? "persistent";

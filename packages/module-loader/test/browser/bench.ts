@@ -7,7 +7,9 @@
  * One extra traced run per graph, not reported in the timings, attributes guest-thread time to
  * V8 compile and evaluation.
  *
- *   RUNS=7 VK_VITE_PROJECT=<dir> node packages/module-loader/test/browser/bench.ts
+ *   RUNS=7 [VK_VITE_PROJECT=<dir>] node packages/module-loader/test/browser/bench.ts
+ *
+ * The Vite project defaults to tests/fixtures/vite-smallest, from `pnpm fetch:test-inputs`.
  */
 import fs from "node:fs";
 import os from "node:os";
@@ -15,9 +17,10 @@ import path from "node:path";
 
 import { loadTree, openSession, runNode } from "./harness.ts";
 import type { Session } from "./harness.ts";
+import { requireTree } from "./test-inputs.ts";
 
 const RUNS = Number(process.env["RUNS"] ?? "7");
-const project = process.env["VK_VITE_PROJECT"] ?? "/private/tmp/claude-501/s/683499648818/scratchpad/vk-experiments/p4/project";
+const project = process.env["VK_VITE_PROJECT"] ?? requireTree("vite-smallest");
 const MOUNT = "/workspace/bench";
 
 type Row = Record<string, number | string | boolean>;
@@ -104,19 +107,19 @@ function traceBreakdown(trace: Buffer): string[] {
 
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "vk-bench-"));
 wideGraph(path.join(scratch, "wide"), 1000);
-const hasVite = fs.existsSync(path.join(project, "node_modules/vite/package.json"));
+if (!fs.existsSync(path.join(project, "node_modules/vite/package.json"))) throw new Error(`no node_modules/vite under ${project}`);
 console.log(`load average ${os.loadavg().map((value) => value.toFixed(2)).join(" ")}, ${os.cpus().length} cores, ${RUNS} runs per side`);
 const session = await openSession({ helper: "page" });
 const { page } = session;
 try {
   await loadTree(page, path.join(scratch, "wide"), `${MOUNT}/wide`);
   const graphs: Array<[string, string, string]> = [["wide-1001", `${MOUNT}/wide/main.js`, `${MOUNT}/wide`]];
-  if (hasVite) {
+  {
     await loadTree(page, path.join(project, "node_modules"), `${MOUNT}/vite/node_modules`);
     await page.evaluate((dir) => window.vk.write(`${dir}/package.json`, '{"type":"module"}\n', "entries"), `${MOUNT}/vite`);
     await page.evaluate((dir) => window.vk.write(`${dir}/entry.js`, 'import * as vite from "vite";\nconsole.log(Object.keys(vite).length);\n', "entries"), `${MOUNT}/vite`);
     graphs.push(["vite-8", `${MOUNT}/vite/entry.js`, `${MOUNT}/vite`]);
-  } else console.log(`vite skipped: no node_modules/vite under ${project}`);
+  }
   const rows: Row[] = [];
   for (const [graph, entry, options] of graphs) {
     await measure(session, graph, entry, options, true, -1);

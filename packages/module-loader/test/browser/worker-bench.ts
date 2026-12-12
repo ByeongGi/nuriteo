@@ -4,17 +4,20 @@
  * binding (cold: the first load in a fresh page; warm: later loads), and `vite build` of the
  * smallest project end to end. Prints median and range per measure.
  *
- *   VK_VITE_PROJECT=<smallest project> node packages/module-loader/test/browser/worker-bench.ts [--rounds 5]
+ *   [VK_VITE_PROJECT=<dir>] node packages/module-loader/test/browser/worker-bench.ts [--rounds 5]
+ *
+ * The project defaults to tests/fixtures/vite-smallest, from `pnpm fetch:test-inputs`.
  */
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
 import { loadTree, openSession, runNode } from "./harness.ts";
+import { requireTree } from "./test-inputs.ts";
 
 const args = process.argv.slice(2);
 const rounds = Number(args.includes("--rounds") ? args[args.indexOf("--rounds") + 1] : "5");
-const project = process.env["VK_VITE_PROJECT"] ?? "/private/tmp/claude-501/s/683499648818/scratchpad/vk-node-wasi/vite-proj";
+const project = process.env["VK_VITE_PROJECT"] ?? requireTree("vite-smallest");
 const MOUNT = "/workspace/bench";
 const STANDINS = "/workspace/vk-standins.cjs";
 

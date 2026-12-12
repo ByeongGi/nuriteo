@@ -16,10 +16,11 @@ import { asyncSys } from "../../../protocol/src/sys/index.ts";
 import { KernelWorkerClient } from "../../src/kernel/kernel-worker-client.ts";
 import type { StorageConfig } from "../../src/kernel/kernel-worker-protocol.ts";
 import type { DeviceTimings } from "../../src/storage-opfs/device.ts";
+import { requireTree } from "../../../module-loader/test/browser/test-inputs.ts";
 import { Guest, kernelWasmBytes } from "./harness.ts";
 
 const { open: O, at: AT } = SYSCALL_FLAGS;
-const TREE = process.env["TREE"] ?? "/private/tmp/claude-501/s/683499648818/scratchpad/unkernel-bench/vite/native/node_modules";
+const TREE = process.env["TREE"] ?? `${requireTree("vite-react-kernel")}/node_modules`;
 const RUNS = Number(process.env["RUNS"] ?? 5);
 const DURATION_MS = Number(process.env["DURATION_MS"] ?? 400);
 const SCRATCH = process.env["SCRATCH"] ?? os.tmpdir();

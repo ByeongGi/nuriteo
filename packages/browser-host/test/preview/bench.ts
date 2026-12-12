@@ -13,11 +13,12 @@ import path from "node:path";
 import type { Frame, Page } from "@playwright/test";
 
 import { loadTree } from "../../../module-loader/test/browser/harness.ts";
+import { requireTree, scratchDir } from "../../../module-loader/test/browser/test-inputs.ts";
 import { openPreviewSession } from "./harness.ts";
 
-const SCRATCH = "/private/tmp/claude-501/s/683499648818/scratchpad";
-const OUT = `${SCRATCH}/vk-preview/bench`;
-const REACT = process.env["VK_VITE_REACT"] ?? `${SCRATCH}/vk-node-wasi/vite-react`;
+const OUT = scratchDir("preview-bench");
+/** tests/fixtures/vite-react-kernel, installed by `pnpm fetch:test-inputs`. */
+const REACT = process.env["VK_VITE_REACT"] ?? requireTree("vite-react-kernel");
 const ROUNDS = Number(process.env["ROUNDS"] ?? 5);
 const GUEST_PORT = 3100;
 const HOST_PORT = 18_431;

@@ -1,20 +1,19 @@
 // Cold boot, a large require graph, and a file-heavy walk, on the layer (Node worker_threads +
 // wasm kernel) and on host Node, alternating sides. Usage:
 //   node packages/node-layer/test/bench.ts [runs] [packages-dir]
-// packages-dir must hold node_modules/lodash and node_modules/typescript (see the report).
+// packages-dir must hold node_modules/lodash and node_modules/typescript; by default it is
+// tests/fixtures/node-layer-bench, installed by `pnpm fetch:test-inputs`.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { requireTree } from "../../module-loader/test/browser/test-inputs.ts";
 import { openSession } from "./harness.ts";
 
 const runs = Number(process.argv[2] ?? 7);
-const packagesDir = process.argv[3] ?? "/private/tmp/claude-501/s/683499648818/scratchpad/vk-node/bench-pkgs";
-if (!fs.existsSync(path.join(packagesDir, "node_modules/lodash"))) {
-  console.log(`skip: ${packagesDir}/node_modules is missing`);
-  process.exit(0);
-}
+const packagesDir = process.argv[3] ?? requireTree("node-layer-bench");
+if (!fs.existsSync(path.join(packagesDir, "node_modules/lodash"))) throw new Error(`${packagesDir}/node_modules/lodash is missing`);
 
 const PROGRAMS = {
   hello: "console.log(JSON.stringify({ firstLineAt: Date.now(), heapUsed: process.memoryUsage().heapUsed }));",

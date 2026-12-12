@@ -1,4 +1,5 @@
 import { fileURLToPath } from "node:url";
+import os from "node:os";
 import path from "node:path";
 
 import { runBoundedProcess } from "./lib/bounded-process.ts";
@@ -24,7 +25,7 @@ if (
 const commonEnvironment = {
   ...process.env,
   CARGO_TARGET_DIR:
-    process.env.CARGO_TARGET_DIR ?? "/private/tmp/nuriteo-gate002-target",
+    process.env.CARGO_TARGET_DIR ?? path.join(os.tmpdir(), "nuriteo-gate002-target"),
   CI: "true",
   NEXT_TELEMETRY_DISABLED: "1",
   NURITEO_INTERNAL_API_URL: "http://127.0.0.1:8080"

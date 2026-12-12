@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import http from "node:http";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
 const chromePath = process.env.CHROME_PATH || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
@@ -83,7 +84,7 @@ function createCdp(wsUrl) {
 export async function withChromePage(callback) {
   if (!fs.existsSync(chromePath)) throw new Error(`Chrome not found at ${chromePath}`);
   const debugPort = 9500 + (process.pid % 1000);
-  const userDataDir = path.join("/private/tmp", `nuriteo-harness-${process.pid}-${Date.now()}`);
+  const userDataDir = path.join(os.tmpdir(), `nuriteo-harness-${process.pid}-${Date.now()}`);
   const chrome = spawn(chromePath, [
     "--headless=new",
     `--remote-debugging-port=${debugPort}`,

@@ -12,7 +12,7 @@ core_port="${NURITEO_TEST_CORE_PORT:-18087}"
 fixture_dir="$(mktemp -d "${TMPDIR:-/tmp}/nuriteo-client-002.XXXXXX")"
 postgres_tls="$fixture_dir/postgres"
 rustfs_tls="$fixture_dir/rustfs"
-target_dir="${CARGO_TARGET_DIR:-/private/tmp/nuriteo-client002-target}"
+target_dir="${CARGO_TARGET_DIR:-${TMPDIR:-/tmp}/nuriteo-client002-target}"
 server_pid=""
 mkdir -p "$postgres_tls" "$rustfs_tls/certs"
 

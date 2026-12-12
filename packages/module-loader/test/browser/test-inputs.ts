@@ -262,7 +262,7 @@ function cannotRun(test: string, why: string): never {
 /** `fixture`'s registry packages, or the test fails when a pinned tarball is missing or altered. */
 export function requirePins(fixture: string, test = RUNNING): FixturePackage[] {
   const missing = missingTarballs(fixture);
-  if (missing.length > 0) cannotRun(test, `${missing.length} pinned tarballs of ${path.basename(fixture)} are missing from ${TARBALLS} (${missing.slice(0, 3).join(", ")}${missing.length > 3 ? ", ..." : ""})`);
+  if (missing.length > 0) cannotRun(test, `${missing.length} pinned tarballs of tests/fixtures/${path.basename(fixture)} are missing from ${TARBALLS} (${missing.slice(0, 3).join(", ")}${missing.length > 3 ? ", ..." : ""})`);
   return registryPackages(fixture);
 }
 

@@ -4,7 +4,9 @@
  * and a new process. Warm: the same helper, a new process (a new worker, so the browser's module
  * map is empty either way). Each run also reports how late the page's own thread ran.
  *
- *   RUNS=5 VK_VITE_PROJECT=<dir> node packages/module-loader/test/browser/startup-bench.ts
+ *   RUNS=5 [VK_VITE_PROJECT=<dir>] node packages/module-loader/test/browser/startup-bench.ts
+ *
+ * The Vite project defaults to tests/fixtures/vite-smallest, from `pnpm fetch:test-inputs`.
  */
 import fs from "node:fs";
 import os from "node:os";
@@ -13,9 +15,10 @@ import path from "node:path";
 import { loadTree, openSession, runNode } from "./harness.ts";
 import type { Session } from "./harness.ts";
 import type { BootOptions } from "./page.ts";
+import { requireTree } from "./test-inputs.ts";
 
 const RUNS = Number(process.env["RUNS"] ?? "5");
-const project = process.env["VK_VITE_PROJECT"] ?? "/private/tmp/claude-501/s/683499648818/scratchpad/vk-node-esm/vite-proj";
+const project = process.env["VK_VITE_PROJECT"] ?? requireTree("vite-smallest");
 const MOUNT = "/workspace/startup";
 /** Each variant is its own browser: where the helper runs, and whether module responses come from CacheStorage (CODE_CACHE=1). */
 const VARIANTS: ReadonlyArray<readonly [string, BootOptions]> =
@@ -34,13 +37,13 @@ fs.writeFileSync(
   `${Array.from({ length: 1000 }, (_value, index) => `import { v as v${index} } from "./m${index}.js";`).join("\n")}\nconsole.log(${Array.from({ length: 1000 }, (_value, index) => `v${index}`).join("+")});\n`
 );
 fs.writeFileSync(path.join(scratch, "vite-entry.mjs"), 'try { const vite = await import("vite"); console.log(Object.keys(vite).length); } catch (e) { console.log("stopped:", e.message.slice(0, 80)); }\n');
-const hasVite = fs.existsSync(path.join(project, "node_modules/vite/package.json"));
+if (!fs.existsSync(path.join(project, "node_modules/vite/package.json"))) throw new Error(`no node_modules/vite under ${project}`);
 
 const WORKLOADS: ReadonlyArray<readonly [string, readonly string[], string]> = [
   ["hello.cjs (boot only)", ["hello.cjs"], MOUNT],
   ["hello.mjs", ["hello.mjs"], MOUNT],
   ["1,001 modules", ["main.js"], `${MOUNT}/wide`],
-  ...(hasVite ? [["vite Node entry", ["vite-entry.mjs"], `${MOUNT}/vite`] as const] : [])
+  ["vite Node entry", ["vite-entry.mjs"], `${MOUNT}/vite`]
 ];
 
 type Sample = { readonly ms: number; readonly lateMs: number; readonly ok: boolean; readonly out: string };
@@ -57,10 +60,8 @@ try {
     const session = await openSession(boot);
     sessions.set(placement, session);
     await loadTree(session.page, scratch, MOUNT);
-    if (hasVite) {
-      await loadTree(session.page, project, `${MOUNT}/vite`);
-      await session.page.evaluate((file) => window.vk.write(file, 'try { const vite = await import("vite"); console.log(Object.keys(vite).length); } catch (e) { console.log("stopped:", e.message.slice(0, 80)); }\n', "entries"), `${MOUNT}/vite/vite-entry.mjs`);
-    }
+    await loadTree(session.page, project, `${MOUNT}/vite`);
+    await session.page.evaluate((file) => window.vk.write(file, 'try { const vite = await import("vite"); console.log(Object.keys(vite).length); } catch (e) { console.log("stopped:", e.message.slice(0, 80)); }\n', "entries"), `${MOUNT}/vite/vite-entry.mjs`);
   }
   const samples = new Map<string, Sample[]>();
   for (let run = -1; run < RUNS; run += 1) {

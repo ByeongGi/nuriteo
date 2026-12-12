@@ -6,7 +6,8 @@
  *
  *   SET=ms|vite-react|next15 ROUNDS=3 CACHE=cold|warm node packages/module-loader/test/browser/npm-compare.ts
  *
- * The guest runs on a persistent Chrome profile with `/` in OPFS. Results go to $SCRATCH/results.
+ * The guest runs on a persistent Chrome profile with `/` in OPFS. Results go to $SCRATCH/results;
+ * SCRATCH defaults to a directory under the OS temp dir, one per checkout.
  */
 import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";
@@ -15,8 +16,9 @@ import path from "node:path";
 
 import { openSession } from "./harness.ts";
 import type { NodeRun, TreeEntry } from "./page.ts";
+import { scratchDir } from "./test-inputs.ts";
 
-const SCRATCH = process.env["SCRATCH"] ?? "/private/tmp/claude-501/s/683499648818/scratchpad/vk-npm";
+const SCRATCH = process.env["SCRATCH"] ?? scratchDir("npm-compare");
 const HOST_NODE = "/Users/byeonggi/.local/share/mise/installs/node/24.17.0/bin/node";
 const HOST_NPM = "/Users/byeonggi/.local/share/mise/installs/node/24.17.0/lib/node_modules/npm/bin/npm-cli.js";
 const REGISTRY = "https://registry.npmjs.org/";

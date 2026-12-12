@@ -115,7 +115,7 @@ function writeRealCli(manifest, tarballDir) {
 function parseArgs(argv) {
   const args = [...argv];
   let mode = "real-tarball";
-  let tarballDir = process.env.CLI_TARBALL_DIR || "/private/tmp";
+  let tarballDir = process.env.CLI_TARBALL_DIR || os.tmpdir();
   const names = [];
 
   while (args.length) {

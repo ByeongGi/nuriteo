@@ -34,7 +34,7 @@ fi
 fixture_dir="$(mktemp -d "${TMPDIR:-/tmp}/nuriteo-client-005.XXXXXX")"
 postgres_tls="$fixture_dir/postgres"
 rustfs_tls="$fixture_dir/rustfs"
-target_dir="${CARGO_TARGET_DIR:-/private/tmp/nuriteo-client005-target}"
+target_dir="${CARGO_TARGET_DIR:-${TMPDIR:-/tmp}/nuriteo-client005-target}"
 server_pid=""
 mkdir -p "$postgres_tls" "$rustfs_tls/certs"
 

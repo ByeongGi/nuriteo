@@ -4,6 +4,7 @@ import { MessageChannel } from "node:worker_threads";
 import { AsyncClient, attachChannel } from "../../../protocol/src/kernel-channel/index.ts";
 import { SYSCALL_FLAGS } from "../../../protocol/src/syscall-abi.ts";
 import { asyncSys } from "../../../protocol/src/sys/index.ts";
+import { requireTree } from "../../../module-loader/test/browser/test-inputs.ts";
 import { bootKernel, Guest, shutdown } from "./harness.ts";
 import type { Kernel } from "./harness.ts";
 
@@ -20,7 +21,8 @@ const SIZE = 4096;
 const SMALL_FILE = "/workspace/bench/f100";
 const SMALL_SIZE = 100;
 const BUCKET_NS = 10;
-const TREE = process.env["TREE"] ?? "/private/tmp/claude-501/s/683499648818/scratchpad/unkernel-bench/vite/native/node_modules";
+/** A node_modules to load; by default tests/fixtures/vite-react-kernel's, from `pnpm fetch:test-inputs`. */
+const TREE = process.env["TREE"] ?? `${requireTree("vite-react-kernel")}/node_modules`;
 
 
 async function prepare(kernel: Kernel): Promise<void> {
@@ -192,10 +194,7 @@ async function profiled(op: Op, clients: number): Promise<void> {
 }
 
 async function macro(): Promise<void> {
-  if (!fs.existsSync(TREE)) {
-    console.log(`\nmacro skipped: ${TREE} does not exist`);
-    return;
-  }
+  if (!fs.existsSync(TREE)) throw new Error(`TREE=${TREE} does not exist`);
   const rows: string[] = [];
   for (let run = 0; run < RUNS; run += 1) {
     const kernel = await bootKernel();
