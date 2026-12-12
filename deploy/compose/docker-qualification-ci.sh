@@ -170,7 +170,8 @@ pinned_build_images() {
     FNR == 1 { delete aliases }
     toupper($1) == "FROM" {
       image = $2
-      if (!(image in aliases)) print image
+      # A stage chosen by a build argument (FROM stage-${ARG}) names an alias, not an image.
+      if (!(image in aliases) && index(image, "$") == 0) print image
       for (field = 3; field < NF; field++) {
         if (toupper($field) == "AS") aliases[$(field + 1)] = 1
       }
@@ -221,6 +222,8 @@ self_test() {
   printf '%s\n' \
     'FROM registry.example/base@sha256:111 AS dependencies' \
     'FROM dependencies AS builder' \
+    'FROM builder AS selected-0' \
+    'FROM selected-${ARGUMENT} AS selected' \
     'FROM registry.example/runtime@sha256:222 AS runtime' \
     >"$self_test_root/Dockerfile.one"
   printf '%s\n' \

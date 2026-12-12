@@ -11,6 +11,7 @@ const browserAcceptance = fs.readFileSync("deploy/compose/relay-save-resume-brow
 
 validate(compose, external, init, acceptance, browserAcceptance);
 verifyDriftDetection();
+validateVirtualKernel(compose, fs.readFileSync("deploy/compose/compose.virtual-kernel.yaml", "utf8"));
 console.log("compose relay contract ok (private bundled storage, direct external preflight, ordered one-shots)");
 
 function validate(
@@ -235,4 +236,20 @@ function verifyDriftDetection() {
   for (const [index, args] of mutations.entries()) {
     assert.throws(() => validate(...args), `compose drift mutation ${index + 1} was not rejected`);
   }
+}
+
+/** The virtual kernel is an overlay: compose.yaml alone never turns it on or asks for its key. */
+function validateVirtualKernel(source, overlay) {
+  assert.doesNotMatch(source, /NURITEO_VIRTUAL_KERNEL|NURITEO_RUNTIME_|runtime_signing_key/u, "compose.yaml must leave the virtual kernel off");
+  assert.match(overlay, /^  web:$/mu);
+  assert.doesNotMatch(overlay, /^  (?!web:)[a-z-]+:$/mu, "the overlay changes only Web");
+  assert.match(overlay, /image: \$\{NURITEO_WEB_IMAGE:-localhost\/nuriteo-web:cmp-003-virtual-kernel\}/u);
+  assert.match(overlay, /args:\n        NURITEO_VIRTUAL_KERNEL: "1"/u);
+  assert.match(overlay, /^      NURITEO_VIRTUAL_KERNEL: "1"$/mu);
+  assert.match(overlay, /NURITEO_RUNTIME_BASE_DOMAIN: \$\{NURITEO_RUNTIME_BASE_DOMAIN:\?set NURITEO_RUNTIME_BASE_DOMAIN\}/u);
+  assert.match(overlay, /NURITEO_RUNTIME_WILDCARD_READY: \$\{NURITEO_RUNTIME_WILDCARD_READY:-false\}/u);
+  assert.match(overlay, /NURITEO_RUNTIME_SIGNING_KEY_FILE: \/run\/secrets\/runtime_signing_key/u);
+  assert.match(overlay, /secrets:\n      - preview_signing_key\n      - runtime_signing_key/u);
+  assert.match(overlay, /^  runtime_signing_key:\n    file: \$\{NURITEO_RUNTIME_SIGNING_KEY_FILE:\?set NURITEO_RUNTIME_SIGNING_KEY_FILE\}$/mu);
+  assert.doesNotMatch(serviceBlock(source, "core"), /runtime_signing_key/u, "Core must not receive the runtime signing key");
 }

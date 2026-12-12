@@ -1,0 +1,22 @@
+# Turns on the virtual kernel (NURITEO_VIRTUAL_KERNEL=1) for Web. Off unless this file is added:
+#   docker compose -f compose.yaml -f compose.virtual-kernel.yaml up --detach
+# See README.md, "Virtual kernel runtime origin", for the domain, DNS, TLS and proxy steps.
+services:
+  web:
+    # A kernel build has its own tag, so a cached image built without the kernel is never reused.
+    image: ${NURITEO_WEB_IMAGE:-localhost/nuriteo-web:cmp-003-virtual-kernel}
+    build:
+      args:
+        NURITEO_VIRTUAL_KERNEL: "1"
+    environment:
+      NURITEO_VIRTUAL_KERNEL: "1"
+      NURITEO_RUNTIME_BASE_DOMAIN: ${NURITEO_RUNTIME_BASE_DOMAIN:?set NURITEO_RUNTIME_BASE_DOMAIN}
+      NURITEO_RUNTIME_SIGNING_KEY_FILE: /run/secrets/runtime_signing_key
+      NURITEO_RUNTIME_WILDCARD_READY: ${NURITEO_RUNTIME_WILDCARD_READY:-false}
+    secrets:
+      - preview_signing_key
+      - runtime_signing_key
+
+secrets:
+  runtime_signing_key:
+    file: ${NURITEO_RUNTIME_SIGNING_KEY_FILE:?set NURITEO_RUNTIME_SIGNING_KEY_FILE}

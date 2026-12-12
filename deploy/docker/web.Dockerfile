@@ -1,3 +1,8 @@
+# 1 builds the virtual kernel's runtime assets into the image, for NURITEO_VIRTUAL_KERNEL=1 at run
+# time (deploy/compose/README.md, "Virtual kernel runtime origin"). The default 0 builds exactly the
+# image it always built: the kernel stages below are skipped.
+ARG NURITEO_VIRTUAL_KERNEL=0
+
 FROM docker.io/library/node:24.17.0-bookworm-slim@sha256:862263c612aa437e3037674b85419622a9d93bff80aa1eee5398dfe686375532 AS dependencies
 
 ARG NURITEO_SOURCE_DATE_EPOCH=0
@@ -43,6 +48,44 @@ COPY packages/workspace-runtime/assets/vendor/vite-8.2.0 packages/workspace-runt
 RUN pnpm --filter @nuriteo/web build \
     && find apps/web/.next -exec touch -h -d "@${SOURCE_DATE_EPOCH}" {} +
 
+# The kernel, compiled to wasm with the toolchain rust-toolchain.toml pins.
+FROM docker.io/library/rust:1.97.1-slim-bookworm@sha256:2775a09d208ff0d7c1f50490c45b62db929e87ba1dcbc3f2132ac71a704bcdd3 AS kernel-wasm
+
+WORKDIR /workspace
+
+COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
+COPY crates crates
+
+RUN cargo build --locked -p kernel-wasm --release --target wasm32-unknown-unknown
+
+# The Web build with the kernel's runtime assets: Node's lib table, npm, the process worker and the
+# kernel's workers, around the wasm the stage above compiled.
+FROM dependencies AS builder-virtual-kernel
+
+COPY packages/node-layer/package.json packages/node-layer/package.json
+
+RUN pnpm install --frozen-lockfile --filter nuriteo --filter @nuriteo/web... --filter @nuriteo/node-layer...
+
+COPY apps/web apps/web
+COPY packages/api-client packages/api-client
+COPY packages/browser-host packages/browser-host
+COPY packages/node-runtime packages/node-runtime
+COPY packages/preview packages/preview
+COPY packages/workspace-runtime packages/workspace-runtime
+COPY packages/protocol packages/protocol
+COPY packages/workers packages/workers
+COPY packages/node-layer packages/node-layer
+COPY packages/module-loader packages/module-loader
+COPY packages/process-runtime packages/process-runtime
+COPY --from=kernel-wasm /workspace/target/wasm32-unknown-unknown/release/kernel_wasm.wasm target/wasm32-unknown-unknown/release/kernel_wasm.wasm
+
+RUN NURITEO_VIRTUAL_KERNEL=1 NURITEO_KERNEL_WASM_PREBUILT=1 pnpm --filter @nuriteo/web build \
+    && find apps/web/.next apps/web/public -exec touch -h -d "@${SOURCE_DATE_EPOCH}" {} +
+
+FROM builder AS web-build-0
+FROM builder-virtual-kernel AS web-build-1
+FROM web-build-${NURITEO_VIRTUAL_KERNEL} AS web-build
+
 FROM gcr.io/distroless/nodejs24-debian13:nonroot@sha256:55de7e48a8414e7aff825207c0b3c0f7db3b10133efc50d748560c27c9053be1 AS runtime
 
 ARG BUILD_VERSION=dev
@@ -62,9 +105,9 @@ ENV HOSTNAME=0.0.0.0
 ENV PORT=3000
 ENV NEXT_TELEMETRY_DISABLED=1
 
-COPY --from=builder --chown=65532:65532 /workspace/apps/web/.next/standalone ./
-COPY --from=builder --chown=65532:65532 /workspace/apps/web/.next/static ./apps/web/.next/static
-COPY --from=builder --chown=65532:65532 /workspace/apps/web/public ./apps/web/public
+COPY --from=web-build --chown=65532:65532 /workspace/apps/web/.next/standalone ./
+COPY --from=web-build --chown=65532:65532 /workspace/apps/web/.next/static ./apps/web/.next/static
+COPY --from=web-build --chown=65532:65532 /workspace/apps/web/public ./apps/web/public
 
 USER 65532:65532
 EXPOSE 3000

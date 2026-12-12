@@ -23,8 +23,31 @@ function validateDockerfile(source) {
   assert.deepEqual(fromInstructions, [
     "FROM docker.io/library/node:24.17.0-bookworm-slim@sha256:862263c612aa437e3037674b85419622a9d93bff80aa1eee5398dfe686375532 AS dependencies",
     "FROM dependencies AS builder",
+    "FROM docker.io/library/rust:1.97.1-slim-bookworm@sha256:2775a09d208ff0d7c1f50490c45b62db929e87ba1dcbc3f2132ac71a704bcdd3 AS kernel-wasm",
+    "FROM dependencies AS builder-virtual-kernel",
+    "FROM builder AS web-build-0",
+    "FROM builder-virtual-kernel AS web-build-1",
+    "FROM web-build-${NURITEO_VIRTUAL_KERNEL} AS web-build",
     "FROM gcr.io/distroless/nodejs24-debian13:nonroot@sha256:55de7e48a8414e7aff825207c0b3c0f7db3b10133efc50d748560c27c9053be1 AS runtime"
   ]);
+  // The kernel build is opt-in: the default build argument selects the plain builder unchanged.
+  assert(instructions.includes("ARG NURITEO_VIRTUAL_KERNEL=0"), "the virtual kernel build argument must default to 0");
+  assert.equal(
+    instructions.indexOf("ARG NURITEO_VIRTUAL_KERNEL=0"),
+    0,
+    "the virtual kernel build argument must be declared before the first stage so FROM can use it"
+  );
+  const builderStart = instructions.indexOf(fromInstructions[1]);
+  assert.deepEqual(
+    instructions.slice(builderStart + 1, instructions.indexOf(fromInstructions[2])).filter((line) => line.includes("NURITEO_VIRTUAL_KERNEL")),
+    [],
+    "the default builder must not see the virtual kernel flag"
+  );
+  assert.match(
+    source,
+    /RUN NURITEO_VIRTUAL_KERNEL=1 NURITEO_KERNEL_WASM_PREBUILT=1 pnpm --filter @nuriteo\/web build\s*\\/u,
+    "the virtual kernel builder must build Web with the kernel's runtime assets from the compiled wasm"
+  );
   assert(
     instructions.includes("RUN pnpm install --frozen-lockfile --filter @nuriteo/web..."),
     "web dependencies must use the frozen root lockfile"
@@ -42,7 +65,7 @@ function validateDockerfile(source) {
   const webPackage = JSON.parse(fs.readFileSync("apps/web/package.json", "utf8"));
   assert.equal(webPackage.dependencies["qrcode-generator"], "2.0.4", "MFA QR encoding must use qrcode-generator");
 
-  const runtimeStart = instructions.indexOf(fromInstructions[2]);
+  const runtimeStart = instructions.indexOf(fromInstructions[7]);
   const runtimeInstructions = instructions.slice(runtimeStart + 1);
   const requiredRuntimeInstructions = [
     "ARG BUILD_VERSION=dev",
@@ -58,9 +81,9 @@ function validateDockerfile(source) {
     "ENV HOSTNAME=0.0.0.0",
     "ENV PORT=3000",
     "ENV NEXT_TELEMETRY_DISABLED=1",
-    "COPY --from=builder --chown=65532:65532 /workspace/apps/web/.next/standalone ./",
-    "COPY --from=builder --chown=65532:65532 /workspace/apps/web/.next/static ./apps/web/.next/static",
-    "COPY --from=builder --chown=65532:65532 /workspace/apps/web/public ./apps/web/public",
+    "COPY --from=web-build --chown=65532:65532 /workspace/apps/web/.next/standalone ./",
+    "COPY --from=web-build --chown=65532:65532 /workspace/apps/web/.next/static ./apps/web/.next/static",
+    "COPY --from=web-build --chown=65532:65532 /workspace/apps/web/public ./apps/web/public",
     "USER 65532:65532",
     "EXPOSE 3000",
     'ENTRYPOINT ["/nodejs/bin/node", "apps/web/server.js"]'
@@ -129,7 +152,19 @@ function validateBuildContext() {
     "!packages/protocol/",
     "!packages/protocol/**",
     "!packages/workers/",
-    "!packages/workers/**"
+    "!packages/workers/**",
+    "!Cargo.toml",
+    "!Cargo.lock",
+    "!rust-toolchain.toml",
+    "!crates/",
+    "!crates/**",
+    "!packages/node-layer/",
+    "!packages/node-layer/**",
+    "packages/node-layer/dist/",
+    "!packages/module-loader/",
+    "!packages/module-loader/**",
+    "!packages/process-runtime/",
+    "!packages/process-runtime/**"
   ];
   assert.deepEqual(ignoreRules, expectedIgnoreRules);
 
@@ -157,6 +192,7 @@ function verifyDriftDetection() {
     dockerfile.replace("@sha256:862263c612aa437e3037674b85419622a9d93bff80aa1eee5398dfe686375532", ""),
     dockerfile.replace("/workspace/apps/web/.next/static", "/workspace/apps/web/.next/cache"),
     dockerfile.replace("USER 65532:65532", "USER root"),
+    dockerfile.replace("ARG NURITEO_VIRTUAL_KERNEL=0", "ARG NURITEO_VIRTUAL_KERNEL=1"),
     dockerfile.replace(
       'ENTRYPOINT ["/nodejs/bin/node", "apps/web/server.js"]',
       'ENTRYPOINT ["npm", "start"]'

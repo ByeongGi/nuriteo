@@ -7,6 +7,7 @@
 // Nothing here is checked in.
 //
 //   NURITEO_VIRTUAL_KERNEL=1 node tooling/build-kernel-runtime-assets.ts   build (without the flag: remove)
+//   NURITEO_KERNEL_WASM_PREBUILT=1                                          use target/.../kernel_wasm.wasm as it is, without cargo
 //   node tooling/build-kernel-runtime-assets.ts --check                     fail unless the output on disk is what the sources build
 import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";
@@ -64,7 +65,8 @@ async function bundle(entry: string): Promise<Uint8Array> {
   return output.contents;
 }
 
-run("cargo", ["build", "-p", "kernel-wasm", "--release", "--target", "wasm32-unknown-unknown"]);
+// The Web image compiles the kernel in a Rust stage and copies the wasm in (deploy/docker/web.Dockerfile).
+if (process.env["NURITEO_KERNEL_WASM_PREBUILT"] !== "1") run("cargo", ["build", "-p", "kernel-wasm", "--release", "--target", "wasm32-unknown-unknown"]);
 run(process.execPath, ["packages/node-layer/scripts/build-lib.ts"]);
 run(process.execPath, ["packages/node-layer/scripts/build-worker.ts"]);
 run(process.execPath, ["packages/node-layer/scripts/build-npm-image.ts"]);

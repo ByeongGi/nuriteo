@@ -42,3 +42,16 @@
 !packages/protocol/**
 !packages/workers/
 !packages/workers/**
+# Inputs of the NURITEO_VIRTUAL_KERNEL=1 build only (the kernel-wasm and builder-virtual-kernel stages).
+!Cargo.toml
+!Cargo.lock
+!rust-toolchain.toml
+!crates/
+!crates/**
+!packages/node-layer/
+!packages/node-layer/**
+packages/node-layer/dist/
+!packages/module-loader/
+!packages/module-loader/**
+!packages/process-runtime/
+!packages/process-runtime/**

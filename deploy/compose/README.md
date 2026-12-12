@@ -116,7 +116,7 @@ Use the runtime registrable domain only for Nuriteo runtime and Preview hosts.
    }
    ```
 
-   For nginx, use `server_name *.run.example-run.net;` with `proxy_set_header Host $host;`. For a Kubernetes Ingress, add rules for the host `*.run.example-run.net` and a TLS entry for the wildcard secret.
+   For nginx, use `server_name *.run.example-run.net;` with `proxy_set_header Host $host;`. The Helm chart's Ingress adds the rule and TLS host itself (step 6).
 5. Generate the runtime signing key. Use a new key, not the Preview key:
 
    ```sh
@@ -125,25 +125,33 @@ Use the runtime registrable domain only for Nuriteo runtime and Preview hosts.
    # or: openssl rand 32 | basenc --base64url | tr -d '=\n' > runtime-signing-key
    ```
 
-   The file must contain 43 characters. Mount it into Web only. Core does not need it.
-6. Build the Web image with `NURITEO_VIRTUAL_KERNEL=1`, because the build writes the kernel's files to `public/kernel-runtime/`. Then set these variables for Web, for example in a `compose.override.yaml` that adds the environment and a `runtime_signing_key` secret to the `web` service:
+   The file must contain 43 characters. Step 6 mounts it into Web only. Core does not need it.
+6. Add `compose.virtual-kernel.yaml` to every Compose command. It sets `NURITEO_VIRTUAL_KERNEL=1` for Web, passes the runtime variables, mounts the key as the `runtime_signing_key` secret (into Web only, as `preview_signing_key` is mounted), and builds the Web image with the `NURITEO_VIRTUAL_KERNEL=1` build argument, under its own tag `localhost/nuriteo-web:cmp-003-virtual-kernel`. Without the file, Compose runs Web without the kernel, as before. Set these variables in the environment Compose reads:
 
    ```sh
-   NURITEO_VIRTUAL_KERNEL=1
    NURITEO_EXTERNAL_URL=https://studio.example.com
    NURITEO_RUNTIME_BASE_DOMAIN=run.example-run.net
-   NURITEO_RUNTIME_WILDCARD_READY=true          # only after step 7 passes
-   NURITEO_RUNTIME_SIGNING_KEY_FILE=/run/secrets/runtime_signing_key
+   NURITEO_RUNTIME_SIGNING_KEY_FILE=/srv/nuriteo/secrets/runtime-signing-key   # the host file from step 5
+   NURITEO_RUNTIME_WILDCARD_READY=true          # only after step 7 passes; default false
    NURITEO_PREVIEW_BASE_DOMAIN=preview.example-run.net
    NURITEO_PREVIEW_WILDCARD_READY=true
    ```
 
-   The bundled `compose.yaml`, the Helm chart, and `web.Dockerfile` do not set these values yet.
+   Then build and start:
+
+   ```sh
+   docker compose -f compose.yaml -f compose.virtual-kernel.yaml build web
+   docker compose -f compose.yaml -f compose.virtual-kernel.yaml up --detach
+   ```
+
+   As with the Preview key, `NURITEO_RUNTIME_SIGNING_KEY_FILE` names the file on the host; inside the container Web reads `/run/secrets/runtime_signing_key`. The kernel build compiles the kernel with Rust and bundles Node's library, npm and the kernel's workers, so it needs network access for the Rust toolchain and crates and takes longer than the plain build. To build the image outside Compose, pass the argument yourself: `docker build --build-arg NURITEO_VIRTUAL_KERNEL=1 -f deploy/docker/web.Dockerfile .`. An image built without it has no kernel files, and the Studio reports that the deployment has no kernel.
+
+   For Kubernetes, set the same values in the Helm chart: `virtualKernel.enabled`, `virtualKernel.runtime.baseDomain`, `virtualKernel.runtime.wildcardReady`, and the key `runtime-signing-key` in the application Secret (see `deploy/charts/nuriteo/README.md`, "Virtual kernel runtime origin"). With `ingress.enabled`, `virtualKernel.runtime.wildcardReady=true` also adds the `*.run.example-run.net` host and rule.
 7. Verify the deployment:
 
    | Check | Command | Expected result |
    |---|---|---|
-   | Web started | `docker compose ps web` and `docker compose logs web` | Web is running. A misconfiguration makes Web exit with status 1 after it logs `NURITEO_VIRTUAL_KERNEL=1 is misconfigured: <problem>` |
+   | Web started | `docker compose -f compose.yaml -f compose.virtual-kernel.yaml ps web` and `... logs web` | Web is running. A misconfiguration makes Web exit with status 1 after it logs `NURITEO_VIRTUAL_KERNEL=1 is misconfigured: <problem>` |
    | Wildcard DNS | `dig +short k-test.run.example-run.net` | The proxy's address |
    | Wildcard TLS | `openssl s_client -connect k-test.run.example-run.net:443 -servername k-test.run.example-run.net </dev/null \| openssl x509 -noout -ext subjectAltName` | `DNS:*.run.example-run.net` |
    | Unsigned label refused | `curl -sI https://k-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.run.example-run.net/kernel-runtime/frame.html` | `404` with `cache-control: no-store` |
