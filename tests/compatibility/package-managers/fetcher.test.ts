@@ -74,7 +74,8 @@ try {
   assert.equal(missing.status, 404);
 
   const compressed = await client.get(`${origin}/compressed.tgz`);
-  assert.deepEqual(gunzip(compressed.body), Buffer.from(packageBytes));
+  // gunzip returns the guest's Buffer (BrowserBuffer); compare the bytes.
+  assert.deepEqual(Buffer.from(gunzip(compressed.body)), Buffer.from(packageBytes));
 
   await assert.rejects(
     client.get(`${origin}/package.tgz`, { integrity: "sha512-bad" }),
