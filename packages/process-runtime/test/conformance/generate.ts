@@ -70,6 +70,7 @@ for (const group of groups) {
     fs.writeFileSync(path.join(casesDir, id, "script"), entry.script);
     if (entry.stdin !== undefined || entry.stdinBase64 !== undefined) fs.writeFileSync(path.join(casesDir, id, "stdin"), caseStdin(entry));
     fs.writeFileSync(path.join(casesDir, id, "shell"), entry.shell ?? "sh");
+    if (entry.tty === true) fs.writeFileSync(path.join(casesDir, id, "tty"), "");
     ids.set(id, { group: group.name, name: entry.name, hash: caseHash(entry) });
   }
 }
@@ -91,7 +92,13 @@ for id in *; do
   s=$(cat "/work/cases/$id/script"; printf x)
   s=\${s%x}
   shell=$(cat "/work/cases/$id/shell")
-  (cd "$w" && exec env -i ${env} timeout -k 2 10 "$shell" -c "$s") <"$in" >/tmp/o 2>/tmp/e
+  if [ -f "/work/cases/$id/tty" ]; then
+    # script(1) gives the case a fresh pty as its controlling terminal on fd 0; the inner shell
+    # moves stdout and stderr back to files before running the case.
+    (cd "$w" && exec env -i ${env} CASE_SHELL="$shell" CASE_SCRIPT="$s" timeout -k 2 10 script -qec 'sh=$CASE_SHELL s=$CASE_SCRIPT; unset CASE_SHELL CASE_SCRIPT; exec "$sh" -c "$s" >/tmp/o 2>/tmp/e' /dev/null) </dev/null >/dev/null 2>&1
+  else
+    (cd "$w" && exec env -i ${env} timeout -k 2 10 "$shell" -c "$s") <"$in" >/tmp/o 2>/tmp/e
+  fi
   printf '@@CASE %s %s\\n' "$id" "$?"
   base64 -w0 /tmp/o
   printf '\\n'

@@ -75,25 +75,34 @@ async function runCase(lane: HostProcess, id: string, entry: Case): Promise<Outc
   const input = `${IO}/${id}.in`;
   await writeFile(sys, input, caseStdin(entry));
   const shell = entry.shell ?? "sh";
+  // A tty case's stdin is a fresh pty's slave and its session's controlling terminal, as under script(1).
+  const master = entry.tty === true ? await sys.openat(AT.AT_FDCWD, "/dev/ptmx", O.O_RDWR | O.O_NOCTTY | O.O_CLOEXEC, 0) : undefined;
+  let stdin = input;
+  if (master !== undefined) {
+    await sys.ioctl(master, "TIOCSPTLCK", new Uint8Array(4));
+    stdin = `/dev/pts/${new DataView((await sys.ioctl(master, "TIOCGPTN")).buffer).getInt32(0, true)}`;
+  }
   const pid = await sys.nuriteo_spawn(AT.AT_FDCWD, `/bin/${shell}`, {
     argv: [shell, "-c", entry.script],
     envp: Object.entries(ENV).map(([name, value]) => `${name}=${value}`),
-    pgroup: 0,
+    ...(master === undefined ? { pgroup: 0 } : { setsid: true }),
     sigdefault: ALL_SIGNALS,
     actions: [
-      { kind: "open", fd: 0, path: input, flags: O.O_RDONLY, mode: 0 },
+      master === undefined ? { kind: "open", fd: 0, path: stdin, flags: O.O_RDONLY, mode: 0 } : { kind: "open", fd: 0, path: stdin, flags: O.O_RDWR, mode: 0 },
       { kind: "open", fd: 1, path: `${IO}/${id}.out`, flags: O.O_WRONLY | O.O_CREAT | O.O_TRUNC, mode: 0o644 },
       { kind: "open", fd: 2, path: `${IO}/${id}.err`, flags: O.O_WRONLY | O.O_CREAT | O.O_TRUNC, mode: 0o644 },
       { kind: "chdir", path: dir }
     ]
   });
   let wstatus: number | null;
+  const waiting = reader.wait4(pid, 0);
   try {
-    ({ wstatus } = await withTimeout(reader.wait4(pid, 0), TIMEOUT_MS, `case ${id}`));
+    ({ wstatus } = await withTimeout(waiting, TIMEOUT_MS, `case ${id}`));
   } catch (error) {
     if (!(error instanceof Error) || !error.message.includes(id)) throw error;
+    // The wait that timed out still reaps the case once it is killed.
     await sys.kill(-pid, SIG.SIGKILL);
-    ({ wstatus } = await reader.wait4(pid, 0));
+    await waiting;
     return { stdout: Buffer.from("<timeout>"), stderr: "<timeout>", status: -1 };
   } finally {
     try {
@@ -101,6 +110,7 @@ async function runCase(lane: HostProcess, id: string, entry: Case): Promise<Outc
     } catch (error) {
       if (!(error instanceof SyscallError)) throw error;
     }
+    if (master !== undefined) await sys.close(master);
   }
   if (wstatus === null) throw new Error(`wait4 ${pid} returned no status`);
   const status = waitStatus(wstatus);

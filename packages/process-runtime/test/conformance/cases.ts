@@ -15,6 +15,11 @@ export type Case = {
   readonly stderr?: "exact";
   /** The interpreter: `sh` (dash) unless the case is about bash mode. */
   readonly shell?: "bash";
+  /**
+   * Standard input is the slave of a fresh pty, the case's controlling terminal, with stdout and
+   * stderr still in files. The reference gets its pty from util-linux `script`.
+   */
+  readonly tty?: true;
 };
 
 /** A case the kernel side is known to answer differently, and why; kept honest by the runner. */
@@ -39,7 +44,7 @@ const CASES_DIR = new URL("./cases/", ROOT);
 export const EXPECTED_DIR = new URL("./expected/", ROOT);
 
 export function caseHash(entry: Case): string {
-  return createHash("sha256").update(`${entry.shell ?? ""}${entry.script}\0${entry.stdin ?? ""}${entry.stdinBase64 === undefined ? "" : `\0${entry.stdinBase64}`}`).digest("hex").slice(0, 16);
+  return createHash("sha256").update(`${entry.tty === true ? "tty\0" : ""}${entry.shell ?? ""}${entry.script}\0${entry.stdin ?? ""}${entry.stdinBase64 === undefined ? "" : `\0${entry.stdinBase64}`}`).digest("hex").slice(0, 16);
 }
 
 /** The case's directory name: the same on both sides, so printed paths agree. */

@@ -1,0 +1,263 @@
+{
+ "reference": "coreutils 9.1-1, dash 0.5.12-2, diffutils 1:3.8-4, findutils 4.9.0-4, grep 3.8-5, gzip 1.12-1, sed 4.9-1+deb12u1, tar 1.34+dfsg-1.2+deb12u1",
+ "cases": {
+  "all": {
+   "hash": "acadb87530ba27f0",
+   "stdout": "speed 38400 baud; rows 0; columns 0; line = 0;\nintr = ^C; quit = ^\\; erase = ^?; kill = ^U; eof = ^D; eol = <undef>;\neol2 = <undef>; swtch = <undef>; start = ^Q; stop = ^S; susp = ^Z; rprnt = ^R;\nwerase = ^W; lnext = ^V; discard = ^O; min = 1; time = 0;\n-parenb -parodd -cmspar cs8 -hupcl -cstopb cread -clocal -crtscts\n-ignbrk -brkint -ignpar -parmrk -inpck -istrip -inlcr -igncr icrnl ixon -ixoff\n-iuclc -ixany -imaxbel -iutf8\nopost -olcuc -ocrnl onlcr -onocr -onlret -ofill -ofdel nl0 cr0 tab0 bs0 vt0 ff0\nisig icanon iexten echo echoe echok -echonl -noflsh -xcase -tostop -echoprt\nechoctl echoke -flusho -extproc\n",
+   "stderr": "",
+   "status": 0
+  },
+  "all-long": {
+   "hash": "5a0b1fc0258469f8",
+   "stdout": "speed 38400 baud; rows 0; columns 0; line = 0;\nintr = ^C; quit = ^\\; erase = ^?; kill = ^U; eof = ^D; eol = <undef>;\neol2 = <undef>; swtch = <undef>; start = ^Q; stop = ^S; susp = ^Z; rprnt = ^R;\nwerase = ^W; lnext = ^V; discard = ^O; min = 1; time = 0;\n-parenb -parodd -cmspar cs8 -hupcl -cstopb cread -clocal -crtscts\n-ignbrk -brkint -ignpar -parmrk -inpck -istrip -inlcr -igncr icrnl ixon -ixoff\n-iuclc -ixany -imaxbel -iutf8\nopost -olcuc -ocrnl onlcr -onocr -onlret -ofill -ofdel nl0 cr0 tab0 bs0 vt0 ff0\nisig icanon iexten echo echoe echok -echonl -noflsh -xcase -tostop -echoprt\nechoctl echoke -flusho -extproc\n",
+   "stderr": "",
+   "status": 0
+  },
+  "save": {
+   "hash": "9ed66c42642d4a2b",
+   "stdout": "500:5:bf:8a3b:3:1c:7f:15:4:0:1:0:11:13:1a:0:12:f:17:16:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0\n500:5:bf:8a3b:3:1c:7f:15:4:0:1:0:11:13:1a:0:12:f:17:16:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "changed-fresh": {
+   "hash": "5104e331ef057851",
+   "stdout": "speed 38400 baud; line = 0;\n-brkint -imaxbel\n",
+   "stderr": "",
+   "status": 0
+  },
+  "file-dev-tty": {
+   "hash": "bf047d4a0e33ac77",
+   "stdout": "speed 38400 baud; rows 0; columns 0; line = 0;\nintr = ^C; quit = ^\\; erase = ^?; kill = ^U; eof = ^D; eol = <undef>;\neol2 = <undef>; swtch = <undef>; start = ^Q; stop = ^S; susp = ^Z; rprnt = ^R;\nwerase = ^W; lnext = ^V; discard = ^O; min = 1; time = 0;\n-parenb -parodd -cmspar cs8 -hupcl -cstopb cread -clocal -crtscts\n-ignbrk -brkint -ignpar -parmrk -inpck -istrip -inlcr -igncr icrnl ixon -ixoff\n-iuclc -ixany -imaxbel -iutf8\nopost -olcuc -ocrnl onlcr -onocr -onlret -ofill -ofdel nl0 cr0 tab0 bs0 vt0 ff0\nisig icanon iexten echo echoe echok -echonl -noflsh -xcase -tostop -echoprt\nechoctl echoke -flusho -extproc\n500:5:bf:8a3b:3:1c:7f:15:4:0:1:0:11:13:1a:0:12:f:17:16:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0\n0 0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "size-fresh": {
+   "hash": "27a631888c9fb487",
+   "stdout": "0 0\n0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "size": {
+   "hash": "f37c96c8a022da32",
+   "stdout": "24 80\nspeed 38400 baud; rows 24; columns 80; line = 0;\nintr = ^C; quit = ^\\; erase = ^?; kill = ^U; eof = ^D; eol = <undef>;\neol2 = <undef>; swtch = <undef>; start = ^Q; stop = ^S; susp = ^Z; rprnt = ^R;\nwerase = ^W; lnext = ^V; discard = ^O; min = 1; time = 0;\n-parenb -parodd -cmspar cs8 -hupcl -cstopb cread -clocal -crtscts\n-ignbrk -brkint -ignpar -parmrk -inpck -istrip -inlcr -igncr icrnl ixon -ixoff\n-iuclc -ixany -imaxbel -iutf8\nopost -olcuc -ocrnl onlcr -onocr -onlret -ofill -ofdel nl0 cr0 tab0 bs0 vt0 ff0\nisig icanon iexten echo echoe echok -echonl -noflsh -xcase -tostop -echoprt\nechoctl echoke -flusho -extproc\n",
+   "stderr": "",
+   "status": 0
+  },
+  "columns": {
+   "hash": "804e134735f9f52e",
+   "stdout": "0 132\n50 132\n",
+   "stderr": "",
+   "status": 0
+  },
+  "rows-wrap": {
+   "hash": "4b239653abec5b8f",
+   "stdout": "4464 1\n",
+   "stderr": "",
+   "status": 0
+  },
+  "rows-invalid": {
+   "hash": "88a9961c02065eca",
+   "stdout": "1\n1\n1\n",
+   "stderr": "stty: invalid integer argument: 'abc'\nstty: invalid integer argument: '-1'\nstty: invalid integer argument: '99999999999': Value too large for defined data type\n",
+   "status": 0
+  },
+  "speed": {
+   "hash": "383a13e559c41614",
+   "stdout": "38400\n9600\nspeed 9600 baud; rows 0; columns 0; line = 0;\n115200\n500:5:10b2:8a3b:3:1c:7f:15:4:0:1:0:11:13:1a:0:12:f:17:16:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "ispeed-ospeed": {
+   "hash": "b9129fc52e3b0d06",
+   "stdout": "2400\n4800\n1\n4800\n",
+   "stderr": "stty: 'standard input': unable to perform all requested operations\nstty: 'standard input': unable to perform all requested operations\nstty: 'standard input': unable to perform all requested operations\n",
+   "status": 0
+  },
+  "speed-invalid": {
+   "hash": "f023784e5fe2443b",
+   "stdout": "0\n38400\n",
+   "stderr": "",
+   "status": 0
+  },
+  "sane": {
+   "hash": "6edb1304137c8d81",
+   "stdout": "speed 38400 baud; rows 0; columns 0; line = 0;\nintr = ^C; quit = ^\\; erase = ^?; kill = ^U; eof = ^D; eol = <undef>;\neol2 = <undef>; swtch = <undef>; start = ^Q; stop = ^S; susp = ^Z; rprnt = ^R;\nwerase = ^W; lnext = ^V; discard = ^O; min = 1; time = 0;\n-parenb -parodd -cmspar cs8 -hupcl -cstopb cread -clocal -crtscts\n-ignbrk brkint -ignpar -parmrk -inpck -istrip -inlcr -igncr icrnl ixon -ixoff\n-iuclc -ixany imaxbel -iutf8\nopost -olcuc -ocrnl onlcr -onocr -onlret -ofill -ofdel nl0 cr0 tab0 bs0 vt0 ff0\nisig icanon iexten echo echoe echok -echonl -noflsh -xcase -tostop -echoprt\nechoctl echoke -flusho -extproc\n",
+   "stderr": "",
+   "status": 0
+  },
+  "raw": {
+   "hash": "c62912d13a814d1d",
+   "stdout": "speed 38400 baud; rows 0; columns 0; line = 0;\nintr = ^C; quit = ^\\; erase = ^?; kill = ^U; eof = ^D; eol = <undef>;\neol2 = <undef>; swtch = <undef>; start = ^Q; stop = ^S; susp = ^Z; rprnt = ^R;\nwerase = ^W; lnext = ^V; discard = ^O; min = 1; time = 0;\n-parenb -parodd -cmspar cs8 -hupcl -cstopb cread -clocal -crtscts\n-ignbrk -brkint -ignpar -parmrk -inpck -istrip -inlcr -igncr -icrnl -ixon -ixoff\n-iuclc -ixany -imaxbel -iutf8\n-opost -olcuc -ocrnl onlcr -onocr -onlret -ofill -ofdel nl0 cr0 tab0 bs0 vt0 ff0\n-isig -icanon iexten echo echoe echok -echonl -noflsh -xcase -tostop -echoprt\nechoctl echoke -flusho -extproc\n0:4:bf:8a38:3:1c:7f:15:4:0:1:0:11:13:1a:0:12:f:17:16:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0\nspeed 38400 baud; line = 0;\nmin = 1; time = 0;\n-brkint -icrnl -imaxbel\n-opost\n-isig -icanon\n",
+   "stderr": "",
+   "status": 0
+  },
+  "cooked": {
+   "hash": "a9e199ff5ce0ad61",
+   "stdout": "speed 38400 baud; rows 0; columns 0; line = 0;\nintr = ^C; quit = ^\\; erase = ^?; kill = ^U; eof = ^D; eol = <undef>;\neol2 = <undef>; swtch = <undef>; start = ^Q; stop = ^S; susp = ^Z; rprnt = ^R;\nwerase = ^W; lnext = ^V; discard = ^O; min = 1; time = 0;\n-parenb -parodd -cmspar cs8 -hupcl -cstopb cread -clocal -crtscts\n-ignbrk brkint ignpar -parmrk -inpck istrip -inlcr -igncr icrnl ixon -ixoff\n-iuclc -ixany -imaxbel -iutf8\nopost -olcuc -ocrnl onlcr -onocr -onlret -ofill -ofdel nl0 cr0 tab0 bs0 vt0 ff0\nisig icanon iexten echo echoe echok -echonl -noflsh -xcase -tostop -echoprt\nechoctl echoke -flusho -extproc\n",
+   "stderr": "",
+   "status": 0
+  },
+  "minus-raw": {
+   "hash": "3ba4ab612a659504",
+   "stdout": "526:5:bf:8a3b:3:1c:7f:15:4:0:1:0:11:13:1a:0:12:f:17:16:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "cbreak": {
+   "hash": "f72322cdcb1c9abc",
+   "stdout": "speed 38400 baud; line = 0;\nmin = 1; time = 0;\n-brkint -imaxbel\n-icanon\nspeed 38400 baud; line = 0;\n-brkint -imaxbel\n",
+   "stderr": "",
+   "status": 0
+  },
+  "flags-off": {
+   "hash": "c18528b168e49118",
+   "stdout": "-echo\nspeed 38400 baud; line = 0;\n-brkint -imaxbel\n-echo\n-echoe\nspeed 38400 baud; line = 0;\n-brkint -imaxbel\n-echo -echoe\n-echok\nspeed 38400 baud; line = 0;\n-brkint -imaxbel\n-echo -echoe -echok\n-echoctl\nspeed 38400 baud; line = 0;\n-brkint -imaxbel\n-echo -echoe -echok -echoctl\n-echoke\nspeed 38400 baud; line = 0;\n-brkint -imaxbel\n-echo -echoe -echok -echoctl -echoke\n-echonl\nspeed 38400 baud; line = 0;\n-brkint -imaxbel\n-echo -echoe -echok -echoctl -echoke\n-icanon\nspeed 38400 baud; line = 0;\nmin = 1; time = 0;\n-brkint -imaxbel\n-icanon -echo -echoe -echok -echoctl -echoke\n-isig\nspeed 38400 baud; line = 0;\nmin = 1; time = 0;\n-brkint -imaxbel\n-isig -icanon -echo -echoe -echok -echoctl -echoke\n-iexten\nspeed 38400 baud; line = 0;\nmin = 1; time = 0;\n-brkint -imaxbel\n-isig -icanon -iexten -echo -echoe -echok -echoctl -echoke\n-noflsh\nspeed 38400 baud; line = 0;\nmin = 1; time = 0;\n-brkint -imaxbel\n-isig -icanon -iexten -echo -echoe -echok -echoctl -echoke\n-tostop\nspeed 38400 baud; line = 0;\nmin = 1; time = 0;\n-brkint -imaxbel\n-isig -icanon -iexten -echo -echoe -echok -echoctl -echoke\n-opost\nspeed 38400 baud; line = 0;\nmin = 1; time = 0;\n-brkint -imaxbel\n-opost\n-isig -icanon -iexten -echo -echoe -echok -echoctl -echoke\n-onlcr\nspeed 38400 baud; line = 0;\nmin = 1; time = 0;\n-brkint -imaxbel\n-opost -onlcr\n-isig -icanon -iexten -echo -echoe -echok -echoctl -echoke\n-ocrnl\nspeed 38400 baud; line = 0;\nmin = 1; time = 0;\n-brkint -imaxbel\n-opost -onlcr\n-isig -icanon -iexten -echo -echoe -echok -echoctl -echoke\n-icrnl\nspeed 38400 baud; line = 0;\nmin = 1; time = 0;\n-brkint -icrnl -imaxbel\n-opost -onlcr\n-isig -icanon -iexten -echo -echoe -echok -echoctl -echoke\n-inlcr\nspeed 38400 baud; line = 0;\nmin = 1; time = 0;\n-brkint -icrnl -imaxbel\n-opost -onlcr\n-isig -icanon -iexten -echo -echoe -echok -echoctl -echoke\n-igncr\nspeed 38400 baud; line = 0;\nmin = 1; time = 0;\n-brkint -icrnl -imaxbel\n-opost -onlcr\n-isig -icanon -iexten -echo -echoe -echok -echoctl -echoke\n-ixon\nspeed 38400 baud; line = 0;\nmin = 1; time = 0;\n-brkint -icrnl -imaxbel\n-opost -onlcr\n-isig -icanon -iexten -echo -echoe -echok -echoctl -echoke\n-ixoff\nspeed 38400 baud; line = 0;\nmin = 1; time = 0;\n-brkint -icrnl -imaxbel\n-opost -onlcr\n-isig -icanon -iexten -echo -echoe -echok -echoctl -echoke\n-ixany\nspeed 38400 baud; line = 0;\nmin = 1; time = 0;\n-brkint -icrnl -imaxbel\n-opost -onlcr\n-isig -icanon -iexten -echo -echoe -echok -echoctl -echoke\n-imaxbel\nspeed 38400 baud; line = 0;\nmin = 1; time = 0;\n-brkint -icrnl -imaxbel\n-opost -onlcr\n-isig -icanon -iexten -echo -echoe -echok -echoctl -echoke\n-iutf8\nspeed 38400 baud; line = 0;\nmin = 1; time = 0;\n-brkint -icrnl -imaxbel\n-opost -onlcr\n-isig -icanon -iexten -echo -echoe -echok -echoctl -echoke\n-brkint\nspeed 38400 baud; line = 0;\nmin = 1; time = 0;\n-brkint -icrnl -imaxbel\n-opost -onlcr\n-isig -icanon -iexten -echo -echoe -echok -echoctl -echoke\n-istrip\nspeed 38400 baud; line = 0;\nmin = 1; time = 0;\n-brkint -icrnl -imaxbel\n-opost -onlcr\n-isig -icanon -iexten -echo -echoe -echok -echoctl -echoke\n-cread\nspeed 38400 baud; line = 0;\nmin = 1; time = 0;\n-brkint -icrnl -imaxbel\n-opost -onlcr\n-isig -icanon -iexten -echo -echoe -echok -echoctl -echoke\n-clocal\nspeed 38400 baud; line = 0;\nmin = 1; time = 0;\n-brkint -icrnl -imaxbel\n-opost -onlcr\n-isig -icanon -iexten -echo -echoe -echok -echoctl -echoke\n-hupcl\nspeed 38400 baud; line = 0;\nmin = 1; time = 0;\n-brkint -icrnl -imaxbel\n-opost -onlcr\n-isig -icanon -iexten -echo -echoe -echok -echoctl -echoke\n-parenb\nspeed 38400 baud; line = 0;\nmin = 1; time = 0;\n-brkint -icrnl -imaxbel\n-opost -onlcr\n-isig -icanon -iexten -echo -echoe -echok -echoctl -echoke\n-cstopb\nspeed 38400 baud; line = 0;\nmin = 1; time = 0;\n-brkint -icrnl -imaxbel\n-opost -onlcr\n-isig -icanon -iexten -echo -echoe -echok -echoctl -echoke\n",
+   "stderr": "stty: 'standard input': Invalid argument\n",
+   "status": 0
+  },
+  "flags-on": {
+   "hash": "24f7176fe2c86b9a",
+   "stdout": "echo\n2502:5:bf:8a3b:3:1c:7f:15:4:0:1:0:11:13:1a:0:12:f:17:16:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0\nechoe\n2502:5:bf:8a3b:3:1c:7f:15:4:0:1:0:11:13:1a:0:12:f:17:16:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0\nechok\n2502:5:bf:8a3b:3:1c:7f:15:4:0:1:0:11:13:1a:0:12:f:17:16:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0\nechoctl\n2502:5:bf:8a3b:3:1c:7f:15:4:0:1:0:11:13:1a:0:12:f:17:16:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0\nechoke\n2502:5:bf:8a3b:3:1c:7f:15:4:0:1:0:11:13:1a:0:12:f:17:16:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0\nechonl\n2502:5:bf:8a7b:3:1c:7f:15:4:0:1:0:11:13:1a:0:12:f:17:16:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0\nicanon\n2502:5:bf:8a3b:3:1c:7f:15:4:0:1:0:11:13:1a:0:12:f:17:16:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0\nisig\n2502:5:bf:8a3b:3:1c:7f:15:4:0:1:0:11:13:1a:0:12:f:17:16:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0\niexten\n2502:5:bf:8a3b:3:1c:7f:15:4:0:1:0:11:13:1a:0:12:f:17:16:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0\nnoflsh\n2502:5:bf:8abb:3:1c:7f:15:4:0:1:0:11:13:1a:0:12:f:17:16:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0\ntostop\n2502:5:bf:8b3b:3:1c:7f:15:4:0:1:0:11:13:1a:0:12:f:17:16:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0\nopost\n2502:5:bf:8a3b:3:1c:7f:15:4:0:1:0:11:13:1a:0:12:f:17:16:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0\nonlcr\n2502:5:bf:8a3b:3:1c:7f:15:4:0:1:0:11:13:1a:0:12:f:17:16:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0\nocrnl\n2502:d:bf:8a3b:3:1c:7f:15:4:0:1:0:11:13:1a:0:12:f:17:16:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0\nicrnl\n2502:5:bf:8a3b:3:1c:7f:15:4:0:1:0:11:13:1a:0:12:f:17:16:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0\ninlcr\n2542:5:bf:8a3b:3:1c:7f:15:4:0:1:0:11:13:1a:0:12:f:17:16:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0\nigncr\n2582:5:bf:8a3b:3:1c:7f:15:4:0:1:0:11:13:1a:0:12:f:17:16:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0\nixon\n2502:5:bf:8a3b:3:1c:7f:15:4:0:1:0:11:13:1a:0:12:f:17:16:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0\nixoff\n3502:5:bf:8a3b:3:1c:7f:15:4:0:1:0:11:13:1a:0:12:f:17:16:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0\nixany\n2d02:5:bf:8a3b:3:1c:7f:15:4:0:1:0:11:13:1a:0:12:f:17:16:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0\nimaxbel\n2502:5:bf:8a3b:3:1c:7f:15:4:0:1:0:11:13:1a:0:12:f:17:16:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0\niutf8\n6502:5:bf:8a3b:3:1c:7f:15:4:0:1:0:11:13:1a:0:12:f:17:16:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0\nbrkint\n2502:5:bf:8a3b:3:1c:7f:15:4:0:1:0:11:13:1a:0:12:f:17:16:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0\nistrip\n2522:5:bf:8a3b:3:1c:7f:15:4:0:1:0:11:13:1a:0:12:f:17:16:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0\ncread\n2522:5:bf:8a3b:3:1c:7f:15:4:0:1:0:11:13:1a:0:12:f:17:16:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0\nclocal\n2522:5:8bf:8a3b:3:1c:7f:15:4:0:1:0:11:13:1a:0:12:f:17:16:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0\nhupcl\n2522:5:cbf:8a3b:3:1c:7f:15:4:0:1:0:11:13:1a:0:12:f:17:16:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0\nparenb\n2522:5:cbf:8a3b:3:1c:7f:15:4:0:1:0:11:13:1a:0:12:f:17:16:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0\ncstopb\n2522:5:cff:8a3b:3:1c:7f:15:4:0:1:0:11:13:1a:0:12:f:17:16:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0\n",
+   "stderr": "stty: 'standard input': Invalid argument\n",
+   "status": 0
+  },
+  "combinations": {
+   "hash": "aba6ac0f5e1c6ea8",
+   "stdout": "evenp\n2502:5:bf:8a3b:3:1c:7f:15:4:0:1:0:11:13:1a:0:12:f:17:16:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0\n-evenp\n2502:5:bf:8a3b:3:1c:7f:15:4:0:1:0:11:13:1a:0:12:f:17:16:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0\nparity\n2502:5:bf:8a3b:3:1c:7f:15:4:0:1:0:11:13:1a:0:12:f:17:16:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0\n-parity\n2502:5:bf:8a3b:3:1c:7f:15:4:0:1:0:11:13:1a:0:12:f:17:16:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0\noddp\n2502:5:2bf:8a3b:3:1c:7f:15:4:0:1:0:11:13:1a:0:12:f:17:16:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0\n-oddp\n2502:5:2bf:8a3b:3:1c:7f:15:4:0:1:0:11:13:1a:0:12:f:17:16:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0\nnl\n2402:1:2bf:8a3b:3:1c:7f:15:4:0:1:0:11:13:1a:0:12:f:17:16:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0\n-nl\n2502:5:2bf:8a3b:3:1c:7f:15:4:0:1:0:11:13:1a:0:12:f:17:16:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0\nek\n2502:5:2bf:8a3b:3:1c:7f:15:4:0:1:0:11:13:1a:0:12:f:17:16:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0\npass8\n2502:5:2bf:8a3b:3:1c:7f:15:4:0:1:0:11:13:1a:0:12:f:17:16:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0\n-pass8\n2522:5:2bf:8a3b:3:1c:7f:15:4:0:1:0:11:13:1a:0:12:f:17:16:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0\nlitout\n2502:4:2bf:8a3b:3:1c:7f:15:4:0:1:0:11:13:1a:0:12:f:17:16:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0\n-litout\n2522:5:2bf:8a3b:3:1c:7f:15:4:0:1:0:11:13:1a:0:12:f:17:16:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0\ndecctlq\n2522:5:2bf:8a3b:3:1c:7f:15:4:0:1:0:11:13:1a:0:12:f:17:16:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0\n-decctlq\n2d22:5:2bf:8a3b:3:1c:7f:15:4:0:1:0:11:13:1a:0:12:f:17:16:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0\ntabs\n2522:5:2bf:8a3b:3:1c:7f:15:4:0:1:0:11:13:1a:0:12:f:17:16:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0\n-tabs\n2522:1805:2bf:8a3b:3:1c:7f:15:4:0:1:0:11:13:1a:0:12:f:17:16:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0\nlcase\n2722:7:2bf:8a3f:3:1c:7f:15:4:0:1:0:11:13:1a:0:12:f:17:16:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0\n-lcase\n2522:5:2bf:8a3b:3:1c:7f:15:4:0:1:0:11:13:1a:0:12:f:17:16:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0\nLCASE\n2722:7:2bf:8a3f:3:1c:7f:15:4:0:1:0:11:13:1a:0:12:f:17:16:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0\ncrt\n2522:5:2bf:8a3b:3:1c:7f:15:4:0:1:0:11:13:1a:0:12:f:17:16:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0\ndec\n2522:5:2bf:8a3b:3:1c:7f:15:4:0:1:0:11:13:1a:0:12:f:17:16:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0\ncs7\n2522:5:2bf:8a3b:3:1c:7f:15:4:0:1:0:11:13:1a:0:12:f:17:16:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0\ncs5\n2522:5:2bf:8a3b:3:1c:7f:15:4:0:1:0:11:13:1a:0:12:f:17:16:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0\nnl1\n2522:105:2bf:8a3b:3:1c:7f:15:4:0:1:0:11:13:1a:0:12:f:17:16:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0\ncr2\n2522:405:2bf:8a3b:3:1c:7f:15:4:0:1:0:11:13:1a:0:12:f:17:16:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0\ntab1\n2522:805:2bf:8a3b:3:1c:7f:15:4:0:1:0:11:13:1a:0:12:f:17:16:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0\nbs1\n2522:2005:2bf:8a3b:3:1c:7f:15:4:0:1:0:11:13:1a:0:12:f:17:16:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0\nvt1\n2522:4005:2bf:8a3b:3:1c:7f:15:4:0:1:0:11:13:1a:0:12:f:17:16:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0\nff1\n2522:8005:2bf:8a3b:3:1c:7f:15:4:0:1:0:11:13:1a:0:12:f:17:16:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0\n",
+   "stderr": "stty: 'standard input': Invalid argument\nstty: 'standard input': Invalid argument\nstty: 'standard input': unable to perform all requested operations\nstty: 'standard input': unable to perform all requested operations\nstty: 'standard input': unable to perform all requested operations\nstty: 'standard input': Invalid argument\nstty: 'standard input': unable to perform all requested operations\n",
+   "status": 0
+  },
+  "controls": {
+   "hash": "c6f92d64b53b944c",
+   "stdout": "speed 38400 baud; rows 0; columns 0; line = 0;\nintr = ^A; quit = <undef>; erase = ^?; kill = ^U; eof = 4; eol = <undef>;\neol2 = X; swtch = <undef>; start = ^Q; stop = ^S; susp = ^Z; rprnt = ^R;\nwerase = 0; lnext = M; discard = ^O; min = 1; time = 0;\n-parenb -parodd -cmspar cs8 -hupcl -cstopb cread -clocal -crtscts\n-ignbrk -brkint -ignpar -parmrk -inpck -istrip -inlcr -igncr icrnl ixon -ixoff\n-iuclc -ixany -imaxbel -iutf8\nopost -olcuc -ocrnl onlcr -onocr -onlret -ofill -ofdel nl0 cr0 tab0 bs0 vt0 ff0\nisig icanon iexten echo echoe echok -echonl -noflsh -xcase -tostop -echoprt\nechoctl echoke -flusho -extproc\nspeed 38400 baud; line = 0;\nintr = ^A; quit = <undef>; eof = 4; eol2 = X; werase = 0; lnext = M;\n-brkint -imaxbel\n",
+   "stderr": "",
+   "status": 0
+  },
+  "controls-raw-display": {
+   "hash": "33b48f6dc407f896",
+   "stdout": "speed 38400 baud; rows 0; columns 0; line = 0;\nintr = ^C; quit = ^\\; erase = ^?; kill = ^U; eof = ^B; eol = <undef>;\neol2 = <undef>; swtch = <undef>; start = ^Q; stop = ^S; susp = ^Z; rprnt = ^R;\nwerase = ^W; lnext = ^V; discard = ^O; min = 7; time = 9;\n-parenb -parodd -cmspar cs8 -hupcl -cstopb cread -clocal -crtscts\n-ignbrk -brkint -ignpar -parmrk -inpck -istrip -inlcr -igncr icrnl ixon -ixoff\n-iuclc -ixany -imaxbel -iutf8\nopost -olcuc -ocrnl onlcr -onocr -onlret -ofill -ofdel nl0 cr0 tab0 bs0 vt0 ff0\nisig -icanon iexten echo echoe echok -echonl -noflsh -xcase -tostop -echoprt\nechoctl echoke -flusho -extproc\nspeed 38400 baud; line = 0;\neof = ^B; min = 7; time = 9;\n-brkint -imaxbel\n-icanon\n",
+   "stderr": "",
+   "status": 0
+  },
+  "control-high": {
+   "hash": "3c69c14c42a21735",
+   "stdout": "speed 38400 baud; rows 0; columns 0; line = 0;\nintr = M-H; quit = M-^?; erase = M-^@; kill = M- ; eof = ^D; eol = <undef>;\neol2 = <undef>; swtch = <undef>; start = ^Q; stop = ^S; susp = ^Z; rprnt = ^R;\nwerase = ^W; lnext = ^V; discard = ^O; min = 1; time = 0;\n-parenb -parodd -cmspar cs8 -hupcl -cstopb cread -clocal -crtscts\n-ignbrk -brkint -ignpar -parmrk -inpck -istrip -inlcr -igncr icrnl ixon -ixoff\n-iuclc -ixany -imaxbel -iutf8\nopost -olcuc -ocrnl onlcr -onocr -onlret -ofill -ofdel nl0 cr0 tab0 bs0 vt0 ff0\nisig icanon iexten echo echoe echok -echonl -noflsh -xcase -tostop -echoprt\nechoctl echoke -flusho -extproc\n",
+   "stderr": "",
+   "status": 0
+  },
+  "control-empty": {
+   "hash": "64b395dd011a72ce",
+   "stdout": "500:5:bf:8a3b:0:1c:7f:15:4:0:1:0:11:13:1a:0:12:f:17:16:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "control-invalid": {
+   "hash": "40fa8bb3a500de2a",
+   "stdout": "1\n1\n1\n1\n1\n1\n1\n",
+   "stderr": "stty: invalid integer argument: 'ab'\nstty: invalid integer argument: '256': Numerical result out of range\nstty: invalid integer argument: 'abc'\nstty: invalid integer argument: '10b': Numerical result out of range\nstty: invalid integer argument: '99999999999999999999': Value too large for defined data type\nstty: invalid integer argument: '1x'\nstty: invalid integer argument: '-1'\n",
+   "status": 0
+  },
+  "control-forms": {
+   "hash": "c4029bc26a439f17",
+   "stdout": "500:5:bf:8a39:3:1c:7f:15:4:8:10:0:11:13:1a:0:12:f:17:16:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0\n1\n500:5:bf:8a39:5e:1c:7f:15:4:8:10:0:11:13:1a:0:12:f:17:16:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0\n",
+   "stderr": "stty: invalid integer argument: '1b': Numerical result out of range\n",
+   "status": 0
+  },
+  "missing-argument": {
+   "hash": "595255ce999915a3",
+   "stdout": "1\n1\n1\n",
+   "stderr": "stty: missing argument to 'intr'\nTry 'stty --help' for more information.\nstty: missing argument to 'rows'\nTry 'stty --help' for more information.\nstty: missing argument to 'min'\nTry 'stty --help' for more information.\n",
+   "status": 0
+  },
+  "save-restore": {
+   "hash": "f5ad2b8e13e4a56f",
+   "stdout": "restored\nspeed 38400 baud; rows 5; columns 0; line = 0;\nintr = ^C; quit = ^\\; erase = ^?; kill = ^U; eof = ^D; eol = <undef>;\neol2 = <undef>; swtch = <undef>; start = ^Q; stop = ^S; susp = ^Z; rprnt = ^R;\nwerase = ^W; lnext = ^V; discard = ^O; min = 1; time = 0;\n-parenb -parodd -cmspar cs8 -hupcl -cstopb cread -clocal -crtscts\n-ignbrk -brkint -ignpar -parmrk -inpck -istrip -inlcr -igncr icrnl ixon -ixoff\n-iuclc -ixany -imaxbel -iutf8\nopost -olcuc -ocrnl onlcr -onocr -onlret -ofill -ofdel nl0 cr0 tab0 bs0 vt0 ff0\nisig icanon iexten echo echoe echok -echonl -noflsh -xcase -tostop -echoprt\nechoctl echoke -flusho -extproc\n",
+   "stderr": "",
+   "status": 0
+  },
+  "save-invalid": {
+   "hash": "cdbeb30333adc94f",
+   "stdout": "1\n1\n",
+   "stderr": "stty: invalid argument '1:2:3'\nTry 'stty --help' for more information.\nstty: invalid argument '500:5:bf:8a3b'\nTry 'stty --help' for more information.\n",
+   "status": 0
+  },
+  "save-extra-cc": {
+   "hash": "8f70ba9e4a6a8436",
+   "stdout": "1\n500:5:bf:8a3b:3:1c:7f:15:4:0:1:0:11:13:1a:0:12:f:17:16:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0\n",
+   "stderr": "stty: 'standard input': unable to perform all requested operations\n",
+   "status": 0
+  },
+  "save-hex-prefix": {
+   "hash": "d887975db59b2e8c",
+   "stdout": "0\n500:5:bf:8a3b:3:1c:7f:15:4:0:1:0:11:13:1a:0:12:f:17:16:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "invalid-argument": {
+   "hash": "2039747876a8f0eb",
+   "stdout": "1\n1\n1\n1\n1\n",
+   "stderr": "stty: invalid argument 'foo'\nTry 'stty --help' for more information.\nstty: invalid argument '-foo'\nTry 'stty --help' for more information.\nstty: invalid argument '-sane'\nTry 'stty --help' for more information.\nstty: invalid argument '-ek'\nTry 'stty --help' for more information.\nstty: invalid argument '--nosuch'\nTry 'stty --help' for more information.\n",
+   "status": 0
+  },
+  "output-style-conflict": {
+   "hash": "ebf88e4524b90808",
+   "stdout": "1\n1\n500:5:bf:8a3b:3:1c:7f:15:4:0:1:0:11:13:1a:0:12:f:17:16:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0\n0\n1\n",
+   "stderr": "stty: the options for verbose and stty-readable output styles are\nmutually exclusive\nstty: when specifying an output style, modes may not be set\nstty: the options for verbose and stty-readable output styles are\nmutually exclusive\n",
+   "status": 0
+  },
+  "drain": {
+   "hash": "18cb879f518c312c",
+   "stdout": "speed 38400 baud; line = 0;\n-brkint -imaxbel\nspeed 38400 baud; line = 0;\n-brkint -imaxbel\n-echo\n",
+   "stderr": "",
+   "status": 0
+  },
+  "two-devices": {
+   "hash": "3849fa7c69032319",
+   "stdout": "1\n",
+   "stderr": "stty: only one device may be specified\n",
+   "status": 0
+  },
+  "file-errors": {
+   "hash": "96f789ffbfc15c6b",
+   "stdout": "1\n1\n1\n1\n",
+   "stderr": "stty: /nonexistent: No such file or directory\nstty: /dev/null: Inappropriate ioctl for device\nstty: 'a b': No such file or directory\nstty: invalid argument '-F'\nTry 'stty --help' for more information.\n",
+   "status": 0
+  },
+  "line": {
+   "hash": "c5394a75c218750f",
+   "stdout": "speed 38400 baud; rows 0; columns 0; line = 1;\n0\n",
+   "stderr": "stty: invalid line discipline '300'\nstty: invalid line discipline '300'\n",
+   "status": 0
+  },
+  "columns-env": {
+   "hash": "f7e99536a41852ea",
+   "stdout": "speed 38400 baud; rows 0; columns 0;\nline = 0;\nintr = ^C; quit = ^\\; erase = ^?;\nkill = ^U; eof = ^D; eol = <undef>;\neol2 = <undef>; swtch = <undef>;\nstart = ^Q; stop = ^S; susp = ^Z;\nrprnt = ^R; werase = ^W; lnext = ^V;\ndiscard = ^O; min = 1; time = 0;\n-parenb -parodd -cmspar cs8 -hupcl\n-cstopb cread -clocal -crtscts\n-ignbrk -brkint -ignpar -parmrk -inpck\n-istrip -inlcr -igncr icrnl ixon -ixoff\n-iuclc -ixany -imaxbel -iutf8\nopost -olcuc -ocrnl onlcr -onocr -onlret\n-ofill -ofdel nl0 cr0 tab0 bs0 vt0 ff0\nisig icanon iexten echo echoe echok\n-echonl -noflsh -xcase -tostop -echoprt\nechoctl echoke -flusho -extproc\nspeed 38400 baud; rows 0; columns 0; line = 0;\nintr = ^C; quit = ^\\; erase = ^?; kill = ^U; eof = ^D; eol = <undef>;\nspeed 38400 baud; line = 0;\n",
+   "stderr": "",
+   "status": 0
+  },
+  "unsupported-op": {
+   "hash": "0f19033660dc8d65",
+   "stdout": "0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "not-a-tty": {
+   "hash": "0cf7bf7f26945202",
+   "stdout": "1\n1\n1\n1\n1\n",
+   "stderr": "stty: 'standard input': Inappropriate ioctl for device\nstty: 'standard input': Inappropriate ioctl for device\nstty: 'standard input': Inappropriate ioctl for device\nstty: 'standard input': Inappropriate ioctl for device\nstty: 'standard input': Inappropriate ioctl for device\n",
+   "status": 0
+  },
+  "pipe": {
+   "hash": "5ac05cd715b7e882",
+   "stdout": "1\n",
+   "stderr": "stty: 'standard input': Inappropriate ioctl for device\n",
+   "status": 0
+  },
+  "check-before-open": {
+   "hash": "db5e3b4b66a30c6d",
+   "stdout": "1\n1\n1\n",
+   "stderr": "stty: invalid argument 'foo'\nTry 'stty --help' for more information.\nstty: invalid integer argument: 'abc'\nstty: 'standard input': Inappropriate ioctl for device\n",
+   "status": 0
+  }
+ }
+}

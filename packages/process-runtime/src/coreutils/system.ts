@@ -15,6 +15,7 @@ export const SYSTEM_UTILITIES: UtilityTable = {
   nproc: async () => (await import("./nproc.ts")).default,
   clear: async () => (await import("./clear.ts")).default,
   tput: async () => (await import("./tput.ts")).default,
+  stty: async () => (await import("./stty.ts")).default,
   kill: async () => (await import("./kill.ts")).default,
   ps: async () => (await import("./ps.ts")).default,
   md5sum: async () => (await import("./sums.ts")).md5sum,
