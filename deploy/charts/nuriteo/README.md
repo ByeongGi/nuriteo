@@ -31,7 +31,9 @@ The chart never creates a `Secret`. Required operator-owned references are:
 
 - `postgresql.existingSecret`: database URL and optional PostgreSQL CA
 - `objectStorage.existingSecret`: static S3 credentials, optional token and CA
-- `applicationSecrets.existingSecret`: master, Save-idempotency and Preview-signing keys
+- `applicationSecrets.existingSecret`: master, Save-idempotency and Preview-signing keys, and the
+  runtime signing key (`runtimeSigningKey`, default key `runtime-signing-key`) when
+  `virtualKernel.enabled=true`. The runtime key is projected into Web only.
 - `bootstrapAdmin.existingSecret`: bootstrap password when bootstrap is enabled
 
 When `runtimeConfig.create=false`, change `runtimeConfig.existingConfigMap.revision` after updating
@@ -216,6 +218,41 @@ traffic from being captured by the Preview wildcard. A custom external edge may 
 `ingress.enabled=false`, but it must satisfy and acknowledge the same readiness contract before enabling
 remote Preview. Never use a same-origin fallback when any check fails: leave `preview.wildcardReady=false`
 so the product reports Preview as disabled.
+
+## Virtual kernel runtime origin
+
+`virtualKernel.enabled=true` sets `NURITEO_VIRTUAL_KERNEL=1` for Web, which then runs guest code on
+per-project runtime origins `k-<label>.<virtualKernel.runtime.baseDomain>`. It is off by default, and
+with it off the chart renders exactly what it renders without these values. Read "Virtual kernel
+runtime origin" in `deploy/compose/README.md` for why the runtime domain must be a registrable domain
+of its own and for the DNS, certificate and verification steps; they apply here unchanged.
+
+- Use a Web image built with the `NURITEO_VIRTUAL_KERNEL=1` build argument (`deploy/docker/web.Dockerfile`).
+  An image built without it has no kernel files, and the Studio reports that the deployment has no kernel.
+- Add a new key, never the Preview key, to the application Secret under `runtime-signing-key` (or the
+  name in `applicationSecrets.existingSecret.runtimeSigningKey`): 32 random bytes as unpadded base64url.
+  Change `rollout.externalSecretsRevision` afterwards, as for any Secret change.
+- The chart puts `NURITEO_RUNTIME_BASE_DOMAIN` and `NURITEO_RUNTIME_WILDCARD_READY` in the runtime
+  ConfigMap. With `runtimeConfig.create=false`, the operator-owned ConfigMap must hold both keys.
+- `virtualKernel.runtime.wildcardReady=true` adds the TLS host and rule `*.<runtime baseDomain>` to the
+  Ingress, beside the Preview wildcard, and requires the DNS, TLS, original Host and cross-origin
+  acknowledgements. Leave it false until those checks pass; Web refuses to start with the flag on and
+  the runtime wildcard not acknowledged, so the misconfiguration shows at rollout, not in the Studio.
+- The render fails if the runtime domain is missing, equals or nests with `preview.baseDomain`, or
+  equals, contains or falls below the application host. Web checks the rest at startup, including
+  that the two do not share their last two DNS labels.
+
+```yaml
+externalUrl: https://studio.example.com
+preview:
+  baseDomain: preview.example-run.net
+  wildcardReady: true
+virtualKernel:
+  enabled: true
+  runtime:
+    baseDomain: run.example-run.net
+    wildcardReady: true
+```
 
 ## Validate
 

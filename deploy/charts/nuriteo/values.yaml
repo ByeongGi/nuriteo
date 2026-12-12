@@ -27,6 +27,17 @@ preview:
   baseDomain: preview.nuriteo.example.com
   wildcardReady: false
 
+# NURITEO_VIRTUAL_KERNEL=1: the Studio runs guest code on per-project runtime origins
+# k-<label>.<runtime.baseDomain>. Off by default; with it off nothing below is rendered. The
+# runtime domain must be a registrable domain of its own (deploy/compose/README.md, "Virtual
+# kernel runtime origin"), and the Web image must be built with NURITEO_VIRTUAL_KERNEL=1.
+virtualKernel:
+  enabled: false
+  runtime:
+    baseDomain: ""
+    # Set true only after wildcard DNS, TLS and Host-preserving routing for *.<baseDomain> work.
+    wildcardReady: false
+
 ingress:
   enabled: false
   className: ""
@@ -212,6 +223,8 @@ applicationSecrets:
     masterKeyKey: master-key
     saveIdempotencyKey: save-idempotency-key
     previewSigningKey: preview-signing-key
+    # Read only with virtualKernel.enabled, and mounted into Web only.
+    runtimeSigningKey: runtime-signing-key
 
 bootstrapAdmin:
   enabled: false

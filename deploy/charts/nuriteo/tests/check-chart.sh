@@ -12,8 +12,9 @@ toolbox_file=$(mktemp "${TMPDIR:-/tmp}/nuriteo-chart-toolbox.XXXXXX")
 restore_file=$(mktemp "${TMPDIR:-/tmp}/nuriteo-chart-restore.XXXXXX")
 restricted_file=$(mktemp "${TMPDIR:-/tmp}/nuriteo-chart-restricted.XXXXXX")
 error_file=$(mktemp "${TMPDIR:-/tmp}/nuriteo-chart-error.XXXXXX")
+virtual_kernel_file=$(mktemp "${TMPDIR:-/tmp}/nuriteo-chart-virtual-kernel.XXXXXX")
 operations_digest=sha256:2222222222222222222222222222222222222222222222222222222222222222
-trap 'rm -f "$output_file" "$rotated_file" "$upgrade_file" "$ingress_file" "$cron_file" "$toolbox_file" "$restore_file" "$restricted_file" "$error_file"' EXIT HUP INT TERM
+trap 'rm -f "$output_file" "$rotated_file" "$upgrade_file" "$ingress_file" "$cron_file" "$toolbox_file" "$restore_file" "$restricted_file" "$error_file" "$virtual_kernel_file"' EXIT HUP INT TERM
 
 bash -n "$kind_release"
 grep -F 'partialFailureFenced' "$kind_release" >/dev/null
@@ -167,6 +168,57 @@ grep -F 'host: "*.preview.nuriteo.example.com"' "$ingress_file" >/dev/null
 test "$(grep -c 'name: nuriteo-nuriteo-web' "$ingress_file")" -ge 3
 test "$(grep -c 'name: http' "$ingress_file")" -ge 3
 grep -F 'NURITEO_PREVIEW_WILDCARD_READY: "true"' "$ingress_file" >/dev/null
+
+# The virtual kernel is off by default: no flag, runtime domain, runtime key, or runtime host.
+if grep -E 'NURITEO_VIRTUAL_KERNEL|NURITEO_RUNTIME_|runtime-signing-key' "$output_file" "$ingress_file" >/dev/null; then
+  echo 'the virtual kernel must remain opt-in' >&2
+  exit 1
+fi
+helm template nuriteo "$chart_dir" --namespace nuriteo \
+  --set-string externalUrl=https://studio.example.com \
+  --set-string preview.baseDomain=preview.example-run.net \
+  --set virtualKernel.enabled=true \
+  --set-string virtualKernel.runtime.baseDomain=run.example-run.net \
+  --set virtualKernel.runtime.wildcardReady=true \
+  --set ingress.enabled=true \
+  --set-string ingress.className=nginx \
+  --set-string ingress.tls.existingSecretName=nuriteo-edge-tls \
+  --set ingress.readiness.wildcardDns=true \
+  --set ingress.readiness.wildcardTls=true \
+  --set ingress.readiness.originalHost=true \
+  --set ingress.readiness.crossOrigin=true >"$virtual_kernel_file"
+grep -F 'NURITEO_RUNTIME_BASE_DOMAIN: "run.example-run.net"' "$virtual_kernel_file" >/dev/null
+grep -F 'NURITEO_RUNTIME_WILDCARD_READY: "true"' "$virtual_kernel_file" >/dev/null
+test "$(grep -A1 -- '- name: NURITEO_VIRTUAL_KERNEL' "$virtual_kernel_file" | grep -c 'value: "1"')" -eq 1
+test "$(grep -c 'value: /run/secrets/nuriteo/application/runtime-signing-key' "$virtual_kernel_file")" -eq 1
+# The Web Deployment and the release contract's record of Web's volumes; never Core.
+test "$(grep -c 'path: runtime-signing-key' "$virtual_kernel_file")" -eq 2
+test "$(grep -c -F -- '- "*.run.example-run.net"' "$virtual_kernel_file")" -eq 1
+grep -F 'host: "*.run.example-run.net"' "$virtual_kernel_file" >/dev/null
+if grep -F '*.preview.example-run.net' "$virtual_kernel_file" >/dev/null; then
+  echo 'the runtime wildcard must not open the Preview wildcard' >&2
+  exit 1
+fi
+
+for virtual_kernel_case in \
+  'virtualKernel.runtime.baseDomain=run.example-run.net|virtualKernel.runtime.wildcardReady=true requires virtualKernel.enabled=true|virtualKernel.runtime.wildcardReady=true' \
+  'virtualKernel.runtime.baseDomain=|/virtualKernel/runtime/baseDomain|virtualKernel.enabled=true' \
+  'virtualKernel.runtime.baseDomain=run.nuriteo.example.com|a registrable domain of its own|virtualKernel.enabled=true' \
+  'virtualKernel.runtime.baseDomain=preview.nuriteo.example.com|must not be equal or nested|virtualKernel.enabled=true' \
+  'virtualKernel.runtime.baseDomain=run.example-run.net|DNS, TLS, original Host, and cross-origin|virtualKernel.enabled=true virtualKernel.runtime.wildcardReady=true'; do
+  domain=${virtual_kernel_case%%|*}
+  rest=${virtual_kernel_case#*|}
+  expected=${rest%%|*}
+  switches=${rest#*|}
+  set -- --set-string "$domain"
+  case "$switches" in *wildcardReady*) set -- "$@" --set virtualKernel.runtime.wildcardReady=true ;; esac
+  case "$switches" in *enabled*) set -- "$@" --set virtualKernel.enabled=true ;; esac
+  if helm template nuriteo "$chart_dir" "$@" >"$virtual_kernel_file" 2>"$error_file"; then
+    echo "expected the virtual kernel values $* to fail closed" >&2
+    exit 1
+  fi
+  grep -F "$expected" "$error_file" >/dev/null
+done
 
 if grep -F 'helm.sh/hook-delete-policy: hook-succeeded' "$output_file" >/dev/null; then
   echo 'completed or failed hook evidence must be retained until the next attempt' >&2

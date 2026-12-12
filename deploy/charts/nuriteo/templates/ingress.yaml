@@ -16,6 +16,9 @@ spec:
         {{- if .Values.preview.wildcardReady }}
         - {{ printf "*.%s" .Values.preview.baseDomain | quote }}
         {{- end }}
+        {{- if and .Values.virtualKernel.enabled .Values.virtualKernel.runtime.wildcardReady }}
+        - {{ printf "*.%s" .Values.virtualKernel.runtime.baseDomain | quote }}
+        {{- end }}
   rules:
     - host: {{ include "nuriteo.applicationHost" . | quote }}
       http:
@@ -29,6 +32,18 @@ spec:
                   name: http
     {{- if .Values.preview.wildcardReady }}
     - host: {{ printf "*.%s" .Values.preview.baseDomain | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "nuriteo.fullname" . }}-web
+                port:
+                  name: http
+    {{- end }}
+    {{- if and .Values.virtualKernel.enabled .Values.virtualKernel.runtime.wildcardReady }}
+    - host: {{ printf "*.%s" .Values.virtualKernel.runtime.baseDomain | quote }}
       http:
         paths:
           - path: /

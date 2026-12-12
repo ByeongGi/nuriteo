@@ -49,6 +49,10 @@ app.kubernetes.io/component: {{ .component }}
 NURITEO_EXTERNAL_URL: {{ .Values.externalUrl | quote }}
 NURITEO_PREVIEW_BASE_DOMAIN: {{ .Values.preview.baseDomain | quote }}
 NURITEO_PREVIEW_WILDCARD_READY: {{ .Values.preview.wildcardReady | quote }}
+{{- if .Values.virtualKernel.enabled }}
+NURITEO_RUNTIME_BASE_DOMAIN: {{ .Values.virtualKernel.runtime.baseDomain | quote }}
+NURITEO_RUNTIME_WILDCARD_READY: {{ .Values.virtualKernel.runtime.wildcardReady | quote }}
+{{- end }}
 NURITEO_S3_ENDPOINT: {{ .Values.objectStorage.endpoint | quote }}
 NURITEO_S3_REGION: {{ .Values.objectStorage.region | quote }}
 NURITEO_S3_BUCKET: {{ .Values.objectStorage.bucket | quote }}
@@ -77,7 +81,11 @@ opaque revisions below are rollout generations, never hashes of secret material.
 {{- end -}}
 
 {{- define "nuriteo.secretRefsChecksum" -}}
-{{- dict "postgresql" .Values.postgresql.existingSecret "objectStorage" .Values.objectStorage.existingSecret "application" .Values.applicationSecrets.existingSecret "observability" .Values.observability.otlp.existingSecret "bootstrap" .Values.bootstrapAdmin.existingSecret "revision" .Values.rollout.externalSecretsRevision | toJson | sha256sum -}}
+{{- $application := .Values.applicationSecrets.existingSecret -}}
+{{- if not .Values.virtualKernel.enabled -}}
+{{- $application = omit $application "runtimeSigningKey" -}}
+{{- end -}}
+{{- dict "postgresql" .Values.postgresql.existingSecret "objectStorage" .Values.objectStorage.existingSecret "application" $application "observability" .Values.observability.otlp.existingSecret "bootstrap" .Values.bootstrapAdmin.existingSecret "revision" .Values.rollout.externalSecretsRevision | toJson | sha256sum -}}
 {{- end -}}
 
 {{- define "nuriteo.operationSecretRefsChecksum" -}}
@@ -160,6 +168,10 @@ checksum/nuriteo-secret-refs: {{ include "nuriteo.secretRefsChecksum" . | quote 
     items:
       - key: {{ .Values.applicationSecrets.existingSecret.previewSigningKey }}
         path: preview-signing-key
+      {{- if .Values.virtualKernel.enabled }}
+      - key: {{ .Values.applicationSecrets.existingSecret.runtimeSigningKey }}
+        path: runtime-signing-key
+      {{- end }}
 {{- end -}}
 
 {{- define "nuriteo.coreSecretVolumeMounts" -}}
@@ -250,6 +262,34 @@ Preview wildcard. A Preview label is intentionally only one DNS label deep.
 {{- end -}}
 {{- if eq $applicationHost (printf "*.%s" .Values.preview.baseDomain) -}}
 {{- fail "application and Preview ingress hosts must be distinct" -}}
+{{- end -}}
+{{- include "nuriteo.validateVirtualKernel" . -}}
+{{- end -}}
+
+{{/*
+The virtual kernel's runtime domain: required with the flag, never the application host or above
+or below it, never equal to or nested with the Preview domain. Web refuses the rest at startup
+(apps/web/src/runtime/kernel/runtime-origin.ts), including a runtime domain on the application's site.
+*/}}
+{{- define "nuriteo.validateVirtualKernel" -}}
+{{- $runtime := .Values.virtualKernel.runtime -}}
+{{- if .Values.virtualKernel.enabled -}}
+{{- $host := include "nuriteo.applicationHost" . -}}
+{{- $preview := .Values.preview.baseDomain -}}
+{{- if not $runtime.baseDomain -}}
+{{- fail "virtualKernel.enabled=true requires virtualKernel.runtime.baseDomain" -}}
+{{- end -}}
+{{- if or (eq $preview $runtime.baseDomain) (hasSuffix (printf ".%s" $runtime.baseDomain) $preview) (hasSuffix (printf ".%s" $preview) $runtime.baseDomain) -}}
+{{- fail "virtualKernel.runtime.baseDomain and preview.baseDomain must not be equal or nested" -}}
+{{- end -}}
+{{- if or (eq $host $runtime.baseDomain) (hasSuffix (printf ".%s" $runtime.baseDomain) $host) (hasSuffix (printf ".%s" $host) $runtime.baseDomain) -}}
+{{- fail "virtualKernel.runtime.baseDomain must be a registrable domain of its own, not the application host or a name above or below it" -}}
+{{- end -}}
+{{- if and $runtime.wildcardReady (not (and .Values.ingress.readiness.wildcardDns .Values.ingress.readiness.wildcardTls .Values.ingress.readiness.originalHost .Values.ingress.readiness.crossOrigin)) -}}
+{{- fail "virtualKernel.runtime.wildcardReady=true requires DNS, TLS, original Host, and cross-origin readiness acknowledgements" -}}
+{{- end -}}
+{{- else if $runtime.wildcardReady -}}
+{{- fail "virtualKernel.runtime.wildcardReady=true requires virtualKernel.enabled=true" -}}
 {{- end -}}
 {{- end -}}
 

@@ -13,6 +13,11 @@ Ingress routes these TLS hosts to Web:
 {{- else }}
   Preview:     disabled; no wildcard TLS host or rule was rendered
 {{- end }}
+{{- if and .Values.virtualKernel.enabled .Values.virtualKernel.runtime.wildcardReady }}
+  Runtime:     https://*.{{ .Values.virtualKernel.runtime.baseDomain }}
+{{- else if .Values.virtualKernel.enabled }}
+  Runtime:     not routed; Web refuses to start until virtualKernel.runtime.wildcardReady=true
+{{- end }}
 
 TLS Secret: {{ .Values.ingress.tls.existingSecretName }}
 
@@ -24,6 +29,10 @@ WebSocket, cross-origin isolation, or edit-to-HMR verification later regresses.
 Ingress is disabled. If an external edge is used, route the canonical application
 host and exactly *.{{ .Values.preview.baseDomain }} to the Web Service, preserve
 Host, and complete every readiness check before enabling remote Preview.
+{{- if .Values.virtualKernel.enabled }}
+Route *.{{ .Values.virtualKernel.runtime.baseDomain }} to the Web Service the same way
+for the virtual kernel's runtime origins.
+{{- end }}
 {{- end }}
 
 Pinned application images:

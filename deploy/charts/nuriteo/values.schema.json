@@ -9,6 +9,7 @@
     "images",
     "externalUrl",
     "preview",
+    "virtualKernel",
     "ingress",
     "runtimeConfig",
     "rollout",
@@ -130,6 +131,30 @@
       "properties": {
         "baseDomain": { "$ref": "#/definitions/dnsName" },
         "wildcardReady": { "type": "boolean", "default": false }
+      }
+    },
+    "virtualKernel": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled", "runtime"],
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": false,
+          "description": "Set NURITEO_VIRTUAL_KERNEL=1 for Web. The Web image must be built with the NURITEO_VIRTUAL_KERNEL=1 build argument."
+        },
+        "runtime": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["baseDomain", "wildcardReady"],
+          "properties": {
+            "baseDomain": {
+              "type": "string",
+              "description": "NURITEO_RUNTIME_BASE_DOMAIN: a registrable domain separate from the application's, used only for runtime and Preview hosts."
+            },
+            "wildcardReady": { "type": "boolean", "default": false }
+          }
+        }
       }
     },
     "runtimeConfig": {
@@ -550,7 +575,8 @@
             "name": { "$ref": "#/definitions/kubernetesName" },
             "masterKeyKey": { "$ref": "#/definitions/secretKey" },
             "saveIdempotencyKey": { "$ref": "#/definitions/secretKey" },
-            "previewSigningKey": { "$ref": "#/definitions/secretKey" }
+            "previewSigningKey": { "$ref": "#/definitions/secretKey" },
+            "runtimeSigningKey": { "$ref": "#/definitions/secretKey" }
           }
         }
       }
@@ -588,6 +614,26 @@
     }
   },
   "allOf": [
+    {
+      "if": {
+        "properties": {
+          "virtualKernel": {
+            "properties": { "enabled": { "const": true } }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "virtualKernel": {
+            "properties": {
+              "runtime": {
+                "properties": { "baseDomain": { "$ref": "#/definitions/dnsName" } }
+              }
+            }
+          }
+        }
+      }
+    },
     {
       "if": {
         "properties": {

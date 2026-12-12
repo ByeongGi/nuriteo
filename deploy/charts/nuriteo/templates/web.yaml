@@ -69,6 +69,16 @@ spec:
               valueFrom: { configMapKeyRef: { name: {{ include "nuriteo.runtimeConfigName" . }}, key: NURITEO_PREVIEW_WILDCARD_READY } }
             - name: NURITEO_PREVIEW_SIGNING_KEY_FILE
               value: /run/secrets/nuriteo/application/preview-signing-key
+            {{- if .Values.virtualKernel.enabled }}
+            - name: NURITEO_VIRTUAL_KERNEL
+              value: "1"
+            - name: NURITEO_RUNTIME_BASE_DOMAIN
+              valueFrom: { configMapKeyRef: { name: {{ include "nuriteo.runtimeConfigName" . }}, key: NURITEO_RUNTIME_BASE_DOMAIN } }
+            - name: NURITEO_RUNTIME_WILDCARD_READY
+              valueFrom: { configMapKeyRef: { name: {{ include "nuriteo.runtimeConfigName" . }}, key: NURITEO_RUNTIME_WILDCARD_READY } }
+            - name: NURITEO_RUNTIME_SIGNING_KEY_FILE
+              value: /run/secrets/nuriteo/application/runtime-signing-key
+            {{- end }}
           startupProbe:
             tcpSocket: { port: http }
             periodSeconds: 2
