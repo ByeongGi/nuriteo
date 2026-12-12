@@ -5,8 +5,9 @@
 //! file is ready; edge-triggered items report only after their file's wait queues saw a wakeup
 //! since the last report, or once right after `EPOLL_CTL_ADD` or `EPOLL_CTL_MOD` found the file
 //! ready. Items report in ready-list order: an item joins the list when `EPOLL_CTL_ADD` or
-//! `EPOLL_CTL_MOD` finds it ready or when a wait first sees it ready, and a reported
-//! level-triggered item goes to the back.
+//! `EPOLL_CTL_MOD` finds it ready, when its file's wait queue on a side it watches wakes (as
+//! Linux `ep_poll_callback` does, see [`Epoll::join`]), or, for a nested epoll file, when a
+//! wait first sees it ready; a reported level-triggered item goes to the back.
 
 use std::rc::{Rc, Weak};
 
@@ -37,6 +38,9 @@ const MAX_NESTS: u32 = 4;
 struct Item {
     fd: Fd,
     file: Weak<OpenFile>,
+    /// The wait queues whose wakeups put the item on the ready list; `None` for a nested
+    /// epoll file, which joins when a wait sees it ready.
+    queues: Option<FileId>,
     /// Requested events plus `EPOLLERR | EPOLLHUP`; a fired one-shot item keeps only
     /// [`BEHAVIOR`] bits.
     events: u32,
@@ -90,9 +94,14 @@ impl Epoll {
     }
 
     pub(crate) fn add(&mut self, fd: Fd, file: &Rc<OpenFile>, events: u32, data: u64) {
+        let queues = match &file.kind {
+            super::FileKind::Epoll(_) => None,
+            kind => kind.queues().map(|queues| queues.id),
+        };
         self.items.push(Item {
             fd,
             file: Rc::downgrade(file),
+            queues,
             events: 0,
             data,
             seen: (0, 0),
@@ -125,6 +134,26 @@ impl Epoll {
 
     pub(crate) fn remove(&mut self, index: usize) {
         self.items.remove(index);
+    }
+
+    /// A wakeup on `key`: every item watching that side of the woken queues joins the back of
+    /// the ready list unless it is already on it, as Linux `ep_poll_callback` does at wakeup
+    /// time. Whether the file is ready is checked when a wait reports, so the list keeps the
+    /// order files woke in, not the order a later wait happened to look at them.
+    pub(crate) fn join(&mut self, key: WaitKey) {
+        let (id, side) = match key {
+            WaitKey::Readable(id) => (id, READ_SIDE),
+            WaitKey::Writable(id) => (id, WRITE_SIDE),
+            _ => return,
+        };
+        let mut tail = self.tail;
+        for item in &mut self.items {
+            if item.queued.is_none() && item.queues == Some(id) && item.events & side != 0 {
+                tail += 1;
+                item.queued = Some(tail);
+            }
+        }
+        self.tail = tail;
     }
 
     /// Reports up to `max` ready items as `(events, data)`, consuming edges and one-shots.

@@ -1,10 +1,12 @@
 //! Request slots, replies, wait keys, and the queues that hold parked calls until a key fires.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use crate::abi::{Fd, Timespec, frame_output};
 use crate::file::OpenFile;
+use crate::file::epoll::Epoll;
 use crate::task::{Pid, TaskId};
 
 /// One of a task's two request slots.
@@ -192,6 +194,8 @@ pub(crate) struct WaitQueues {
     pub(crate) completions: VecDeque<Reply>,
     /// The deadline the host was last asked to wake the kernel at.
     pub(crate) armed: Option<Timespec>,
+    /// Every live epoll instance, told of each wakeup so its ready list keeps wakeup order.
+    epolls: Vec<Weak<RefCell<Epoll>>>,
 }
 
 impl WaitQueues {
@@ -264,11 +268,26 @@ impl WaitQueues {
             .collect()
     }
 
-    /// Marks every call waiting on `key` runnable.
+    /// Marks every call waiting on `key` runnable and lets every epoll instance put the items
+    /// the wakeup concerns on its ready list.
     pub(crate) fn fire(&mut self, key: WaitKey) {
         if let Some(tickets) = self.waiters.get(&key) {
             self.runnable.extend(tickets.iter().copied());
         }
+        if matches!(key, WaitKey::Readable(_) | WaitKey::Writable(_)) {
+            self.epolls.retain(|epoll| {
+                let Some(epoll) = epoll.upgrade() else {
+                    return false;
+                };
+                epoll.borrow_mut().join(key);
+                true
+            });
+        }
+    }
+
+    /// Starts telling `epoll` of wakeups; it stops once the instance is dropped.
+    pub(crate) fn watch_epoll(&mut self, epoll: &Rc<RefCell<Epoll>>) {
+        self.epolls.push(Rc::downgrade(epoll));
     }
 
     /// Marks every call whose deadline is not after `now` runnable.

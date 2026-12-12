@@ -20,11 +20,14 @@ server.listen(0, process.argv[2], () => {
 });
 `;
 
+// The client writes all its chunks in one turn. Whether a write ever returns false depends on how
+// much the peer drained meanwhile, which on Linux is up to the scheduler (one CPU flips it), so
+// the case checks the bytes, not whether it waited for 'drain'.
 const echoClient = `${MEET}
 const net = require('node:net');
 const [host, total] = [process.argv[2], Number(process.argv[3])];
 waitFor('port').then((port) => {
-  let sent = 0, received = 0, intact = true, waits = 0;
+  let sent = 0, received = 0, intact = true;
   const socket = net.connect(Number(port), host, () => {
     console.log('client: connected', socket.remoteFamily, socket.remoteAddress, socket.remotePort === Number(port));
     pump();
@@ -35,7 +38,7 @@ waitFor('port').then((port) => {
       const chunk = Buffer.allocUnsafe(n);
       for (let i = 0; i < n; i++) chunk[i] = (sent + i) % 251;
       sent += n;
-      if (!socket.write(chunk)) { waits++; socket.once('drain', pump); return; }
+      if (!socket.write(chunk)) { socket.once('drain', pump); return; }
     }
     socket.end();
   }
@@ -43,7 +46,7 @@ waitFor('port').then((port) => {
     for (let i = 0; i < data.length; i++) if (data[i] !== (received + i) % 251) intact = false;
     received += data.length;
   });
-  socket.on('end', () => console.log('client: received', received, 'intact', intact, 'waited for drain', waits > 0));
+  socket.on('end', () => console.log('client: received', received, 'intact', intact));
   socket.on('close', (hadError) => console.log('client: closed', hadError, socket.bytesWritten));
 });
 `;
@@ -178,7 +181,9 @@ const CASES: readonly Case[] = [
     procs: [{ main: "server.js", args: ["::1"] }, { main: "client.js", args: ["::1", String(5 * MiB)] }],
     timeoutMs: 60_000
   },
-  { name: "errors", files: { "main.js": errors }, procs: [{ main: "main.js" }] },
+  // A server that resets on accept fails the client's connect on Linux, where epoll reports the
+  // listener first, but its first read on macOS.
+  { name: "errors", files: { "main.js": errors }, procs: [{ main: "main.js" }], reference: "linux" },
   { name: "half-close", files: { "main.js": halfClose }, procs: [{ main: "main.js" }] },
   { name: "unix", files: { "main.js": unix }, procs: [{ main: "main.js" }] },
   { name: "options", files: { "main.js": options }, procs: [{ main: "main.js" }] }

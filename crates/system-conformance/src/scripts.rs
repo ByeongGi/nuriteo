@@ -102,6 +102,7 @@ const SCRIPTS: &[(&str, Builder)] = &[
         "epoll_close_while_watched",
         readiness::epoll_close_while_watched,
     ),
+    ("epoll_ready_order", readiness::epoll_ready_order),
     (
         "epoll_blocks_until_write",
         readiness::epoll_blocks_until_write,

@@ -110,8 +110,10 @@ impl Cx<'_> {
 
     pub(super) fn epoll_create1(&mut self, flags: EpollCreateFlags) -> SysResult {
         let id = self.new_file_id();
+        let epoll = Rc::new(RefCell::new(Epoll::new(id)));
+        self.waits.watch_epoll(&epoll);
         self.install(
-            FileKind::Epoll(Rc::new(RefCell::new(Epoll::new(id)))),
+            FileKind::Epoll(epoll),
             OpenFlags::from_bits(open::O_RDWR),
             flags.cloexec(),
         )

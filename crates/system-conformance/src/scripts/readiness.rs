@@ -269,6 +269,41 @@ pub(super) fn epoll_close_while_watched(s: &mut Script) {
     }
 }
 
+/// Items join the ready list when their file wakes, not when a wait looks: a file that became
+/// ready with no wait in progress reports before one `EPOLL_CTL_ADD` found ready later.
+pub(super) fn epoll_ready_order(s: &mut Script) {
+    let ep = s.step(sys::epoll_create1(0));
+    let mut ends = Vec::new();
+    for _ in 0..4 {
+        let pipe = s.step(sys::pipe2(open::O_NONBLOCK));
+        ends.push(pipe_fds(&pipe));
+    }
+    let [(ar, aw), (br, bw), (cr, cw), (dr, dw)] = <[_; 4]>::try_from(ends).expect("four pipes");
+    s.step(sys::epoll_ctl(ep.clone(), ADD, ar.clone(), Some((IN, 1))));
+    s.step(sys::epoll_ctl(ep.clone(), ADD, cr.clone(), Some((IN, 3))));
+    s.step(sys::epoll_ctl(
+        ep.clone(),
+        ADD,
+        dr.clone(),
+        Some((IN | epoll::EPOLLET, 4)),
+    ));
+    s.step(sys::write(cw.clone(), b"c"));
+    s.step(sys::write(dw.clone(), b"d"));
+    s.step(sys::write(aw.clone(), b"a"));
+    s.step(sys::write(bw.clone(), b"b"));
+    s.step(sys::epoll_ctl(ep.clone(), ADD, br.clone(), Some((IN, 2))));
+    s.step(sys::epoll_wait(ep.clone(), 8, 0));
+    s.step(sys::epoll_wait(ep.clone(), 1, 0));
+    s.step(sys::read(cr.clone(), 8));
+    s.step(sys::write(dw.clone(), b"d"));
+    s.step(sys::write(cw.clone(), b"c"));
+    s.step(sys::epoll_wait(ep.clone(), 8, 0));
+    s.step(sys::epoll_wait(ep.clone(), 8, 0));
+    for fd in [ar, aw, br, bw, cr, cw, dr, dw, ep] {
+        s.step(sys::close(fd));
+    }
+}
+
 pub(super) fn epoll_blocks_until_write(s: &mut Script) {
     let ep = s.step(sys::epoll_create1(0));
     let pipe = s.step(sys::pipe2(open::O_NONBLOCK));
