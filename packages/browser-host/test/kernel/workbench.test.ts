@@ -125,7 +125,7 @@ try {
   check("^Z stops the foreground job");
 
   await terminal.close();
-  assert.deepEqual(await terminal.exited, { kind: "exited", code: 129 }, "the shell exits on hangup");
+  assert.deepEqual(await terminal.exited, { kind: "signaled", signal: 1, core: false }, "the shell dies of SIGHUP on hangup, as bash does");
   check("closing the terminal hangs up the shell");
 
   await stopWatch();
