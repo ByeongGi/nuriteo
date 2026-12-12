@@ -365,8 +365,7 @@ export function taskQueueBinding(rt: Runtime): BindingObject {
     setTickCallback(callback: () => void) {
       rt.loop.callbacks.tick = callback;
     },
-    // The engine drains microtasks when the stack empties; JS cannot drain them synchronously.
-    runMicrotasks() {},
+    runMicrotasks: () => rt.loop.microtaskCheckpoint(),
     setPromiseRejectCallback(callback: (type: number, promise: Promise<unknown>, reason: unknown) => unknown) {
       rt.promiseRejectCallback = callback;
     }

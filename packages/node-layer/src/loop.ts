@@ -20,6 +20,15 @@ export type LoopCallbacks = {
   processImmediate: (() => void) | undefined;
 };
 
+/**
+ * Thrown by `runMicrotasks` between two due timers of one batch, caught by `#runTimers`: the rest of
+ * the batch continues in the next task, after the engine has drained the microtasks (and the loop
+ * the ticks they queue). Node drains both between timers (lib/internal/timers.js `runNextTicks`);
+ * code that schedules work from a microtask for "before the next timer" depends on it, as Next's
+ * fast setImmediate does when it prerenders two pages at once.
+ */
+const TIMERS_YIELD: unique symbol = Symbol("timers yield");
+
 type Watcher = { readonly fd: number; events: number; readonly onReady: (events: number) => void };
 
 type TimerState =
@@ -50,6 +59,8 @@ export class Loop {
   readonly #watchers = new Map<number, Watcher>();
   #timer: TimerState = { kind: "idle" };
   #timerRef = true;
+  /** Inside processTimers, where a microtask checkpoint has to end the task. */
+  #inTimers = false;
   #immediateQueued = false;
   #pumpScheduled = false;
   #stopped = false;
@@ -131,6 +142,14 @@ export class Loop {
       this.post(() => this.#runTimers());
     }, delay);
     this.#timer = { kind: "armed", handle, due: this.#now + delay };
+  }
+
+  /**
+   * `runMicrotasks` for task_queue: JS cannot drain microtasks synchronously. Between due timers it
+   * ends the task instead; anywhere else the engine drains them when the stack empties.
+   */
+  microtaskCheckpoint(): void {
+    if (this.#inTimers) throw TIMERS_YIELD;
   }
 
   toggleTimerRef(ref: boolean): void {
@@ -245,12 +264,22 @@ export class Loop {
     const processTimers = this.callbacks.processTimers;
     if (processTimers === undefined) return;
     let next = 0;
+    const now = at ?? this.updateTime();
     for (let done = false; !done && !this.#stopped; ) {
+      this.#inTimers = true;
       try {
-        next = processTimers(at ?? this.updateTime());
+        next = processTimers(now);
         done = true;
       } catch (error) {
+        if (error === TIMERS_YIELD) {
+          // The timers left in the batch run first in a later task, still due at `now`.
+          this.#queue.unshift(() => this.#runTimers(now));
+          this.#schedule();
+          return;
+        }
         this.#onUncaught(error);
+      } finally {
+        this.#inTimers = false;
       }
     }
     this.#runTicksIfScheduled();

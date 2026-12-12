@@ -246,13 +246,32 @@ setTimeout(() => {
     }
   },
   {
+    name: "timers-drain-between",
+    main: "main.js",
+    files: {
+      "main.js": `
+const log = [];
+setTimeout(() => {
+  log.push('t1');
+  Promise.resolve().then(() => log.push('p1'));
+  queueMicrotask(() => process.nextTick(() => { log.push('tick from t1 microtask'); Promise.resolve().then(() => log.push('p from that tick')); }));
+}, 1);
+setTimeout(() => { log.push('t2'); process.nextTick(() => log.push('t2 tick')); }, 1);
+setTimeout(() => log.push('t3'), 1);
+setTimeout(() => { clearTimeout(cleared); log.push('t4 clears t5'); }, 1);
+const cleared = setTimeout(() => log.push('t5'), 1);
+setTimeout(() => console.log(log.join('\\n')), 20);
+`
+    }
+  },
+  {
     name: "microtask-drain-divergence",
     main: "main.js",
     compare: "stdout",
     divergence:
       "JS cannot drain the microtask queue synchronously (design 8.5). Host Node prints micro,after tickCallback,t1,p1,t2,i1,ip1,i2: " +
-      "process._tickCallback() drains microtasks on the spot, and Node drains them between timers and between immediates that are due in the same batch. " +
-      "The layer runs them when the batch returns.",
+      "process._tickCallback() drains microtasks on the spot, and Node drains them between immediates that are due in the same batch. " +
+      "The layer runs them when the batch of immediates returns; between timers it ends the task, so they drain there as in Node.",
     files: {
       "main.js":
         "const log=[]; setTimeout(() => { log.push('t1'); Promise.resolve().then(() => log.push('p1')); }, 1); setTimeout(() => log.push('t2'), 1); " +
