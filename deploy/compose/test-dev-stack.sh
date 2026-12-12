@@ -14,7 +14,8 @@ trap cleanup EXIT HUP INT TERM
 
 "$stack" init >/dev/null
 [ -f "$NURITEO_DEV_STATE_DIR/.nuriteo-dev-state" ]
-[ "$(stat -f '%Lp' "$NURITEO_DEV_STATE_DIR" 2>/dev/null || stat -c '%a' "$NURITEO_DEV_STATE_DIR")" = 700 ]
+# GNU stat reads -f as "file system" and prints a report before failing, so ask GNU first.
+[ "$(stat -c '%a' "$NURITEO_DEV_STATE_DIR" 2>/dev/null || stat -f '%Lp' "$NURITEO_DEV_STATE_DIR")" = 700 ]
 
 for path in \
   postgres-password \
