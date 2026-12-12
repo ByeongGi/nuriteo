@@ -160,7 +160,7 @@ const dateWorkflow = dateController.getSnapshot().workflow!;
 dateWorkflow.startDevServerFromPackageScript("dev");
 const served = dateWorkflow.preview("/src/App.tsx");
 assert.equal(served.statusCode, 200);
-assert.match(String(served.body), /from "\/node_modules\/date-fns\/index\.js"/u);
+assert.match(String(served.body), /from "\.\.\/node_modules\/date-fns\/index\.js"/u);
 delete dateManifest.dependencies["date-fns"];
 dateManifest.devDependencies = { ...(dateManifest.devDependencies ?? {}), "date-fns": "4.4.0" };
 dateController.saveTextFile("package.json", `${JSON.stringify(dateManifest, null, 2)}\n`);
@@ -171,7 +171,7 @@ assert.equal(
   "4.4.0"
 );
 const devServed = dateWorkflow.preview("/src/App.tsx");
-assert.match(String(devServed.body), /from "\/node_modules\/date-fns\/index\.js"/u);
+assert.match(String(devServed.body), /from "\.\.\/node_modules\/date-fns\/index\.js"/u);
 dateController.dispose();
 
 console.log("workspace registry package shell journey ok");
