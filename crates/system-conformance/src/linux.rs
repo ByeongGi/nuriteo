@@ -818,6 +818,14 @@ impl<'s> Coordinator<'s> {
             for pid in std::mem::take(&mut self.exits) {
                 wait_gone(pid, &parents);
             }
+            // A child that exited before its parent stays a zombie of that script process; when
+            // the parent exits, it passes to the reaper, which collects it some time later.
+            for pid in &parents {
+                let pid = libc::pid_t::try_from(*pid).expect("pid fits pid_t");
+                if is_zombie(pid) {
+                    wait_gone(pid, &parents);
+                }
+            }
         }
     }
 
@@ -867,6 +875,14 @@ fn blocked_mask(tid: i64) -> u64 {
         .find_map(|line| line.strip_prefix("SigBlk:"))
         .and_then(|hex| u64::from_str_radix(hex.trim(), 16).ok())
         .expect("status has SigBlk")
+}
+
+/// Whether `pid` is a zombie now.
+fn is_zombie(pid: libc::pid_t) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
+        stat.rsplit_once(") ")
+            .is_some_and(|(_, rest)| rest.starts_with('Z'))
+    })
 }
 
 /// Waits until `pid` is a zombie of a script process or gone, so its parent has been notified
