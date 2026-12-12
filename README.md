@@ -51,6 +51,15 @@ pnpm test:workspace-runtime
 cargo test --workspace
 ```
 
+To run a CI job the way CI runs it, on Linux, before pushing (needs Podman):
+
+```bash
+pnpm ci:local ci-fast typescript-and-unit        # job ids are the keys under `jobs:`
+pnpm ci:local ci-integration integration --steps 5-12
+```
+
+It copies the working tree into an Ubuntu 24.04 container with the workflow's Node, pnpm, and Rust versions, runs every `run:` step in order, keeps going after a failure, and prints a pass/fail table. Step logs are in the directory it prints first.
+
 ## License
 
 NURITEO is released under the [Apache License 2.0](./LICENSE).

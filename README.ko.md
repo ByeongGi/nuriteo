@@ -53,6 +53,15 @@ pnpm test:workspace-runtime
 cargo test --workspace
 ```
 
+푸시 전에 CI 작업을 CI와 같은 방식으로 Linux에서 돌리려면(Podman 필요):
+
+```bash
+pnpm ci:local ci-fast typescript-and-unit        # 작업 id는 `jobs:` 아래의 키
+pnpm ci:local ci-integration integration --steps 5-12
+```
+
+작업 트리를 워크플로와 같은 Node, pnpm, Rust 버전의 Ubuntu 24.04 컨테이너에 복사하고, `run:` 단계를 순서대로 모두 실행하며, 실패해도 계속 진행한 뒤 통과/실패 표를 출력한다. 단계별 로그는 처음에 출력하는 디렉터리에 남는다.
+
 ## 라이선스
 
 NURITEO는 [Apache License 2.0](./LICENSE)으로 배포한다.

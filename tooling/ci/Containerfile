@@ -1,0 +1,32 @@
+# A stand-in for the GitHub ubuntu-24.04 runner, used by tooling/ci/run-job-locally.ts.
+# Versions match the workflows: Node 24.17.0, pnpm 11.15.1, Rust 1.97.1.
+FROM docker.io/library/node:24.17.0 AS node
+FROM docker.io/library/rust:1.97.1-slim-bookworm AS rust
+
+FROM docker.io/library/ubuntu:24.04
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update \
+  && apt-get install --yes --no-install-recommends \
+    build-essential ca-certificates clang curl git jq lld pkg-config python3 sudo unzip xz-utils zstd \
+  && rm -rf /var/lib/apt/lists/*
+
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
+COPY --from=node /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
+RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
+  && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx \
+  && npm install --global --no-fund --no-audit pnpm@11.15.1 \
+  && rm -rf /root/.npm
+
+COPY --from=rust /usr/local/rustup /usr/local/rustup
+COPY --from=rust /usr/local/cargo /usr/local/cargo
+ENV RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/usr/local/cargo PATH=/usr/local/cargo/bin:$PATH
+RUN rustup component add rustfmt clippy \
+  && rustup target add wasm32-unknown-unknown wasm32-wasip1
+
+# The runner user has passwordless sudo, as on GitHub; steps do not run as root.
+RUN userdel --remove ubuntu 2>/dev/null; useradd --create-home --uid 1001 --shell /bin/bash runner \
+  && echo 'runner ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/runner \
+  && mkdir -p /home/runner/work /home/runner/.local/share/pnpm /home/runner/.cache/ms-playwright \
+  && chown -R runner:runner /home/runner /usr/local/cargo /usr/local/rustup
+USER runner
+WORKDIR /home/runner

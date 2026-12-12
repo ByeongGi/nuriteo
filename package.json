@@ -15,6 +15,7 @@
     "generate:bundler-csp-factories": "node --experimental-strip-types tooling/generators/build-bundler-csp-factories.ts",
     "generate:rspack-wasi-browser": "node --experimental-strip-types tooling/generators/build-rspack-wasi-browser.ts",
     "test:rust": "cargo test --workspace",
+    "ci:local": "node tooling/ci/run-job-locally.ts",
     "build:wasm": "cargo build -p system-wasm --target wasm32-unknown-unknown",
     "build:kernel-wasm": "cargo build -p kernel-wasm --release --target wasm32-unknown-unknown",
     "build:storage-wasm": "cargo build -p system-storage-wasm --release --target wasm32-unknown-unknown",
