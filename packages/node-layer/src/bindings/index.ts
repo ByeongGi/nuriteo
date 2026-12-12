@@ -59,7 +59,7 @@ export type BindingHooks = {
 const LATER = {
   net: "the net unit gives Node TCP, Unix sockets, UDP, HTTP/1, and offline DNS; this binding is not part of it yet",
   http2: "HTTP/2 and QUIC are outside the net unit; HTTP/1 over tcp_wrap is what exists",
-  crypto: "ciphers, signatures, key objects, KDFs, X.509, and WebCrypto are the next crypto unit (design 8.5)",
+  crypto: "post-quantum keys (ML-DSA, ML-KEM, SLH-DSA), X.509, TLS contexts, and engines are not in the layer's OpenSSL binding (design 8.5)",
   worker: "worker_threads needs a kernel task and channel per thread (design 7.1)",
   engine: "this needs V8 APIs that a worker cannot reach",
   esm: "the ES module loader is another unit (design 8.5)",
