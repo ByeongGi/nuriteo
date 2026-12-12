@@ -12,7 +12,7 @@ const INSTALL = [
   "S=/private/tmp/claude-501/s/683499648818/scratchpad/vk-node; mkdir -p $S/home $S/cache $S/pkgs; touch $S/npmrc; cd $S/pkgs;",
   "echo '{\"name\":\"vk-node-pkgs\",\"private\":true}' > package.json;",
   "HOME=$S/home npm_config_userconfig=$S/npmrc npm_config_cache=$S/cache npm install --registry=https://registry.npmjs.org/ --no-audit --no-fund",
-  "semver@7.8.6 minimist@1.2.8 glob@10.5.0 fast-glob@3.3.3 tar@6.2.1 acorn@8.19.0 prettier@3.10.2"
+  "semver@7.8.6 minimist@1.2.8 glob@10.5.0 fast-glob@3.3.3 tar@6.2.1 acorn@8.19.0 prettier@3.10.2 jose@5.10.0 jsonwebtoken@9.0.2"
 ].join(" ");
 const GUEST_DIR = "/workspace/pkgs";
 const BATCH = 200;
@@ -24,6 +24,8 @@ type Invocation = {
   readonly argv: readonly string[];
   readonly expectCode?: number;
   readonly timeoutMs?: number;
+  /** Packages the invocation needs; it is skipped where the installed tree predates them. */
+  readonly needs?: readonly string[];
   /** An evidenced layer gap: host Node must succeed, the layer must fail with stderr matching `stderr`. */
   readonly gap?: { readonly reason: string; readonly stderr: RegExp };
 };
@@ -33,6 +35,52 @@ const fnv = (bytes) => { let h = 0x811c9dc5; for (const b of bytes) { h ^= b; h 
 `;
 
 const SCRIPTS: Readonly<Record<string, string>> = {
+  "scripts/jwt.js": `
+const crypto = require('crypto');
+const jwt = require('jsonwebtoken');
+const jose = require('jose');
+// Fixed keys, so RS256 and EdDSA signatures and the AES-GCM ciphertext are the same on every run.
+const KEYS = {"rsa": "-----BEGIN PRIVATE KEY-----\\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQDGroqAg5SyNuGB\\nzt6MM4C99Y//NR8VD9lldFhyClioqK/5LdEphQKWH20JMhHPd5FUDXrkUXfy2F35\\nOq3xawzsa2pDw+4OGyQmDjIvVkpsML3konhMXbOtPUpnbWMVFTRF5PwNfoHP0Ivc\\nqZ3ywxGHQ+WphbUh/hWCPKgv+l4ZgYsn/Kd9MbWShY3kvW9qzIn6THrhjzzDqlzL\\nhEwUxxWk6m9GtaKLMEmm5VL/jTDVJgcUdLf2kEn/hv6aalYRUGkIgx90IdrptyYx\\nKxKUJc0bFjaoxOk1O8z5C57/vA6PttYTGeFBZOAxZWgCRNK9kmhdH7Qd/UHBvXNO\\n68wLjl/pAgMBAAECggEADLMxGanpIimT6W8TY4ISfRIEISiAhiFVoI1hVSWhwsli\\nbKeOTGMhZf5rdkA3FzxQLXLdiiUTAvjsEneHxHwDskRJ4W8JLOmoBxUdOOo0Wg1I\\nXIo67YnuNE9/DafWXFo9byi5KK7cSWM0ek4O6wR0S5TLF2nIL3x4XEzYS2JrpW5s\\nRSvttc6ozWsDOvZvMgrovVM6jgNG0dnqfTe5c0i56gbjamArVBAMsTVPa3IhozIH\\nkEwrnxJnKGRxC2KuI6OkHznobZ6aK+TxBE/m2jEDr4i6R+/s1DPdOQ2017aCo9i0\\nZ3vJ/lhJzejVe6O4usLLUBKUyq7h1bEIvmyNtogRKQKBgQD3jsjjn6HXWMLrArTl\\nZXJTJwASfLKqwHJJ0gG7Jy5uX9Lc+X566uRn06c3seWgXRHrZEg0YxRxNj3a84fm\\nQDmTpI9bWlKDc40J5bUQnjM2s8/A+8NvepJj4r5PZdd2eQvsfFZfNFETkaoOfCf/\\ntayCjpgVwVrgqA8oRukiEnwQgwKBgQDNdQ/mqkfeRRCMRiB1wJXoMyUC/6Aq7/xW\\nTATu2lkmA47d7UZBNGP8iek5TG9yz5uUB41jxapZby+UvVD57d97oPAMF57PG63I\\nU7c51WWHoVpYAmAZfG8yLduhDxd268KIx6n4xDeyudLBTsvFQ5HtvzXAmovC9nP+\\nEP/xO9EKIwKBgH6i7wbp4QtdH5DCuLDkXUBGIhZS7b7FZXF32WTYnTrfD+n0Qwwz\\n3pVyQwcNnM6U7ZbBnOIXkRx8x9WaYHmbfxiUxLTRloYh9RMMC7ytgLtJ7kvlPktn\\noz0vf3T0Pu0e7MeTr0dSZusgx6JTRs7bK505vnjaiVeFAQP0ikvgstBrAoGBALmk\\nHEn/chCTtvAILSw4Zzr3e2nKL56cWRRge9SV1hdS/7PmwKQKAo4czm7Hcav7ikem\\ny0prQBCvNf7fUFuDY3sBX+SNMyFPkSaA/f1zo9l5IXiELPDaTl64sMpGKJ17SLru\\nLdZo9Sq4XIXt/JCxDRoUuyzcd4whw4y9L4V41tihAoGAIZPTGIrQ82mLxezRjgE3\\n8wWip6+uAOg7epjKjDeKdW/2Lu2ZPEZPgoBH5UX5IQGgsUBvk3ThDYPMDE8M8YEz\\nbRuzyT1TbzlSBH6vN84MxGSq9d7OQpGr5aY98meJveLCZSeO7lYzFfGURvkh6EC0\\nok62lUZRTbQLFYPTz5YGHIw=\\n-----END PRIVATE KEY-----\\n", "ec": "-----BEGIN PRIVATE KEY-----\\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgQ1OIK31lpPUzrlGb\\nfDVDVIyZ45CgVL0GoyoaH8tBZnihRANCAARkASujDQnaVYd5gcp1A/MNMPk0Yaba\\n61prU5PrwcRFwRPRzzr2Dl4fD2gcLlrWNNwBdDpFgm+rB6d6Gxvp5uqD\\n-----END PRIVATE KEY-----\\n", "ed": "-----BEGIN PRIVATE KEY-----\\nMC4CAQAwBQYDK2VwBCIEIHbJk7HuudSFR3axM1/rQuXbPh+8ZFLz5HeUzOL4/yoR\\n-----END PRIVATE KEY-----\\n"};
+const rsa = crypto.createPrivateKey(KEYS.rsa), ec = crypto.createPrivateKey(KEYS.ec), ed = crypto.createPrivateKey(KEYS.ed);
+const pub = (key) => crypto.createPublicKey(key);
+const payload = { sub: 'user-1', role: 'admin', iat: 1700000000 };
+(async () => {
+  const rs = jwt.sign(payload, KEYS.rsa, { algorithm: 'RS256', keyid: 'k1' });
+  console.log('jsonwebtoken RS256', rs);
+  console.log('jsonwebtoken RS256 verify', JSON.stringify(jwt.verify(rs, pub(rsa).export({ type: 'spki', format: 'pem' }), { algorithms: ['RS256'], ignoreExpiration: true })));
+  const es = jwt.sign(payload, KEYS.ec, { algorithm: 'ES256' });
+  console.log('jsonwebtoken ES256 verify', JSON.stringify(jwt.verify(es, pub(ec), { algorithms: ['ES256'] })), es.split('.')[2].length);
+  try { jwt.verify(rs.slice(0, -2) + 'AA', pub(rsa)); } catch (e) { console.log('jsonwebtoken tampered', e.name, e.message); }
+  const josePs = await new jose.SignJWT(payload).setProtectedHeader({ alg: 'PS256' }).sign(rsa);
+  console.log('jose PS256 verify', JSON.stringify((await jose.jwtVerify(josePs, pub(rsa))).payload));
+  const joseRs = await new jose.SignJWT(payload).setProtectedHeader({ alg: 'RS256' }).sign(rsa);
+  console.log('jose RS256', joseRs);
+  const joseEd = await new jose.SignJWT(payload).setProtectedHeader({ alg: 'EdDSA' }).sign(ed);
+  console.log('jose EdDSA', joseEd);
+  console.log('jose EdDSA verify', JSON.stringify((await jose.jwtVerify(joseEd, pub(ed))).protectedHeader));
+  const joseEs = await new jose.SignJWT(payload).setProtectedHeader({ alg: 'ES256' }).sign(ec);
+  console.log('jose ES256 verify', JSON.stringify((await jose.jwtVerify(joseEs, pub(ec))).payload));
+  console.log('jose cross verify', JSON.stringify((await jose.jwtVerify(rs, pub(rsa))).payload), jwt.verify(joseRs, pub(rsa)).sub);
+  const jwk = await jose.exportJWK(pub(ec));
+  console.log('jose JWK', JSON.stringify(jwk), await jose.calculateJwkThumbprint(jwk));
+  const secret = crypto.createHash('sha256').update('dir key').digest();
+  const jwe = await new jose.EncryptJWT(payload).setProtectedHeader({ alg: 'dir', enc: 'A256GCM' }).encrypt(secret);
+  console.log('jose JWE A256GCM', JSON.stringify((await jose.jwtDecrypt(jwe, secret)).payload));
+  const { publicKey, privateKey } = await jose.generateKeyPair('RSA-OAEP-256');
+  const jwe2 = await new jose.CompactEncrypt(new TextEncoder().encode('sealed')).setProtectedHeader({ alg: 'RSA-OAEP-256', enc: 'A128CBC-HS256' }).encrypt(publicKey);
+  console.log('jose JWE RSA-OAEP-256', new TextDecoder().decode((await jose.compactDecrypt(jwe2, privateKey)).plaintext));
+  const key = crypto.createHash('sha256').update('aes key').digest(), iv = Buffer.alloc(12, 7);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  cipher.setAAD(Buffer.from('header'));
+  const ct = Buffer.concat([cipher.update('attack at dawn'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  console.log('aes-256-gcm', ct.toString('hex'), tag.toString('hex'));
+  const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+  decipher.setAAD(Buffer.from('header'));
+  decipher.setAuthTag(tag);
+  console.log('aes-256-gcm decrypt', Buffer.concat([decipher.update(ct), decipher.final()]).toString());
+})();
+`,
   "scripts/minimist.js": `
 const parse = require('minimist');
 const argv = parse(process.argv.slice(2), { boolean: ['v'], string: ['name'], alias: { n: 'name' }, default: { level: 3 }, '--': true });
@@ -204,6 +252,7 @@ const INVOCATIONS: readonly Invocation[] = [
   { name: "acorn-typescript-plugin", argv: ["scripts/acorn.js", "node_modules/prettier/plugins/typescript.js"], timeoutMs: 120_000 },
   { name: "acorn-prettier-esm", argv: ["scripts/acorn.js", "node_modules/prettier/index.mjs", "module"], timeoutMs: 120_000 },
   { name: "acorn-cli", argv: ["node_modules/acorn/bin/acorn", "--ecma2024", "--locations", "node_modules/minimist/index.js"] },
+  { name: "jwt-and-aes-gcm", argv: ["scripts/jwt.js"], timeoutMs: 120_000, needs: ["jose", "jsonwebtoken"] },
   { name: "prettier-standalone", argv: ["scripts/prettier-standalone.js", "input/ugly.js", "input/ugly.md", "node_modules/minimist/index.js"], timeoutMs: 120_000 },
   {
     name: "prettier-cli",
@@ -282,6 +331,11 @@ try {
   console.log("timings are single runs: layer = session.run wall time (worker boot included), host = spawnSync wall time");
   for (const invocation of INVOCATIONS) {
     if (only !== undefined && invocation.name !== only) continue;
+    const absent = (invocation.needs ?? []).filter((name) => !fs.existsSync(path.join(nodeModules, name)));
+    if (absent.length > 0) {
+      console.log(`  SKIP ${invocation.name}: ${absent.join(", ")} not installed in ${SCRATCH}; reinstall with the command above`);
+      continue;
+    }
     const start = performance.now();
     const layer: GuestRun = await session.run({ argv: invocation.argv, cwd: GUEST_DIR, timeoutMs: invocation.timeoutMs ?? 60_000 });
     const layerMs = performance.now() - start;
