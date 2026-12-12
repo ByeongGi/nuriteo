@@ -369,8 +369,10 @@ pub(super) fn sigchld_reports(s: &mut Script) {
     on(s, L0, sys::kill(Arg::Pid(L2), sig::SIGCONT));
     on(s, L0, sys::deliveries());
     on(s, L0, sys::kill(Arg::Pid(L2), sig::SIGKILL));
-    on(s, L0, sys::deliveries());
+    // Linux kills the child some time after `kill` returns, so wait for its death before asking
+    // which handlers ran: the SIGCHLD is sent before the waiter wakes.
     on(s, L0, sys::wait4(Arg::Pid(L2), 0));
+    on(s, L0, sys::deliveries());
     on(
         s,
         L0,
