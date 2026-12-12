@@ -43,7 +43,11 @@ const OPENSSL_DEFINES = [
   "OPENSSL_API_COMPAT=0x10100001L", "STATIC_LEGACY", 'OPENSSLDIR="/etc/ssl"', 'ENGINESDIR="/dev/null"', 'MODULESDIR="/dev/null"',
   "OPENSSL_AES_CONST_TIME"
 ];
-/** The linux-elf configuration.h with what wasm32-wasi lacks switched off, as `Configure no-secure-memory no-sock no-dgram no-ui-console no-thread-pool` would. */
+/**
+ * The linux-elf configuration.h with what wasm32-wasi lacks switched off, as `Configure no-threads
+ * no-secure-memory no-sock no-dgram no-ui-console` would: a guest process is one thread, and
+ * OpenSSL's pthread RCU spins forever over wasi-libc's single-threaded pthread stubs.
+ */
 const OPENSSL_DISABLED = ["OPENSSL_NO_SECURE_MEMORY", "OPENSSL_NO_SOCK", "OPENSSL_NO_DGRAM", "OPENSSL_NO_UI_CONSOLE", "OPENSSL_NO_THREAD_POOL", "OPENSSL_NO_DEFAULT_THREAD_POOL"];
 const OPENSSL_INCLUDES = [
   OPENSSL_ARCH + "/include", OPENSSL_ARCH + "/crypto", OPENSSL_ARCH + "/crypto/include/internal", OPENSSL_ARCH + "/providers/common/include",
@@ -89,9 +93,11 @@ function opensslOverlay(source: string, overlay: string): void {
   const configuration = fs.readFileSync(path.join(source, OPENSSL_ARCH, "include/openssl/configuration.h"), "utf8");
   const anchor = "# ifndef OPENSSL_NO_AFALGENG\n";
   if (!configuration.includes(anchor)) throw new Error("configuration.h changed shape");
+  const threads = "# ifndef OPENSSL_THREADS\n#  define OPENSSL_THREADS\n# endif\n";
+  if (!configuration.includes(threads)) throw new Error("configuration.h changed shape");
   const disabled = OPENSSL_DISABLED.map((name) => `# ifndef ${name}\n#  define ${name}\n# endif\n`).join("");
   fs.mkdirSync(path.join(overlay, "openssl"), { recursive: true });
-  fs.writeFileSync(path.join(overlay, "openssl/configuration.h"), configuration.replace(anchor, disabled + anchor));
+  fs.writeFileSync(path.join(overlay, "openssl/configuration.h"), configuration.replace(threads, "").replace(anchor, disabled + anchor));
   // wasm32-wasi cannot load shared objects: crypto/dso's DSO_NONE branch, as on platforms without dlopen.
   const dsoConf = fs.readFileSync(path.join(source, OPENSSL_ARCH, "include/crypto/dso_conf.h"), "utf8");
   const dlfcn = "# define DSO_DLFCN\n# define HAVE_DLFCN_H\n";
@@ -137,7 +143,8 @@ function provenance(wasm: Uint8Array, tarballSha: string, sources: number, llhtt
     `- OpenSSL ${openssl.version}: ${openssl.sources} libcrypto files from the same tarball's deps/openssl, unmodified, as the`,
     `  ${OPENSSL_ARCH} openssl.gypi lists them without libssl (two record-padding files of libssl stay, which`,
     "  the default provider calls) and without the thread pool, compiled with " + OPENSSL_DEFINES.map((define) => `-D${define}`).join(" ") + ".",
-    "  Its configuration.h is that directory's with " + OPENSSL_DISABLED.join(", ") + " defined, and its dso_conf.h selects DSO_NONE;",
+    "  Its configuration.h is that directory's without OPENSSL_THREADS and with " + OPENSSL_DISABLED.join(", ") + " defined,",
+    "  and its dso_conf.h selects DSO_NONE;",
     "  both are written by the build. deps/ncrypto/ncrypto.cc (Node's OpenSSL wrapper) is compiled unmodified as C++20.",
     "- Glue: `compression.c` (the compression contexts of Node's src/node_zlib.cc in C), `http_parser.c` (the parser state of",
     "  src/node_http_parser.cc in C), `crypto.zig` (hashes from the Zig standard library), and `openssl.cc` (the parts of",

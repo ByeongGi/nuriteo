@@ -2093,3 +2093,100 @@ int oc_chacha20_poly1305(int encrypt, const unsigned char* key, size_t key_len, 
   AesParams params{Cipher::CHACHA20_POLY1305, key, key_len, iv, 12, 16, aad, aad_len};
   return AeadOrBlockCipher(params, encrypt != 0, in, in_len, true) ? 1 : 0;
 }
+
+// --- crypto_util.cc FIPS, crypto_spkac.cc, crypto_argon2.cc, crypto_kmac.cc --------------------------------
+
+EXPORT(oc_fips_enabled) int oc_fips_enabled() { return ncrypto::isFipsEnabled() ? 1 : 0; }
+
+/** SetFipsCrypto: 1 OK, 0 with the error list recorded. */
+EXPORT(oc_set_fips) int oc_set_fips(int enable) {
+  ncrypto::CryptoErrorList errors;
+  if (ncrypto::setFipsEnabled(enable != 0, &errors)) return 1;
+  std::vector<std::string> list;
+  for (const auto& error : errors) list.push_back(error);
+  if (list.empty()) list.emplace_back("Ok");
+  std::string message = list.back();
+  list.pop_back();
+  g_error = PendingError{ErrorKind::CryptoList, "", std::move(message), 0, std::move(list)};
+  return 0;
+}
+
+/** SPKAC: `which` 0 verify (returns 1/0), 1 public key (PEM in oc_out; 0 for ""), 2 challenge (oc_out; 0 for ""). */
+EXPORT(oc_spkac) int oc_spkac(int which, const char* input, size_t len) {
+  switch (which) {
+    case 0:
+      return ncrypto::VerifySpkac(input, len) ? 1 : 0;
+    case 1: {
+      auto bio = ncrypto::ExportPublicKey(input, len);
+      if (!bio) return 0;
+      return BioToOut(bio) ? 1 : 0;
+    }
+    default: {
+      auto cert = ncrypto::ExportChallenge(input, len);
+      if (cert.data == nullptr) return 0;
+      SetOut(DataPointer(cert.data, cert.len));
+      return 1;
+    }
+  }
+}
+
+/** Argon2Traits::DeriveBits: 1 with oc_out, 0 failed. */
+EXPORT(oc_argon2)
+int oc_argon2(const char* pass, size_t pass_len, const unsigned char* salt, size_t salt_len, uint32_t lanes, uint32_t keylen, uint32_t memcost, uint32_t iter,
+              const unsigned char* secret, size_t secret_len, const unsigned char* ad, size_t ad_len, uint32_t type) {
+  if (keylen == 0) {
+    SetOut(nullptr, 0);
+    return 1;
+  }
+  // ncrypto::argon2 asks for one thread per lane, which needs OpenSSL's thread pool; this build has
+  // one thread. The output depends on the lanes, not the threads, so it is computed with one thread.
+  static const char* const kNames[] = {"ARGON2D", "ARGON2I", "ARGON2ID"};
+  if (type > 2) return 0;
+  auto kdf = ncrypto::DeleteFnPtr<EVP_KDF, EVP_KDF_free>{EVP_KDF_fetch(nullptr, kNames[type], nullptr)};
+  if (!kdf) return 0;
+  auto kctx = ncrypto::DeleteFnPtr<EVP_KDF_CTX, EVP_KDF_CTX_free>{EVP_KDF_CTX_new(kdf.get())};
+  if (!kctx) return 0;
+  uint32_t threads = 1;
+  uint32_t version = 0x13;
+  std::vector<OSSL_PARAM> params;
+  params.push_back(OSSL_PARAM_construct_octet_string(OSSL_KDF_PARAM_PASSWORD, const_cast<char*>(pass_len > 0 ? pass : ""), pass_len));
+  params.push_back(OSSL_PARAM_construct_octet_string(OSSL_KDF_PARAM_SALT, const_cast<unsigned char*>(salt), salt_len));
+  params.push_back(OSSL_PARAM_construct_uint32(OSSL_KDF_PARAM_THREADS, &threads));
+  params.push_back(OSSL_PARAM_construct_uint32(OSSL_KDF_PARAM_ARGON2_LANES, &lanes));
+  params.push_back(OSSL_PARAM_construct_uint32(OSSL_KDF_PARAM_ARGON2_MEMCOST, &memcost));
+  params.push_back(OSSL_PARAM_construct_uint32(OSSL_KDF_PARAM_ITER, &iter));
+  params.push_back(OSSL_PARAM_construct_uint32(OSSL_KDF_PARAM_ARGON2_VERSION, &version));
+  if (secret_len > 0) params.push_back(OSSL_PARAM_construct_octet_string(OSSL_KDF_PARAM_SECRET, const_cast<unsigned char*>(secret), secret_len));
+  if (ad_len > 0) params.push_back(OSSL_PARAM_construct_octet_string(OSSL_KDF_PARAM_ARGON2_AD, const_cast<unsigned char*>(ad), ad_len));
+  params.push_back(OSSL_PARAM_construct_end());
+  auto dp = DataPointer::Alloc(keylen);
+  if (!dp || EVP_KDF_derive(kctx.get(), static_cast<unsigned char*>(dp.get()), keylen, params.data()) != 1) return 0;
+  SetOut(std::move(dp));
+  return 1;
+}
+
+/** KmacTraits::DeriveBits: 1 with the MAC in oc_out, 0 failed. `kmac256` selects KMAC256. */
+EXPORT(oc_kmac)
+int oc_kmac(int kmac256, const unsigned char* key, size_t key_len, const unsigned char* custom, size_t custom_len, uint32_t length, const unsigned char* data,
+            size_t data_len) {
+  if (length == 0) {
+    SetOut(nullptr, 0);
+    return 1;
+  }
+  if (key_len == 0) return 0;
+  auto mac = ncrypto::EVPMacPointer::Fetch(kmac256 ? OSSL_MAC_NAME_KMAC256 : OSSL_MAC_NAME_KMAC128);
+  if (!mac) return 0;
+  auto mac_ctx = ncrypto::EVPMacCtxPointer::New(mac.get());
+  if (!mac_ctx) return 0;
+  OSSL_PARAM params[3];
+  size_t count = 0;
+  size_t outlen = length;
+  params[count++] = OSSL_PARAM_construct_size_t(OSSL_MAC_PARAM_SIZE, &outlen);
+  if (custom_len > 0) params[count++] = OSSL_PARAM_construct_octet_string(OSSL_MAC_PARAM_CUSTOM, const_cast<unsigned char*>(custom), custom_len);
+  params[count] = OSSL_PARAM_construct_end();
+  if (!mac_ctx.init({key, key_len}, params) || !mac_ctx.update({data, data_len})) return 0;
+  auto result = mac_ctx.final(length);
+  if (!result) return 0;
+  SetOut(std::move(result));
+  return 1;
+}
