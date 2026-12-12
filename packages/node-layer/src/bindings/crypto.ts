@@ -10,7 +10,9 @@ import type { BindingObject } from "../registry.ts";
 import type { Runtime } from "../runtime.ts";
 import { requireBuiltin } from "../runtime.ts";
 import { bytesOf, decodeBytes, encodeString } from "./buffer.ts";
+import { cipherMembers } from "./crypto-cipher.ts";
 import { codedError } from "./errors.ts";
+import { OpenSSL } from "./openssl.ts";
 import { tlsCryptoMembers } from "./tls-wrap.ts";
 import { secretKeyMembers } from "./webcrypto.ts";
 
@@ -315,8 +317,26 @@ export function cryptoBinding(rt: Runtime, native: Native): BindingObject {
     toBuffer
   });
 
+  const openssl = new OpenSSL(native);
+  const bufferBytes = (value: unknown): Uint8Array => {
+    check(isBufferSource(value), "expected an ArrayBuffer or ArrayBufferView");
+    return sourceBytes(value);
+  };
+  const KeyHandle = secretKeys["KeyObjectHandle"] as { new (): { readonly secret: Uint8Array } };
+  const ciphers = cipherMembers(openssl, {
+    secretKeyBytes: (value) => (value instanceof KeyHandle ? value.secret : bufferBytes(value)),
+    bufferBytes,
+    inputBytes,
+    toBuffer,
+    deprecate: (message, code) => {
+      const process = Reflect.get(globalThis, "process") as { emitWarning?: (message: string, type: string, code: string) => void } | undefined;
+      process?.emitWarning?.(message, "DeprecationWarning", code);
+    }
+  });
+
   return {
     ...CRYPTO_BINDING_CONSTANTS,
+    ...ciphers,
     ...tlsCryptoMembers(),
     ...secretKeys,
     Hash,
