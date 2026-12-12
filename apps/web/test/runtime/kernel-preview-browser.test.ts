@@ -5,24 +5,16 @@
  * (Vite's overlay comes and goes), stop and restart the server, reload the Studio and find the
  * files and the preview back. The preview's kernel port reaches its own guest port and no other.
  *
- * The fixture's node_modules come from VK_VITE_REACT (a directory installed on the host and copied
- * into the kernel); without it the test skips. Installing in the kernel with npm replaces that
- * once the vk/npm unit lands.
+ * The fixture is tests/fixtures/vite-react-kernel (vite-react's sources), installed on the host
+ * from its pinned tarballs by `pnpm fetch:test-inputs` and copied into the kernel; without it the
+ * test fails.
  */
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
 import { buildFixture, followTerminal, kernelScreen, openInStudio, openTerminal, paneFrame, profileContext, SCRATCH, screen, seed, STANDINS, STANDINS_PATH, startServer, studioReady, waitForPrompt, workspaceText } from "./kernel-terminal-harness.ts";
-
-
-const REACT_FIXTURE = process.env["VK_VITE_REACT"] ?? "/private/tmp/claude-501/s/683499648818/scratchpad/vk-node-wasi/vite-react";
-if (!fs.existsSync(path.join(REACT_FIXTURE, "node_modules/@rolldown/binding-wasm32-wasi/package.json"))) {
-  // A test that cannot find its inputs fails; a skip that exits 0 reads as a pass.
-  console.error(`kernel preview browser test cannot run: no node_modules with Rolldown's wasm binding under ${REACT_FIXTURE} (set VK_VITE_REACT; the vk/npm unit installs it in the kernel instead)`);
-  process.exit(1);
-}
-const { appText, entry, entrySource, label, messagePath, PORT, PROJECT, REACT, startDevServer, writeSources } = await import("./kernel-preview-harness.ts");
+import { appText, entry, entrySource, label, messagePath, PORT, PROJECT, REACT, startDevServer, writeSources } from "./kernel-preview-harness.ts";
 
 let checks = 0;
 const check = (name: string): void => {

@@ -3,18 +3,16 @@
  * project, open the terminal, type, run Node, run a real `vite build` and see its output in the
  * file tree, edit a file in the editor and read it in the shell, reload and find everything still
  * there, open a second tab, crash the kernel and restart it, and the failures a person can meet.
- * The project's node_modules (vite and Rolldown's wasm binding) come from VK_VITE_PROJECT; the
- * vite step is skipped when it is missing.
+ * The project's node_modules (vite and Rolldown's wasm binding) come from tests/fixtures/vite-smallest,
+ * installed from its pinned tarballs by `pnpm fetch:test-inputs`; without them the test fails.
  */
 import assert from "node:assert/strict";
-import fs from "node:fs";
 import path from "node:path";
 
-import { BROKEN_WORKER_PROJECT, buildFixture, followTerminal, kernelScreen, openInStudio, openTerminal, privateContext, SCRATCH, screen, seed, STANDINS, STANDINS_PATH, startServer, studioReady, type, until, waitForPrompt } from "./kernel-terminal-harness.ts";
+import { requireTree } from "../../../../packages/module-loader/test/browser/test-inputs.ts";
+import { BROKEN_WORKER_PROJECT, buildFixture, followTerminal, kernelScreen, openInStudio, openTerminal, privateContext, screen, seed, STANDINS, STANDINS_PATH, startServer, studioReady, type, until, waitForPrompt } from "./kernel-terminal-harness.ts";
 
-const VITE_PROJECT = process.env["VK_VITE_PROJECT"] ?? path.join(SCRATCH, "vite-proj");
-const notRun: string[] = [];
-const hasVite = fs.existsSync(path.join(VITE_PROJECT, "node_modules/@rolldown/binding-wasm32-wasi/package.json"));
+const VITE_PROJECT = requireTree("vite-smallest");
 let checks = 0;
 const check = (name: string): void => {
   checks += 1;
@@ -59,7 +57,7 @@ try {
   await page.getByRole("navigation", { name: "프로젝트 파일" }).getByRole("button", { name: "from-shell.txt", exact: true }).waitFor({ timeout: 10_000 });
   check("files a shell command writes appear in the editor's file tree");
 
-  if (hasVite) {
+  {
     const seeded = await seed(page, path.join(VITE_PROJECT, "node_modules"), "/workspace/node_modules");
     await page.evaluate(async ([file, text]) => window.__kernelJourney.kernel?.workbench?.writeFile(file, new TextEncoder().encode(text)), [STANDINS_PATH, STANDINS] as const);
     console.log(`    node_modules in the kernel: ${seeded.files} files in ${(seeded.ms / 1000).toFixed(1)} s`);
@@ -80,8 +78,6 @@ try {
     await page.getByRole("navigation", { name: "프로젝트 파일" }).getByRole("button", { name: "dist", exact: true }).waitFor({ timeout: 10_000 });
     assert.equal(await page.evaluate(() => window.__kernelJourney.adapter?.workspace.getState().files.some((file) => file.path.startsWith("node_modules/"))), false, "node_modules stays in the kernel");
     check("node_modules/.bin/vite build runs in the terminal and its dist/ appears in the editor's file tree, node_modules does not");
-  } else {
-    notRun.push(`vite build: no node_modules/@rolldown/binding-wasm32-wasi under ${VITE_PROJECT} (set VK_VITE_PROJECT)`);
   }
 
   {
@@ -155,8 +151,8 @@ const raw = (name) => { for (let o = Object.getPrototypeOf(globalThis); o; o = O
   await openTerminal(page);
   await followTerminal(page);
   await waitForPrompt(page);
-  mark = await type(page, hasVite ? "cat notes.txt; echo; cat gen/deep/file.txt; ls dist" : "cat notes.txt; echo; cat gen/deep/file.txt");
-  await until(page, mark, hasVite ? /second draft from the editor[\s\S]*deep[\s\S]*assets[\s\S]*index\.html/u : /second draft from the editor[\s\S]*deep/u);
+  mark = await type(page, "cat notes.txt; echo; cat gen/deep/file.txt; ls dist");
+  await until(page, mark, /second draft from the editor[\s\S]*deep[\s\S]*assets[\s\S]*index\.html/u);
   assert.equal(await page.evaluate(() => window.__kernelJourney.adapter?.workspace.readText("notes.txt")), "second draft from the editor", "the unsaved edit the kernel kept is back in the editor");
   assert.deepEqual(await page.evaluate(() => window.__kernelJourney.kernel?.getState()), { status: "ready", notices: [] }, "no conflict: the server copy did not change");
   check("after a reload the kernel's files are still there and the unsaved edit is back in the editor");
@@ -210,10 +206,4 @@ const raw = (name) => { for (let o = Object.getPrototypeOf(globalThis); o; o = O
   await browser.close();
   await server.close();
 }
-// A check that could not find its inputs fails the run after the others have run.
-if (notRun.length > 0) {
-  console.error(`kernel terminal browser test: ${checks} checks passed, ${notRun.length} could not run:\n  ${notRun.join("\n  ")}`);
-  process.exitCode = 1;
-} else {
-  console.log(`kernel terminal browser test ok (${checks} checks)`);
-}
+console.log(`kernel terminal browser test ok (${checks} checks)`);

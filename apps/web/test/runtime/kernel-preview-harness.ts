@@ -1,8 +1,9 @@
 /**
  * The React fixture's Vite dev server in the Studio's preview pane on the virtual kernel: its
  * files, the pane's iframe, the editor and the terminal, for kernel-preview-browser.test.ts and
- * kernel-preview-bench.ts. The fixture's node_modules come from VK_VITE_REACT, installed on the
- * host and copied into the kernel until the vk/npm unit installs them in the kernel.
+ * kernel-preview-bench.ts. The fixture is tests/fixtures/vite-react-kernel (vite-react's sources),
+ * installed from its pinned tarballs by `pnpm fetch:test-inputs`; its node_modules are copied into
+ * the kernel. Importing this file fails, naming that command, when the tree is missing.
  */
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -10,11 +11,12 @@ import path from "node:path";
 
 import type { Frame, Page } from "@playwright/test";
 
+import { requireTree } from "../../../../packages/module-loader/test/browser/test-inputs.ts";
 import { screen, STANDINS_PATH, type } from "./kernel-terminal-harness.ts";
 
 const delay = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
-export const REACT = process.env["VK_VITE_REACT"] ?? "/private/tmp/claude-501/s/683499648818/scratchpad/vk-node-wasi/vite-react";
+export const REACT = requireTree("vite-react-kernel");
 export const PROJECT = "0199ee6c-c777-7000-8000-00000000c0d1";
 export const PORT = 5173;
 export const DEV = `NODE_OPTIONS="-r ${STANDINS_PATH}" node node_modules/vite/bin/vite.js --host 127.0.0.1 --port ${PORT} --strictPort`;

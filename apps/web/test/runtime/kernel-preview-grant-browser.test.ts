@@ -1,22 +1,15 @@
 /**
  * The grant the Studio hands a preview origin, in Chrome through the kernel frame, while two
  * servers listen in the same project: Vite on 5173 (the pane's port) and a neighbour on 4100.
- * The net port bound to 5173 lists 5173 alone and is refused 4100. Skips without the React
- * fixture's node_modules (VK_VITE_REACT).
+ * The net port bound to 5173 lists 5173 alone and is refused 4100. Fails without the React
+ * fixture's installed tree (`pnpm fetch:test-inputs`).
  */
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
 import { buildFixture, followTerminal, kernelScreen, openTerminal, profileContext, SCRATCH, seed, STANDINS, STANDINS_PATH, startServer, studioReady, waitForPrompt } from "./kernel-terminal-harness.ts";
-
-const REACT_FIXTURE = process.env["VK_VITE_REACT"] ?? "/private/tmp/claude-501/s/683499648818/scratchpad/vk-node-wasi/vite-react";
-if (!fs.existsSync(path.join(REACT_FIXTURE, "node_modules/@rolldown/binding-wasm32-wasi/package.json"))) {
-  // A test that cannot find its inputs fails; a skip that exits 0 reads as a pass.
-  console.error(`kernel preview grant browser test cannot run: no React fixture with node_modules under ${REACT_FIXTURE} (set VK_VITE_REACT)`);
-  process.exit(1);
-}
-const { PORT, PROJECT, REACT, startDevServer, writeSources } = await import("./kernel-preview-harness.ts");
+import { PORT, PROJECT, REACT, startDevServer, writeSources } from "./kernel-preview-harness.ts";
 const NEIGHBOUR = 4100;
 
 const fixtureRoot = await buildFixture();

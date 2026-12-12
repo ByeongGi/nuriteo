@@ -48,7 +48,11 @@ export async function buildFixture(): Promise<string> {
     target: "es2022",
     logLevel: "silent"
   });
-  fs.writeFileSync(path.join(fixtureRoot, "index.html"), '<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/fixture.css"><div id="root" style="height:100vh"></div><script type="module" src="/fixture.js"></script>\n');
+  // The bundle carries no Tailwind, so nothing bounds the terminal the way the Studio's flex layout
+  // does (studio-ide-styles.ts). Unbounded, the fit addon sizes the rows from the terminal's own
+  // height and, once its output scrolls, grows it without end, redrawing the prompt on every resize.
+  const terminalBound = '<style>[data-terminal-backend="kernel"]{height:480px;overflow:hidden}</style>';
+  fs.writeFileSync(path.join(fixtureRoot, "index.html"), `<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/fixture.css">${terminalBound}<div id="root" style="height:100vh"></div><script type="module" src="/fixture.js"></script>\n`);
   return fixtureRoot;
 }
 
