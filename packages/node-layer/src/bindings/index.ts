@@ -31,6 +31,7 @@ import { cryptoBinding } from "./crypto.ts";
 import { fsBinding, fsDirBinding } from "./fs.ts";
 import { fsEventBinding } from "./fs-event.ts";
 import { httpParserBinding } from "./http-parser.ts";
+import { jsStreamBinding } from "./js-stream.ts";
 import { http2Binding } from "./http2.ts";
 import { messagingBinding } from "./messaging.ts";
 import { contextifyBinding, moduleWrapBinding, modulesBinding } from "./modules.ts";
@@ -137,7 +138,7 @@ export function bindingSpecs(rt: Runtime, hooks: BindingHooks): ReadonlyMap<stri
     ["udp_wrap", implemented(() => udpBinding(rt))],
     ["cares_wrap", implemented(() => caresBinding(rt, hooks.network))],
     ["http_parser", implemented(() => httpParserBinding(rt, native()))],
-    ["js_stream", stub(LATER.net)],
+    ["js_stream", implemented(() => jsStreamBinding(rt))],
     ["js_udp_wrap", stub(LATER.net)],
     ["stream_pipe", stub(LATER.net)],
     ["block_list", stub(LATER.net, () => ({ AF_INET: 2, AF_INET6: 10 }))],
