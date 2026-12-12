@@ -31,6 +31,7 @@ import { cryptoBinding } from "./crypto.ts";
 import { fsBinding, fsDirBinding } from "./fs.ts";
 import { fsEventBinding } from "./fs-event.ts";
 import { httpParserBinding } from "./http-parser.ts";
+import { http2Binding } from "./http2.ts";
 import { messagingBinding } from "./messaging.ts";
 import { contextifyBinding, moduleWrapBinding, modulesBinding } from "./modules.ts";
 import type { ResourceProbe } from "./process.ts";
@@ -58,7 +59,7 @@ export type BindingHooks = {
 
 const LATER = {
   net: "the net unit gives Node TCP, Unix sockets, UDP, HTTP/1, and offline DNS; this binding is not part of it yet",
-  http2: "HTTP/2 and QUIC are outside the net unit; HTTP/1 over tcp_wrap is what exists",
+  quic: "QUIC needs UDP sockets with TLS 1.3 in the layer; HTTP/2 is internalBinding('http2')",
   crypto: "post-quantum keys (ML-DSA, ML-KEM, SLH-DSA), X.509, TLS contexts, and engines are not in the layer's OpenSSL binding (design 8.5)",
   worker: "worker_threads needs a kernel task and channel per thread (design 7.1)",
   engine: "this needs V8 APIs that a worker cannot reach",
@@ -143,9 +144,9 @@ export function bindingSpecs(rt: Runtime, hooks: BindingHooks): ReadonlyMap<stri
     ["tls_wrap", implemented(() => tlsWrapBinding(rt))],
     ["crypto", { kind: "implemented", create: () => cryptoBinding(rt, native()), gaps: LATER.crypto }],
     ["zlib", implemented(() => zlibBinding(rt, native()))],
-    // undici, which npm bundles, loads node:http2 whether or not it speaks HTTP/2; loading registers callbacks and nothing more.
-    ["http2", stub(LATER.http2, () => ({ setCallbackFunctions() {} }))],
-    ["quic", stub(LATER.http2)],
+    // undici, which npm bundles, loads node:http2 whether or not it speaks HTTP/2: the binding makes node-native.wasm only for a session.
+    ["http2", implemented(() => http2Binding(rt, native))],
+    ["quic", stub(LATER.quic)],
     ["serdes", implemented(() => serdesBinding((id) => requireBuiltin(rt, id)))],
     ["heap_utils", stub(LATER.engine)],
     ["v8", stub(LATER.engine, () => ({ cachedDataVersionTag: () => 0, setFlagsFromString() {}, setHeapSnapshotNearHeapLimit() {}, ...heapStatisticsMembers(hooks.probe) }))],

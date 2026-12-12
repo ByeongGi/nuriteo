@@ -9,9 +9,18 @@ import { CRYPTO_BINDING_CONSTANTS, DIGEST_NAMES } from "../src/bindings/crypto.t
 import { OPENSSL_CRYPTO_CONSTANTS } from "../src/bindings/process.ts";
 import { STREAM_STATE } from "../src/bindings/stream.ts";
 import { PROMISE_REJECT_EVENTS, UTIL_CONSTANTS } from "../src/bindings/core.ts";
-import { CLI_OPTIONS, CRYPTO_CONSTANTS, ERRNO_CONSTANTS, FS_CONSTANTS, NODE_VERSIONS, PERFORMANCE_MILESTONES, SIGNAL_CONSTANTS, UV_ERRORS, ZLIB_CONSTANTS } from "../src/generated/node-data.ts";
+import { http2Binding } from "../src/bindings/http2.ts";
+import { CLI_OPTIONS, CRYPTO_CONSTANTS, HTTP2_CONSTANTS, HTTP2_ERROR_NAMES, HTTP2_HIDDEN_CONSTANTS, ERRNO_CONSTANTS, FS_CONSTANTS, NODE_VERSIONS, PERFORMANCE_MILESTONES, SIGNAL_CONSTANTS, UV_ERRORS, ZLIB_CONSTANTS } from "../src/generated/node-data.ts";
 
 const packageRoot = path.resolve(import.meta.dirname, "..");
+
+/** The http2 binding's members that need no runtime: it touches node-native.wasm only when a session is made. */
+function http2Members(): Record<string, unknown> {
+  const runtime = { loop: {}, kernel: { sys: {} }, host: { clock: { now: () => 0 } } } as unknown as Parameters<typeof http2Binding>[0];
+  return http2Binding(runtime, () => {
+    throw new Error("the binding asked for node-native.wasm while it was being made");
+  });
+}
 let checks = 0;
 const ok = (label: string): void => {
   checks += 1;
@@ -61,6 +70,16 @@ process.stdout.write(JSON.stringify({
   hashes: require('crypto').getHashes(),
   cryptoConstants: (({ defaultCipherList, ...rest }) => rest)(require('crypto').constants),
   version: process.versions.node,
+  http2: (() => {
+    const binding = internalBinding('http2');
+    const constants = binding.constants;
+    return {
+      constants: Object.getOwnPropertyNames(constants).map((k) => [k, constants[k], Object.getOwnPropertyDescriptor(constants, k).enumerable]),
+      names: binding.nameForErrorCode,
+      scalars: Object.fromEntries(Object.entries(binding).filter(([, value]) => typeof value === 'number')),
+      arrays: Object.fromEntries(Object.entries(binding).filter(([, value]) => ArrayBuffer.isView(value)).map(([k, v]) => [k, [v.constructor.name, v.length]])),
+    };
+  })(),
 }));
 `;
 const host = Object(JSON.parse(execFileSync(process.execPath, ["--expose-internals", "--no-warnings", "-e", hostProbe], { encoding: "utf8" })));
@@ -79,6 +98,24 @@ if (host["version"] !== NODE_VERSIONS.node) {
   ok(`the digest table names all ${String(host["hashes"].length)} digests host Node lists`);
   assert.deepEqual(JSON.parse(JSON.stringify(ZLIB_CONSTANTS)), host["zlib"], "zlib, brotli, and zstd constants");
   ok(`${Object.keys(ZLIB_CONSTANTS).length} zlib constants parsed from node_zlib.cc and the zlib, brotli, and zstd headers match host Node`);
+
+  const http2Probe = Object(host["http2"]);
+  const http2Constants = { ...HTTP2_HIDDEN_CONSTANTS, ...HTTP2_CONSTANTS };
+  const hidden = new Set(Object.keys(HTTP2_HIDDEN_CONSTANTS));
+  assert.deepEqual(http2Probe["constants"], Object.entries(http2Constants).map(([name, value]) => [name, value, !hidden.has(name)]), "http2 constants, their order, and which are hidden");
+  assert.deepEqual(http2Probe["names"], [...HTTP2_ERROR_NAMES], "http2 nameForErrorCode");
+  const http2Binding = http2Members();
+  assert.deepEqual(http2Probe["scalars"], Object.fromEntries(Object.entries(http2Binding).filter(([, value]) => typeof value === "number")), "http2 field offsets and bits");
+  assert.deepEqual(
+    http2Probe["arrays"],
+    Object.fromEntries(
+      Object.entries(http2Binding)
+        .filter((entry): entry is [string, Float64Array | Uint32Array] => entry[1] instanceof Float64Array || entry[1] instanceof Uint32Array)
+        .map(([name, value]) => [name, [value.constructor.name, value.length]])
+    ),
+    "http2 state buffers"
+  );
+  ok(`${Object.keys(http2Constants).length} http2 constants parsed from node_http2.h, node_http_common.h, and nghttp2.h, and the binding's buffers, match host Node`);
 
   // The host binary is built with OpenSSL, ICU, the inspector, SQLite, and Amaro; this layer is not.
   const buildDependent = /^--(inspect|debug|cpu-prof|heap-prof|experimental-(network|worker|storage)-inspection|experimental-inspector|openssl|use-(bundled|openssl|system)-ca|tls-|secure-heap|enable-fips|force-fips|icu-data-dir|experimental-sqlite|experimental-quic|strip-types|experimental-transform-types)/;

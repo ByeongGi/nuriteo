@@ -9,7 +9,8 @@ import path from "node:path";
 const dir = path.resolve(import.meta.dirname, "../src/bindings");
 /** A call of a guest-supplied function: an `on*` handler, a completion, or a close callback. */
 const GUEST_CALL = /Reflect\.apply\((on[a-z]+|oncomplete|ondone|handler|emitMessage|done|callback)\b|\b(on[a-z]+|callback)\.call\(|\bonexit\?\.\(|#callback\?\.call/;
-const SCOPES = /loop\.callback\(|later\(this|runInFrame\(/;
+/** http2.ts's makeCallback is Loop.callback outside any callback scope and runInFrame inside one. */
+const SCOPES = /loop\.callback\(|later\(this|runInFrame\(|makeCallback\(/;
 const WINDOW = 6;
 /** Calls that need no scope of their own, by file and a fragment of the line. */
 const ALLOWED: readonly (readonly [string, string, string])[] = [
