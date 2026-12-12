@@ -1,12 +1,12 @@
 /**
  * A real Next.js 16 App Router project in Chrome on the virtual kernel, unmodified. The real npm
- * installs it from a local registry holding the real tarballs (next-tarballs.ts). `next dev
- * --webpack` renders it in a preview iframe, where the client component hydrates, a Server Action
- * and the route handler answer, a dynamic page reads headers() and cookies() after awaits, an edit
- * Fast Refreshes with state kept, a server component edit re-renders, and a syntax error shows the
- * overlay. `next build --turbopack` is refused, then a plain `next build`, which the kernel runs
- * with webpack, and `next start` serve the same app. Skipped with a message when the tarball cache
- * is incomplete.
+ * installs it from a local registry holding the real tarballs (next-tarballs.ts). `next build
+ * --turbopack` stops with the platform's message naming what to install. `next dev --webpack`
+ * renders the app in a preview iframe, where the client component hydrates, a Server Action and the
+ * route handler answer, a dynamic page reads headers() and cookies() after awaits, an edit Fast
+ * Refreshes with state kept, a server component edit re-renders, and a syntax error shows the
+ * overlay. A plain `next build`, which the kernel runs with webpack, and `next start` serve the same
+ * app. Skipped with a message when the tarball cache is incomplete.
  *
  * VK_NEXT_STOP_AFTER=install|version|ready|dev|edits|build stops early; VK_NEXT_TRACE=1 streams the
  * server's log; VK_PROFILE runs Chrome on a persistent profile; VK_NEXT_TIMINGS writes step timings.
@@ -175,6 +175,14 @@ async function journey(): Promise<void> {
   check(`next --version: ${version.stdout.trim()} (${version.ms.toFixed(0)} ms)`);
   if (done("version")) return;
 
+  // Turbopack asked for without its WASI build: the platform says what to install, and Next never starts.
+  const unbound = await sh("npx next build --turbopack");
+  assert.deepEqual(unbound.status, { kind: "exited", code: 1 }, `next build --turbopack without the WASI build:\n${unbound.stdout}\n${unbound.stderr}`);
+  const installLine = /^ {2}(npm pkg set .* && npm install -D @swissspidy\/next-turbopack-wasi)$/m.exec(unbound.stderr)?.[1];
+  assert.ok(installLine !== undefined, `the message names the install line:\n${unbound.stderr}`);
+  assert.doesNotMatch(unbound.stdout, /Next\.js/, "Next did not start");
+  check(`next build --turbopack without the WASI build exits 1 in ${unbound.ms.toFixed(0)} ms with the platform's message:\n${unbound.stderr.trim()}`);
+
   const devLog = "/tmp/next-dev.log";
   logs.push(devLog);
   const dev = await page.evaluate(
@@ -229,12 +237,6 @@ async function journey(): Promise<void> {
 
   const png = await sh("mkdir -p public && node -e \"require('fs').writeFileSync('public/dot.png', Buffer.from('iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAL0lEQVR4nO3OIQEAAAgDsCd5/yi0ghiYifll2v0UAQEBAQEBAQEBAQEBAQGB78ABU20MeTVK9EEAAAAASUVORK5CYII=', 'base64'))\"");
   ok(png, "public/dot.png");
-  // Turbopack needs native bindings. Asked for explicitly, Next refuses before it builds anything.
-  const turbopack = await sh("npx next build --turbopack");
-  assert.notDeepEqual(turbopack.status, { kind: "exited", code: 0 }, "next build --turbopack fails");
-  assert.match(`${turbopack.stdout}${turbopack.stderr}`, /Multiple bundler flags set: --turbopack \(CLI flag\), IS_WEBPACK_TEST=1/);
-  check("next build --turbopack is refused with Next's bundler conflict, not silently run on webpack");
-
   // No --webpack: the kernel's Node defaults Next to webpack, and the banner says which bundler ran.
   const build = await sh("npx next build");
   ok(build, "next build");
