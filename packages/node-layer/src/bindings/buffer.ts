@@ -27,6 +27,14 @@ export function bytesOf(view: ArrayBufferView): Uint8Array {
   return new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
 }
 
+/**
+ * The bytes of `view`, copied when they live in a SharedArrayBuffer: the engine's TextDecoder
+ * refuses shared views, where Node decodes them (wasm memories shared with worker threads are).
+ */
+function unshared(view: ArrayBufferView): ArrayBufferView {
+  return view.buffer instanceof SharedArrayBuffer ? bytesOf(view).slice() : view;
+}
+
 function latin1(bytes: Uint8Array): string {
   let text = "";
   for (let at = 0; at < bytes.length; at += 8192) {
@@ -149,7 +157,7 @@ export function decodeBytes(bytes: Uint8Array, encoding: Encoding): string {
   switch (encoding) {
     case "utf8":
     case "buffer":
-      return utf8Decoder.decode(bytes);
+      return utf8Decoder.decode(unshared(bytes));
     case "ascii": {
       const masked = new Uint8Array(bytes.length);
       for (let i = 0; i < bytes.length; i += 1) masked[i] = (bytes[i] ?? 0) & 0x7f;
@@ -288,7 +296,7 @@ export function bufferBinding(rt: Runtime): BindingObject {
     swap64: (view: ArrayBufferView) => swap(view, 8),
     isUtf8(view: ArrayBufferView): boolean {
       try {
-        new HostTextDecoder("utf-8", { fatal: true }).decode(view);
+        new HostTextDecoder("utf-8", { fatal: true }).decode(unshared(view));
         return true;
       } catch {
         return false;
@@ -446,7 +454,7 @@ export function encodingBinding(rt: Runtime): BindingObject {
   const invalidData = (encoding: string): Error => Object.assign(new TypeError(`The encoded data was not valid for encoding ${encoding}`), { code: "ERR_ENCODING_INVALID_ENCODED_DATA" });
   const decode = (view: ArrayBufferView, ignoreBOM: boolean, fatal: boolean, label: string): string => {
     try {
-      return new HostTextDecoder(label, { ignoreBOM, fatal }).decode(view);
+      return new HostTextDecoder(label, { ignoreBOM, fatal }).decode(unshared(view));
     } catch {
       throw invalidData(label);
     }

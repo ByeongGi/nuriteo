@@ -430,10 +430,14 @@ console.log(navigator.language === new Intl.DateTimeFormat().resolvedOptions().l
     }
   },
   {
-    name: "text-decoder-fatal",
+    name: "text-decoder-shared-and-fatal",
     main: "main.js",
     files: {
       "main.js": `
+const shared = new Uint8Array(new SharedArrayBuffer(4));
+shared.set([0x68, 0x69, 0x21, 0x0a]);
+console.log(JSON.stringify(new TextDecoder().decode(shared)), JSON.stringify(new TextDecoder('utf-8', { fatal: true }).decode(shared)));
+console.log(JSON.stringify(Buffer.from(shared.buffer).toString()), require('buffer').isUtf8(shared));
 for (const bytes of [[0xff], [0xc3], [0x89, 0x50, 0x4e, 0x47]]) {
   try {
     new TextDecoder('utf-8', { fatal: true }).decode(Buffer.from(bytes));
