@@ -42,7 +42,7 @@ function stageSdkWorkers() {
   const sourceDir = path.join(root, "packages/workers");
   const targetDir = path.join(packageRoot, "workers");
   fs.mkdirSync(targetDir, { recursive: true });
-  for (const name of ["system-worker.ts", "process-worker.ts", "cli-nested-worker.ts"]) {
+  for (const name of ["system-worker.ts", "process-worker.ts", "cli-nested-worker.ts", "inline-module-worker.ts"]) {
     let source = fs.readFileSync(path.join(sourceDir, name), "utf8");
     source = source
       .replaceAll('from "../protocol/', 'from "../packages/protocol/')
@@ -56,7 +56,10 @@ function stageSdkWorkers() {
 function rewritePackagedSource(target, replacements) {
   const file = path.join(packageRoot, target);
   let source = fs.readFileSync(file, "utf8");
-  for (const [from, to] of replacements) source = source.replaceAll(from, to);
+  for (const [from, to] of replacements) {
+    if (!source.includes(from)) throw new Error(`${target} no longer contains ${from}; update the SDK packaging rewrite`);
+    source = source.replaceAll(from, to);
+  }
   fs.writeFileSync(file, source);
 }
 
@@ -268,7 +271,7 @@ rewritePackagedSource("packages/node-runtime/src/builtins/zlib.ts", [
   ['"fflate"', '"../../../../node_modules/fflate/esm/browser.js"']
 ]);
 rewritePackagedSource("workers/process-worker.ts", [
-  ['new URL("/runtime/system_wasm.wasm", self.location.origin)', 'new URL("../assets/system_wasm.wasm", self.location.href)']
+  ['new URL(url || "/runtime/system_wasm.wasm", self.location.origin)', 'new URL(url || "../assets/system_wasm.wasm", self.location.href)']
 ]);
 writeFile("shims/typescript.js", browserTypescriptShim());
 writeFile("node_modules/fflate/esm/browser.js", fs.readFileSync(path.join(root, "node_modules/fflate/esm/browser.js"), "utf8"));
