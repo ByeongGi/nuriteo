@@ -1,0 +1,9 @@
+{
+  "name": "node-layer-http2-packages",
+  "description": "HTTP/2 clients and servers for test:node-layer-net-packages: gRPC (@grpc/grpc-js) and undici with allowH2.",
+  "private": true,
+  "dependencies": {
+    "@grpc/grpc-js": "1.14.7",
+    "undici": "8.14.1"
+  }
+}

@@ -56,10 +56,20 @@ const FIXTURES: readonly { readonly name: string; readonly tree: boolean; readon
   { name: "worker-pools", tree: true },
   { name: "node-layer-packages", tree: true },
   { name: "node-layer-net-packages", tree: true },
+  { name: "node-layer-http2-packages", tree: true },
   { name: "sirv-app", tree: true },
   { name: "node-layer-bench", tree: true }
 ];
-export type TreeName = "vite-react-kernel" | "vite-smallest" | "node-esm-packages" | "worker-pools" | "node-layer-packages" | "node-layer-net-packages" | "sirv-app" | "node-layer-bench";
+export type TreeName =
+  | "vite-react-kernel"
+  | "vite-smallest"
+  | "node-esm-packages"
+  | "worker-pools"
+  | "node-layer-packages"
+  | "node-layer-net-packages"
+  | "node-layer-http2-packages"
+  | "sirv-app"
+  | "node-layer-bench";
 
 /** The npm that ships with this Node; its semver orders and matches versions as npm does. */
 const NPM_CLI = path.join(path.dirname(process.execPath), "../lib/node_modules/npm/bin/npm-cli.js");
