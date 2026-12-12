@@ -542,7 +542,21 @@ JS는 실행 중에 끊을 수 없다. 그래서 시그널은 두 지점에서 �
 
 - **Node v24.17.0의 `lib/`가 수정 없이 Chrome 워커에서 떴다.** 직접 쓴 바인딩 약 940줄 위에서 Node의 모듈 170개, 약 8만 줄이 돌았다(P3, 에이전트 실행). 부트스트랩, `stream`, `fs`, `net`, 실제 `http` 서버와 클라이언트, CommonJS 로더가 동작했고 `child_process.spawn`과 `fork`가 바인딩까지 도달했다.
 - **일의 모양이 바뀐다.** Node API를 흉내 내는 대신 `internalBinding`을 시스템 콜 위에 구현한다. npm과 Vite가 필요로 하는 바인딩은 54개, 멤버는 약 850~900개다. 약 600개는 시스템 콜이나 웹 API를 얇게 감싸고, 약 270개는 wasm 라이브러리가 필요하다(에이전트의 추정).
-- **wasm 라이브러리.** HTTP 해석은 Node가 이미 갖고 있는 llhttp wasm(52.7 KB)으로 동작했다. 압축, 암호, TLS는 따로 넣어야 한다. 브라우저의 암호와 압축 API는 비동기뿐이라 Node의 동기 API를 채울 수 없다(추론).
+- **wasm 라이브러리.** HTTP 해석은 Node가 이미 갖고 있는 llhttp wasm(52.7 KB)으로 동작했다. 압축과 암호는 같은 Node 타르볼의 C 소스를 `node-native.wasm` 하나로 묶는다. 브라우저의 암호와 압축 API는 비동기뿐이라 Node의 동기 API를 채울 수 없다. TLS는 9.1절의 다리가 대신한다.
+- **암호는 Node가 쓰는 OpenSSL 그 자체다.** OpenSSL 3.5.7(`deps/openssl`, 어셈블리 없는 linux-elf 구성, `no-threads`)과 Node의 `ncrypto`를 Zig로 wasm에 넣었다. 그 위의 `native/openssl.cc`가 `src/crypto/*.cc`에서 V8을 뺀 부분이다. 그래서 결과와 오류 문자열이 호스트 Node와 바이트 단위로 같았다(확인, 차등 스크립트). 크기는 1,374,073에서 3,516,464바이트로 늘었다. AES는 `OPENSSL_AES_CONST_TIME`의 상수 시간 구현이고, 그 대신 AES-GCM이 약 16 MB/s다(확인). 무작위 값은 커널의 `getrandom`이 OpenSSL의 DRBG를 채운다. 빌드는 macOS와 Linux 컨테이너에서 같은 해시를 낸다(확인).
+
+`internalBinding('crypto')`의 구현 상태.
+
+| 멤버 | 구현 | 검증 |
+|---|---|---|
+| `Hash`, `Hmac`, `oneShotDigest`, `HashJob`, `HmacJob` | `native/crypto.zig`(Zig 표준 라이브러리). RIPEMD-160과 SM3는 없다 | Node 테스트, 차등 |
+| `CipherBase`, `getCiphers`, `getCipherInfo` | OpenSSL. 기본 공급자의 모든 암호(AES 전 모드, ChaCha20-Poly1305, 3DES 등). 레거시 공급자의 암호는 호스트처럼 `ERR_OSSL_EVP_UNSUPPORTED` | 차등, Node 테스트 |
+| `PBKDF2Job`, `ScryptJob`, `HKDFJob`, `Argon2Job`, `RandomPrimeJob`, `CheckPrimeJob` | OpenSSL. 비동기 작업은 루프의 다음 차례에 동기로 돈다(스레드 풀이 없다) | RFC 6070, 7914, 5869, 차등 |
+| `KeyObjectHandle`, `createNativeKeyObjectClass`, 키 쌍 생성 작업 | OpenSSL. RSA, RSA-PSS, EC(OpenSSL의 모든 곡선), Ed25519, Ed448, X25519, X448, DSA, DH. PEM, DER, PKCS#1, PKCS#8(암호화 포함), SPKI, SEC1, JWK, 원시 키 | 차등, 호스트 Node와 양방향 교차 검증 |
+| `Sign`, `Verify`, `SignJob`, `publicEncrypt` 등 넷, `ECDH`, `DiffieHellman`, `DHBitsJob`, `ECDHBitsJob` | OpenSSL | 차등, 교차 검증, `jose`와 `jsonwebtoken` |
+| `AESCipherJob`, `ChaCha20Poly1305CipherJob`, `RSACipherJob`, `KmacJob`, `RSAKeyExportJob`, `ECKeyExportJob` | OpenSSL. 예전에는 AES를 브라우저의 SubtleCrypto로 했다 | Node의 `test-webcrypto-*` |
+| `certVerifySpkac` 등 SPKAC, `setFipsCrypto` | OpenSSL | Node 테스트 |
+| ML-DSA, ML-KEM, SLH-DSA(`KEMEncapsulateJob` 등), `parseX509`, `SecureContext` | 없다. 접근하면 `ERR_NODE_LAYER_BINDING_NOT_IMPLEMENTED` | |
 - **상수는 표에서 생성한다.** 실험에서 호스트(macOS)의 값이 섞여 `O_CREAT`가 깨졌다. 5.2절의 표가 유일한 출처다.
 - **라이선스.** Node는 MIT이고 저작권 고지를 함께 배포한다. 함께 넣는 의존성도 각자의 고지를 따른다.
 
@@ -949,7 +963,7 @@ Chrome 158 실험 결과(확인, 원형 서버, 앱 `127.0.0.1`, 런타임 `k-�
 
 ### 단계 5. 실제 npm
 
-- npm CLI가 요구하는 나머지. `crypto`와 `zlib` 바인딩(wasm 라이브러리), TLS 자리의 다리(P7), 수명 주기 스크립트의 `spawn`
+- npm CLI가 요구하는 나머지. `crypto`와 `zlib` 바인딩(wasm 라이브러리, 8.5절), TLS 자리의 다리(P7), 수명 주기 스크립트의 `spawn`
 - 삭제: `registry-installer`, 설치 계획 파일들, `cli-registry`
 
 통과 기준 (G1): 빈 프로젝트에서 실제 `npm install`과 `npm run dev`가 동작한다. unkernel 수치와 나란히 잰 결과를 기록한다.
@@ -1014,7 +1028,7 @@ next-app, Chrome, 게스트 CPU 기본값, 번갈아 3회, 중앙값과 범위(`
 
 - **`AsyncLocalStorage`.** 엔진 지원이 없어 계층이 `then`과 `await`를 대신 이어 준다(8.5절). Next 16의 dev, build, start가 이것으로 동작했다. 변환이 보지 못하는 코드에서 프레임을 읽는 라이브러리가 나오면 다시 위험이 된다.
 - **npm의 네트워크 경로.** 레지스트리의 CORS 동작에 의존한다(P7). 바뀌면 중계가 필수가 된다.
-- **암호, 압축, TLS의 wasm 라이브러리.** 바인딩 약 270개 멤버가 여기에 걸려 있다. 크기와 동기 API 충족 여부를 확인하지 않았다.
+- **암호의 속도.** OpenSSL에 어셈블리가 없다. 호스트 대비 RSA-2048 서명이 약 7배, P-256 서명이 약 40배, 상수 시간 AES가 약 200배 느렸다(확인). 1024비트 DH 매개변수 생성이 10초를 넘어 Node 테스트 둘이 시간 초과로 실패한다. 비동기 AES를 SubtleCrypto로 보내는 길이 남아 있다.
 - **wasm 바인딩의 속도와 메모리.** Rolldown이 인스턴스마다 1 GiB를 예약한다. 브라우저에서의 빌드 속도를 재지 않았다.
 - **커널 처리기의 실제 시간.** 전송만 쟀다. 바쁜 프로세스가 많을 때 커널 워커 하나가 한계가 된다(P1 실측).
 - **서비스 워커의 수명.** 강제 종료 뒤 복구는 확인했지만 Chrome의 실제 유휴 종료와 요청당 5분 제한은 시험하지 못했다(P4).
