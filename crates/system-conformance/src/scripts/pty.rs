@@ -55,6 +55,19 @@ fn out4(fd: Arg, request: u32) -> Call {
     sys::ioctl(fd, request, Arg::Out(4))
 }
 
+/// Lets Linux finish moving pty data into `fd`'s line discipline before an observation.
+///
+/// A pty `write` queues its bytes on the other end's flip buffer, and a kernel worker moves them
+/// into that end's line discipline after `write` returns; echo and output processing then write
+/// to the first end the same way. A read flushes its own end's pending work, but FIONREAD and a
+/// zero-timeout poll of another end do not see it, and a read of the master cannot see an echo the
+/// slave has not produced yet. `poll` on an end runs that end's pending work (n_tty_poll calls
+/// tty_buffer_flush_work), so polling the receiving end first makes the observation see every
+/// byte the writes produced, as the virtual kernel's synchronous delivery does.
+fn settle(s: &mut Script, task: TaskLabel, fd: &Arg) {
+    on(s, task, sys::ppoll(&[(fd.clone(), 1)], Some(0)));
+}
+
 fn winsize(rows: u16, cols: u16) -> Arg {
     let mut bytes = vec![0; Winsize::SIZE];
     Winsize {
@@ -119,11 +132,13 @@ pub(super) fn pty_line_discipline(s: &mut Script) {
     on(s, L0, out4(m.clone(), ioctl::TIOCGSID));
     on(s, L0, sys::read(m.clone(), 64));
     on(s, L0, sys::write(m.clone(), b"hello\r"));
+    settle(s, L0, &sl);
     on(s, L0, sys::read(m.clone(), 64));
     on(s, L0, out4(sl.clone(), ioctl::FIONREAD));
     on(s, L0, sys::read(sl.clone(), 3));
     on(s, L0, sys::read(sl.clone(), 64));
     on(s, L0, sys::write(m.clone(), b"ab\x7fc\x15xyz\x17w\x12q\n"));
+    settle(s, L0, &sl);
     on(s, L0, sys::read(m.clone(), 256));
     on(s, L0, sys::read(sl.clone(), 64));
     on(
@@ -131,9 +146,11 @@ pub(super) fn pty_line_discipline(s: &mut Script) {
         L0,
         sys::write(m.clone(), b"one two\x17\x7f\x7f\x7f\x7f\x7f\n"),
     );
+    settle(s, L0, &sl);
     on(s, L0, sys::read(m.clone(), 256));
     on(s, L0, sys::read(sl.clone(), 64));
     on(s, L0, sys::write(m.clone(), b"\x16\x03z\x16\x7f\n"));
+    settle(s, L0, &sl);
     on(s, L0, sys::read(m.clone(), 256));
     on(s, L0, sys::read(sl.clone(), 64));
     on(s, L0, sys::write(m.clone(), b"\x04"));
@@ -144,6 +161,7 @@ pub(super) fn pty_line_discipline(s: &mut Script) {
     on(s, L0, sys::write(sl.clone(), b"out\n\ttab\r"));
     on(s, L0, sys::read(m.clone(), 64));
     on(s, L0, sys::write(m.clone(), b"partial"));
+    settle(s, L0, &sl);
     on(s, L0, out4(sl.clone(), ioctl::FIONREAD));
     on(
         s,
@@ -173,9 +191,11 @@ pub(super) fn pty_line_discipline(s: &mut Script) {
     on(s, L0, sys::read(sl.clone(), 64));
     on(s, L0, set(sl.clone(), termios(t::ISIG | t::ECHO, 1, 0)));
     on(s, L0, sys::write(m.clone(), b"e\rf"));
+    settle(s, L0, &sl);
     on(s, L0, sys::read(m.clone(), 64));
     on(s, L0, sys::read(sl.clone(), 64));
     on(s, L0, sys::write(m.clone(), b"junk"));
+    settle(s, L0, &sl);
     on(
         s,
         L0,
@@ -198,6 +218,7 @@ pub(super) fn pty_line_discipline(s: &mut Script) {
         sys::ioctl(sl.clone(), ioctl::TIOCGWINSZ, Arg::Out(Winsize::SIZE)),
     );
     on(s, L0, sys::write(sl.clone(), b"left"));
+    settle(s, L0, &m);
     on(s, L0, out4(m.clone(), ioctl::FIONREAD));
     on(s, L0, sys::ppoll(&[(m.clone(), 1 | 4)], Some(0)));
     on(s, L0, sys::ppoll(&[(sl.clone(), 1 | 4)], Some(0)));
@@ -269,6 +290,7 @@ pub(super) fn pty_job_control(s: &mut Script) {
     );
     on(s, L1, sys::kill(Arg::Pid(L2), sig::SIGCONT));
     on(s, L0, sys::write(m.clone(), b"in\n"));
+    settle(s, L1, &tty);
     on(
         s,
         L1,
@@ -360,6 +382,7 @@ pub(super) fn pty_job_control(s: &mut Script) {
             sys::sigaction(signal, Some(Action::record(0)), false),
         );
         on(s, L0, sys::write(m.clone(), byte));
+        settle(s, L1, &tty);
         on(s, L2, sys::deliveries());
         on(s, L0, sys::read(m.clone(), 256));
     }
@@ -371,6 +394,7 @@ pub(super) fn pty_job_control(s: &mut Script) {
     );
     on(s, L0, sys::write(m.clone(), b"\x03"));
     on(s, L1, sys::wait4(Arg::Pid(L2), 0));
+    settle(s, L1, &tty);
     on(s, L0, sys::read(m.clone(), 256));
     on(
         s,
