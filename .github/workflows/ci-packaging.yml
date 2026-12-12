@@ -65,6 +65,10 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm build:web
       - run: pnpm package:sdk
+      - run: pnpm exec playwright install --with-deps chromium
+      # Browser tests default to the macOS Chrome path; point them at the Chromium Playwright installed.
+      - name: Export CHROME_PATH
+        run: node -e 'import("@playwright/test").then(({ chromium }) => console.log(`CHROME_PATH=${chromium.executablePath()}`))' >> "$GITHUB_ENV"
       - run: pnpm test:sdk-consumer
       - run: pnpm check:sdk-public-release
       - run: pnpm check:sdk-publish-rehearsal

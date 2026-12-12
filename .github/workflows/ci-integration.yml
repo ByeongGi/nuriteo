@@ -62,6 +62,9 @@ jobs:
           targets: wasm32-unknown-unknown
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright install --with-deps chromium
+      # Browser tests default to the macOS Chrome path; point them at the Chromium Playwright installed.
+      - name: Export CHROME_PATH and NURITEO_CHROME_PATH
+        run: node -e 'import("@playwright/test").then(({ chromium }) => { const path = chromium.executablePath(); console.log(`CHROME_PATH=${path}\nNURITEO_CHROME_PATH=${path}`); })' >> "$GITHUB_ENV"
       - run: pnpm build:wasm
       - run: pnpm build:kernel-wasm
       - run: pnpm check:system-wasm-terminal
