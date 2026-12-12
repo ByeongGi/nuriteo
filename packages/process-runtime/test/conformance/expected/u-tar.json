@@ -1,0 +1,371 @@
+{
+ "reference": "coreutils 9.1-1, dash 0.5.12-2, diffutils 1:3.8-4, findutils 4.9.0-4, grep 3.8-5, gzip 1.12-1, sed 4.9-1+deb12u1, tar 1.34+dfsg-1.2+deb12u1",
+ "cases": {
+  "create-list": {
+   "hash": "2d37a1b15d2ef7eb",
+   "stdout": "a.txt\ndir/\ndir/.dot\ndir/empty/\ndir/sub/\ndir/sub/deep.txt\ndir/sub/z.js\ndir/x.js\ndir/y.json\n",
+   "stderr": "",
+   "status": 0
+  },
+  "create-list-v": {
+   "hash": "8533822dddfd4412",
+   "stdout": "drwxr-xr-x 1000/1000         0 2024-01-02 03:04 dir/\n-rw-r--r-- 1000/1000         4 2024-01-02 03:04 dir/.dot\ndrwxr-xr-x 1000/1000         0 2024-01-02 03:04 dir/empty/\ndrwxr-xr-x 1000/1000         0 2024-01-02 03:04 dir/sub/\n-rw-r--r-- 1000/1000        21 2024-01-02 03:04 dir/sub/deep.txt\n-rw-r--r-- 1000/1000        20 2024-01-02 03:04 dir/sub/z.js\n-rw-r--r-- 1000/1000        18 2024-01-02 03:04 dir/x.js\n-rw-r--r-- 1000/1000        11 2024-01-02 03:04 dir/y.json\n-rw-r--r-- 1000/1000        17 2024-01-02 03:04 a.txt\nlrwxrwxrwx 1000/1000         0 2024-01-02 03:04 link -> a.txt\n-rwxr-xr-x 1000/1000        30 2024-01-02 03:04 script.sh\n",
+   "stderr": "",
+   "status": 0
+  },
+  "create-v": {
+   "hash": "4a79b4d1bd5abc9c",
+   "stdout": "dir/\ndir/.dot\ndir/empty/\ndir/sub/\ndir/sub/deep.txt\ndir/sub/z.js\ndir/x.js\ndir/y.json\na.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "create-v-stdout": {
+   "hash": "2f62d0bb14b793eb",
+   "stdout": "dir/\ndir/.dot\ndir/empty/\ndir/sub/\ndir/sub/deep.txt\ndir/sub/z.js\ndir/x.js\ndir/y.json\n",
+   "stderr": "dir/\ndir/.dot\ndir/empty/\ndir/sub/\ndir/sub/deep.txt\ndir/sub/z.js\ndir/x.js\ndir/y.json\n",
+   "status": 0
+  },
+  "create-vv": {
+   "hash": "71906b1ae1f2fec9",
+   "stdout": "drwxr-xr-x 1000/1000         0 2024-01-02 03:04 dir/sub/\n-rw-r--r-- 1000/1000        21 2024-01-02 03:04 dir/sub/deep.txt\n-rw-r--r-- 1000/1000        20 2024-01-02 03:04 dir/sub/z.js\n-rw-r--r-- 1000/1000        17 2024-01-02 03:04 a.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "roundtrip": {
+   "hash": "0fff9147944a41b0",
+   "stdout": ".\n./a.txt\n./dir\n./dir/.dot\n./dir/empty\n./dir/sub\n./dir/sub/deep.txt\n./dir/sub/z.js\n./dir/x.js\n./dir/y.json\n./link\n./old.txt\n./script.sh\na.txt regular file 644 17 1704164645\nlink symbolic link 777 5 1704164645\nold.txt regular file 644 4 1685620800\nscript.sh regular file 755 30 1704164645\ndir directory 755 140 1704164645\ndir/empty directory 755 40 1704164645\ndir/sub directory 755 80 1704164645\ndir/x.js regular file 644 18 1704164645\ndir/y.json regular file 644 11 1704164645\ndeep alpha\ndeep beta\n",
+   "stderr": "",
+   "status": 0
+  },
+  "roundtrip-z": {
+   "hash": "f201f51e6dcfdde7",
+   "stdout": "out\nout/dir\nout/dir/.dot\nout/dir/empty\nout/dir/sub\nout/dir/sub/deep.txt\nout/dir/sub/z.js\nout/dir/x.js\nout/dir/y.json\nconsole.log('x');\n",
+   "stderr": "",
+   "status": 0
+  },
+  "auto-detect-gz": {
+   "hash": "1e76f8d7bd9733f3",
+   "stdout": "out\nout/dir\nout/dir/.dot\nout/dir/empty\nout/dir/sub\nout/dir/sub/deep.txt\nout/dir/sub/z.js\nout/dir/x.js\nout/dir/y.json\n",
+   "stderr": "",
+   "status": 0
+  },
+  "gz-stdin-no-z": {
+   "hash": "3e4623aa37fcf7f2",
+   "stdout": "status 2\n",
+   "stderr": "tar: Archive is compressed. Use -z option\ntar: Error is not recoverable: exiting now\n",
+   "status": 0
+  },
+  "z-pipe": {
+   "hash": "dec994ad19aea91e",
+   "stdout": "a.txt\ndir/\ndir/.dot\ndir/empty/\ndir/sub/\ndir/sub/deep.txt\ndir/sub/z.js\ndir/x.js\ndir/y.json\ndir/empty\ndir/empty/a.txt\ndir/empty/dir\ndir/empty/dir/.dot\ndir/empty/dir/empty\ndir/empty/dir/sub\ndir/empty/dir/sub/deep.txt\ndir/empty/dir/sub/z.js\ndir/empty/dir/x.js\ndir/empty/dir/y.json\n",
+   "stderr": "",
+   "status": 0
+  },
+  "old-style": {
+   "hash": "8c85073024514b28",
+   "stdout": "-rw-r--r-- 1000/1000        17 2024-01-02 03:04 a.txt\na.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "bundled": {
+   "hash": "d7f57391ebc0fd55",
+   "stdout": "a.txt\n-rw-r--r-- 1000/1000        17 2024-01-02 03:04 a.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "C-order": {
+   "hash": "3119100f041ce86f",
+   "stdout": "x.js\ndeep.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "x-v": {
+   "hash": "56ed8161fed018e5",
+   "stdout": "a.txt\ndir/sub/\ndir/sub/deep.txt\ndir/sub/z.js\n",
+   "stderr": "",
+   "status": 0
+  },
+  "x-O": {
+   "hash": "3e39baf143c4197a",
+   "stdout": "alpha\nbeta\ngamma\none two three\nfour five\n  indented line\none two three\nfour five\n  indented line\n",
+   "stderr": "",
+   "status": 0
+  },
+  "x-member": {
+   "hash": "e81f00c92cdf780f",
+   "stdout": "o\no/dir\no/dir/sub\no/dir/sub/deep.txt\no/dir/sub/z.js\n",
+   "stderr": "",
+   "status": 0
+  },
+  "x-member-missing": {
+   "hash": "31abf5f0ab44f237",
+   "stdout": "status 2\n",
+   "stderr": "tar: nope: Not found in archive\ntar: Exiting with failure status due to previous errors\n",
+   "status": 0
+  },
+  "t-member": {
+   "hash": "94042334a6693f7f",
+   "stdout": "dir/sub/\ndir/sub/deep.txt\ndir/sub/z.js\n",
+   "stderr": "",
+   "status": 0
+  },
+  "strip": {
+   "hash": "cc558bcf0bb1b6ca",
+   "stdout": "o\no/.dot\no/empty\no/sub\no/sub/deep.txt\no/sub/z.js\no/x.js\no/y.json\n",
+   "stderr": "",
+   "status": 0
+  },
+  "strip-2": {
+   "hash": "f5a3921ffab9238e",
+   "stdout": "o\no/deep.txt\no/z.js\n",
+   "stderr": "",
+   "status": 0
+  },
+  "modes-umask": {
+   "hash": "0ded131b73d8bcfd",
+   "stdout": "750\n",
+   "stderr": "",
+   "status": 0
+  },
+  "modes-p": {
+   "hash": "1884fe1cbcfcfc1f",
+   "stdout": "777\n",
+   "stderr": "",
+   "status": 0
+  },
+  "mtime": {
+   "hash": "81843e2c15edc200",
+   "stdout": "o/old.txt 1685620800\no/new.txt 1740974706\no/dir 1704164645\no/dir/sub 1704164645\n",
+   "stderr": "",
+   "status": 0
+  },
+  "mtime-m": {
+   "hash": "8bce9714b9e1b82a",
+   "stdout": "touched\n",
+   "stderr": "",
+   "status": 0
+  },
+  "dir-mode": {
+   "hash": "e3a6f14858318cc4",
+   "stdout": "o/dir/sub 700\n",
+   "stderr": "",
+   "status": 0
+  },
+  "readonly-dir": {
+   "hash": "3e7004f047cd9614",
+   "stdout": "o/ro 555\no/ro/locked.txt 444\nlocked\n",
+   "stderr": "",
+   "status": 0
+  },
+  "symlinks": {
+   "hash": "207aee93646ee002",
+   "stdout": "symbolic link 'o/link' -> 'a.txt'\nsymbolic link 'o/dirlink' -> 'dir'\nsymbolic link 'o/broken' -> 'nowhere'\n",
+   "stderr": "",
+   "status": 0
+  },
+  "hardlink": {
+   "hash": "8a224c828d8721eb",
+   "stdout": "-rw-r--r-- 1000/1000        17 2024-01-02 03:04 a.txt\nhrw-r--r-- 1000/1000         0 2024-01-02 03:04 hard link to a.txt\no/a.txt 2\no/hard 2\n",
+   "stderr": "",
+   "status": 0
+  },
+  "abs-create": {
+   "hash": "139b6447c10adcbc",
+   "stdout": "status 0\ntmp/t/u-tar.abs-create/a.txt\n",
+   "stderr": "tar: Removing leading `/' from member names\n",
+   "status": 0
+  },
+  "abs-P": {
+   "hash": "7da6fe0c81eae997",
+   "stdout": "PWD/a.txt\n",
+   "stderr": "tar: Removing leading `/' from member names\n",
+   "status": 0
+  },
+  "overwrite": {
+   "hash": "1cd40df004bd266b",
+   "stdout": "alpha\nbeta\ngamma\n",
+   "stderr": "",
+   "status": 0
+  },
+  "overwrite-symlink": {
+   "hash": "f6c39d4c9b6b936a",
+   "stdout": "-\nalpha\nbeta\ngamma\n",
+   "stderr": "",
+   "status": 0
+  },
+  "keep-old": {
+   "hash": "37565bd179c25771",
+   "stdout": "status 2\nchanged\n",
+   "stderr": "tar: a.txt: Cannot open: File exists\ntar: Exiting with failure status due to previous errors\n",
+   "status": 0
+  },
+  "missing-archive": {
+   "hash": "2c56a651ddcdb90f",
+   "stdout": "status 2\n",
+   "stderr": "tar: nope.tar: Cannot open: No such file or directory\ntar: Error is not recoverable: exiting now\n",
+   "status": 0
+  },
+  "missing-member-create": {
+   "hash": "8ccb678db22dc71d",
+   "stdout": "status 2\na.txt\n",
+   "stderr": "tar: nope: Cannot stat: No such file or directory\ntar: Exiting with failure status due to previous errors\n",
+   "status": 0
+  },
+  "no-op": {
+   "hash": "76c59f53de6d69e5",
+   "stdout": "status 2\n",
+   "stderr": "tar: You must specify one of the '-Acdtrux', '--delete' or '--test-label' options\nTry 'tar --help' or 'tar --usage' for more information.\n",
+   "status": 0
+  },
+  "empty-archive": {
+   "hash": "401cef50fd5196c6",
+   "stdout": "status 2\n",
+   "stderr": "tar: Cowardly refusing to create an empty archive\nTry 'tar --help' or 'tar --usage' for more information.\n",
+   "status": 0
+  },
+  "long-name": {
+   "hash": "caf9d18a13f31ec2",
+   "stdout": "deep\n254\n",
+   "stderr": "",
+   "status": 0
+  },
+  "long-link": {
+   "hash": "57e2ca92101f3ecf",
+   "stdout": "151\n",
+   "stderr": "",
+   "status": 0
+  },
+  "unicode": {
+   "hash": "d509f70123e48e57",
+   "stdout": "caf\\303\\251 \\342\\230\\203.txt\ncafé ☃.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "binary": {
+   "hash": "4426c0493e050d43",
+   "stdout": "same\n",
+   "stderr": "",
+   "status": 0
+  },
+  "stdout-archive-size": {
+   "hash": "37340a8af194e295",
+   "stdout": "10240\n",
+   "stderr": "",
+   "status": 0
+  },
+  "file-archive-size": {
+   "hash": "e8a235a839f906ff",
+   "stdout": "10240\n",
+   "stderr": "",
+   "status": 0
+  },
+  "t-v-dates": {
+   "hash": "c396ef3e0bc65185",
+   "stdout": "-rw-r--r-- 1000/1000         4 2023-06-01 12:00 old.txt\n-rw-r--r-- 1000/1000         4 2025-03-03 04:05 new.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "numeric-owner": {
+   "hash": "5c8dda51eef7e3cf",
+   "stdout": "-rw-r--r-- 1000/1000        17 2024-01-02 03:04 a.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "bzip2-missing": {
+   "hash": "7146a8400a8687ea",
+   "stdout": "status 2\n",
+   "stderr": "/bin/sh: 1: bzip2: not found\ntar: Child returned status 127\ntar: Error is not recoverable: exiting now\n",
+   "status": 0
+  },
+  "xz-missing": {
+   "hash": "0d6ad6395a4b82b2",
+   "stdout": "status 2\n",
+   "stderr": "tar (child): xz: Cannot exec: No such file or directory\ntar (child): Error is not recoverable: exiting now\ntar: Child returned status 2\ntar: Error is not recoverable: exiting now\n",
+   "status": 0
+  },
+  "gz-corrupt": {
+   "hash": "4ee4c5b34c8aa5d7",
+   "stdout": "status 2\n",
+   "stderr": "\ngzip: stdin: invalid compressed data--format violated\ntar: Child returned status 1\ntar: Error is not recoverable: exiting now\n",
+   "status": 0
+  },
+  "not-tar": {
+   "hash": "cf9cd9420b5fa57c",
+   "stdout": "status 2\n",
+   "stderr": "tar: This does not look like a tar archive\ntar: Exiting with failure status due to previous errors\n",
+   "status": 0
+  },
+  "exclude": {
+   "hash": "aa3ff8998e413d90",
+   "stdout": "dir/\ndir/.dot\ndir/empty/\ndir/sub/\ndir/sub/deep.txt\ndir/y.json\n",
+   "stderr": "",
+   "status": 0
+  },
+  "fx-gnu-list": {
+   "hash": "715b3e7b06bc7970",
+   "stdout": "drwxr-xr-x 1000/1000         0 2024-01-02 03:04 dir/\n-rw-r--r-- 1000/1000        11 2023-01-01 00:00 dir/a.txt\nhrw-r--r-- 1000/1000         0 2023-01-01 00:00 dir/hard link to dir/a.txt\nlrwxrwxrwx 1000/1000         0 2024-01-02 03:04 dir/link -> a.txt\nlrwxrwxrwx 1000/1000         0 2024-01-02 03:04 dir/longlink -> tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt\ndrwxr-xr-x 1000/1000         0 2024-01-02 03:04 dir/nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn/\n-rw-r--r-- 1000/1000         5 2024-01-02 03:04 dir/nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn/mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm.txt\n-r--r--r-- 1000/1000         3 2024-01-02 03:04 dir/ro.txt\n-rwxr-xr-x 1000/1000        19 2024-01-02 03:04 dir/run.sh\ndrwx------ 1000/1000         0 2024-01-02 03:04 dir/sub/\n-rw-r--r-- 1000/1000         5 2024-01-02 03:04 dir/sub/deep.txt\ndrwxr-xr-x 1000/1000         0 2024-01-02 03:04 empty/\n",
+   "stderr": "",
+   "status": 0
+  },
+  "fx-gnu-extract": {
+   "hash": "cfbf0925ee2b2d7a",
+   "stdout": "dir\ndir/.dot\ndir/a.txt\ndir/empty\ndir/hard\ndir/link\ndir/longlink\ndir/nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\ndir/nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn/mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm.txt\ndir/ro.txt\ndir/run.sh\ndir/sub\ndir/sub/deep.txt\ndir/sub/z.js\ndir/x.js\ndir/y.json\nempty\nalpha\nbeta\nlong\ndir/a.txt 644 1672531200 2\ndir/hard 644 1672531200 2\ndir/run.sh 755 1704164645 1\ndir/ro.txt 444 1704164645 1\ndir/sub 700 1704164645 2\ndir 755 1704164645 5\n127\n",
+   "stderr": "",
+   "status": 0
+  },
+  "fx-pax-list": {
+   "hash": "f41d841e75f5aa37",
+   "stdout": "drwxr-xr-x 1000/1000         0 2024-01-02 03:04 dir/\n-rw-r--r-- 1000/1000        11 2023-01-01 00:00 dir/a.txt\nhrw-r--r-- 1000/1000         0 2023-01-01 00:00 dir/hard link to dir/a.txt\nlrwxrwxrwx 1000/1000         0 2024-01-02 03:04 dir/link -> a.txt\nlrwxrwxrwx 1000/1000         0 2024-01-02 03:04 dir/longlink -> tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt\ndrwxr-xr-x 1000/1000         0 2024-01-02 03:04 dir/nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn/\n-rw-r--r-- 1000/1000         5 2024-01-02 03:04 dir/nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn/mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm.txt\n-r--r--r-- 1000/1000         3 2024-01-02 03:04 dir/ro.txt\n-rwxr-xr-x 1000/1000        19 2024-01-02 03:04 dir/run.sh\ndrwx------ 1000/1000         0 2024-01-02 03:04 dir/sub/\n-rw-r--r-- 1000/1000         5 2024-01-02 03:04 dir/sub/deep.txt\ndrwxr-xr-x 1000/1000         0 2024-01-02 03:04 empty/\n",
+   "stderr": "",
+   "status": 0
+  },
+  "fx-pax-extract": {
+   "hash": "af2b89ea4c6ad764",
+   "stdout": "dir\ndir/.dot\ndir/a.txt\ndir/empty\ndir/hard\ndir/link\ndir/longlink\ndir/nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\ndir/nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn/mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm.txt\ndir/ro.txt\ndir/run.sh\ndir/sub\ndir/sub/deep.txt\ndir/sub/z.js\ndir/x.js\ndir/y.json\nempty\nlong\ndir/a.txt 644 1672531200\ndir/sub 700 1704164645\n",
+   "stderr": "",
+   "status": 0
+  },
+  "fx-ustar-list": {
+   "hash": "31e7e953e9d41bd5",
+   "stdout": "-rw-r--r-- 1000/1000        11 2023-01-01 00:00 dir/a.txt\ndrwx------ 1000/1000         0 2024-01-02 03:04 dir/sub/\n-rw-r--r-- 1000/1000         5 2024-01-02 03:04 dir/sub/deep.txt\nlrwxrwxrwx 1000/1000         0 2024-01-02 03:04 dir/link -> a.txt\nhrw-r--r-- 1000/1000         0 2023-01-01 00:00 dir/hard link to dir/a.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "fx-ustar-x": {
+   "hash": "25832c1f8103f974",
+   "stdout": "dir/a.txt\ndir/sub/\ndir/sub/deep.txt\ndir/link\ndir/hard\nalpha\nbeta\n",
+   "stderr": "",
+   "status": 0
+  },
+  "fx-dotdot": {
+   "hash": "44837910e86a741f",
+   "stdout": "status 2\n",
+   "stderr": "tar: Removing leading `../' from member names\ntar: ../escaped: Member name contains '..'\ntar: Exiting with failure status due to previous errors\n",
+   "status": 0
+  },
+  "fx-absolute": {
+   "hash": "6b034d832337bb74",
+   "stdout": "status 0\nin\nin/abs\nin/abs/file\n",
+   "stderr": "tar: Removing leading `/' from member names\n",
+   "status": 0
+  },
+  "fx-dotdot-inner": {
+   "hash": "98015e8061ae3a23",
+   "stdout": "status 2\n",
+   "stderr": "tar: Removing leading `ok/../../' from member names\ntar: ok/../../up: Member name contains '..'\ntar: Exiting with failure status due to previous errors\n",
+   "status": 0
+  },
+  "fx-through-symlink": {
+   "hash": "de53688ffbd7546b",
+   "stdout": "status 2\n.\n./in\n./in/x\n./in/x/esc\nsymbolic link 'in/x/esc' -> '../../outside'\n",
+   "stderr": "tar: x/esc/through: Cannot open: Not a directory\ntar: Exiting with failure status due to previous errors\n",
+   "status": 0
+  },
+  "fx-list-dotdot": {
+   "hash": "9e6075ec9316719a",
+   "stdout": "../escaped\nstatus 0\n",
+   "stderr": "tar: Removing leading `../' from member names\n",
+   "status": 0
+  }
+ }
+}

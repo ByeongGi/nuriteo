@@ -21,6 +21,7 @@ export const FILES_UTILITIES: UtilityTable = {
   rm: async () => (await import("./rm.ts")).default,
   rmdir: async () => (await import("./rmdir.ts")).default,
   stat: async () => (await import("./stat.ts")).default,
+  tar: async () => (await import("./tar.ts")).default,
   touch: async () => (await import("./touch.ts")).default,
   zcat: async () => (await import("./gzip.ts")).zcatProgram
 };

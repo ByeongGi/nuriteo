@@ -472,6 +472,8 @@ type ProcessImage = {
 
 `PATH` 탐색은 Linux처럼 호출하는 쪽(libc에 해당하는 Node 계층과 셸)이 한다. 커널은 절대 경로나 `dirfd` 기준 경로만 받는다.
 
+압축과 묶음은 `gzip`, `gunzip`, `zcat`, `tar`가 맡는다(`packages/process-runtime/src/coreutils`). 셋 다 Node를 띄우지 않는 보통 프로그램이다. 풀기는 직접 쓴 스트리밍 inflate로 하여 멤버 끝, CRC, 길이를 GNU gzip처럼 검사하고, 압축은 이미 의존성인 fflate의 DEFLATE를 쓴다. `node-native.wasm`의 zlib은 1.3 MB라 유틸리티마다 싣기에 무겁다. 20 MiB 묶음에서 Node 워커 기준으로 `tar -xzf` 0.24초, `tar -czf` 0.60초, `gzip -dc` 0.16초, `gzip -c` 0.63초였고, 같은 일에 Debian의 GNU 도구는 0.11초, 0.61초, 0.10초, 0.56초였다(2026-12-13, 실측). `tar`는 ustar 헤더와 긴 이름용 pax 헤더로 쓰고, ustar, pax, GNU 긴 이름, v7 헤더를 읽는다. 풀 때는 GNU tar의 기본값처럼 앞의 `/`와 마지막 `..`까지를 떼고, `..`가 든 멤버는 거부하고, 위나 밖을 가리키는 심볼릭 링크는 끝에 만든다. `-j`, `-J`, `--zstd`는 해당 압축 프로그램이 없는 Debian과 같은 오류로 끝난다. 장치 파일과 FIFO는 커널에 `mknod`가 없어 `Operation not permitted`로 건너뛴다. 기대값은 다른 유틸리티처럼 Debian의 GNU tar 1.34와 gzip 1.12에서 기록한다(`test/conformance/cases/u-tar.ts`, `u-gzip.ts`).
+
 ### 8.2 프로세스 생성은 `spawn`이다
 
 JS 실행기는 `fork`를 할 수 없다. 실행 중인 JS 스택을 복제할 방법이 없기 때문이다. 그래서 확장 시스템 콜 `nuriteo_spawn`을 둔다. 의미는 `posix_spawn`과 같다. 자식의 디스크립터 조작 목록, 프로세스 그룹, 시그널 설정을 인자로 받는다.
