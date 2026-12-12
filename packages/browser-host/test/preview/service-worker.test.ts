@@ -9,6 +9,7 @@
 import assert from "node:assert/strict";
 
 import { NET_GRANT, NET_REQUEST } from "../../src/preview/protocol.ts";
+import type { CookieStorage } from "../../src/preview/cookie-jar.ts";
 import { servePreview } from "../../src/preview/service-worker.ts";
 import type { PreviewWorkerScope } from "../../src/preview/service-worker.ts";
 import { check } from "../../../module-loader/test/report.ts";
@@ -16,7 +17,7 @@ import { check } from "../../../module-loader/test/report.ts";
 type FetchEvent = { readonly request: Request; respondWith(response: Promise<Response>): void; waitUntil(promise: Promise<unknown>): void };
 type Client = { postMessage(message: unknown): void };
 
-function fakeScope(matchAll: () => Promise<readonly Client[]>) {
+function fakeScope(matchAll: () => Promise<readonly Client[]>, cookieStorage?: CookieStorage) {
   const listeners = new Map<string, (event: never) => void>();
   const scope: PreviewWorkerScope = {
     location: { href: "http://p4610.preview.localhost:8080/__vk_preview/sw.js" },
@@ -24,7 +25,7 @@ function fakeScope(matchAll: () => Promise<readonly Client[]>) {
     skipWaiting: async () => undefined,
     addEventListener: (type: string, listener: (event: never) => void) => void listeners.set(type, listener)
   };
-  servePreview(scope, { clientScript: "/__vk_preview/client.js", portWaitMs: 200 });
+  servePreview(scope, { clientScript: "/__vk_preview/client.js", portWaitMs: 200, ...(cookieStorage === undefined ? {} : { cookieStorage }) });
   const fetch = (url: string): Promise<Response> => {
     let responded: Promise<Response> | undefined;
     const event: FetchEvent = { request: new Request(url), respondWith: (response) => void (responded = response), waitUntil: () => undefined };
@@ -53,7 +54,7 @@ function kernelPort() {
 const settle = (response: Promise<Response>): Promise<string> =>
   Promise.race([
     response.then(
-      (answer) => `answered ${answer.status}`,
+      async (answer) => (answer.status === 502 && (await answer.clone().text()).includes("lost its connection") ? `answered 502 (${await answer.text()})` : `answered ${answer.status}`),
       (error: unknown) => `rejected: ${String(error)}`
     ),
     new Promise<string>((resolve) => setTimeout(() => resolve("no answer in 2 s"), 2000))
@@ -91,3 +92,30 @@ const settle = (response: Promise<Response>): Promise<string> =>
   for (const port of [first.granted, first.kernel, second.granted, second.kernel]) port.close();
 }
 check("preview service worker: a port granted while it lists its clients, then a second grant, still answer the fetch that waited");
+
+{
+  // The second grant lands after the fetch has its port but before it connects: on a fresh
+  // preview origin the fetch first waits for the cookie jar to load from IndexedDB.
+  const first = kernelPort();
+  const second = kernelPort();
+  const loaded = Promise.withResolvers<void>();
+  const storage: CookieStorage = { load: async () => (await loaded.promise, []), put: async () => undefined, remove: async () => undefined };
+  let duringMatchAll = (): void => undefined;
+  const sw = fakeScope(async () => {
+    duringMatchAll();
+    return [{ postMessage: () => undefined }];
+  }, storage);
+  duringMatchAll = () => sw.grant(first.granted);
+  const fetched = sw.fetch("http://p4610.preview.localhost:8080/");
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  sw.grant(second.granted);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  loaded.resolve();
+  const request = await Promise.race([first.arrived, second.arrived, settle(fetched).then((outcome) => assert.fail(`the fetch connected nowhere: ${outcome}`))]);
+  assert.equal(request.kind, "connect");
+  assert.deepEqual(first.requests, [], "nothing went on the replaced port");
+  second.kernel.postMessage({ kind: "refused", id: request.id, errno: 111 });
+  assert.equal(await settle(fetched), "answered 502", "a fetch that got its port before a second grant connects on the newest one");
+  for (const port of [first.granted, first.kernel, second.granted, second.kernel]) port.close();
+}
+check("preview service worker: a second grant between a fetch's port and its connect does not leave the fetch on the closed port");

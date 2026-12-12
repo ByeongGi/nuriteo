@@ -142,12 +142,17 @@ export function servePreview(scope: PreviewWorkerScope, options: PreviewWorkerOp
   const localOrigin = `http://localhost:${port}`;
   const jar = new CookieJar(options.cookieStorage ?? (typeof indexedDB === "undefined" ? undefined : indexedDbCookies(indexedDB)));
 
+  // One GuestHttp for the worker's life: a fetch holds it across awaits (the cookie jar, a body),
+  // so a grant that lands meanwhile must change where it connects, not strand it on a closed client.
   const take = (granted: MessagePort): void => {
     stats.grants += 1;
-    http?.forget();
     net?.close();
     net = new KernelNetClient(granted);
-    http = new GuestHttp(net);
+    if (http === undefined) http = new GuestHttp(net);
+    else {
+      http.forget();
+      http.use(net);
+    }
     net.onPortEvent((event) => {
       if (!event.listening && event.addr.family !== "unix" && event.addr.port === port) http?.forget(port);
     });

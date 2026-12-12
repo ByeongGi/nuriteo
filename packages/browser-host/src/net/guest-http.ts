@@ -38,7 +38,7 @@ export function guestHost(port: number): string {
  */
 export class GuestHttp {
   readonly stats: GuestHttpStats = { connects: 0, reuses: 0, retries: 0 };
-  readonly #net: KernelNetClient;
+  #net: KernelNetClient;
   readonly #idle = new Map<number, Wire[]>();
 
   constructor(net: KernelNetClient) {
@@ -59,6 +59,14 @@ export class GuestHttp {
     const connection = await this.#net.connect(port);
     this.stats.connects += 1;
     return this.#exchange(port, { connection, reader: new ByteReader(connection.readable) }, request, false);
+  }
+
+  /**
+   * Opens later connections through `net`, for a caller that replaces its kernel net client:
+   * a request already under way connects through the newest one rather than the one it began with.
+   */
+  use(net: KernelNetClient): void {
+    this.#net = net;
   }
 
   /** Drops every kept-alive connection, for a listener that went away. */
