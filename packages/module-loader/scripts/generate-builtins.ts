@@ -4,7 +4,12 @@
  * `Object.keys(module.exports)` (lib/internal/bootstrap/realm.js), so the list is read from a
  * host Node of exactly that version at generation time, never at run time.
  *
+ * Some names depend on the host platform (the `constants` module carries the host's signals and
+ * open flags), and the guest presents itself as Linux, so the host must be Linux. On any other
+ * host, run it in the official Node image:
+ *
  *   node packages/module-loader/scripts/generate-builtins.ts [--check]
+ *   podman run --rm -v "$PWD:/w" -w /w docker.io/library/node:24.17.0 node packages/module-loader/scripts/generate-builtins.ts
  */
 import fs from "node:fs";
 import { builtinModules, createRequire, isBuiltin } from "node:module";
@@ -15,6 +20,12 @@ const SCHEME_ONLY_CANDIDATES = ["sea", "sqlite", "test", "test/reporters"];
 
 if (process.version !== VENDORED_NODE) {
   throw new Error(`run with Node ${VENDORED_NODE}, the version the Node layer vendors; this is ${process.version}`);
+}
+if (process.platform !== "linux") {
+  throw new Error(
+    `run on Linux, the platform the guest presents; this is ${process.platform}. ` +
+      `Try: podman run --rm -v "$PWD:/w" -w /w docker.io/library/node:${VENDORED_NODE.slice(1)} node packages/module-loader/scripts/generate-builtins.ts`,
+  );
 }
 
 const require = createRequire(import.meta.url);
