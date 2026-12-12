@@ -127,6 +127,7 @@ const SCRIPTS: &[(&str, Builder)] = &[
     ("pty_line_discipline", pty::pty_line_discipline),
     ("pty_job_control", pty::pty_job_control),
     ("pty_session_hangup", pty::pty_session_hangup),
+    ("pty_hangup_jobs", pty::pty_hangup_jobs),
     ("inotify_watches", notify::inotify_watches),
     ("inotify_file_events", notify::inotify_file_events),
     (

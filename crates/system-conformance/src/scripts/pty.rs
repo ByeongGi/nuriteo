@@ -545,3 +545,63 @@ pub(super) fn pty_session_hangup(s: &mut Script) {
     on(s, L3, sys::getpid());
     on(s, L0, sys::wait4(Arg::Pid(L3), 0));
 }
+
+/// Who a hangup signals: the session leader at once; when it exits, the group that was in the
+/// foreground at the hangup, and each group it orphans that has a stopped member, each with
+/// SIGHUP and SIGCONT. A running background group is left alone.
+pub(super) fn pty_hangup_jobs(s: &mut Script) {
+    let m = open_master(s);
+    spawn(
+        s,
+        L0,
+        Spawn::new(L1)
+            .setsid()
+            .action(FileAction::Close(m.clone()))
+            .action(FileAction::Open {
+                fd: Arg::Int(0),
+                path: SLAVE.as_bytes().to_vec(),
+                flags: open::O_RDWR,
+                mode: 0,
+            }),
+    );
+    for (job, label) in [L2, L3, L4].into_iter().enumerate() {
+        spawn(s, L1, Spawn::new(label).pgroup(Arg::Int(0)));
+        for signal in [sig::SIGHUP, sig::SIGCONT] {
+            on(
+                s,
+                label,
+                sys::sigaction(signal, Some(Action::record(0)), false),
+            );
+        }
+        if job == 0 {
+            on(
+                s,
+                L1,
+                sys::ioctl(Arg::Int(0), ioctl::TIOCSPGRP, sys::int_ptr(Arg::Pid(label))),
+            );
+        }
+    }
+    on(s, L1, sys::kill(Arg::Pid(L4), sig::SIGSTOP));
+    on(s, L1, sys::wait4(Arg::Pid(L4), wait::WUNTRACED));
+    for signal in [sig::SIGHUP, sig::SIGCONT] {
+        on(
+            s,
+            L1,
+            sys::sigaction(signal, Some(Action::record(0)), false),
+        );
+    }
+    on(s, L0, sys::close(m));
+    on(s, L1, sys::deliveries());
+    on(s, L2, sys::deliveries());
+    on(s, L2, out4(Arg::Int(0), ioctl::TIOCGPGRP));
+    on(s, L1, sys::exit_group(0));
+    on(s, L0, sys::wait4(Arg::Pid(L1), 0));
+    on(s, L2, sys::deliveries());
+    on(s, L3, sys::deliveries());
+    on(s, L4, sys::deliveries());
+    on(s, L4, sys::read(Arg::Int(0), 8));
+    on(s, L3, sys::write(Arg::Int(0), b"x"));
+    for label in [L2, L3, L4] {
+        on(s, label, sys::exit_group(0));
+    }
+}

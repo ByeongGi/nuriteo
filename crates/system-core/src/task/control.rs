@@ -363,13 +363,19 @@ impl Sys<'_> {
     }
 
     /// Linux `tty_vhangup` of a slave whose master closed: the session loses its terminal and
-    /// its leader gets `SIGHUP` and `SIGCONT`.
+    /// its leader gets `SIGHUP` and `SIGCONT`, and remembers the foreground group for its exit.
     fn hangup(&mut self, pty: &Rc<RefCell<Pty>>) {
-        let Some(sid) = pty.borrow().session else {
+        let (Some(sid), foreground) = ({
+            let inner = pty.borrow();
+            (inner.session, inner.pgrp)
+        }) else {
             return;
         };
         self.forget_tty(pty, sid);
         if self.tasks.live(sid).is_some_and(|leader| leader.sid == sid) {
+            if let Some(leader) = self.tasks.get_mut(sid) {
+                leader.tty_old_pgrp = foreground;
+            }
             for signal in [Signal::HUP, Signal::CONT] {
                 let sent = info(signal, sig::SI_KERNEL.cast_signed(), 0, 0);
                 self.send(Target::Process(sid), signal, sent);
@@ -381,13 +387,23 @@ impl Sys<'_> {
     /// `SIGCONT` too unless the leader is exiting; the session loses its terminal. An exiting
     /// leader signals as the kernel; `TIOCNOTTY` signals as the leader, as `kill_pgrp` with
     /// `priv` 0 does.
+    ///
+    /// A leader whose terminal hung up has none left; when it exits, the group that was in the
+    /// foreground at the hangup gets `SIGHUP` and `SIGCONT` from the kernel.
     pub(crate) fn disassociate(&mut self, leader: Pid, exiting: bool) {
-        let Some(process) = self.tasks.get(leader) else {
+        let Some(process) = self.tasks.get_mut(leader) else {
             return;
         };
         let Some(pty) = process.ctty.clone() else {
+            if let Some(pgrp) = process.tty_old_pgrp.take_if(|_| exiting) {
+                for signal in [Signal::HUP, Signal::CONT] {
+                    let sent = info(signal, sig::SI_KERNEL.cast_signed(), 0, 0);
+                    self.send_group_info(pgrp, signal, sent);
+                }
+            }
             return;
         };
+        process.tty_old_pgrp = None;
         let uid = process.cred.uid;
         let sent = |signal: Signal| {
             if exiting {

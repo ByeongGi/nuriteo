@@ -254,6 +254,9 @@ pub(crate) struct Process {
     pub(crate) shared: Pending,
     /// The controlling terminal, shared by the session.
     pub(crate) ctty: Option<Rc<RefCell<Pty>>>,
+    /// A session leader's terminal foreground group when the terminal hung up: Linux
+    /// `tty_old_pgrp`, which gets `SIGHUP` and `SIGCONT` when the leader exits.
+    pub(crate) tty_old_pgrp: Option<Pid>,
     /// CPU time of the threads that ended.
     pub(crate) ended_cpu: Timespec,
     /// CPU time of the children this process waited for, and of theirs: `cutime`.
@@ -348,6 +351,7 @@ impl Tasks {
                 actions: Actions::default(),
                 shared: Pending::default(),
                 ctty: None,
+                tty_old_pgrp: None,
                 ended_cpu: Timespec::default(),
                 children_cpu: Timespec::default(),
             },
@@ -390,6 +394,7 @@ impl Tasks {
             actions: child.actions,
             shared: Pending::default(),
             ctty: from.ctty.clone(),
+            tty_old_pgrp: None,
             ended_cpu: Timespec::default(),
             children_cpu: Timespec::default(),
         };
