@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
-import { BROKEN_WORKER_PROJECT, buildFixture, followTerminal, kernelScreen, openTerminal, privateContext, SCRATCH, screen, seed, STANDINS, STANDINS_PATH, startServer, studioReady, type, until, waitForPrompt } from "./kernel-terminal-harness.ts";
+import { BROKEN_WORKER_PROJECT, buildFixture, followTerminal, kernelScreen, openInStudio, openTerminal, privateContext, SCRATCH, screen, seed, STANDINS, STANDINS_PATH, startServer, studioReady, type, until, waitForPrompt } from "./kernel-terminal-harness.ts";
 
 const VITE_PROJECT = process.env["VK_VITE_PROJECT"] ?? path.join(SCRATCH, "vite-proj");
 const hasVite = fs.existsSync(path.join(VITE_PROJECT, "node_modules/@rolldown/binding-wasm32-wasi/package.json"));
@@ -131,13 +131,7 @@ const raw = (name) => { for (let o = Object.getPrototypeOf(globalThis); o; o = O
     check("guest fetches leave the kernel through the relay: registry.npmjs.org is reached, any other host gets the relay's 403");
   }
 
-  await page.getByRole("navigation", { name: "프로젝트 파일" }).getByRole("button", { name: "notes.txt", exact: true }).click();
-  await page.locator(".monaco-editor .view-lines").waitFor();
-  for (let attempt = 0; !(await page.evaluate(() => document.activeElement?.closest(".monaco-editor") !== null && document.activeElement?.closest(".monaco-editor") !== undefined)); attempt += 1) {
-    assert.ok(attempt < 10, `the editor never took focus: ${await page.evaluate(() => `${document.activeElement?.tagName} ${document.activeElement?.className} ${document.hasFocus()}`)}`);
-    await page.locator(".monaco-editor .view-line").first().click({ force: true });
-    await page.waitForTimeout(100);
-  }
+  await openInStudio(page, "notes.txt");
   await page.keyboard.press("ControlOrMeta+A");
   await page.keyboard.type("second draft from the editor");
   await page.waitForFunction(() => window.__kernelJourney.adapter?.workspace.readText("notes.txt") === "second draft from the editor", undefined, { timeout: 10_000 }).catch(async (error: unknown) => {
