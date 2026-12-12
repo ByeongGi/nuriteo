@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -6,11 +7,24 @@ import { spawnSync } from "node:child_process";
 
 import { CliRegistry, createGuestCli } from "../../../packages/node-runtime/src/index.ts";
 
+// The CLIs come from the registry tarballs the manifests pin, checked against their sha256.
+const tarballDir = process.env["CLI_TARBALL_DIR"] ?? fs.mkdtempSync(path.join(os.tmpdir(), "cli-baseline-tarballs-"));
+for (const name of ["npm", "pnpm"]) {
+  const manifest = JSON.parse(fs.readFileSync(new URL(`../../../compat/manifests/${name}.json`, import.meta.url), "utf8"));
+  const tarball = path.join(tarballDir, `${manifest.name}-${manifest.version}.tgz`);
+  if (!fs.existsSync(tarball)) {
+    const response = await fetch(manifest.source);
+    assert.equal(response.status, 200, `${manifest.source}: HTTP ${response.status}`);
+    fs.writeFileSync(tarball, Buffer.from(await response.arrayBuffer()));
+  }
+  assert.equal(crypto.createHash("sha256").update(fs.readFileSync(tarball)).digest("hex"), manifest.tarballSha256, `${tarball} is not the pinned tarball`);
+}
+
 const tempVendorDir = fs.mkdtempSync(path.join(os.tmpdir(), "cli-baseline-vendor-"));
 const vendor = spawnSync(process.execPath, [
   new URL("../../../tooling/generators/vendor-cli.ts", import.meta.url).pathname,
   "--from-tarballs",
-  "/private/tmp",
+  tarballDir,
   "--out-dir",
   tempVendorDir
 ], {
