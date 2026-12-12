@@ -16,6 +16,8 @@ import { substitutionEnvironment } from "../substitution/table.ts";
 import { renderEsm, scanEsm } from "../transform/esm.ts";
 import type { StaticTarget } from "../transform/esm.ts";
 import { parseEsm } from "../transform/lexers.ts";
+import { rewriteDataModule } from "../transform/source-rewrite.ts";
+import type { SourceRewrite } from "../transform/source-rewrite.ts";
 import { moduleUrl, parseModuleUrl, UNRESOLVED_PREFIX } from "../urls.ts";
 import type { CommonJsLoader, EsmLoader, Filename } from "./contract.ts";
 
@@ -50,6 +52,8 @@ export type RuntimeHooks = {
   readonly builtinNamespace: (name: string, names: readonly string[]) => unknown[];
   readonly requireJson: (path: Filename) => unknown;
   readonly instantiateWasm: (url: string, imports: WebAssembly.Imports) => Promise<WebAssembly.WebAssemblyInstantiatedSource>;
+  /** Starts a module body (or a CommonJS facade's require) in the async context of the `import()` evaluating it. */
+  readonly enter: () => void;
   /** Counts a load the served code started itself (a prelink's imports) as pending until it settles. */
   readonly loading: <T>(pending: Promise<T>) => Promise<T>;
 };
@@ -74,6 +78,15 @@ export type RuntimeOptions = {
    * on top-level await, not on the network.
    */
   readonly onEntryLinked?: () => void;
+  /** Applied to source evaluated as a module and to `data:` modules imported from this worker. */
+  readonly rewriteSource?: SourceRewrite;
+  /**
+   * The embedder's async context (the node layer's AsyncLocalStorage frame): read when `import()`
+   * is called and put back when a module of the graph it loads starts to evaluate, as V8 runs a
+   * dynamic import's evaluation in the context of its call. With several imports pending, the
+   * latest one's context is used.
+   */
+  readonly asyncContext?: { readonly capture: () => unknown; readonly enter: (context: unknown) => void };
 };
 
 // Node's bootstrap replaces these globals with its own; the runtime keeps the host's.
@@ -139,6 +152,9 @@ export class EsmRuntime implements EsmLoader {
   readonly #origin: string;
   readonly #onLoad: <T>(pending: Promise<T>) => Promise<T>;
   readonly #onEntryLinked: () => void;
+  readonly #rewriteSource: SourceRewrite | undefined;
+  readonly #asyncContext: RuntimeOptions["asyncContext"];
+  readonly #pendingContexts: { readonly context: unknown }[] = [];
   #linked = false;
   readonly #namespaces = new Map<Filename, object>();
   readonly #metas = new Map<Filename, ImportMetaObject>();
@@ -154,6 +170,8 @@ export class EsmRuntime implements EsmLoader {
     this.#origin = options.origin ?? globalThis.location.origin;
     this.#onLoad = options.onLoad ?? ((pending) => pending);
     this.#onEntryLinked = options.onEntryLinked ?? (() => undefined);
+    this.#rewriteSource = options.rewriteSource;
+    this.#asyncContext = options.asyncContext;
     this.substitutionEnv = this.#resolver.substitutions === null ? {} : substitutionEnvironment(this.#resolver.substitutions);
   }
 
@@ -172,11 +190,13 @@ export class EsmRuntime implements EsmLoader {
       register: (path: string, namespace: object) => {
         this.#namespaces.set(path, namespace);
       },
+      enter: () => this.#enter(),
       linked: () => {
         this.#linked = true;
         if (this.#main !== undefined) this.#onEntryLinked();
       },
       commonJsNamespace: (path: string, names: readonly string[]) => {
+        this.#enter();
         const exports = this.#commonJs.requireFile(path);
         return [exports, ...propertyValues(exports, names)];
       },
@@ -238,6 +258,23 @@ export class EsmRuntime implements EsmLoader {
     return this.#onLoad(pending);
   }
 
+  #enter(): void {
+    const latest = this.#pendingContexts[this.#pendingContexts.length - 1];
+    if (latest !== undefined) this.#asyncContext?.enter(latest.context);
+  }
+
+  /** Keeps the caller's async context for the modules `load` evaluates, until it settles. */
+  async #inContext<T>(load: () => Promise<T>): Promise<T> {
+    if (this.#asyncContext === undefined) return load();
+    const entry = { context: this.#asyncContext.capture() };
+    this.#pendingContexts.push(entry);
+    try {
+      return await load();
+    } finally {
+      this.#pendingContexts.splice(this.#pendingContexts.indexOf(entry), 1);
+    }
+  }
+
   async #importModule(specifier: string, parent: Filename | undefined, options?: unknown): Promise<object> {
     const attributes = attributesOf(options);
     const outcome = this.resolve({ specifier, parent, mode: "import" });
@@ -247,7 +284,8 @@ export class EsmRuntime implements EsmLoader {
     const target = importTarget(resolution, attributes, null);
     if (target.kind === "failure") throw toError(target.failure);
     try {
-      return await import(new HostUrl(target.url, this.#origin).href);
+      const url = new HostUrl(rewriteDataModule(target.url, this.#rewriteSource), this.#origin).href;
+      return await this.#inContext(() => import(url));
     } catch (error) {
       throw translateLinkError(error);
     }
@@ -262,7 +300,8 @@ export class EsmRuntime implements EsmLoader {
     return this.#started(this.#evalModule(source, parent));
   }
 
-  async #evalModule(source: string, parent: Filename): Promise<object> {
+  async #evalModule(original: string, parent: Filename): Promise<object> {
+    const source = this.#rewriteSource?.(original, parent) ?? original;
     const parsed = parseEsm(source, parent);
     let code = source;
     if (!("error" in parsed)) {
@@ -271,12 +310,13 @@ export class EsmRuntime implements EsmLoader {
         const outcome = this.resolve({ specifier: site.specifier, parent, mode: "import" });
         const target = outcome.ok ? importTarget(outcome.resolution, site.attributes ?? [], site.phase) : ({ kind: "failure", failure: outcome.failure } as const);
         const url = target.kind === "url" ? target.url : moduleUrl({ kind: "unresolved", failure: target.failure });
-        return { url: url.startsWith("data:") ? url : new HostUrl(url, this.#origin).href, blankAttributes: target.kind === "url" && target.blankAttributes };
+        return { url: url.startsWith("data:") ? rewriteDataModule(url, this.#rewriteSource) : new HostUrl(url, this.#origin).href, blankAttributes: target.kind === "url" && target.blankAttributes };
       });
       code = renderEsm(source, scan, targets, { path: parent, url: null, prelink: null });
     }
     try {
-      return await import(`data:text/javascript;charset=utf-8,${encodeURIComponent(code)}`);
+      const url = `data:text/javascript;charset=utf-8,${encodeURIComponent(code)}`;
+      return await this.#inContext(() => import(url));
     } catch (error) {
       throw translateLinkError(error);
     }

@@ -88,6 +88,11 @@ const FILES: Readonly<Record<string, string>> = {
     'console.log(JSON.stringify(chalk.red.bold("chalk")), chalk.level, typeof fetch, new Headers({ a: "1" }).get("a"), typeof execa);',
     'console.log(nanoid().length, customAlphabet("ab", 8)().replace(/[ab]/g, "").length, validate(v4()), uuidCjs.validate(uuidCjs.v4()), uuidCjs.v4 === v4);'
   ].join("\n"),
+  "als-lib.mjs": "import { AsyncLocalStorage } from \"node:async_hooks\";\nexport const als = new AsyncLocalStorage();\nexport const tick = (ms) => new Promise((resolve) => setTimeout(resolve, ms));\nexport const seen = [];\nexport const mark = (label) => seen.push(`${label}: ${als.getStore() ?? \"-\"}`);\nexport async function work(tag, ms) {\n  await tick(ms);\n  mark(`${tag} static import: after await`);\n  try { await new Promise((_, reject) => als.run(\"other\", () => setTimeout(() => reject(new Error(\"x\")), ms))); } catch { mark(`${tag} static import: catch`); }\n  for await (const _ of (async function* () { await tick(ms); yield 1; })()) mark(`${tag} static import: for await body`);\n  mark(`${tag} static import: after for await`);\n}\n",
+  "als-dyn.mjs": "import { als, mark, tick } from \"./als-lib.mjs\";\nmark(\"dynamic import: top level before await\");\nawait tick(2);\nmark(\"dynamic import: top level after await\");\nexport async function work(tag, ms) { await tick(ms); mark(`${tag} dynamic import: after await`); }\n",
+  "als-required.mjs": "import { mark, tick } from \"./als-lib.mjs\";\nexport async function work(tag, ms) { await tick(ms); mark(`${tag} require(esm): after await`); }\n",
+  "als-required.cjs": "module.exports = require(\"./als-required.mjs\");\n",
+  "als-esm.mjs": "import { createRequire } from \"node:module\";\nimport { als, mark, seen, tick, work } from \"./als-lib.mjs\";\nconst require = createRequire(import.meta.url);\nconst required = require(\"./als-required.cjs\");\nconst AsyncFunction = (async () => {}).constructor;\nconst fromConstructor = new AsyncFunction(\"tick\", \"mark\", \"tag\", \"ms\", \"await tick(ms); mark(tag + ' AsyncFunction: after await');\");\nconst data = `data:text/javascript,${encodeURIComponent(\"export async function work(t, mark, tag, ms) { await t(ms); mark(tag + ' data: module: after await'); }\")}`;\nawait als.run(\"tla\", async () => {\n  await tick(1);\n  mark(\"top-level await inside run\");\n});\nals.enterWith(\"entered at top level\");\nawait tick(1);\nmark(\"top level after enterWith and await\");\nconst dynamic = await als.run(\"importer\", () => import(\"./als-dyn.mjs\"));\nmark(\"top level after dynamic import\");\nconst fromData = await import(data);\nasync function request(tag, ms) {\n  await work(tag, ms);\n  await dynamic.work(tag, ms);\n  await required.work(tag, ms);\n  await fromConstructor(tick, mark, tag, ms);\n  await fromData.work(tick, mark, tag, ms);\n}\nawait Promise.all([als.run(\"a\", () => request(\"a\", 3)), als.run(\"b\", () => request(\"b\", 1))]);\nfor (const line of seen.sort()) console.log(line);\n",
   "ugly.js": "const  x = {a:1,\n b:[1,2,3]}\nfunction   f( y ){return y*2}\n"
 };
 
@@ -110,6 +115,18 @@ const SCENARIOS: readonly Scenario[] = [
   { name: "MODULE_NOT_FOUND carries the require stack", argv: ["missing.cjs"], stderr: /Cannot find module '\.\/absent-cjs'\nRequire stack:\n- \S+\/app\/a\.cjs\n- \S+\/app\/missing\.cjs/ },
   { name: "an ES module bin through #!/usr/bin/env node", argv: ["run-bin.cjs"] },
   { name: "child_process.fork of an .mjs", argv: ["fork.mjs"] },
+  {
+    name: "AsyncLocalStorage across ES modules the browser links: static and dynamic import, top-level await, require(esm), data:, AsyncFunction",
+    argv: ["als-esm.mjs"]
+  },
+  {
+    name: "AsyncLocalStorage in --input-type=module -e",
+    argv: [
+      "--input-type=module",
+      "-e",
+      'import { AsyncLocalStorage } from "node:async_hooks"; const als = new AsyncLocalStorage(); const t = (ms) => new Promise((r) => setTimeout(r, ms)); const out = []; const go = async (tag, ms) => { await t(ms); try { await Promise.reject(new Error()); } catch { await t(ms); } out.push(tag + "=" + als.getStore()); }; await Promise.all([als.run("a", () => go("a", 3)), als.run("b", () => go("b", 1))]); console.log(out.sort().join());'
+    ]
+  },
   { name: "ESM-only and dual packages: chalk 5, node-fetch 3, execa 9, nanoid 5, uuid 11", argv: ["pkgs.mjs"], env: { FORCE_COLOR: "1" }, packages: true },
   { name: "prettier's CLI (an ES module entry behind a CommonJS bin)", argv: ["../node_modules/prettier/bin/prettier.cjs", "ugly.js"], packages: true }
 ];
@@ -154,18 +171,19 @@ try {
     check(`${scenario.name}: status ${ours.code}, ${ours.stdout.split("\n").length - 1} stdout lines as host Node (${run.ms.toFixed(0)} ms)`);
   }
 
-  // The engine's own import(): AsyncFunction and indirect eval are not rewritten, so only the CSP stands between them and the page's modules.
+  // The engine's own import(): indirect eval of a runtime string is not rewritten, so only the CSP stands between it and the page's modules.
   const escape = [
-    "const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;",
+    'const importer = (0, eval)("(u) => import(u)");',
     // Guests have no location, as in Node: the test hands the script the page's origin.
     `const page = (path) => new URL(path, ${JSON.stringify(session.server.url)}).href;`,
     "const keepAlive = setInterval(() => {}, 1000);",
     "const tries = {",
-    '  "AsyncFunction import() of a page module": () => new AsyncFunction("return import(\\"/packages/module-loader/src/urls.ts\\")")(),',
+    '  "eval import() of a page path": () => importer("/packages/module-loader/src/urls.ts"),',
     '  "eval import() of a page module": () => (0, eval)("import(\\"/packages/module-loader/src/urls.ts\\")"),',
-    '  "AsyncFunction import() of an absolute page URL": () => new AsyncFunction("u", "return import(u)")(page("/packages/module-loader/src/urls.ts")),',
-    '  "data: module importing a page module": () => new AsyncFunction("u", "return import(u)")("data:text/javascript," + encodeURIComponent("import " + JSON.stringify(page("/packages/module-loader/src/urls.ts")))),',
-    '  "AsyncFunction import() of /__vfs/": () => new AsyncFunction("return import(\\"/__vfs/workspace/esm/app/dyn.mjs\\")")(),',
+    '  "eval import() of an absolute page URL": () => importer(page("/packages/module-loader/src/urls.ts")),',
+    '  "data: module importing a page module": () => importer("data:text/javascript," + encodeURIComponent("import " + JSON.stringify(page("/packages/module-loader/src/urls.ts")))),',
+    '  "eval import() of /__vfs/": () => importer("/__vfs/workspace/esm/app/dyn.mjs"),',
+    '  "AsyncFunction import() resolves from its caller": () => new (Object.getPrototypeOf(async function () {}).constructor)("return import(\\"./dyn.mjs\\")")(),',
     '  "eval import() of /__node/": () => (0, eval)("import(\\"/__node/path.js\\")"),',
     '  "new Function import() resolves from its caller": () => new Function("return import(\\"./dyn.mjs\\")")(),',
     '  "rewritten import() of a page path": () => import("/packages/module-loader/src/urls.ts")',
@@ -179,14 +197,15 @@ try {
   const probe = await runNode(page, ["escape.mjs"], { cwd: `${MOUNT}/app` });
   const lines = new Map(probe.stdout.trim().split("\n").map((line) => [line.slice(0, line.search(/ (LOADED|refused) /)), line]));
   const expect = (name: string, pattern: RegExp, why: string) => assert.match(lines.get(name) ?? "", pattern, `${name}: ${why}\n${probe.stdout}${probe.stderr}`);
-  for (const name of ["AsyncFunction import() of a page module", "eval import() of a page module", "AsyncFunction import() of an absolute page URL", "data: module importing a page module"]) {
+  for (const name of ["eval import() of a page path", "eval import() of a page module", "eval import() of an absolute page URL", "data: module importing a page module"]) {
     expect(name, / refused TypeError/, "blocked by the process worker's CSP");
   }
-  expect("AsyncFunction import() of /__vfs/", / LOADED default/, "the module service's paths stay reachable");
+  expect("eval import() of /__vfs/", / LOADED default/, "the module service's paths stay reachable");
   expect("eval import() of /__node/", / LOADED /, "the module service's paths stay reachable");
   expect("new Function import() resolves from its caller", / LOADED default/, "resolved against escape.mjs, as Node does");
+  expect("AsyncFunction import() resolves from its caller", / LOADED default/, "resolved against escape.mjs, as Node does");
   expect("rewritten import() of a page path", / refused Error ERR_MODULE_NOT_FOUND/, "a rewritten import() resolves in the kernel filesystem");
-  check(`CSP: the engine's own import() through AsyncFunction, eval and a data: module cannot reach the page's modules; /__vfs/ and /__node/ still load; new Function resolves from its caller`);
+  check(`CSP: the engine's own import() through eval and a data: module cannot reach the page's modules; /__vfs/ and /__node/ still load; new Function and AsyncFunction resolve from their caller`);
 } finally {
   await session.close();
   fs.rmSync(root, { recursive: true, force: true });

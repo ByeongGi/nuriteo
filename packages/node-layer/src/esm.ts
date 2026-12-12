@@ -7,7 +7,7 @@ import type { Filename } from "../../module-loader/src/runtime/contract.ts";
 import { syncKernelFs } from "../../module-loader/src/kernel-fs.ts";
 import { parseEsm } from "../../module-loader/src/transform/lexers.ts";
 
-import { libAwaitRewriter } from "./async-context.ts";
+import { asyncContextFrame, libAwaitRewriter } from "./async-context.ts";
 import { guestAwaitStore } from "./await-store.ts";
 import { RequireEsm } from "./require-esm.ts";
 import type { RequireEsmHost } from "./require-esm.ts";
@@ -70,25 +70,37 @@ function callerFile(stack: string | undefined): Filename | undefined {
  * `new Function(..., "import(x)")`: in Node the engine resolves that `import()` against the
  * calling script; in a worker, against the worker's URL. prettier's CLI loads its ES module
  * entry this way. The body is compiled inside a function that binds the hook to the caller's
- * file; `this`, `arguments`, the name and the parameters stay the engine's own.
+ * file; `this`, `arguments`, the name and the parameters stay the engine's own. The same goes for
+ * the AsyncFunction and AsyncGeneratorFunction constructors, whose bodies also get the await rewrite.
  */
 function installFunctionImports(dynamicImport: (parent: Filename | undefined) => DynamicImport, awaits: (source: string) => string | null): void {
   const NativeFunction = Function;
-  const compile = (args: readonly unknown[], caller: Filename | undefined): unknown => {
-    const original = args.length === 0 ? "" : String(args[args.length - 1]);
-    const body = awaits(original) ?? original;
-    const rewritten = rewriteDynamicImports(body, caller ?? "[function]");
-    if (rewritten === null) return Reflect.construct(NativeFunction, body === original ? args : [...args.slice(0, -1), body]);
-    const parameters = args.slice(0, -1).map(String).join(",");
-    const outer = Reflect.construct(NativeFunction, [DYNAMIC_IMPORT_HOOK, `return function anonymous(${parameters}\n) {\n${rewritten}\n}`]) as (hook: DynamicImport) => unknown;
-    return outer(dynamicImport(caller));
+  const wrapConstructor = (Native: FunctionConstructor, keyword: string, assign: (wrapped: FunctionConstructor) => void): void => {
+    const compile = (args: readonly unknown[], caller: Filename | undefined): unknown => {
+      const original = args.length === 0 ? "" : String(args[args.length - 1]);
+      const parameters = args.slice(0, -1).map(String).join(",");
+      // An async body's awaits parse only inside its function; a plain body parses as a script.
+      const whole = `(${keyword} anonymous(${parameters}\n) {\n${original}\n})`;
+      const withFrames = keyword === "function" ? awaits(original) : awaits(whole);
+      const source = withFrames ?? (keyword === "function" ? original : whole);
+      const rewritten = rewriteDynamicImports(source, caller ?? "[function]");
+      if (rewritten === null && withFrames === null) return Reflect.construct(Native, args);
+      if (rewritten === null && keyword === "function") return Reflect.construct(Native, [...args.slice(0, -1), source]);
+      const code = rewritten ?? source;
+      const outer = Reflect.construct(NativeFunction, [DYNAMIC_IMPORT_HOOK, keyword === "function" ? `return ${keyword} anonymous(${parameters}\n) {\n${code}\n}` : `return ${code}`]) as (hook: DynamicImport) => unknown;
+      return outer(dynamicImport(caller));
+    };
+    const Wrapped = new Proxy(Native, {
+      apply: (_target, _this, args: unknown[]) => compile(args, callerFile(new Error().stack)),
+      construct: (_target, args: unknown[]) => compile(args, callerFile(new Error().stack)) as object
+    });
+    assign(Wrapped);
+    Object.defineProperty(Native.prototype, "constructor", { value: Wrapped, configurable: true, writable: true });
   };
-  const Wrapped = new Proxy(NativeFunction, {
-    apply: (_target, _this, args: unknown[]) => compile(args, callerFile(new Error().stack)),
-    construct: (_target, args: unknown[]) => compile(args, callerFile(new Error().stack)) as object
-  });
-  Object.defineProperty(globalThis, "Function", { value: Wrapped, configurable: true, writable: true });
-  Object.defineProperty(NativeFunction.prototype, "constructor", { value: Wrapped, configurable: true, writable: true });
+  wrapConstructor(NativeFunction, "function", (wrapped) => Object.defineProperty(globalThis, "Function", { value: wrapped, configurable: true, writable: true }));
+  // Reachable only through a function's prototype chain, as in the engine.
+  wrapConstructor(Object.getPrototypeOf(async function () {}).constructor as FunctionConstructor, "async function", () => undefined);
+  wrapConstructor(Object.getPrototypeOf(async function* () {}).constructor as FunctionConstructor, "async function*", () => undefined);
 }
 
 /** The origin module URLs are fetched from: the worker's own in a browser; a placeholder a Node worker's hooks map back. */
@@ -152,8 +164,11 @@ export function installEsm(rt: Runtime): NodeEsm {
     );
   };
 
+  const moduleAwaits = libAwaitRewriter((id) => requireBuiltin(rt, id), "module", guestAwaitStore(rt.kernel.sys));
   const loader = new EsmRuntime({
     onLoad,
+    rewriteSource: (source) => moduleAwaits(source),
+    asyncContext: { capture: asyncContextFrame.get, enter: asyncContextFrame.set },
     // Linked means fetched: from here the entry waits only on itself, as Node's would.
     onEntryLinked: () => {
       if (entry === undefined || entry.linked) return;

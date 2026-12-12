@@ -15,6 +15,8 @@ import type { ResolutionFailure } from "../resolver/errors.ts";
 import type { FsChange, Resolver, ResolveOutcome } from "../resolver/resolver.ts";
 import { renderEsm, scanEsm } from "../transform/esm.ts";
 import type { EsmScan, StaticSite, StaticTarget } from "../transform/esm.ts";
+import { rewriteDataModule } from "../transform/source-rewrite.ts";
+import type { SourceRewrite } from "../transform/source-rewrite.ts";
 import { builtinFacade, commonJsFacade, jsonFacade, prelinkModule, unresolvedModule, wasmFacade } from "../transform/facades.ts";
 import { initLexers, parseCjs, parseEsm } from "../transform/lexers.ts";
 import { readWasmInterface } from "../transform/wasm.ts";
@@ -89,6 +91,8 @@ const RAW_TYPES: Readonly<Record<string, string>> = { ".wasm": "application/wasm
 export type ModuleHostOptions = {
   readonly files: AsyncFileStore;
   readonly resolver: Resolver;
+  /** Applied to each ES module's source (and `data:` module a static import names) before it is served. */
+  readonly rewriteSource?: SourceRewrite;
 };
 
 export class ModuleHost {
@@ -97,6 +101,7 @@ export class ModuleHost {
   readonly served = new Map<string, number>();
   readonly #files: AsyncFileStore;
   readonly #resolver: Resolver;
+  readonly #rewriteSource: SourceRewrite | undefined;
   readonly #cache = new Map<string, CacheEntry>();
   readonly #requireScans = new Map<string, RequireScan>();
   readonly #ready = initLexers();
@@ -104,6 +109,7 @@ export class ModuleHost {
   constructor(options: ModuleHostOptions) {
     this.#files = options.files;
     this.#resolver = options.resolver;
+    this.#rewriteSource = options.rewriteSource;
   }
 
   /** Forwards a filesystem change to the resolver; cached outputs revalidate by identity on their own. */
@@ -275,7 +281,9 @@ export class ModuleHost {
     }
   }
 
-  async #esm(path: string, search: string, source: string): Promise<ModuleResponse> {
+  async #esm(path: string, search: string, original: string): Promise<ModuleResponse> {
+    // Rewritten first, so the lexer's offsets below are the rewritten source's.
+    const source = this.#rewriteSource?.(original, path) ?? original;
     const parsed = parseEsm(source, path);
     // A source the lexer rejects goes to the engine unchanged, so the SyntaxError is the engine's own.
     if ("error" in parsed) return javascript(`${source}\n//# sourceURL=${pathToFileUrl(path).href}`);
@@ -290,7 +298,7 @@ export class ModuleHost {
     const outcome = await this.#resolve(site.specifier, parent, "import");
     if (!outcome.ok) return link({ kind: "unresolved", failure: outcome.failure });
     const target = importTarget(outcome.resolution, site.attributes ?? [], site.phase);
-    return target.kind === "url" ? { url: target.url, blankAttributes: target.blankAttributes } : link({ kind: "unresolved", failure: target.failure });
+    return target.kind === "url" ? { url: rewriteDataModule(target.url, this.#rewriteSource), blankAttributes: target.blankAttributes } : link({ kind: "unresolved", failure: target.failure });
   }
 
   /**

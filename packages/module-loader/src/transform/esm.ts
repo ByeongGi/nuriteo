@@ -9,7 +9,8 @@
  *  5. `import(` becomes `__vkd_(` (same width), resolved at call time as Node does;
  *  6. `import.meta` becomes `__vk_meta()` (same width), a per-file object with `url`,
  *     `filename`, `dirname`, `resolve` and `main`;
- *  7. a leading `#!` becomes `//`;
+ *  7. a leading `#!` becomes `//`, and the first line starts with `__vk_rt.enter();`, which puts
+ *     back the async context of the `import()` that is evaluating the module (runtime.ts);
  *  8. after the last line, hoisted helper functions, a self import that registers the
  *     namespace for `require(esm)` (keeping the request's query so it is the same instance),
  *     and `//# sourceURL=file://...`.
@@ -102,7 +103,7 @@ export function renderEsm(source: string, scan: EsmScan, targets: readonly Stati
   for (const meta of scan.metas) edits.push({ start: meta.start, end: meta.end, text: padded(META_HOOK, source.slice(meta.start, meta.end)) });
   if (source.startsWith("#!")) edits.push({ start: 0, end: 2, text: "//" });
   edits.sort((a, b) => a.start - b.start);
-  const parts: string[] = [];
+  const parts: string[] = ["__vk_rt.enter();"];
   let at = 0;
   for (const edit of edits) {
     parts.push(source.slice(at, edit.start), edit.text);

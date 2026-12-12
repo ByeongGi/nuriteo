@@ -6,6 +6,7 @@
  */
 import { AsyncClient, attachChannel } from "../../../protocol/src/kernel-channel/index.ts";
 import { asyncSys } from "../../../protocol/src/sys/index.ts";
+import { moduleAwaitRewrite } from "../../../node-layer/src/module-awaits.ts";
 import { asyncKernelFs } from "../kernel-fs.ts";
 import { Resolver } from "../resolver/resolver.ts";
 import { servePort } from "./bridge.ts";
@@ -19,7 +20,8 @@ addEventListener("message", (event: MessageEvent<unknown>) => {
   if (command === null) return;
   switch (command.kind) {
     case "init":
-      host ??= new ModuleHost({ files: asyncKernelFs(asyncSys(new AsyncClient(attachChannel(command.endpoint)))), resolver: new Resolver() });
+      // The guests it serves are Node processes, whose ES modules carry the node layer's await rewrite.
+      host ??= new ModuleHost({ files: asyncKernelFs(asyncSys(new AsyncClient(attachChannel(command.endpoint)))), resolver: new Resolver(), rewriteSource: moduleAwaitRewrite() });
       return;
     case "port": {
       const port = event.ports[0];

@@ -65,7 +65,9 @@ async function serve(file: string, search = ""): Promise<string> {
 
 {
   const original = files["main.js"] ?? "";
-  const served = await serve("main.js", "?t=2");
+  const entered = await serve("main.js", "?t=2");
+  assert.ok(entered.startsWith("__vk_rt.enter();"), "the body starts in the async context of the import() evaluating it");
+  const served = entered.slice("__vk_rt.enter();".length);
   const lines = served.split("\n");
   const drift = measureDrift(original, served);
   assert.equal(drift.lineShift, 0, "no line added before the original's last line");
@@ -83,7 +85,7 @@ async function serve(file: string, search = ""): Promise<string> {
   }
   assert.match(lines[13] ?? "", /^;function __vkd_\(s,o\)\{.*\}function __vk_meta\(\)\{.*\}import"\/__vk_prelink\/linked\.js";import\*as __vk_self from"\/__vfs\/.*\/main\.js\?t=2";__vk_rt\.register\(/, "the linked marker, then a self import that keeps the query");
   assert.equal(lines[14], `//# sourceURL=file://${root}/main.js`);
-  check(`ESM transform: line count kept, width changed only on ${drift.widthChangedLines} static import lines (max shift ${drift.maxColumnShift}), shebang, hooks, JSON and error targets`);
+  check(`ESM transform: line count kept, width changed only by the line-1 prefix and on ${drift.widthChangedLines} static import lines (max shift ${drift.maxColumnShift}), shebang, hooks, JSON and error targets`);
 }
 
 {
