@@ -7,8 +7,10 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
+import os from "node:os";
 import path from "node:path";
 
 import { chromium } from "@playwright/test";
@@ -24,7 +26,8 @@ import "./kernel-terminal-harness-globals.ts";
 
 const webRoot = path.resolve(import.meta.dirname, "../..");
 const publicRoot = path.join(webRoot, "public");
-export const SCRATCH = process.env["VK_PRODUCT_SCRATCH"] ?? "/private/tmp/claude-501/s/683499648818/scratchpad/vk-product";
+/** Build output and browser profiles; one directory per checkout, so two checkouts never share one. */
+export const SCRATCH = process.env["VK_PRODUCT_SCRATCH"] ?? path.join(os.tmpdir(), `nuriteo-web-kernel-${createHash("sha256").update(webRoot).digest("hex").slice(0, 12)}`);
 
 const CHROME = process.env["NURITEO_CHROME_PATH"] ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 
