@@ -38,7 +38,9 @@ function literalFixtures(source: string): string[] {
     const file = `test/fixtures/${match[1]}`;
     return path.posix.extname(file) === "" ? `${file}.js` : file;
   });
-  return [...paths, ...keys, ...modules];
+  // Tests that run another test of the slice's directory as a module (test-tls-client-reject-12.js).
+  const siblings = [...source.matchAll(/require\(['"]\.\/(test-[^'"]+\.js)['"]\)/g)].map((match) => `test/parallel/${match[1]}`);
+  return [...paths, ...keys, ...modules, ...siblings];
 }
 
 /** An even stride over the sorted area files, so the sample spans each area instead of its alphabetical head. */
@@ -54,6 +56,13 @@ function select(parallelDir: string): void {
   for (const name of tests) {
     const source = fs.readFileSync(path.join(parallelDir, name), "utf8");
     if (prefilter(source, areaOf(name)) === undefined) literalFixtures(source).forEach((file) => fixtures.add(file));
+  }
+  // `require(fixtures.path('tls-connect'))` names a module by its path without `.js`.
+  const root = path.resolve(parallelDir, "../..");
+  for (const file of [...fixtures]) {
+    if (fs.existsSync(path.join(root, file)) || !fs.existsSync(path.join(root, `${file}.js`))) continue;
+    fixtures.delete(file);
+    fixtures.add(`${file}.js`);
   }
   console.log(JSON.stringify({ tests, fixtures: [...fixtures].sort() }, null, 2));
 }
