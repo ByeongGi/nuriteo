@@ -17,6 +17,7 @@ import { signMembers } from "./crypto-sign.ts";
 import { codedError } from "./errors.ts";
 import { OpenSSL } from "./openssl.ts";
 import { tlsCryptoMembers } from "./tls-wrap.ts";
+import { x509Members } from "./crypto-x509.ts";
 import { secretKeyMembers } from "./webcrypto.ts";
 import { resourceFor } from "./async-wrap.ts";
 
@@ -349,6 +350,7 @@ export function cryptoBinding(rt: Runtime, native: Native): BindingObject {
     secretOf: secretOfKey
   });
   const signs = signMembers(rt, openssl, keys, { bufferBytes, inputBytes, toBuffer });
+  const x509 = x509Members(openssl, keys, { bufferBytes, toBuffer });
   /** crypto_spkac.cc: an empty input gives "", as does a challenge or key that cannot be read. */
   const spkacMembers = (): Record<string, unknown> => {
     const spkac = (which: number, input: unknown): Uint8Array | number | undefined => {
@@ -382,6 +384,7 @@ export function cryptoBinding(rt: Runtime, native: Native): BindingObject {
     ...keys.members,
     ...secretKeys,
     ...signs,
+    ...x509.members,
     Hash,
     Hmac,
     RandomBytesJob,

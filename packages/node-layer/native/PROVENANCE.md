@@ -2,8 +2,8 @@
 
 Built by `node packages/node-layer/scripts/build-native.ts`; `--check` rebuilds it and fails if the bytes differ.
 
-- sha256: 4414c667cd6765d9173ccba90519d7b5a122379b363aa1c744f335454e44a3a3
-- Size: 3629826 bytes
+- sha256: 590baadd4b39727eaa3dda13aa094831dac6d04e469857ddec969ef1e28d8f87
+- Size: 3768629 bytes
 - Toolchain: Zig 0.16.0 (`zig build-exe -target wasm32-wasi -O ReleaseFast -fstrip`, wasi-libc as Zig bundles it)
 - C sources: 76 files from https://nodejs.org/dist/v24.17.0/node-v24.17.0.tar.gz (sha256 66a10e05fa7875ff1d7d669de405ea6ce8725f2352bd07550f520dea2f880825), unmodified:
   deps/zlib (Chromium's zlib 1.3.1 fork, the CPU_NO_SIMD file set of zlib.gyp), deps/brotli (the brotli_sources of brotli.gyp),
@@ -11,16 +11,17 @@ Built by `node packages/node-layer/scripts/build-native.ts`; `--check` rebuilds 
   compiled with -DCPU_NO_SIMD -DHAVE_HIDDEN -DXXH_NAMESPACE=ZSTD_ -DZSTD_DISABLE_ASM.
 - nghttp2 1.69.0: the 26 nghttp2_sources of deps/nghttp2/nghttp2.gyp from the same tarball, unmodified, with its
   lib/includes/config.h, compiled with -D_U_= -DBUILDING_NGHTTP2 -DNGHTTP2_STATICLIB -DHAVE_CONFIG_H.
-- OpenSSL 3.5.7: 1003 libcrypto files from the same tarball's deps/openssl, unmodified, as the
-  deps/openssl/config/archs/linux-elf/no-asm openssl.gypi lists them without libssl (two record-padding files of libssl stay, which
-  the default provider calls) and without the thread pool, compiled with -DNDEBUG -DOPENSSL_USE_NODELETE -DL_ENDIAN -DOPENSSL_BUILDING_OPENSSL -DOPENSSL_PIC -DOPENSSL_NO_ASM -DOPENSSL_NO_HW -DOPENSSL_API_COMPAT=0x10100001L -DSTATIC_LEGACY -DOPENSSLDIR="/etc/ssl" -DENGINESDIR="/dev/null" -DMODULESDIR="/dev/null" -DOPENSSL_AES_CONST_TIME.
-  Its configuration.h is that directory's without OPENSSL_THREADS and with OPENSSL_NO_SECURE_MEMORY, OPENSSL_NO_SOCK, OPENSSL_NO_DGRAM, OPENSSL_NO_UI_CONSOLE, OPENSSL_NO_THREAD_POOL, OPENSSL_NO_DEFAULT_THREAD_POOL defined,
+- OpenSSL 3.5.7: 1054 libssl and libcrypto files from the same tarball's deps/openssl, unmodified, as the
+  deps/openssl/config/archs/linux-elf/no-asm openssl.gypi lists them without the thread pool and QUIC, compiled with
+  -DNDEBUG -DOPENSSL_USE_NODELETE -DL_ENDIAN -DOPENSSL_BUILDING_OPENSSL -DOPENSSL_PIC -DOPENSSL_NO_ASM -DOPENSSL_NO_HW -DOPENSSL_API_COMPAT=0x10100001L -DSTATIC_LEGACY -DOPENSSLDIR="/etc/ssl" -DENGINESDIR="/dev/null" -DMODULESDIR="/dev/null" -DOPENSSL_AES_CONST_TIME.
+  Its configuration.h is that directory's without OPENSSL_THREADS and with OPENSSL_NO_SECURE_MEMORY, OPENSSL_NO_SOCK, OPENSSL_NO_DGRAM, OPENSSL_NO_TFO, OPENSSL_NO_DTLS, OPENSSL_NO_DTLS1, OPENSSL_NO_DTLS1_2, OPENSSL_NO_QUIC, OPENSSL_NO_QLOG, OPENSSL_NO_SCTP, OPENSSL_NO_UI_CONSOLE, OPENSSL_NO_THREAD_POOL, OPENSSL_NO_DEFAULT_THREAD_POOL defined,
   and its dso_conf.h selects DSO_NONE;
   both are written by the build. deps/ncrypto/ncrypto.cc (Node's OpenSSL wrapper) is compiled unmodified as C++20.
+  src/node_root_certs.h (Node's bundled root store, Mozilla's list) is compiled in from the same tarball, unmodified.
 - Glue: `compression.c` (the compression contexts of Node's src/node_zlib.cc in C), `http_parser.c` (the parser state of
   src/node_http_parser.cc in C), `http2.c` (the nghttp2 callbacks and submissions of src/node_http2.cc in C),
-  `crypto.zig` (hashes from the Zig standard library), and `openssl.cc` (the parts of Node's src/crypto/*.cc below V8,
-  over ncrypto and OpenSSL).
+  `crypto.zig` (hashes from the Zig standard library), and `openssl.cc`, `x509.cc`
+  (the parts of Node's src/crypto/*.cc below V8, over ncrypto and OpenSSL; `glue.h` is what they share).
 - Build paths are mapped to `.` (`-ffile-prefix-map`), so OpenSSL's error records name files relative to the tarball.
 
 Licenses: zlib (zlib license), brotli (MIT), zstd (BSD-3-Clause), llhttp (MIT, deps/llhttp/LICENSE-MIT), nghttp2 (MIT,

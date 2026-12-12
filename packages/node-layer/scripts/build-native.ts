@@ -45,10 +45,18 @@ const OPENSSL_DEFINES = [
 ];
 /**
  * The linux-elf configuration.h with what wasm32-wasi lacks switched off, as `Configure no-threads
- * no-secure-memory no-sock no-dgram no-ui-console` would: a guest process is one thread, and
- * OpenSSL's pthread RCU spins forever over wasi-libc's single-threaded pthread stubs.
+ * no-secure-memory no-sock no-ui-console` would: a guest process is one thread, and OpenSSL's
+ * pthread RCU spins forever over wasi-libc's single-threaded pthread stubs. no-sock takes dgram and
+ * TCP Fast Open with it, and dgram takes DTLS, QUIC (with qlog), and SCTP (Configure's @disable_cascades).
  */
-const OPENSSL_DISABLED = ["OPENSSL_NO_SECURE_MEMORY", "OPENSSL_NO_SOCK", "OPENSSL_NO_DGRAM", "OPENSSL_NO_UI_CONSOLE", "OPENSSL_NO_THREAD_POOL", "OPENSSL_NO_DEFAULT_THREAD_POOL"];
+const OPENSSL_DISABLED = [
+  "OPENSSL_NO_SECURE_MEMORY", "OPENSSL_NO_SOCK", "OPENSSL_NO_DGRAM", "OPENSSL_NO_TFO", "OPENSSL_NO_DTLS", "OPENSSL_NO_DTLS1",
+  "OPENSSL_NO_DTLS1_2", "OPENSSL_NO_QUIC", "OPENSSL_NO_QLOG", "OPENSSL_NO_SCTP", "OPENSSL_NO_UI_CONSOLE", "OPENSSL_NO_THREAD_POOL", "OPENSSL_NO_DEFAULT_THREAD_POOL"
+];
+/** What ssl/build.info, ssl/quic/build.info, and ssl/rio/build.info compile only without no-quic. */
+const OPENSSL_QUIC_ONLY = (file: string): boolean =>
+  (file.startsWith("deps/openssl/openssl/ssl/quic/") && !/\/quic_tls(_api)?\.c$/.test(file)) ||
+  ["ssl/priority_queue.c", "ssl/rio/rio_notifier.c", "ssl/rio/poll_builder.c"].some((name) => file === `deps/openssl/openssl/${name}`);
 const OPENSSL_INCLUDES = [
   OPENSSL_ARCH + "/include", OPENSSL_ARCH + "/crypto", OPENSSL_ARCH + "/crypto/include/internal", OPENSSL_ARCH + "/providers/common/include",
   ...["", "/include", "/crypto", "/crypto/include", "/crypto/modes", "/crypto/ec/curve448", "/crypto/ec/curve448/arch_32", "/providers/common/include",
@@ -59,8 +67,8 @@ const OPENSSL_INCLUDES = [
 const OPENSSL_THREAD_POOL = ["crypto/thread/internal.c", "crypto/thread/arch.c", "crypto/thread/arch/thread_posix.c", "crypto/thread/arch/thread_none.c"].map(
   (file) => `deps/openssl/openssl/${file}`
 );
-/** libssl's record padding checks, which the default provider's CBC ciphers and HMAC call; the rest of libssl stays out. */
-const OPENSSL_SSL_KEPT = ["ssl/record/methods/tls_pad.c", "ssl/record/methods/ssl3_cbc.c"].map((file) => `deps/openssl/openssl/${file}`);
+/** The glue over OpenSSL and ncrypto, each file the part of Node's src/crypto it names (glue.h is what they share). */
+const GLUE_CXX = ["openssl.cc", "x509.cc"];
 
 /** The C++ the binding glue builds on: Node's ncrypto, from deps/ncrypto. */
 const CXX_FLAGS = ["-std=c++20", "-fno-exceptions", "-fno-rtti"];
@@ -87,13 +95,12 @@ function gypSources(gyp: string, list: string, prefix: string): string[] {
   return [...block.matchAll(/'([^']+\.c)'/g)].map((match) => `${prefix}/${match[1]}`);
 }
 
-/** libcrypto's sources as the linux-elf no-asm openssl.gypi lists them, without libssl and the thread pool. */
+/** libssl's and libcrypto's sources as the linux-elf no-asm openssl.gypi lists them, without the thread pool. */
 function opensslSources(source: string): string[] {
   const gypi = fs.readFileSync(path.join(source, OPENSSL_ARCH, "openssl.gypi"), "utf8").replace(/#.*$/gm, "");
   const listed = [...gypi.matchAll(/'([^']+\.c)'/g)].map((match) => `deps/openssl/${(match[1] ?? "").replace(/^\.\//, "")}`);
   const skipped = new Set(OPENSSL_THREAD_POOL);
-  const kept = new Set(OPENSSL_SSL_KEPT);
-  return [...new Set(listed)].filter((file) => !skipped.has(file) && (!file.startsWith("deps/openssl/openssl/ssl/") || kept.has(file)));
+  return [...new Set(listed)].filter((file) => !skipped.has(file) && !OPENSSL_QUIC_ONLY(file));
 }
 
 /** Writes the configuration headers that differ from the linux-elf ones into `overlay`, searched first. */
@@ -112,6 +119,8 @@ function opensslOverlay(source: string, overlay: string): void {
   if (!dsoConf.includes(dlfcn)) throw new Error("dso_conf.h changed shape");
   fs.mkdirSync(path.join(overlay, "crypto"), { recursive: true });
   fs.writeFileSync(path.join(overlay, "crypto/dso_conf.h"), dsoConf.replace(dlfcn, "# define DSO_NONE\n"));
+  // The root store Node bundles (Mozilla's list), which x509.cc compiles in as crypto_context.cc does.
+  fs.copyFileSync(path.join(source, "src/node_root_certs.h"), path.join(overlay, "node_root_certs.h"));
 }
 
 /** OPENSSL_VERSION_TEXT's version from deps/openssl/openssl/VERSION.dat. */
@@ -163,16 +172,17 @@ function provenance(
     "  compiled with " + DEFINES.map((define) => `-D${define}`).join(" ") + ".",
     `- nghttp2 ${nghttp2.version}: the ${nghttp2.sources} nghttp2_sources of deps/nghttp2/nghttp2.gyp from the same tarball, unmodified, with its`,
     "  lib/includes/config.h, compiled with " + NGHTTP2_DEFINES.map((define) => `-D${define}`).join(" ") + ".",
-    `- OpenSSL ${openssl.version}: ${openssl.sources} libcrypto files from the same tarball's deps/openssl, unmodified, as the`,
-    `  ${OPENSSL_ARCH} openssl.gypi lists them without libssl (two record-padding files of libssl stay, which`,
-    "  the default provider calls) and without the thread pool, compiled with " + OPENSSL_DEFINES.map((define) => `-D${define}`).join(" ") + ".",
+    `- OpenSSL ${openssl.version}: ${openssl.sources} libssl and libcrypto files from the same tarball's deps/openssl, unmodified, as the`,
+    `  ${OPENSSL_ARCH} openssl.gypi lists them without the thread pool and QUIC, compiled with`,
+    "  " + OPENSSL_DEFINES.map((define) => `-D${define}`).join(" ") + ".",
     "  Its configuration.h is that directory's without OPENSSL_THREADS and with " + OPENSSL_DISABLED.join(", ") + " defined,",
     "  and its dso_conf.h selects DSO_NONE;",
     "  both are written by the build. deps/ncrypto/ncrypto.cc (Node's OpenSSL wrapper) is compiled unmodified as C++20.",
+    "  src/node_root_certs.h (Node's bundled root store, Mozilla's list) is compiled in from the same tarball, unmodified.",
     "- Glue: `compression.c` (the compression contexts of Node's src/node_zlib.cc in C), `http_parser.c` (the parser state of",
     "  src/node_http_parser.cc in C), `http2.c` (the nghttp2 callbacks and submissions of src/node_http2.cc in C),",
-    "  `crypto.zig` (hashes from the Zig standard library), and `openssl.cc` (the parts of Node's src/crypto/*.cc below V8,",
-    "  over ncrypto and OpenSSL).",
+    "  `crypto.zig` (hashes from the Zig standard library), and " + GLUE_CXX.map((file) => `\`${file}\``).join(", "),
+    "  (the parts of Node's src/crypto/*.cc below V8, over ncrypto and OpenSSL; `glue.h` is what they share).",
     "- Build paths are mapped to `.` (`-ffile-prefix-map`), so OpenSSL's error records name files relative to the tarball.",
     "",
     "Licenses: zlib (zlib license), brotli (MIT), zstd (BSD-3-Clause), llhttp (MIT, deps/llhttp/LICENSE-MIT), nghttp2 (MIT,",
@@ -201,7 +211,7 @@ async function main(): Promise<void> {
     if (tarballSha !== NODE_RELEASE.tarballSha256) throw new Error(`tarball sha256 ${tarballSha}, expected ${NODE_RELEASE.tarballSha256}`);
     const top = `node-${NODE_RELEASE.version}`;
     const deps = ["zlib", "brotli", "zstd", "llhttp", "nghttp2", "openssl", "ncrypto"].map((dep) => `${top}/deps/${dep}`);
-    execFileSync("tar", ["-xzf", tarball, "-C", work, ...deps]);
+    execFileSync("tar", ["-xzf", tarball, "-C", work, ...deps, `${top}/src/node_root_certs.h`]);
     const source = path.join(work, top);
     const overlay = path.join(work, "openssl-overlay");
     opensslOverlay(source, overlay);
@@ -263,7 +273,7 @@ async function main(): Promise<void> {
         `-I${path.join(source, "deps/ncrypto")}`,
         "--",
         path.join(source, "deps/ncrypto/ncrypto.cc"),
-        path.join(nativeDir, "openssl.cc"),
+        ...GLUE_CXX.map((file) => path.join(nativeDir, file)),
         "-lc++",
         ...[...CRYPTO_EXPORTS, ...HTTP_PARSER_EXPORTS].map((name) => `--export=${name}`),
         `-femit-bin=${out}`,

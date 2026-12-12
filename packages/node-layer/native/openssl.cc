@@ -9,16 +9,14 @@
 #include <string>
 #include <vector>
 
-#include "ncrypto.h"
-
-#define EXPORT(name) extern "C" __attribute__((export_name(#name)))
+#include "glue.h"
 
 using ncrypto::BignumPointer;
 using ncrypto::Cipher;
 using ncrypto::CipherCtxPointer;
 using ncrypto::DataPointer;
 
-namespace {
+namespace glue {
 
 // --- Output buffer ---------------------------------------------------------------------------
 
@@ -46,7 +44,7 @@ struct PendingError {
 } g_error;
 
 /** THROW_ERR_*(env, message): an empty message takes the code's default in the binding. */
-void ThrowNode(const char* code, std::string message = "") {
+void ThrowNode(const char* code, std::string message) {
   g_error = PendingError{ErrorKind::Node, code, std::move(message), 0, {}};
 }
 
@@ -63,7 +61,7 @@ std::vector<std::string> CaptureErrors() {
 }
 
 /** ThrowCryptoError(env, err, message). */
-void ThrowCrypto(uint32_t err, const char* message = nullptr) {
+void ThrowCrypto(uint32_t err, const char* message) {
   char buffer[128] = {0};
   if (err != 0 || message == nullptr) {
     ERR_error_string_n(err, buffer, sizeof(buffer));
@@ -82,7 +80,9 @@ void ThrowCryptoList(const char* fallback) {
   g_error = PendingError{ErrorKind::CryptoList, "", std::move(message), 0, std::move(errors)};
 }
 
-}  // namespace
+}  // namespace glue
+
+using namespace glue;
 
 EXPORT(oc_malloc) void* oc_malloc(size_t size) { return malloc(size); }
 EXPORT(oc_free) void oc_free(void* pointer) { free(pointer); }
@@ -548,59 +548,11 @@ using ncrypto::DHPointer;
 
 namespace {
 
-enum KeyType { kKeyTypeSecret = 0, kKeyTypePublic = 1, kKeyTypePrivate = 2 };
-
-/** KeyObjectData for a public or private key; secret keys stay in the binding. */
-struct KeyData {
-  int type;
-  EVPKeyPointer pkey;
-};
-
-KeyData* NewKey(int type, EVPKeyPointer&& pkey) { return new KeyData{type, std::move(pkey)}; }
-
 /** addRefWithType: the same EVP_PKEY under another key type. */
 KeyData* ShareKey(const KeyData* key, int type) {
   EVP_PKEY_up_ref(key->pkey.get());
   return new KeyData{type, EVPKeyPointer(key->pkey.get())};
 }
-
-/** Named values for the binding to set on a JS object: name, a type tag, the value, each NUL-ended. */
-class Props {
- public:
-  void str(const char* name, std::string_view value) { add(name, 's', std::string(value)); }
-  void num(const char* name, double value) {
-    char buf[64];
-    snprintf(buf, sizeof(buf), "%.17g", value);
-    add(name, 'n', buf);
-  }
-  /** Bytes, hex-encoded. */
-  void bytes(const char* name, const unsigned char* data, size_t len) {
-    static const char* const kHex = "0123456789abcdef";
-    std::string hex;
-    hex.reserve(len * 2);
-    for (size_t i = 0; i < len; i++) {
-      hex.push_back(kHex[data[i] >> 4]);
-      hex.push_back(kHex[data[i] & 15]);
-    }
-    add(name, 'x', hex);
-  }
-  void bignum(const char* name, const BIGNUM* bn, int size = 0) {
-    if (size == 0) size = BignumPointer::GetByteCount(bn);
-    auto buf = BignumPointer::EncodePadded(bn, size);
-    bytes(name, static_cast<const unsigned char*>(buf.get()), buf.size());
-  }
-  void emit() { SetOut(text_); }
-
- private:
-  void add(const char* name, char tag, const std::string& value) {
-    text_ += name;
-    text_.push_back('\0');
-    text_.push_back(tag);
-    text_ += value;
-    text_.push_back('\0');
-  }
-  std::string text_;
-};
 
 using PKFormat = EVPKeyPointer::PKFormatType;
 using PKEncoding = EVPKeyPointer::PKEncodingType;
