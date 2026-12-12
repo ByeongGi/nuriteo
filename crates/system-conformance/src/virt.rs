@@ -58,7 +58,7 @@ impl Backend {
 const CHILD: &str = "/tmp/conformance-child";
 
 /// User and group the virtual kernel runs processes as.
-const USER: u32 = 1000;
+pub(crate) const USER: u32 = 1000;
 
 /// Clock jumps one step may take before it counts as never returning, as the Linux runner's
 /// time limit does.

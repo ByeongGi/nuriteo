@@ -664,6 +664,7 @@ pub enum Expect { Same, Ignore, Normalize(Normalizer) }   // inode 번호, 시�
 - **멈추는 단계를 표현한다.** `Step`에 "이 호출은 N번째 단계가 끝날 때까지 돌아오지 않는다"는 기대를 둔다. Linux 쪽 실행기는 태스크마다 스레드나 프로세스를 띄운다. 이것이 없으면 파이프, `epoll`, `wait4`의 대조를 할 수 없다.
 - **root가 아닌 사용자로 돌린다.** root는 권한 검사를 건너뛰어 `EACCES` 경우가 검사 없이 통과한다. 기준 기기의 보안 모듈도 결과를 바꾼다. SELinux가 켜진 VM에서 `faccessat2`의 한 조합이 달랐다(구현에서 실측).
 - **기준 파일 시스템은 tmpfs다.** 메모리 파일 시스템과 가장 가깝다. 파일 시스템마다 다른 값은 정규화한다. `getdents64`의 순서와 `d_off`, `st_blocks`, 접근 시간, 구멍이 있는 파일의 `SEEK_DATA`다. 비어 있지 않은 디렉터리로의 `rename`은 tmpfs가 `ENOTEMPTY`, overlayfs가 `EEXIST`를 돌려주므로 둘을 같게 본다(구현에서 실측).
+- **기준 환경을 고정한다.** 사용자 1000:1000과 보조 그룹 없음, tmpfs 위의 작업 디렉터리, 기본값의 `net.core.{r,w}mem_{default,max}`(212992)와 `net.unix.max_dgram_qlen`(10)이다. Linux 쪽 실행기는 이 중 하나라도 다르면 대조를 거부한다. 개발자와 CI가 같은 `crates/system-conformance/reference.sh`로 고정된 컨테이너 안에서 돌린다. GitHub arm64 러너에서 컨테이너 없이 돌리면 ext4, 다른 uid, 보조 그룹, 늘린 소켓 버퍼 때문에 120곳이 어긋났다(2026-12-12, 실측). `net.core` 값은 네트워크 네임스페이스가 호스트 값을 그대로 보여 주므로 CI가 호스트에서 되돌린다. `CLOCK_REALTIME_ALARM`의 `clock_nanosleep`은 깨울 수 있는 RTC가 없는 기기에서 `EOPNOTSUPP`가 되므로 대조하지 않는다.
 - **덮지 못하는 범위를 적어 둔다.** 전송, 시간, 워커 간 경쟁, JS 실행기는 이 대조의 밖이다. 11.2절이 맡는다.
 
 이 장치가 "Linux처럼 동작한다"를 사람의 주장에서 CI의 결과로 바꾼다. 새 시스템 콜은 대조 스크립트와 함께 들어온다.

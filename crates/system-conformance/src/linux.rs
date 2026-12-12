@@ -46,7 +46,7 @@ use crate::outcome::{Ids, Outcome, Run, Timing};
 use crate::script::{
     Arg, DELIVERIES, Expect, FileAction, Resolver, Script, Source, Spawn, Step, TaskLabel,
 };
-use crate::virt::{nul_terminated, rooted};
+use crate::virt::{USER, nul_terminated, rooted};
 use job::{Job, SpawnAction, SpawnJob, Value, execute, wire};
 
 /// Descriptor the coordinator writes its encoded [`Run`] to; it starts as a copy of stdout.
@@ -57,6 +57,60 @@ const CONTROL_FD: i32 = 1001;
 
 /// Soft and hard `RLIMIT_NOFILE` of a new virtual process, applied to the runner.
 const NOFILE: (libc::rlim_t, libc::rlim_t) = (1024, 4096);
+
+/// `TMPFS_MAGIC`: the scratch directory must be on tmpfs, as the virtual kernel's is.
+const TMPFS_MAGIC: i64 = 0x0102_1994;
+
+/// Sysctls the virtual kernel's sockets follow, with the values it models (Linux defaults).
+/// `net.core` ones are global: a container's network namespace sees the host's values.
+const SYSCTLS: [(&str, u64); 5] = [
+    ("net/core/rmem_default", 212_992),
+    ("net/core/wmem_default", 212_992),
+    ("net/core/rmem_max", 212_992),
+    ("net/core/wmem_max", 212_992),
+    ("net/unix/max_dgram_qlen", 10),
+];
+
+/// What makes this host differ from the machine the virtual kernel models, each of which
+/// changes real syscall results: the user and its groups (`fchown`, `getgroups`), the file
+/// system under the scratch directory (`statx`, `statfs`, `O_TMPFILE`, mount boundaries), and
+/// socket sysctls (`SO_RCVBUF`, Unix datagram queues).
+fn environment_differences(uid: u32, gid: u32) -> Vec<String> {
+    let mut found = Vec::new();
+    if (uid, gid) != (USER, USER) {
+        found.push(format!("runs as {uid}:{gid}, not {USER}:{USER}"));
+    }
+    let mut groups = [0; 64];
+    // SAFETY: getgroups writes at most `groups.len()` ids into the array.
+    let count = unsafe { libc::getgroups(64, groups.as_mut_ptr()) };
+    let extra: Vec<u32> = groups[..usize::try_from(count).unwrap_or(0)]
+        .iter()
+        .copied()
+        .filter(|&group| group != gid)
+        .collect();
+    if !extra.is_empty() {
+        found.push(format!("has supplementary groups {extra:?}"));
+    }
+    // SAFETY: statfs fills the zeroed struct; the path is a NUL-terminated literal.
+    let fs_type = unsafe {
+        let mut fs: libc::statfs = std::mem::zeroed();
+        libc::statfs(c".".as_ptr(), &mut fs);
+        fs.f_type
+    };
+    if fs_type != TMPFS_MAGIC {
+        found.push(format!(
+            "scratch directory is on file system {fs_type:#x}, not tmpfs"
+        ));
+    }
+    for (name, want) in SYSCTLS {
+        let path = format!("/proc/sys/{name}");
+        let got = std::fs::read_to_string(&path).ok();
+        if got.as_deref().map(str::trim) != Some(want.to_string().as_str()) {
+            found.push(format!("{path} is {got:?}, not {want}"));
+        }
+    }
+    found
+}
 
 /// Runs `source` through the runner binary at `binary` and returns its results.
 ///
@@ -167,6 +221,13 @@ fn coordinate(args: &[String]) {
     std::fs::create_dir(&dir).expect("create scratch dir");
     std::fs::create_dir(&control).expect("create control dir");
     std::env::set_current_dir(&dir).expect("enter scratch dir");
+    let differences = environment_differences(uid, gid);
+    assert!(
+        differences.is_empty(),
+        "this host is not the reference Linux the virtual kernel is compared with: {}. \
+         Run crates/system-conformance/reference.sh",
+        differences.join("; ")
+    );
     let root = std::env::current_dir()
         .expect("scratch dir path")
         .as_os_str()

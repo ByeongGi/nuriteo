@@ -257,10 +257,15 @@ pub(super) fn sleeps(s: &mut Script) {
         clock::CLOCK_MONOTONIC_RAW,
         clock::CLOCK_REALTIME_COARSE,
         clock::CLOCK_MONOTONIC_COARSE,
-        clock::CLOCK_REALTIME_ALARM,
-        99,
     ] {
         s.step(sys::clock_nanosleep(clock, 0, 0));
     }
+    // Linux answers EOPNOTSUPP before the CAP_WAKE_ALARM check when the machine has no RTC
+    // that can wake it (`alarm_clock_nsleep`), which depends on the hardware, not the kernel.
+    s.expect(
+        sys::clock_nanosleep(clock::CLOCK_REALTIME_ALARM, 0, 0),
+        Expect::Ignore,
+    );
+    s.step(sys::clock_nanosleep(99, 0, 0));
     s.step(sys::nanosleep(0).with_null(1));
 }

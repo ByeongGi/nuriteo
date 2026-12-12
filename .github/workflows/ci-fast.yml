@@ -102,9 +102,9 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          toolchain: 1.97.1
-      - name: Require a non-root user
-        run: test "$(id -u)" -ne 0
-      - run: cargo test -p system-conformance --locked
+      # The runner image raises net.core socket buffers, which containers cannot override.
+      - name: Restore the Linux default socket buffers
+        run: sudo sysctl -w net.core.rmem_default=212992 net.core.wmem_default=212992 net.core.rmem_max=212992 net.core.wmem_max=212992
+      - name: Show the reference kernel
+        run: uname -r
+      - run: crates/system-conformance/reference.sh
