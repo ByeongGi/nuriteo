@@ -6,9 +6,10 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { CRYPTO_BINDING_CONSTANTS, DIGEST_NAMES } from "../src/bindings/crypto.ts";
+import { OPENSSL_CRYPTO_CONSTANTS } from "../src/bindings/process.ts";
 import { STREAM_STATE } from "../src/bindings/stream.ts";
 import { PROMISE_REJECT_EVENTS, UTIL_CONSTANTS } from "../src/bindings/core.ts";
-import { CLI_OPTIONS, ERRNO_CONSTANTS, FS_CONSTANTS, NODE_VERSIONS, PERFORMANCE_MILESTONES, SIGNAL_CONSTANTS, UV_ERRORS, ZLIB_CONSTANTS } from "../src/generated/node-data.ts";
+import { CLI_OPTIONS, CRYPTO_CONSTANTS, ERRNO_CONSTANTS, FS_CONSTANTS, NODE_VERSIONS, PERFORMANCE_MILESTONES, SIGNAL_CONSTANTS, UV_ERRORS, ZLIB_CONSTANTS } from "../src/generated/node-data.ts";
 
 const packageRoot = path.resolve(import.meta.dirname, "..");
 let checks = 0;
@@ -58,6 +59,7 @@ process.stdout.write(JSON.stringify({
   zlib: require('zlib').constants,
   crypto: Object.fromEntries(Object.entries(internalBinding('crypto')).filter(([, value]) => typeof value === 'number')),
   hashes: require('crypto').getHashes(),
+  cryptoConstants: (({ defaultCipherList, ...rest }) => rest)(require('crypto').constants),
   version: process.versions.node,
 }));
 `;
@@ -70,6 +72,8 @@ if (host["version"] !== NODE_VERSIONS.node) {
   assert.deepEqual(host["reject"], PROMISE_REJECT_EVENTS, "promise reject events");
   assert.deepEqual(host["milestones"], Object.fromEntries(PERFORMANCE_MILESTONES.map((name, index) => [`NODE_PERFORMANCE_MILESTONE_${name}`, index])), "performance milestones");
   assert.deepEqual(host["crypto"], CRYPTO_BINDING_CONSTANTS, "crypto binding constants");
+  assert.deepEqual(Object.entries(host["cryptoConstants"]), Object.entries(OPENSSL_CRYPTO_CONSTANTS), "crypto.constants, in order");
+  for (const [name, value] of Object.entries(CRYPTO_CONSTANTS)) assert.equal(OPENSSL_CRYPTO_CONSTANTS[name], value, `${name} agrees with node_constants.cc`);
   ok("hand-written internal enums match host Node");
   assert.deepEqual(DIGEST_NAMES.filter(([, , kind]) => kind === "listed").map(([name]) => name), host["hashes"], "every digest name host Node lists, in its order");
   ok(`the digest table names all ${String(host["hashes"].length)} digests host Node lists`);
