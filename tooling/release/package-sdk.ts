@@ -12,11 +12,12 @@ import {
   shouldWriteFingerprint,
   writeFingerprint
 } from "../shared/release-fingerprint.ts";
+import { buildSystemWasm, SYSTEM_WASM_BUILD } from "../generators/build-system-wasm.ts";
 
 const root = process.cwd();
 const outRoot = path.join(root, "dist/sdk");
 const packageRoot = path.join(outRoot, "package");
-const wasmSource = path.join(root, "target/wasm32-unknown-unknown/debug/system_wasm.wasm");
+const wasmSource = path.join(root, SYSTEM_WASM_BUILD);
 const sdkManifest = JSON.parse(fs.readFileSync(path.join(root, "packages/sdk/package.json"), "utf8"));
 const sdkVersion = sdkManifest.version;
 const packageTarballName = `nuriteo-sdk-${sdkVersion}.tgz`;
@@ -208,14 +209,11 @@ function listFiles(directory) {
   return files;
 }
 
-const build = spawnSync("cargo", ["build", "-p", "system-wasm", "--target", "wasm32-unknown-unknown"], {
-  cwd: root,
-  encoding: "utf8",
-  stdio: "pipe"
-});
-if (build.status !== 0) {
-  console.error(build.stderr || build.stdout);
-  process.exit(build.status ?? 1);
+try {
+  buildSystemWasm(root, "pipe");
+} catch (error) {
+  console.error(error instanceof Error ? error.message : error);
+  process.exit(1);
 }
 
 fs.rmSync(outRoot, { recursive: true, force: true });
