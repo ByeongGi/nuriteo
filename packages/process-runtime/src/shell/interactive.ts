@@ -12,7 +12,7 @@ import type { Sys } from "../../../protocol/src/sys/index.ts";
 import { LineEditor } from "./editor.ts";
 import type { Completion } from "./editor.ts";
 import { Incomplete, Parser, ShellSyntaxError, expansionWord } from "./parser.ts";
-import { ExitSignal, Interrupt, ShellFatal, writeAll } from "./shell.ts";
+import { ExitSignal, Interrupt, ShellFatal, signalText, writeAll } from "./shell.ts";
 import type { JobControl, Shell } from "./shell.ts";
 
 const { at: AT, open: O, signal: SIG, termios: T, wait: W } = SYSCALL_FLAGS;
@@ -30,6 +30,8 @@ type Job = {
   state: JobState;
   /** Per process: undefined while it runs, else its decoded end (exit code or 128+signal). */
   readonly ends: Map<number, number | "stopped">;
+  /** Per process that a signal killed: the signal, which `ends` cannot tell from an exit with 128+N. */
+  readonly killedBy: Map<number, number>;
   /** The terminal modes the job had when it stopped, given back on `fg`. */
   modes: Uint8Array | undefined;
   /** The job was reported to the user as finished or stopped already. */
@@ -82,7 +84,7 @@ export class Jobs implements JobControl {
   }
 
   #create(pids: readonly number[], text: string): Job {
-    const job: Job = { id: this.#nextId, pgid: pids[0] as number, pids, text, state: "running", ends: new Map(), modes: undefined, notified: false };
+    const job: Job = { id: this.#nextId, pgid: pids[0] as number, pids, text, state: "running", ends: new Map(), killedBy: new Map(), modes: undefined, notified: false };
     this.#nextId += 1;
     this.#jobs.push(job);
     return job;
@@ -135,6 +137,7 @@ export class Jobs implements JobControl {
       }
       if (status.kind === "continued") continue;
       job.ends.set(reaped.pid, status.kind === "exited" ? status.code : 128 + status.signal);
+      if (status.kind === "signaled") job.killedBy.set(reaped.pid, status.signal);
     }
     const stopped = job.pids.some((pid) => job.ends.get(pid) === "stopped");
     this.#takeBack(stopped ? job : undefined);
@@ -148,8 +151,10 @@ export class Jobs implements JobControl {
     this.#remove(job);
     const statuses = job.pids.map((pid) => job.ends.get(pid) as number);
     const last = statuses.at(-1) ?? 0;
-    if (last === 128 + SIG.SIGINT) this.#shell.writeErr("\n");
-    else this.#shell.reportSignal(last > 128 ? last - 128 : undefined);
+    // bash ends the line after ^C only when SIGINT killed the job, not when it caught it and exited 130.
+    const signal = job.killedBy.get(job.pids.at(-1) as number);
+    if (signal === SIG.SIGINT) this.#shell.writeErr("\n");
+    else this.#shell.reportSignal(signal);
     if (this.#shell.options.pipefail) return [...statuses].reverse().find((status) => status !== 0) ?? 0;
     return last;
   }
@@ -189,7 +194,10 @@ export class Jobs implements JobControl {
       } else if (status.kind === "continued") {
         job.ends.delete(reaped.pid);
         job.state = "running";
-      } else job.ends.set(reaped.pid, status.kind === "exited" ? status.code : 128 + status.signal);
+      } else {
+        job.ends.set(reaped.pid, status.kind === "exited" ? status.code : 128 + status.signal);
+        if (status.kind === "signaled") job.killedBy.set(reaped.pid, status.signal);
+      }
       if (job.pids.every((pid) => typeof job.ends.get(pid) === "number")) {
         job.state = "done";
         job.notified = false;
@@ -198,8 +206,11 @@ export class Jobs implements JobControl {
     for (const job of [...this.#jobs]) {
       if (job.notified) continue;
       if (job.state === "done") {
-        const last = job.ends.get(job.pids.at(-1) as number) as number;
-        const word = last === 0 ? "Done" : last > 128 ? `Terminated` : `Done(${last})`;
+        const lastPid = job.pids.at(-1) as number;
+        const last = job.ends.get(lastPid) as number;
+        const signal = job.killedBy.get(lastPid);
+        // bash: "Done", "Exit N", or the signal's text ("Terminated", "Killed", ...).
+        const word = signal !== undefined ? (signalText(signal) ?? `Signal ${signal}`) : last === 0 ? "Done" : `Exit ${last}`;
         this.#shell.writeErr(`[${job.id}]${this.#mark(job)}  ${word.padEnd(24)}${job.text}\n`);
         this.#remove(job);
       } else if (job.state === "stopped") {

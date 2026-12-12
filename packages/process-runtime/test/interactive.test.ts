@@ -133,6 +133,30 @@ try {
   await expectOutput(/status 130/);
   check("^C to sh -c waits for its child to finish before the shell dies of SIGINT and prompts, as dash does");
 
+  // bash ends the ^C line only when SIGINT killed the job: a job that caught it and exited 130
+  // leaves the prompt right after the terminal's ^C echo, and a plain `exit 130` prints nothing.
+  await type(`sh -c 'trap "exit 130" INT; echo caught ready; while :; do sleep 1; done'\r`);
+  await screen.until("caught ready\r\n", 10_000);
+  await type("\x03");
+  assert.equal(await screen.until(prompt, 5_000), `^C${prompt}`);
+  await type(`sh -c "exit 130"; echo "status $?"\r`);
+  assert.match(await expectOutput(/status 130/), /\r\nstatus 130\r\n/);
+  check("a job that caught ^C and exited 130 gets no extra newline, as in bash");
+
+  // What bash prints when a signal kills the foreground job (no "(core dumped)": this kernel writes no core).
+  await type(`sh -c 'kill -KILL $$'; sh -c 'kill -SEGV $$'; sh -c 'kill -TERM $$' | cat; sh -c 'exit 143'; echo "status $?"\r`);
+  const deaths = await expectOutput(/status 143/);
+  assert.match(deaths, /\r\nKilled\r\nSegmentation fault\r\nstatus 143\r\n/);
+  await type("sleep 30 &\r");
+  await screen.until(prompt);
+  await type("kill -9 %1; sleep 0.2\r");
+  await expectOutput(/\[1\]\+\s+Killed\s+sleep 30/);
+  await type(`sh -c "exit 3" &\r`);
+  await screen.until(prompt);
+  await type("sleep 0.2\r");
+  await expectOutput(/\[1\]\+\s+Exit 3\s+sh -c/);
+  check("a job killed by a signal is reported with the signal's name, a failed one with Exit N");
+
   await type("cat\r");
   await sleep(300);
   await type("\x1a");
