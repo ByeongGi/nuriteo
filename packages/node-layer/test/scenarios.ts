@@ -1,5 +1,6 @@
 // Programs run both on the node layer and on host Node; each prints what it observed so the two
 // outputs can be compared byte for byte. `divergence` names an accepted, documented difference.
+import { ASYNC_CONTEXT_SCENARIOS } from "./async-context-scenarios.ts";
 import { NATIVE_SCENARIOS } from "./native-scenarios.ts";
 
 export type Scenario = {
@@ -805,5 +806,6 @@ console.log('readv', fs.readvSync(fs.openSync(__dirname + '/many.txt', 'r'), rea
 `
     }
   },
-  ...NATIVE_SCENARIOS
+  ...NATIVE_SCENARIOS,
+  ...ASYNC_CONTEXT_SCENARIOS
 ];

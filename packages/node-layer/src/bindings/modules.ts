@@ -3,7 +3,7 @@
 // of module_wrap is the builtin facades and require(esm)'s interop object.
 import { SyscallError } from "../../../protocol/src/kernel-channel/index.ts";
 
-import { scriptAwaitRewriter } from "../async-context.ts";
+import { libAwaitRewriter } from "../async-context.ts";
 import { guestAwaitStore } from "../await-store.ts";
 import { compileWrapped, isCallable } from "../builtins.ts";
 import { DYNAMIC_IMPORT_HOOK, rewriteDynamicImports } from "../esm.ts";
@@ -164,7 +164,7 @@ export function contextifyBinding(rt: Runtime): BindingObject {
     }
   };
 
-  const awaits = scriptAwaitRewriter((id) => requireBuiltin(rt, id), guestAwaitStore(rt.kernel.sys));
+  const awaits = libAwaitRewriter((id) => requireBuiltin(rt, id), "script", guestAwaitStore(rt.kernel.sys));
   const withFrames = (source: string): string => awaits(source) ?? source;
 
   /** The module function, with `import(` bound to this file's own `import()` when the source has one. */

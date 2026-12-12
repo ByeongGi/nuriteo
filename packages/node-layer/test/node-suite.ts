@@ -107,8 +107,9 @@ async function runAll(options: Options): Promise<TestResult[]> {
   const files = Object.fromEntries(all.map((rel) => [`${GUEST_ROOT}/${rel}`, new Uint8Array(fs.readFileSync(path.join(vendoredTest, rel)))]));
   const queue: { name: string; area: Area }[] = [];
   const results: TestResult[] = [];
-  for (const rel of all.filter((file) => file.startsWith("parallel/")).sort()) {
-    const name = rel.slice("parallel/".length);
+  // test/parallel, and the AsyncLocalStorage tests Node keeps under test/async-hooks (named with their directory).
+  for (const rel of all.filter((file) => file.startsWith("parallel/") || /^async-hooks\/test-async-local-storage-/.test(file)).sort()) {
+    const name = rel.startsWith("parallel/") ? rel.slice("parallel/".length) : rel;
     const area = areaOf(name);
     if (area === undefined || (options.only !== undefined && !name.includes(options.only))) continue;
     const reason = area === "worker" ? CHROME_ONLY : prefilter(fs.readFileSync(path.join(vendoredTest, rel), "utf8"), area);
@@ -127,7 +128,7 @@ async function runAll(options: Options): Promise<TestResult[]> {
         try {
           // Node's runner gives each concurrent test its own tmpdir through TEST_THREAD_ID; a test that leaves an undeletable tmpdir then fails alone.
           const env = { ...DEFAULT_ENV, TEST_THREAD_ID: String(total - queue.length) };
-          const run = await session.run({ argv: [`${GUEST_ROOT}/parallel/${name}`], cwd: "/workspace/node", env, timeoutMs: options.timeoutMs });
+          const run = await session.run({ argv: [`${GUEST_ROOT}/${name.includes("/") ? name : `parallel/${name}`}`], cwd: "/workspace/node", env, timeoutMs: options.timeoutMs });
           result = { name, area, outcome: classify(run), ms: performance.now() - started, missing: run.missing, stderr: run.stderr.slice(0, 4000) };
         } catch (error) {
           const text = error instanceof Error ? error.message : String(error);

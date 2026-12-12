@@ -4,7 +4,7 @@
 // fetch, ...) stay out of reach. It is not isolation: the intrinsics are shared, so a script that
 // patches Array.prototype patches it for the process too (design 8.5).
 
-import { CAPTURE_HOOK, RESTORE_HOOK } from "../async-context.ts";
+import { ASYNC_CONTEXT_HOOKS } from "../async-context.ts";
 import { DYNAMIC_IMPORT_HOOK } from "../esm.ts";
 
 /** The global names a fresh V8 context has: ECMA-262 and ECMA-402, plus WebAssembly. */
@@ -67,7 +67,7 @@ export class VmContexts {
    * The hooks the layer's rewrites put in guest code. They resolve past the context to this realm's
    * globals: the async context frame is per isolate in V8, so it crosses contexts there too.
    */
-  readonly #hooks = new Set([CAPTURE_HOOK, RESTORE_HOOK, DYNAMIC_IMPORT_HOOK]);
+  readonly #hooks = new Set([...ASYNC_CONTEXT_HOOKS, DYNAMIC_IMPORT_HOOK]);
 
   /** `marker` is contextify_context_private_symbol, which lib/internal/vm.js reads to tell a context. */
   constructor(marker: symbol, noContextify: unknown, parse: Parse) {

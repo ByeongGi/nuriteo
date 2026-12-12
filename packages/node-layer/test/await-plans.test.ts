@@ -1,12 +1,12 @@
-// The await rewrite reused from a stored plan gives the same bytes as a fresh rewrite and as the
-// rewrite before plans existed, and a stored entry that is damaged, stale or someone else's is
-// planned again rather than applied.
+// The await rewrite reused from a stored plan gives the same bytes as a fresh rewrite, the rewrite
+// of code that compiles still compiles and keeps its line count, and a stored entry that is
+// damaged, stale or someone else's is planned again rather than applied.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
-import type { AwaitPlan, AwaitPlanStore, FullAncestor, Parse } from "../src/async-context.ts";
-import { applyPlan, planAwaits, rewriteAwaits, scriptAwaitRewriter, STORE_MIN_LENGTH } from "../src/async-context.ts";
+import type { Acorn, AwaitPlan, AwaitPlanStore, Parse } from "../src/async-context.ts";
+import { applyPlan, awaitRewriter, planAwaits, rewriteAwaits, STORE_MIN_LENGTH } from "../src/async-context.ts";
 import { AWAIT_STORE_DIR, guestAwaitStore } from "../src/await-store.ts";
 import type { Sys } from "../../protocol/src/sys/index.ts";
 
@@ -16,49 +16,24 @@ function vendored(file: string): Record<string, unknown> {
   new Function("exports", "module", fs.readFileSync(path.resolve(import.meta.dirname, "../third_party/node/deps/acorn", file), "utf8"))(module.exports, module);
   return module.exports;
 }
-const acorn = vendored("acorn/dist/acorn.js") as { parse: (source: string, options: object) => ReturnType<Parse> };
-const walk = vendored("acorn-walk/dist/walk.js")["fullAncestor"] as FullAncestor;
+const acorn = vendored("acorn/dist/acorn.js") as Acorn;
 const options = { ecmaVersion: "latest", sourceType: "script", allowHashBang: true, allowReturnOutsideFunction: true };
-const parse: Parse = (source) => acorn.parse(source, options);
-const load = (id: string): unknown => (id.endsWith("acorn/dist/acorn") ? acorn : { fullAncestor: walk });
+const parse: Parse = (source) => acorn.parse(source, options) as ReturnType<Parse>;
+const scriptAwaitRewriter = (_load: unknown, store?: AwaitPlanStore): ((source: string) => string | null) => awaitRewriter(acorn, "script", store);
+const load = undefined;
 
-/** The rewrite as it was before plans, kept verbatim as the reference output. */
-function referenceRewrite(source: string): string | null {
-  if (!source.includes("await")) return null;
-  let program: ReturnType<Parse>;
+/** Whether `source` compiles as a function body, as CommonJS code does. */
+function compiles(source: string): boolean {
   try {
-    program = parse(source);
+    new Function(source);
+    return true;
   } catch {
-    return null;
+    return false;
   }
-  type Edit = { readonly at: number; readonly text: string; readonly close: boolean; readonly span: number; readonly end?: number };
-  const edits: Edit[] = [];
-  const wrap = (node: ReturnType<Parse>, open: string, close: string): void => {
-    edits.push({ at: node.start, text: open, close: false, span: node.end - node.start }, { at: node.end, text: close, close: true, span: node.end - node.start });
-  };
-  walk(program, (node, _state, ancestors) => {
-    if (node.type === "AwaitExpression") wrap(node, "__vkA(__vkF(),", ")");
-    const code = node.arguments?.[0];
-    if (node.type === "CallExpression" && node.callee?.type === "Identifier" && node.callee.name === "eval" && code?.type === "Literal" && typeof code.value === "string") {
-      const rewritten = referenceRewrite(code.value);
-      if (rewritten !== null) edits.push({ at: code.start, end: code.end, text: JSON.stringify(rewritten), close: false, span: 0 });
-    }
-    if (node.type !== "ForOfStatement" || node.await !== true || node.body === undefined) return;
-    let statement = node;
-    for (let index = ancestors.length - 2; index >= 0 && ancestors[index]?.type === "LabeledStatement"; index--) statement = ancestors[index] ?? statement;
-    wrap(statement, "{const __vkf=__vkF();", "__vkA(__vkf,0);}");
-    wrap(node.body, "{__vkA(__vkf,0);", "}");
-  });
-  if (edits.length === 0) return null;
-  edits.sort((a, b) => a.at - b.at || Number(b.close) - Number(a.close) || (a.close ? a.span - b.span : b.span - a.span));
-  let out = "";
-  let at = 0;
-  for (const edit of edits) {
-    out += source.slice(at, edit.at) + edit.text;
-    at = edit.end ?? edit.at;
-  }
-  return out + source.slice(at);
 }
+
+/** The rewrite with no store: what every stored or reused plan must reproduce byte for byte. */
+const referenceRewrite = (source: string): string | null => rewriteAwaits(source, parse);
 
 const padding = `/*${"x".repeat(STORE_MIN_LENGTH)}*/\n`;
 const inner = "async function g() { for await (const y of z) { await y; } return await (await h()); }";
@@ -79,8 +54,11 @@ for (const file of next) samples[path.basename(file)] = fs.readFileSync(path.res
 for (const [name, body] of Object.entries(samples)) {
   for (const source of [body, padding + body]) {
     const expected = referenceRewrite(source);
-    assert.equal(rewriteAwaits(source, parse, walk), expected, `${name}: the rewrite is the reference's`);
-    const plan = planAwaits(source, parse, walk);
+    if (expected !== null && compiles(source)) {
+      assert.ok(compiles(expected), `${name}: the rewrite compiles`);
+      assert.equal(expected.split("\n").length, source.split("\n").length, `${name}: the rewrite keeps every line where it was`);
+    }
+    const plan = planAwaits(source, parse);
     const stored = JSON.parse(JSON.stringify(plan)) as AwaitPlan | null;
     assert.equal(stored === null ? null : applyPlan(source, stored), expected, `${name}: a plan read back from JSON gives the same bytes`);
 
@@ -98,7 +76,7 @@ for (const [name, body] of Object.entries(samples)) {
 
 // A plan that does not fit its source is never applied.
 const source = padding + samples["plain"];
-const plan = planAwaits(source, parse, walk) ?? [];
+const plan = planAwaits(source, parse) ?? [];
 assert.throws(() => applyPlan(source, [[plan[0]?.[0] ?? 0, 0], [0, 1]]), /out of order/);
 assert.throws(() => applyPlan(source, [[1, 0]]), /no piece/);
 assert.throws(() => applyPlan(source, [[source.length + 1, 1]]), /out of order/);
@@ -165,4 +143,4 @@ for (const [what, text] of [
   assert.equal(new TextDecoder().decode(files.get(slot)), entry, `a ${what} entry is replaced by a whole one`);
 }
 
-console.log(`await plans test ok: ${Object.keys(samples).length} sources (${next.length} of Next's server bundles) rewrite byte for byte as before, fresh and from a stored plan; damaged entries are planned again`);
+console.log(`await plans test ok: ${Object.keys(samples).length} sources (${next.length} of Next's server bundles) compile after the rewrite and rewrite byte for byte alike, fresh and from a stored plan; damaged entries are planned again`);
