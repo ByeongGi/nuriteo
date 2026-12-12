@@ -76,15 +76,22 @@ jobs:
       - run: pnpm test:bundler-candidates
       - run: pnpm test:browser
       - run: pnpm test:module-loader-browser
-      - run: pnpm test:node-esm-chrome
-      - run: pnpm test:worker-threads-chrome
-      - run: pnpm test:npm-chrome
+      # Every npm package a test takes, pinned in tests/fixtures/*/tarballs.json: the tarballs are
+      # cached by their pins, and the trees tests read from disk are installed from them offline.
       - uses: actions/cache@v4
         with:
-          path: tests/fixtures/next-app/.tarballs
-          key: next-tarballs-${{ hashFiles('tests/fixtures/next-app/tarballs.json', 'tests/fixtures/next-default-app/tarballs.json') }}
-      - run: pnpm fetch:next-tarballs
+          path: tests/fixtures/.inputs/tarballs
+          key: test-inputs-${{ hashFiles('tests/fixtures/*/tarballs.json') }}
+      - run: pnpm fetch:test-inputs
+      - run: pnpm test:node-esm-chrome
+      - run: pnpm test:worker-threads-chrome
+      - run: pnpm test:module-loader-vite
+      - run: pnpm test:preview-vite-chrome
+      - run: pnpm test:node-layer-packages
+      - run: pnpm test:node-layer-net-packages
+      - run: pnpm test:npm-chrome
       - run: pnpm build:npm-image && pnpm test:next-chrome
+      - run: pnpm test:next-default-chrome
       - run: SOAK_PROCESSES=1000 pnpm test:spawn-soak-chrome
       - run: pnpm test:node-suite-chrome
       - run: pnpm check:kernel-assets
