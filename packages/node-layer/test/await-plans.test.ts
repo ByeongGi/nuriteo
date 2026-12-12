@@ -6,7 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import type { Acorn, AwaitPlan, AwaitPlanStore, Parse } from "../src/async-context.ts";
-import { applyPlan, awaitRewriter, planAwaits, rewriteAwaits, STORE_MIN_LENGTH } from "../src/async-context.ts";
+import { applyPlan, awaitRewriter, contentHash, planAwaits, rewriteAwaits, STORE_MIN_LENGTH } from "../src/async-context.ts";
 import { AWAIT_STORE_DIR, guestAwaitStore } from "../src/await-store.ts";
 import type { Sys } from "../../protocol/src/sys/index.ts";
 
@@ -144,6 +144,22 @@ for (const [what, text] of [
   files.set(slot, new TextEncoder().encode(text));
   assert.equal(guest()(source), expected, `a ${what} entry is planned again`);
   assert.equal(new TextDecoder().decode(files.get(slot)), entry, `a ${what} entry is replaced by a whole one`);
+}
+
+// Plans whose keys hash to the same first slot are both kept, so neither is planned again in every process.
+{
+  const firstSlot = new Map<string, string>();
+  let pair: [string, string] | undefined;
+  for (let index = 0; pair === undefined; index++) {
+    const key = `v1-${index}`;
+    const slot = contentHash(key).slice(0, 3);
+    const earlier = firstSlot.get(slot);
+    if (earlier === undefined) firstSlot.set(slot, key);
+    else pair = [earlier, key];
+  }
+  const store = guestAwaitStore(fakeSys(new Map()));
+  for (const [at, key] of pair.entries()) store.write(key, [[at, 0]]);
+  for (const [at, key] of pair.entries()) assert.deepEqual(store.read(key), [[at, 0]], `${key} is kept beside ${pair[1 - at]}, whose key shares its first slot`);
 }
 
 console.log(`await plans test ok: ${Object.keys(samples).length} sources (${next.length} of Next's server bundles) compile after the rewrite and rewrite byte for byte alike, fresh and from a stored plan; damaged entries are planned again`);
