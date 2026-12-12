@@ -188,7 +188,8 @@ export class PortHub {
     this.#startEngine(port, state);
     this.#pull(port, state);
     const message = state.queue.shift();
-    return message === undefined ? this.#rt.perIsolateSymbols["no_message_symbol"] : message.data;
+    if (message?.type === "close") this.close(port, false);
+    return message === undefined || message.type === "close" ? this.#rt.perIsolateSymbols["no_message_symbol"] : message.data;
   }
 
   stop(port: object): void {
@@ -298,7 +299,10 @@ export class PortHub {
         if (state.receiving || this.#finWaiters.has(port)) this.#pull(port, state);
         return;
       case "close":
-        this.close(port, false);
+        // Everything the peer sent before closing is here or in the inbox: Node delivers it first.
+        this.#pull(port, state);
+        if (state.receiving) this.#enqueue(port, state, { data: undefined, ports: [], type: "close" });
+        else this.close(port, false);
         return;
       case "fin": {
         this.#pull(port, state);

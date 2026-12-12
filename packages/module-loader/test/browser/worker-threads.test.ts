@@ -32,6 +32,7 @@ const CASES: readonly Case[] = [
   ["BroadcastChannel, environment data, nested worker, unref, stdout and stderr options, SHARE_ENV", "misc.mjs"],
   ["every message on every port before 'exit'", "ordering.mjs"],
   ["receiveMessageOnPort in a worker blocked in Atomics.wait", "blocking.mjs"],
+  ["a large message, a small one, then parentPort.close(): both arrive", "close-after.mjs"],
   ["no worker sees a global its process or another worker left, alone or eight at once", "isolation.mjs"]
 ].map(([name, file]) => ({ name: name ?? "", dir: scenarios, mount: "/workspace/worker-scenarios", file: file ?? "" }));
 
