@@ -51,6 +51,14 @@ pnpm test:workspace-runtime
 cargo test --workspace
 ```
 
+The runtime and browser tests take npm packages (Next.js, Vite, and others) from tarballs pinned by version and integrity in each fixture's `tarballs.json` under `tests/fixtures/`. Fetch and verify them once, and after any pin changes:
+
+```bash
+pnpm fetch:test-inputs
+```
+
+It downloads only what the cache lacks, checks every tarball against its pin, and installs the fixtures that tests read from disk from those tarballs alone. The cache is `tests/fixtures/.inputs/` (git-ignored), or `NURITEO_TEST_INPUTS`. A test whose inputs are missing fails and names this command. `node packages/module-loader/test/browser/test-inputs.ts --check` verifies without downloading; `--update <fixture>` re-pins one fixture against the registry.
+
 To run a CI job the way CI runs it, on Linux, before pushing (needs Podman):
 
 ```bash

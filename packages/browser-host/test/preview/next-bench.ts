@@ -14,10 +14,10 @@ import { chromium } from "@playwright/test";
 import type { Page } from "@playwright/test";
 
 import { startFakeRegistry } from "../../../module-loader/test/browser/npm-registry.ts";
-import { missingTarballs, NEXT_FIXTURE, nextRegistryPackages } from "../../../module-loader/test/browser/next-tarballs.ts";
+import { NEXT_FIXTURE, requirePins, scratchDir } from "../../../module-loader/test/browser/test-inputs.ts";
 
 const RUNS = Number(process.argv[2] ?? 3);
-const SCRATCH = process.env["VK_NEXT_BENCH_DIR"] ?? "/private/tmp/claude-501/s/683499648818/scratchpad/vk-next/bench";
+const SCRATCH = process.env["VK_NEXT_BENCH_DIR"] ?? scratchDir("next-bench");
 const NODE_BIN = process.execPath;
 const NPM_CLI = path.join(path.dirname(NODE_BIN), "../lib/node_modules/npm/bin/npm-cli.js");
 const HOST_PORT = 4420;
@@ -28,15 +28,15 @@ const SIDES = process.env["VK_NEXT_BENCH_SIDES"] ?? "host,guest";
 const STEPS = ["install", "devReady", "devFirstPage", "fastRefresh", "serverEdit", "build", "startReady", "startFirstPage"] as const;
 type Timings = Partial<Record<(typeof STEPS)[number], number>>;
 
-if (missingTarballs().length > 0) throw new Error("the Next tarball cache is incomplete; run next-tarballs.ts first");
+const packages = requirePins(NEXT_FIXTURE);
 fs.mkdirSync(SCRATCH, { recursive: true });
 /** Its own registry for host npm, whose packuments name tarballs on 127.0.0.1; the guest's names registry.localhost. */
-const registry = await startFakeRegistry("127.0.0.1", nextRegistryPackages());
+const registry = await startFakeRegistry("127.0.0.1", packages);
 const registryUrl = registry.url;
 
 function copyFixture(into: string): void {
   fs.rmSync(into, { recursive: true, force: true });
-  fs.cpSync(NEXT_FIXTURE, into, { recursive: true, filter: (from) => !/\/(\.tarballs|node_modules|\.next)(\/|$)|tarballs\.json$|README\.md$/.test(from) });
+  fs.cpSync(NEXT_FIXTURE, into, { recursive: true, filter: (from) => !/\/(node_modules|\.next)(\/|$)|tarballs\.json$|README\.md$/.test(from) });
 }
 
 /** Runs to exit without blocking this process's event loop, which serves the registry. */

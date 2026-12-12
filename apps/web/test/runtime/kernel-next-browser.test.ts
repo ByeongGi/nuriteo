@@ -3,8 +3,8 @@
  * `npm install` and `npm run dev` (a plain `next dev`, which runs on webpack), the app in the
  * preview pane, then an edit to a client component in the Studio editor that Fast Refresh applies
  * with the component's state kept. A Playwright route stands in for registry.npmjs.org, serving the pinned tarballs from the
- * local fake registry, so nothing reaches the internet. Skipped when the tarball cache
- * (NURITEO_NEXT_TARBALLS) is incomplete.
+ * local fake registry, so nothing reaches the internet. Fails, naming `pnpm fetch:test-inputs`,
+ * when a pinned tarball is missing.
  */
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -12,18 +12,14 @@ import https from "node:https";
 import path from "node:path";
 
 import { startFakeRegistry } from "../../../../packages/module-loader/test/browser/npm-registry.ts";
-import { missingTarballs, NEXT_FIXTURE, NEXT_TARBALLS, nextRegistryPackages } from "../../../../packages/module-loader/test/browser/next-tarballs.ts";
+import { NEXT_FIXTURE, requirePins } from "../../../../packages/module-loader/test/browser/test-inputs.ts";
 import { buildFixture, followTerminal, kernelScreen, openInStudio, openTerminal, paneFrame, profileContext, SCRATCH, screen, startServer, studioReady, type, until, waitForPrompt, workspaceText } from "./kernel-terminal-harness.ts";
 
-const missing = missingTarballs();
-if (missing.length > 0) {
-  console.log(`kernel next browser test skipped: ${missing.length} pinned tarballs are missing from ${NEXT_TARBALLS} (set NURITEO_NEXT_TARBALLS)`);
-  process.exit(0);
-}
+const packages = requirePins(NEXT_FIXTURE);
 
 const PROJECT = "0199ee6c-c777-7000-8000-00000000c0d3";
 const NPM = "https://registry.npmjs.org/";
-const SKIPPED = new Set([".tarballs", "tarballs.json", "README.md", ".gitignore", "node_modules", ".next"]);
+const SKIPPED = new Set(["tarballs.json", "README.md", ".gitignore", "node_modules", ".next"]);
 const COUNTER = "app/counter.tsx";
 
 let checks = 0;
@@ -43,7 +39,7 @@ function fixtureFiles(dir = NEXT_FIXTURE, prefix = ""): [string, string][] {
   });
 }
 
-const registry = await startFakeRegistry("registry.localhost", nextRegistryPackages());
+const registry = await startFakeRegistry("registry.localhost", packages);
 
 /** The fake registry's answer for `pathname`, with its own origin in packuments replaced by npm's. */
 function fromRegistry(pathname: string): Promise<{ readonly status: number; readonly type: string; readonly body: Buffer }> {

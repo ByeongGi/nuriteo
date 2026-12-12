@@ -1,0 +1,13 @@
+{
+  "name": "node-esm-packages",
+  "description": "ESM-only and dual packages for test:node-esm-chrome, which runs them in the kernel and on host Node.",
+  "private": true,
+  "dependencies": {
+    "chalk": "5.6.2",
+    "execa": "9.6.0",
+    "nanoid": "5.1.6",
+    "node-fetch": "3.3.2",
+    "prettier": "3.10.2",
+    "uuid": "11.1.0"
+  }
+}

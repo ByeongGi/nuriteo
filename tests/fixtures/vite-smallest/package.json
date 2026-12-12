@@ -1,0 +1,9 @@
+{
+  "name": "vite-smallest",
+  "description": "The smallest Vite project: one page, one module. Tests copy its installed tree into the kernel to run vite; on linux/wasm32 Rolldown installs its wasm binding.",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "vite": "8.3.0"
+  }
+}

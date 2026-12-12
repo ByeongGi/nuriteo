@@ -22,6 +22,6 @@ accepts the build for this release and keeps accepting it on later installs, whi
 Next starts.
 
 Re-pin after a version bump with
-`node packages/module-loader/test/browser/next-tarballs.ts --update next-app-turbopack`. The pins
+`node packages/module-loader/test/browser/test-inputs.ts --update next-app-turbopack`. The pins
 include `next@16.5.0`, which npm never installs here: it reads a packument for the build's peer
-range (next-tarballs.ts, peerPins).
+range (test-inputs.ts, peerPins).

@@ -20,3 +20,6 @@
 *.log
 
 /tmp/
+
+# Pinned test inputs: tarballs and installed trees (pnpm fetch:test-inputs).
+/tests/fixtures/.inputs/

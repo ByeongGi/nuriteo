@@ -53,6 +53,14 @@ pnpm test:workspace-runtime
 cargo test --workspace
 ```
 
+런타임과 브라우저 테스트는 npm 패키지(Next.js, Vite 등)를 `tests/fixtures/` 아래 각 픽스처의 `tarballs.json`에 버전과 무결성 해시로 고정한 tarball에서 가져온다. 처음 한 번, 그리고 고정값이 바뀔 때마다 받아서 검증한다:
+
+```bash
+pnpm fetch:test-inputs
+```
+
+캐시에 없는 것만 내려받고, 모든 tarball을 고정값과 대조하며, 테스트가 디스크에서 읽는 픽스처는 그 tarball만으로 설치한다. 캐시는 `tests/fixtures/.inputs/`(git 제외)이고 `NURITEO_TEST_INPUTS`로 바꿀 수 있다. 입력이 없는 테스트는 실패하며 이 명령을 알려 준다. `node packages/module-loader/test/browser/test-inputs.ts --check`는 내려받지 않고 검증만 하고, `--update <fixture>`는 픽스처 하나를 레지스트리 기준으로 다시 고정한다.
+
 푸시 전에 CI 작업을 CI와 같은 방식으로 Linux에서 돌리려면(Podman 필요):
 
 ```bash

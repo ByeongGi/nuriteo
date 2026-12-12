@@ -1,0 +1,9 @@
+{
+  "name": "worker-pools",
+  "description": "Thread pools for test:worker-threads-chrome, which runs them in the kernel and on host Node.",
+  "private": true,
+  "dependencies": {
+    "piscina": "5.4.0",
+    "tinypool": "1.1.1"
+  }
+}

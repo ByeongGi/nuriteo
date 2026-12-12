@@ -8,8 +8,8 @@ pinned in `tarballs.json`, as `tests/fixtures/next-app/README.md` describes; bot
 cache.
 
 ```sh
-node packages/module-loader/test/browser/next-tarballs.ts                            # fetch and verify
-node packages/module-loader/test/browser/next-tarballs.ts --update next-default-app  # re-pin
+pnpm fetch:test-inputs                                                                # fetch and verify
+node packages/module-loader/test/browser/test-inputs.ts --update next-default-app     # re-pin
 ```
 
 The template's own files are unchanged: `app/layout.tsx`, `app/page.tsx`, `app/globals.css`,

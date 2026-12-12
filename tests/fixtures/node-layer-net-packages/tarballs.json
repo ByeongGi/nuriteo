@@ -1,0 +1,46 @@
+{
+  "packages": [
+    {
+      "name": "@polka/url",
+      "version": "1.0.0-next.29",
+      "integrity": "sha512-wwQAWhWSuHaag8c4q/KN/vCoeOJYshAIvMQwD4GpSb3OiZklFfvAgmj0VCBBImRpuF/aFgIRzllXlVX93Jevww==",
+      "installed": true
+    },
+    {
+      "name": "bufferutil",
+      "version": "4.2.0",
+      "integrity": "sha512-gyy58jET9kst2IGyBKb96a4Y2bPGTHXGyCd0/1eqIV3hr1Sz3VxtA8n7bXh8fLIuE2K6Z0Upax5a5Msx+HU1IQ==",
+      "installed": true
+    },
+    {
+      "name": "mrmime",
+      "version": "2.0.1",
+      "integrity": "sha512-Y3wQdFg2Va6etvQ5I82yUhGdsKrcYox6p7FfL1LbK2J4V01F9TGlepTIhnK24t7koZibmg82KGglhA1XK5IsLQ==",
+      "installed": true
+    },
+    {
+      "name": "sirv",
+      "version": "3.0.2",
+      "integrity": "sha512-2wcC/oGxHis/BoHkkPwldgiPSYcpZK3JU28WoMVv55yHJgcZ8rlXvuG9iZggz+sU1d4bRgIGASwyWqjxu3FM0g==",
+      "installed": true
+    },
+    {
+      "name": "totalist",
+      "version": "3.0.1",
+      "integrity": "sha512-sf4i37nQ2LBx4m3wB74y+ubopq6W/dIzXg0FDGjsYnZHVa1Da8FH853wlL2gtUhg+xJXjfk3kUZS3BRoQeoQBQ==",
+      "installed": true
+    },
+    {
+      "name": "utf-8-validate",
+      "version": "6.1.0",
+      "integrity": "sha512-+VqK0s7hdUuvL95ExzfqCqvsuA2A+3KzNYibPeeDnGU9L5onk8CY5/H30kCHLpVMzEh6HV9Dv8uw+E+Mz4X/dA==",
+      "installed": true
+    },
+    {
+      "name": "ws",
+      "version": "8.23.2",
+      "integrity": "sha512-k8Zc7HsqpROHbKpQHKLrwhmxCjtQjinQaM0+9KTmMvwl+kKvLKS3DZWvJYcBVcc1bRX0lo9T0zgVwmmclQ9V7g==",
+      "installed": true
+    }
+  ]
+}

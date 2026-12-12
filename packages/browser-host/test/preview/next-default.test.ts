@@ -11,7 +11,7 @@
  * `next start` serves it, and `output: "export"` writes every route. A Playwright route stands in
  * for fonts.googleapis.com and fonts.gstatic.com, so nothing reaches the internet: small CSS naming
  * one latin file per family, and the files Geist's own (from Next's pinned tarball, which ships them
- * for its dev overlay). Skipped with a message when the tarball cache is incomplete.
+ * for its dev overlay). Fails, naming `pnpm fetch:test-inputs`, when a pinned tarball is missing.
  *
  * VK_NEXT_STOP_AFTER=install|lint|dev|build|start stops early; VK_NEXT_TRACE=1 streams the server's
  * log; VK_NEXT_TIMINGS writes step timings.
@@ -22,19 +22,14 @@ import path from "node:path";
 
 import { check } from "../../../module-loader/test/report.ts";
 import { startFakeRegistry, untar } from "../../../module-loader/test/browser/npm-registry.ts";
-import { missingTarballs, NEXT_DEFAULT_FIXTURE, NEXT_TARBALLS, nextRegistryPackages } from "../../../module-loader/test/browser/next-tarballs.ts";
+import { NEXT_DEFAULT_FIXTURE, requirePins } from "../../../module-loader/test/browser/test-inputs.ts";
 import type { NodeRun } from "../../../module-loader/test/browser/page.ts";
 import type { Frame } from "@playwright/test";
 
 import { GOOGLE_FONTS } from "../../src/net/relay-policy.ts";
 import { openPreviewSession } from "./harness.ts";
 
-const missing = missingTarballs(NEXT_DEFAULT_FIXTURE);
-if (missing.length > 0) {
-  // A test that cannot find its inputs fails; a skip that exits 0 reads as a pass.
-  console.error(`next-default cannot run: ${missing.length} pinned tarballs are missing from ${NEXT_TARBALLS}; run node packages/module-loader/test/browser/next-tarballs.ts`);
-  process.exit(1);
-}
+const packages = requirePins(NEXT_DEFAULT_FIXTURE);
 
 const HOST = "registry.localhost";
 const APP = "/workspace/next-default-app";
@@ -60,7 +55,6 @@ function fixtureFiles(dir = NEXT_DEFAULT_FIXTURE, prefix = ""): [string, Buffer]
   });
 }
 
-const packages = nextRegistryPackages(NEXT_DEFAULT_FIXTURE);
 const registry = await startFakeRegistry(HOST, packages);
 const nextTarball = untar(fs.readFileSync(packages.find((entry) => entry.name === "next")?.path ?? ""));
 const fontBytes = (name: string): Buffer => {

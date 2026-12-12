@@ -1,0 +1,9 @@
+{
+  "name": "node-layer-bench",
+  "description": "lodash's many modules and TypeScript's one large module, for bench:node-layer to require and walk.",
+  "private": true,
+  "dependencies": {
+    "lodash": "4.17.21",
+    "typescript": "5.9.3"
+  }
+}

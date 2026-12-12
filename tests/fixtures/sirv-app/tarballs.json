@@ -1,0 +1,28 @@
+{
+  "packages": [
+    {
+      "name": "@polka/url",
+      "version": "1.0.0-next.29",
+      "integrity": "sha512-wwQAWhWSuHaag8c4q/KN/vCoeOJYshAIvMQwD4GpSb3OiZklFfvAgmj0VCBBImRpuF/aFgIRzllXlVX93Jevww==",
+      "installed": true
+    },
+    {
+      "name": "mrmime",
+      "version": "2.0.1",
+      "integrity": "sha512-Y3wQdFg2Va6etvQ5I82yUhGdsKrcYox6p7FfL1LbK2J4V01F9TGlepTIhnK24t7koZibmg82KGglhA1XK5IsLQ==",
+      "installed": true
+    },
+    {
+      "name": "sirv",
+      "version": "3.0.2",
+      "integrity": "sha512-2wcC/oGxHis/BoHkkPwldgiPSYcpZK3JU28WoMVv55yHJgcZ8rlXvuG9iZggz+sU1d4bRgIGASwyWqjxu3FM0g==",
+      "installed": true
+    },
+    {
+      "name": "totalist",
+      "version": "3.0.1",
+      "integrity": "sha512-sf4i37nQ2LBx4m3wB74y+ubopq6W/dIzXg0FDGjsYnZHVa1Da8FH853wlL2gtUhg+xJXjfk3kUZS3BRoQeoQBQ==",
+      "installed": true
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "name": "sirv-app",
+  "description": "A built static app and sirv to serve it, for test:preview-vite-chrome.",
+  "private": true,
+  "dependencies": {
+    "sirv": "3.0.2"
+  }
+}

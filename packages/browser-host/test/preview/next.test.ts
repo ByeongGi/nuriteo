@@ -1,12 +1,12 @@
 /**
  * A real Next.js 16 App Router project in Chrome on the virtual kernel, unmodified. The real npm
- * installs it from a local registry holding the real tarballs (next-tarballs.ts). `next build
+ * installs it from a local registry holding the real tarballs (test-inputs.ts). `next build
  * --turbopack` stops with the platform's message naming what to install. `next dev --webpack`
  * renders the app in a preview iframe, where the client component hydrates, a Server Action and the
  * route handler answer, a dynamic page reads headers() and cookies() after awaits, an edit Fast
  * Refreshes with state kept, a server component edit re-renders, and a syntax error shows the
  * overlay. A plain `next build`, which the kernel runs with webpack, and `next start` serve the same
- * app. Skipped with a message when the tarball cache is incomplete.
+ * app. Fails, naming `pnpm fetch:test-inputs`, when a pinned tarball is missing.
  *
  * With --turbopack (`pnpm test:next-turbopack-chrome`) the same journey runs on Turbopack as a user
  * opts in: the install line from that message adds @swissspidy/next-turbopack-wasi (registry pins:
@@ -23,7 +23,7 @@ import path from "node:path";
 
 import { check } from "../../../module-loader/test/report.ts";
 import { startFakeRegistry } from "../../../module-loader/test/browser/npm-registry.ts";
-import { missingTarballs, NEXT_FIXTURE, NEXT_TARBALLS, NEXT_TURBOPACK_FIXTURE, nextRegistryPackages } from "../../../module-loader/test/browser/next-tarballs.ts";
+import { NEXT_FIXTURE, NEXT_TURBOPACK_FIXTURE, requirePins } from "../../../module-loader/test/browser/test-inputs.ts";
 import type { NodeRun } from "../../../module-loader/test/browser/page.ts";
 import type { Frame } from "@playwright/test";
 
@@ -33,12 +33,7 @@ import { openPreviewSession } from "./harness.ts";
 const TURBOPACK = process.argv.includes("--turbopack");
 /** The app's files are always next-app's; the opted-in fixture adds the WASI build's pins to the registry. */
 const PINS = TURBOPACK ? NEXT_TURBOPACK_FIXTURE : NEXT_FIXTURE;
-const missing = missingTarballs(PINS);
-if (missing.length > 0) {
-  // A test that cannot find its inputs fails; a skip that exits 0 reads as a pass.
-  console.error(`next cannot run: ${missing.length} pinned tarballs are missing from ${NEXT_TARBALLS}; run node packages/module-loader/test/browser/next-tarballs.ts`);
-  process.exit(1);
-}
+const packages = requirePins(PINS);
 
 const HOST = "registry.localhost";
 const APP = "/workspace/next-app";
@@ -50,7 +45,7 @@ const ENV = ["HOME=/home/user", "PATH=/home/user/.local/bin:/usr/bin:/bin", "TER
 const WEBPACK_BANNER = /Next\.js [^\n]*\(webpack\)/;
 const TURBOPACK_BANNER = /Next\.js [^\n]*\(Turbopack\)/;
 const BUNDLER = TURBOPACK ? { flag: "--turbopack", name: "Turbopack", banner: TURBOPACK_BANNER } : { flag: "--webpack", name: "webpack", banner: WEBPACK_BANNER };
-const SKIPPED = new Set([".tarballs", "tarballs.json", "README.md", ".gitignore", "node_modules", ".next"]);
+const SKIPPED = new Set(["tarballs.json", "README.md", ".gitignore", "node_modules", ".next"]);
 
 function fixtureFiles(dir = NEXT_FIXTURE, prefix = ""): [string, string][] {
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry): [string, string][] => {
@@ -60,7 +55,7 @@ function fixtureFiles(dir = NEXT_FIXTURE, prefix = ""): [string, string][] {
   });
 }
 
-const registry = await startFakeRegistry(HOST, nextRegistryPackages(PINS));
+const registry = await startFakeRegistry(HOST, packages);
 const session = await openPreviewSession({
   boot: { network: { policy: { allow: [HOST], allowPrivateNetwork: true } } },
   ignoreHTTPSErrors: true,
