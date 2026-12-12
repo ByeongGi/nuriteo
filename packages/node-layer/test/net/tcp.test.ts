@@ -159,8 +159,9 @@ server.listen(0, () => {
   client.on('data', () => {});
   client.on('end', () => {
     console.log('bytesRead', client.bytesRead, 'bytesWritten', client.bytesWritten);
+    // The process exits with the server still listening; a server that held it would time the case out.
     server.unref();
-    setTimeout(() => console.log('still running: the unref\\'d server does not hold the process'), 10).unref();
+    process.on('exit', () => console.log('exit with the unref\\'d server listening', server.listening));
   });
 });
 const v6 = net.createServer().listen(0, '::1', () => {
