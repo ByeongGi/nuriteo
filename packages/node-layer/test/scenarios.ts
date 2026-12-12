@@ -430,6 +430,22 @@ console.log(navigator.language === new Intl.DateTimeFormat().resolvedOptions().l
     }
   },
   {
+    name: "text-decoder-fatal",
+    main: "main.js",
+    files: {
+      "main.js": `
+for (const bytes of [[0xff], [0xc3], [0x89, 0x50, 0x4e, 0x47]]) {
+  try {
+    new TextDecoder('utf-8', { fatal: true }).decode(Buffer.from(bytes));
+    console.log('decoded');
+  } catch (error) {
+    console.log(error.name, error.code, error.message, Object.keys(error), error instanceof TypeError);
+  }
+}
+`
+    }
+  },
+  {
     name: "stdin-echo",
     main: "main.js",
     stdin: "first line\nsecond line\n",

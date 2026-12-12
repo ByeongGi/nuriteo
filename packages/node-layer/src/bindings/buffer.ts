@@ -2,7 +2,6 @@
 import { ENCODINGS } from "../generated/node-data.ts";
 import type { BindingObject } from "../registry.ts";
 import type { Runtime } from "../runtime.ts";
-import { requireBuiltin } from "../runtime.ts";
 
 type Encoding = (typeof ENCODINGS)[number];
 
@@ -442,14 +441,9 @@ export function stringDecoderBinding(): BindingObject {
 
 export function encodingBinding(rt: Runtime): BindingObject {
   const encodeIntoResults = new Uint32Array(2);
-  const invalidData = (encoding: string): Error => {
-    const errors = Object(requireBuiltin(rt, "internal/errors"));
-    const codes: unknown = Reflect.get(errors, "codes");
-    const Ctor: unknown = Reflect.get(Object(codes), "ERR_ENCODING_INVALID_ENCODED_DATA");
-    if (typeof Ctor !== "function") return new TypeError(`The encoded data was not valid for encoding ${encoding}`);
-    const made: unknown = Reflect.construct(Ctor, [encoding]);
-    return made instanceof Error ? made : new TypeError(`The encoded data was not valid for encoding ${encoding}`);
-  };
+  // node_errors.h's THROW_ERR_ENCODING_INVALID_ENCODED_DATA: a plain TypeError with an own `code`.
+  // (The JS twin in internal/errors takes `(encoding, ret)` and adds `errno`, which this one has not.)
+  const invalidData = (encoding: string): Error => Object.assign(new TypeError(`The encoded data was not valid for encoding ${encoding}`), { code: "ERR_ENCODING_INVALID_ENCODED_DATA" });
   const decode = (view: ArrayBufferView, ignoreBOM: boolean, fatal: boolean, label: string): string => {
     try {
       return new HostTextDecoder(label, { ignoreBOM, fatal }).decode(view);
