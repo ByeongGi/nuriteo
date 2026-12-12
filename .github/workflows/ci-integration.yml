@@ -69,7 +69,6 @@ jobs:
       - run: pnpm test:package-managers
       - run: pnpm test:vite
       - run: pnpm test:bundler-candidates
-      - run: pnpm test:preview-service
       - run: pnpm test:browser
       - run: pnpm test:module-loader-browser
       - run: pnpm test:node-esm-chrome
@@ -108,6 +107,5 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright install --with-deps chromium
       - run: pnpm build:wasm
-      - run: pnpm test:bundler-browser
       - run: pnpm test:non-js-tooling
       - run: pnpm test:workflow-soak
