@@ -1,6 +1,6 @@
-// Builds native/node-native.wasm: Node v24.17.0's own zlib, brotli, zstd, llhttp, OpenSSL, and ncrypto
-// sources (from the release tarball vendor-node.ts pins) with native/compression.c, native/http_parser.c,
-// and native/openssl.cc, plus native/crypto.zig, by one pinned Zig toolchain. The artifact is committed
+// Builds native/node-native.wasm: Node v24.17.0's own zlib, brotli, zstd, llhttp, nghttp2, OpenSSL, and
+// ncrypto sources (from the release tarball vendor-node.ts pins) with native/compression.c,
+// native/http_parser.c, native/http2.c, and native/openssl.cc, plus native/crypto.zig, by one pinned Zig toolchain. The artifact is committed
 // so tests and CI need neither Zig nor the network.
 // Usage: node packages/node-layer/scripts/build-native.ts [--tarball <path>] [--check | --integrity]
 //   --check rebuilds and compares bytes (needs Zig and the tarball); --integrity only compares the
@@ -65,6 +65,14 @@ const OPENSSL_SSL_KEPT = ["ssl/record/methods/tls_pad.c", "ssl/record/methods/ss
 /** The C++ the binding glue builds on: Node's ncrypto, from deps/ncrypto. */
 const CXX_FLAGS = ["-std=c++20", "-fno-exceptions", "-fno-rtti"];
 
+/**
+ * nghttp2 as deps/nghttp2/nghttp2.gyp builds it (its nghttp2_sources, with lib/includes/config.h), and
+ * native/http2.c over it, which exports its own functions (h2_*) by attribute. A group of its own, so
+ * a rebuild of the other libraries leaves these flags alone.
+ */
+const NGHTTP2_DEFINES = ["_U_=", "BUILDING_NGHTTP2", "NGHTTP2_STATICLIB", "HAVE_CONFIG_H"];
+const NGHTTP2_INCLUDES = ["deps/nghttp2/lib/includes"];
+
 const HTTP_PARSER_EXPORTS = ["hp_create", "hp_table", "hp_destroy", "hp_init", "hp_execute", "hp_errno_name", "hp_error_reason", "hp_pause", "hp_resume", "hp_remove", "hp_methods", "hp_methods_len", "hp_all_methods", "hp_all_methods_len"];
 
 function sha256(bytes: Uint8Array): string {
@@ -112,6 +120,12 @@ function opensslVersion(source: string): string {
   return ["MAJOR", "MINOR", "PATCH"].map((part) => new RegExp(`^${part}=(\\d+)$`, "m").exec(data)?.[1] ?? "?").join(".");
 }
 
+/** NGHTTP2_VERSION from deps/nghttp2/lib/includes/nghttp2/nghttp2ver.h. */
+function nghttp2Version(source: string): string {
+  const header = fs.readFileSync(path.join(source, "deps/nghttp2/lib/includes/nghttp2/nghttp2ver.h"), "utf8");
+  return /#define NGHTTP2_VERSION "([^"]+)"/.exec(header)?.[1] ?? "?";
+}
+
 /** LLHTTP_VERSION_MAJOR.MINOR.PATCH from deps/llhttp/include/llhttp.h. */
 function llhttpVersion(source: string): string {
   const header = fs.readFileSync(path.join(source, "deps/llhttp/include/llhttp.h"), "utf8");
@@ -127,7 +141,14 @@ async function fetchTarball(into: string): Promise<string> {
   return file;
 }
 
-function provenance(wasm: Uint8Array, tarballSha: string, sources: number, llhttpVersion: string, openssl: { readonly version: string; readonly sources: number }): string {
+function provenance(
+  wasm: Uint8Array,
+  tarballSha: string,
+  sources: number,
+  llhttpVersion: string,
+  nghttp2: { readonly version: string; readonly sources: number },
+  openssl: { readonly version: string; readonly sources: number }
+): string {
   return [
     "# node-native.wasm",
     "",
@@ -140,6 +161,8 @@ function provenance(wasm: Uint8Array, tarballSha: string, sources: number, llhtt
     "  deps/zlib (Chromium's zlib 1.3.1 fork, the CPU_NO_SIMD file set of zlib.gyp), deps/brotli (the brotli_sources of brotli.gyp),",
     "  deps/zstd (the zstd_sources of zstd.gyp), deps/llhttp (llhttp " + llhttpVersion + ", the llhttp_sources of llhttp.gyp),",
     "  compiled with " + DEFINES.map((define) => `-D${define}`).join(" ") + ".",
+    `- nghttp2 ${nghttp2.version}: the ${nghttp2.sources} nghttp2_sources of deps/nghttp2/nghttp2.gyp from the same tarball, unmodified, with its`,
+    "  lib/includes/config.h, compiled with " + NGHTTP2_DEFINES.map((define) => `-D${define}`).join(" ") + ".",
     `- OpenSSL ${openssl.version}: ${openssl.sources} libcrypto files from the same tarball's deps/openssl, unmodified, as the`,
     `  ${OPENSSL_ARCH} openssl.gypi lists them without libssl (two record-padding files of libssl stay, which`,
     "  the default provider calls) and without the thread pool, compiled with " + OPENSSL_DEFINES.map((define) => `-D${define}`).join(" ") + ".",
@@ -147,13 +170,14 @@ function provenance(wasm: Uint8Array, tarballSha: string, sources: number, llhtt
     "  and its dso_conf.h selects DSO_NONE;",
     "  both are written by the build. deps/ncrypto/ncrypto.cc (Node's OpenSSL wrapper) is compiled unmodified as C++20.",
     "- Glue: `compression.c` (the compression contexts of Node's src/node_zlib.cc in C), `http_parser.c` (the parser state of",
-    "  src/node_http_parser.cc in C), `crypto.zig` (hashes from the Zig standard library), and `openssl.cc` (the parts of",
-    "  Node's src/crypto/*.cc below V8, over ncrypto and OpenSSL).",
+    "  src/node_http_parser.cc in C), `http2.c` (the nghttp2 callbacks and submissions of src/node_http2.cc in C),",
+    "  `crypto.zig` (hashes from the Zig standard library), and `openssl.cc` (the parts of Node's src/crypto/*.cc below V8,",
+    "  over ncrypto and OpenSSL).",
     "- Build paths are mapped to `.` (`-ffile-prefix-map`), so OpenSSL's error records name files relative to the tarball.",
     "",
-    "Licenses: zlib (zlib license), brotli (MIT), zstd (BSD-3-Clause), llhttp (MIT, deps/llhttp/LICENSE-MIT), OpenSSL",
-    "(Apache-2.0, deps/openssl/openssl/LICENSE.txt), Node.js and ncrypto (MIT), the Zig standard library, libc++, and wasi-libc",
-    "(MIT; libc++ is Apache-2.0 WITH LLVM-exception).",
+    "Licenses: zlib (zlib license), brotli (MIT), zstd (BSD-3-Clause), llhttp (MIT, deps/llhttp/LICENSE-MIT), nghttp2 (MIT,",
+    "deps/nghttp2/COPYING), OpenSSL (Apache-2.0, deps/openssl/openssl/LICENSE.txt), Node.js and ncrypto (MIT), the Zig standard",
+    "library, libc++, and wasi-libc (MIT; libc++ is Apache-2.0 WITH LLVM-exception).",
     "Their texts ship beside the vendored headers in `third_party/node` and in `third_party/node/LICENSE`; Zig's is at https://github.com/ziglang/zig/blob/master/LICENSE.",
     ""
   ].join("\n");
@@ -176,7 +200,7 @@ async function main(): Promise<void> {
     const tarballSha = sha256(fs.readFileSync(tarball));
     if (tarballSha !== NODE_RELEASE.tarballSha256) throw new Error(`tarball sha256 ${tarballSha}, expected ${NODE_RELEASE.tarballSha256}`);
     const top = `node-${NODE_RELEASE.version}`;
-    const deps = ["zlib", "brotli", "zstd", "llhttp", "openssl", "ncrypto"].map((dep) => `${top}/deps/${dep}`);
+    const deps = ["zlib", "brotli", "zstd", "llhttp", "nghttp2", "openssl", "ncrypto"].map((dep) => `${top}/deps/${dep}`);
     execFileSync("tar", ["-xzf", tarball, "-C", work, ...deps]);
     const source = path.join(work, top);
     const overlay = path.join(work, "openssl-overlay");
@@ -188,6 +212,7 @@ async function main(): Promise<void> {
       ...gypSources(path.join(source, "deps/zstd/zstd.gyp"), "zstd_sources", "deps/zstd"),
       ...LLHTTP_SOURCES
     ];
+    const nghttp2 = gypSources(path.join(source, "deps/nghttp2/nghttp2.gyp"), "nghttp2_sources", "deps/nghttp2");
     const out = path.join(work, "node-native.wasm");
     execFileSync(
       "zig",
@@ -209,6 +234,15 @@ async function main(): Promise<void> {
         path.join(nativeDir, "compression.c"),
         path.join(nativeDir, "http_parser.c"),
         ...sources.map((file) => path.join(source, file)),
+        "-cflags",
+        `-ffile-prefix-map=${work}=.`,
+        `-ffile-prefix-map=${nativeDir}=native`,
+        "-w",
+        ...NGHTTP2_DEFINES.map((define) => `-D${define}`),
+        ...NGHTTP2_INCLUDES.map((dir) => `-I${path.join(source, dir)}`),
+        "--",
+        ...nghttp2.map((file) => path.join(source, file)),
+        path.join(nativeDir, "http2.c"),
         "-cflags",
         `-ffile-prefix-map=${work}=.`,
         "-w",
@@ -248,7 +282,7 @@ async function main(): Promise<void> {
       return;
     }
     fs.writeFileSync(wasmPath, wasm);
-    fs.writeFileSync(path.join(nativeDir, "PROVENANCE.md"), provenance(wasm, tarballSha, sources.length, llhttpVersion(source), { version: opensslVersion(source), sources: openssl.length }));
+    fs.writeFileSync(path.join(nativeDir, "PROVENANCE.md"), provenance(wasm, tarballSha, sources.length, llhttpVersion(source), { version: nghttp2Version(source), sources: nghttp2.length }, { version: opensslVersion(source), sources: openssl.length }));
     console.log(`wrote ${path.relative(process.cwd(), wasmPath)}: ${wasm.byteLength} bytes, sha256 ${sha256(wasm)}`);
   } finally {
     fs.rmSync(work, { recursive: true, force: true });
