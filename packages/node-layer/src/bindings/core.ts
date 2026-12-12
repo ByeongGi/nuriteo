@@ -1,6 +1,7 @@
 // Bindings that glue Node's bootstrap to the engine: builtins, errors, symbols, types, util,
 // async_wrap, task_queue, timers, and the small configuration bindings.
 import { asyncContextFrame } from "../async-context.ts";
+import { isCallable } from "../builtins.ts";
 import { SYSCALL_FLAGS } from "../../../protocol/src/syscall-abi.ts";
 import { readIntOption } from "../../../protocol/src/sys/index.ts";
 
@@ -512,6 +513,21 @@ export function mksnapshotBinding(): BindingObject {
   };
 }
 
+/** What a binding needs to report a PerformanceEntry (node_perf.h PerformanceEntry::Notify). */
+export type PerformanceEntries = {
+  /** Whether an observer of `type` (a PERFORMANCE_ENTRY_TYPES name) exists. */
+  readonly observed: (type: (typeof PERFORMANCE_ENTRY_TYPES)[number]) => boolean;
+  /** Calls lib/'s observerCallback; `start` is a host clock time in milliseconds. */
+  readonly notify: (name: string, type: string, start: number, duration: number, details: Record<string, unknown>) => void;
+};
+
+const performanceEntriesOf = new WeakMap<Runtime, PerformanceEntries>();
+
+/** The runtime's PerformanceEntry reporter, once lib/ has loaded internalBinding('performance'). */
+export function performanceEntries(rt: Runtime): PerformanceEntries | undefined {
+  return performanceEntriesOf.get(rt);
+}
+
 export function performanceBinding(rt: Runtime, startNow: number): BindingObject {
   const { clock } = rt.host;
   const milestones = new Float64Array(PERFORMANCE_MILESTONES.length).fill(-1);
@@ -537,9 +553,19 @@ export function performanceBinding(rt: Runtime, startNow: number): BindingObject
   };
   PERFORMANCE_MILESTONES.forEach((name, i) => (constants[`NODE_PERFORMANCE_MILESTONE_${name}`] = i));
   PERFORMANCE_ENTRY_TYPES.forEach((name, i) => (constants[`NODE_PERFORMANCE_ENTRY_TYPE_${name}`] = i));
+  const observerCounts = new Uint32Array(PERFORMANCE_ENTRY_TYPES.length);
+  let observerCallback: unknown;
+  performanceEntriesOf.set(rt, {
+    observed: (type) => (observerCounts[PERFORMANCE_ENTRY_TYPES.indexOf(type)] ?? 0) > 0,
+    notify: (name, type, start, duration, details) => {
+      const callback = observerCallback;
+      // MakeSyncCallback on the global object, with no resource of its own.
+      if (isCallable(callback)) rt.loop.callback(null, () => Reflect.apply(callback, undefined, [name, type, start - startNow, duration, details]));
+    }
+  });
   return {
     milestones,
-    observerCounts: new Uint32Array(PERFORMANCE_ENTRY_TYPES.length),
+    observerCounts,
     constants,
     now: () => clock.now() - startNow,
     markBootstrapComplete() {
@@ -548,7 +574,9 @@ export function performanceBinding(rt: Runtime, startNow: number): BindingObject
     markLoopStart() {
       milestones[index("LOOP_START")] = hrtimeNs(clock.now());
     },
-    setupObservers() {},
+    setupObservers(callback: unknown) {
+      observerCallback = callback;
+    },
     installGarbageCollectionTracking() {},
     removeGarbageCollectionTracking() {},
     notify() {},

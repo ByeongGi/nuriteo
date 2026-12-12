@@ -14,6 +14,7 @@ import type { BindingObject } from "../registry.ts";
 import type { Runtime } from "../runtime.ts";
 import { requireBuiltin } from "../runtime.ts";
 import { AsyncWrap, asResource } from "./async-wrap.ts";
+import { performanceEntries } from "./core.ts";
 import { bytesOf, encodeString, encodingNamed } from "./buffer.ts";
 import { STREAM_STATE, UV_EOF, streamContext } from "./stream-handle.ts";
 import type { StreamRequest } from "./stream-handle.ts";
@@ -241,6 +242,19 @@ export function http2Binding(rt: Runtime, nativeOf: () => Native): BindingObject
   };
   /** uv_hrtime in nanoseconds. */
   const hrtime = (): bigint => BigInt(Math.round(rt.host.clock.now() * 1e6));
+  /**
+   * EmitStatistics: a PerformanceEntry of type http2, reported on the next turn if anything observes
+   * http2 entries. `start` is a host clock time in milliseconds.
+   */
+  const emitStatistics = (name: string, start: number, details: () => Record<string, unknown>): void => {
+    const perf = performanceEntries(rt);
+    if (perf === undefined || !perf.observed("HTTP2")) return;
+    const duration = rt.host.clock.now() - start;
+    const detail = details();
+    setImmediate(() => {
+      if (perf.observed("HTTP2")) perf.notify(name, "http2", start, duration, detail);
+    });
+  };
 
   const sessionState = new Float64Array(9);
   const streamState = new Float64Array(6);
@@ -434,7 +448,7 @@ export function http2Binding(rt: Runtime, nativeOf: () => Native): BindingObject
     readonly #maxHeaderPairs: number;
     readonly #maxPings: number;
     readonly #maxSettings: number;
-    readonly stats = { frameCount: 0, dataSent: 0, dataReceived: 0, streamCount: 0, pingRtt: 0, maxConcurrentStreams: 0 };
+    readonly stats = { start: rt.host.clock.now(), frameCount: 0, dataSent: 0, dataReceived: 0, streamCount: 0, pingRtt: 0, maxConcurrentStreams: 0, streamAverageDuration: 0 };
 
     constructor(type: unknown) {
       super();
@@ -785,6 +799,18 @@ export function http2Binding(rt: Runtime, nativeOf: () => Native): BindingObject
         outstanding.detach();
         setImmediate(() => outstanding.done(false));
       }
+      const framesSent = this.with(0, (h) => wasmCall("h2_frames_sent", h));
+      emitStatistics("Http2Session", this.stats.start, () => ({
+        bytesWritten: this.stats.dataSent,
+        bytesRead: this.stats.dataReceived,
+        framesReceived: this.stats.frameCount,
+        framesSent,
+        maxConcurrentStreams: this.stats.maxConcurrentStreams,
+        pingRTT: this.stats.pingRtt,
+        streamAverageDuration: this.stats.streamAverageDuration,
+        streamCount: this.stats.streamCount,
+        type: this.#type === NGHTTP2_SESSION_SERVER ? "server" : "client"
+      }));
       // nghttp2's session is freed once nothing of this task can reach it; later calls see it gone.
       setImmediate(() => this.#free());
     }
@@ -1245,6 +1271,10 @@ export function http2Binding(rt: Runtime, nativeOf: () => Native): BindingObject
     bytesWritten = 0;
     receivedBytes = 0;
     sentBytes = 0;
+    readonly #start = rt.host.clock.now();
+    #firstByte = 0;
+    #firstByteSent = 0;
+    #firstHeader = 0;
     category: number;
     readonly #session: Http2Session;
     readonly #id: number;
@@ -1520,6 +1550,17 @@ export function http2Binding(rt: Runtime, nativeOf: () => Native): BindingObject
       const pipe = this.#pipe;
       this.#pipe = undefined;
       pipe?.destroyed();
+      const end = rt.host.clock.now();
+      this.#session.stats.streamAverageDuration = (end - this.#start) / Math.max(1, this.#session.stats.streamCount);
+      const since = (at: number): number => (at === 0 ? 0 : at - this.#start);
+      emitStatistics("Http2Stream", this.#start, () => ({
+        bytesRead: this.receivedBytes,
+        bytesWritten: this.sentBytes,
+        id: this.#id,
+        timeToFirstByte: since(this.#firstByte),
+        timeToFirstByteSent: since(this.#firstByteSent),
+        timeToFirstHeader: since(this.#firstHeader)
+      }));
       if (this.#session.removeStream(this.#id) === undefined) return;
       setImmediate(() => {
         const queue = this.#queue;
@@ -1545,6 +1586,7 @@ export function http2Binding(rt: Runtime, nativeOf: () => Native): BindingObject
       if (name.length === 0) return true;
       const length = name.length + value.length + 32;
       if (!this.#session.hasMemoryFor(length) || this.#headers.length / 2 === this.#maxHeaderPairs || this.#headersLength + length > this.#maxHeaderLength) return false;
+      if (this.#firstHeader === 0) this.#firstHeader = rt.host.clock.now();
       this.#headers.push(name, value);
       if (flags & NG.NV_FLAG_NO_INDEX) this.#sensitive.push(name);
       this.#headersLength += length;
@@ -1568,6 +1610,7 @@ export function http2Binding(rt: Runtime, nativeOf: () => Native): BindingObject
     /** CallJSOnreadMethod, or with no buffer the end or an error. */
     emitRead(nread: number, buffer?: ArrayBuffer, offset = 0): void {
       if (nread > 0) this.bytesRead += nread;
+      if (nread > 0 && this.#firstByte === 0) this.#firstByte = rt.host.clock.now();
       const onread = this.onread;
       makeCallback(this, () => {
         streamBaseState[STREAM_STATE.kReadBytesOrError] = nread;
@@ -1622,6 +1665,7 @@ export function http2Binding(rt: Runtime, nativeOf: () => Native): BindingObject
 
     /** Provider::Stream::OnRead: how much the next DATA frame carries, or DEFERRED until JS writes more. */
     provide(length: number): { readonly amount: number; readonly flags: number } {
+      if (this.#firstByteSent === 0) this.#firstByteSent = rt.host.clock.now();
       for (let head = this.#queue[0]; head !== undefined && head.bytes.byteLength === 0; head = this.#queue[0]) {
         this.#queue.shift();
         if (head.request !== undefined) writeDone(head.request, 0, this);
