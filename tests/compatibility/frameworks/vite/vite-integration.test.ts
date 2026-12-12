@@ -69,7 +69,7 @@ async function runViteFixture(fixture, manager) {
       assert.equal(state, 1);
     } finally {
       await devBrowser.close();
-      dev.kill("SIGTERM");
+      stopTree(dev);
       await onceExit(dev);
     }
 
@@ -90,7 +90,7 @@ async function runViteFixture(fixture, manager) {
 
     const restarted = spawnPackageManager(manager, workdir, ["run", "dev", "--", "--port", "0", "--strictPort"]);
     await waitForViteUrl(restarted);
-    restarted.kill("SIGTERM");
+    stopTree(restarted);
     await onceExit(restarted);
     completed = true;
   } finally {
@@ -134,8 +134,18 @@ function spawnPackageManager(manager, cwd, args) {
       npm_config_userconfig: path.join(cwd, ".npmrc"),
       npm_config_update_notifier: "false"
     },
-    stdio: ["ignore", "pipe", "pipe"]
+    stdio: ["ignore", "pipe", "pipe"],
+    // Its own process group, so stopping it reaches Vite under npm's `sh -c`, which dash does not forward to.
+    detached: true
   });
+}
+
+function stopTree(child) {
+  try {
+    process.kill(-child.pid, "SIGTERM");
+  } catch (error) {
+    if (error.code !== "ESRCH") throw error;
+  }
 }
 
 function runInstallWithRecovery(manager, cwd, args) {
