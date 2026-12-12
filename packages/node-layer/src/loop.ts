@@ -60,7 +60,12 @@ export class Loop {
   readonly #refs = new Set<object>();
   readonly #watchers = new Map<number, Watcher>();
   #timer: TimerState = { kind: "idle" };
-  #timerRef = true;
+  /**
+   * Whether the timer keeps the loop alive. Node's timer handle starts unref'd (Environment's
+   * InitializeLibuv) and lib/ refs it when the first ref'd timer is inserted, so a process whose
+   * only timer is an unref'd one (a TLS server's handshake timeout) still exits.
+   */
+  #timerRef = false;
   /** Inside processTimers, where a microtask checkpoint has to end the task. */
   #inTimers = false;
   #immediateQueued = false;
