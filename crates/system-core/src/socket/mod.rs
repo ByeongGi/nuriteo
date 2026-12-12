@@ -213,6 +213,9 @@ pub(crate) struct Socket {
     pub(crate) path_inode: Option<crate::vfs::InodeId>,
     /// The host relay refused inbound bytes since the guest last made room.
     pub(crate) relay_blocked: bool,
+    /// The peer's FIN arrived (Linux `SOCK_DONE`): from then on a read with nothing queued returns
+    /// end of file, even after an RST leaves an error, which only writes and `SO_ERROR` report.
+    pub(crate) fin_received: bool,
     /// Holds a port in the port tables.
     pub(crate) bound: bool,
     /// The port came from `bind`, so a failed connect keeps it (`SOCK_BINDPORT_LOCK`).
@@ -246,6 +249,7 @@ impl Socket {
             peer_cred: None,
             path_inode: None,
             relay_blocked: false,
+            fin_received: false,
             bound: false,
             port_locked: false,
         }

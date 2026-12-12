@@ -26,6 +26,7 @@ pub(crate) fn reset(sock: &mut Socket, woken: &mut Vec<WaitKey>) {
 
 /// The peer sent its last byte: TCP's FIN.
 pub(crate) fn end_of_file(sock: &mut Socket, woken: &mut Vec<WaitKey>) {
+    sock.fin_received = true;
     sock.shutdown |= RCV_SHUTDOWN;
     sock.queues.wake_all(woken);
 }

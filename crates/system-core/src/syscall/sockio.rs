@@ -528,6 +528,10 @@ impl Cx<'_> {
                 ..Received::default()
             });
         }
+        // tcp_recvmsg checks SOCK_DONE before sk_err.
+        if s.fin_received {
+            return Ok(Received::default());
+        }
         if let Some(errno) = s.take_error() {
             return Err(errno.into());
         }

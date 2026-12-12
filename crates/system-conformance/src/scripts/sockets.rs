@@ -360,6 +360,18 @@ pub(super) fn tcp_half_close_and_reset(s: &mut Script) {
     s.step(sys::sendto(cli.clone(), b"third", so::MSG_NOSIGNAL, None));
     s.step(sys::close(cli));
 
+    // A FIN, then an RST before anything reads: reads see end of file; the RST's EPIPE is left for SO_ERROR.
+    let (cli, acc) = tcp_pair(s, &srv, PORT);
+    s.step(sys::shutdown(acc.clone(), so::SHUT_WR));
+    s.step(sys::write(cli.clone(), b"unread"));
+    s.step(sys::close(acc));
+    s.step(sys::ppoll(&[(cli.clone(), 0x2007)], Some(100_000_000)));
+    s.step(sys::read(cli.clone(), 64));
+    s.step(sys::read(cli.clone(), 64));
+    opt(s, &cli, SOL, so::SO_ERROR);
+    s.step(sys::read(cli.clone(), 64));
+    s.step(sys::close(cli));
+
     let (cli, acc) = tcp_pair(s, &srv, PORT);
     s.step(sys::setsockopt(
         cli.clone(),
