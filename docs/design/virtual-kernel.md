@@ -972,7 +972,24 @@ G2(Next), G3(wasm 실행기와 libc), G4(번역기)는 G1의 결과를 본 뒤 �
 
 - 호스트의 Fast Refresh는 첫 페이지 직후 webpack 캐시 저장과 겹친 값이다. 8초 기다린 뒤에는 266 ms(213~282)였다. 탭의 렌더러와 GPU 프로세스 상주 메모리 합은 최대 3.0 GiB였다.
 - 첫 페이지와 그 뒤 상호작용(6.1초) 동안 dev 서버 워커는 5.7초가 바빴다. zlib(webpack 캐시 압축, `node-native.wasm`) 1.1초, 계층 JS 0.9초, `await` 변환을 위한 acorn 파싱 0.6초, webpack 0.6초, wasm SWC 0.6초 순이었다(CPU 프로파일).
-- 동작하지 않는 것: Turbopack(wasm 바인딩에 없다. `--webpack`이 필요하다), `next/font/google`(Google 글꼴 요청을 허용 목록이 막아 build가 실패한다), 미리보기의 쿠키(서비스 워커가 볼 수 없다).
+- 동작하지 않는 것: 기본 설정의 Turbopack(아래 묶음기 기본값을 보라), `next/font/google`(Google 글꼴 요청을 허용 목록이 막아 build가 실패한다), 미리보기의 쿠키(서비스 워커가 볼 수 없다).
+
+**묶음기 기본값.** Next.js 16의 기본 묶음기 Turbopack은 네이티브 바이너리라 이 런타임에서 로드되지 않는다. 그래서 기본은 webpack이다. 모든 Node 프로세스가 `IS_WEBPACK_TEST=kernel-default`로 시작하고, Next는 이를 `--webpack`으로 읽는다. 결정은 프로세스가 시작하는 한 곳(`packages/node-layer/src/next-bundler.ts`)에서 그 프로세스의 argv와 환경으로 내린다. 사용자가 Turbopack을 명시하면(Next CLI의 `--turbopack`이나 `--turbo`, 또는 `TURBOPACK`) 기본값을 빼고, 커뮤니티 패키지 `@swissspidy/next-turbopack-wasi`(Turbopack의 WASI 빌드)를 그 README대로 `__INTERNAL_CUSTOM_TURBOPACK_BINDINGS`로 지정한다. Next가 Turbopack을 고른 뒤 넣는 `TURBOPACK`을 dev 서버와 빌드 워커가 물려받으므로 자식도 같은 묶음기를 쓴다. 패키지가 없으면 Next를 시작하기 전에 설치할 한 줄을 알리고 1로 끝난다. 사용자가 직접 넣은 `IS_WEBPACK_TEST`는 건드리지 않는다. 패키지는 Next 릴리스마다 빌드되고 지금 최신은 16.5.0용이다. Next 16.5.1에서는 `overrides`가 있어야 설치되고(없으면 `ERESOLVE`), 마이너 버전이 다르면 거부한다(호스트에서 16.4.6과 묶으면 빌드 끝에 napi 오류로 실패했다).
+
+next-app, Chrome, 게스트 CPU 기본값, 번갈아 3회, 중앙값과 범위(`pnpm test:next-chrome`과 `test:next-turbopack-chrome`의 같은 여정). 메모리는 주 렌더러의 `phys_footprint`다. 다른 에이전트의 Chrome 테스트가 함께 돌았다(부하 평균 5~13).
+
+| 단계 (ms) | webpack | Turbopack | Turbopack, `pollIntervalMs: 100` |
+|---|---|---|---|
+| 첫 페이지 | 3,963 (3,876~4,053) | 3,401 (3,294~3,629) | 3,579 (2,988~3,758) |
+| Fast Refresh | 101 (87~116) | 256 (198~395) | 154 (140~168) |
+| 서버 컴포넌트 수정 | 96 (87~98) | 319 (315~334) | 119 (109~127) |
+| `next build` | 8,693 (8,340~9,068) | 7,087 (6,456~7,253) | 7,108 (6,851~7,638) |
+| `next start` 첫 페이지 | 279 (252~323) | 573 (546~582) | 550 (539~572) |
+| 최대 / 유휴 메모리 | 1.5 / 1.5 GiB | 2.4 / 1.9 GiB | 2.5 / 1.9 GiB |
+| 유휴 워커 수 | 8 | 19 | 19 |
+
+- Turbopack의 수정 반영이 느린 원인은 감시 방식이다. WASI에는 파일 이벤트가 없어 패키지의 Turbopack이 notify의 폴링 감시기로 300 ms마다 디렉터리를 읽는다. 커널의 inotify를 쓸 길은 패키지를 고치지 않고는 없다. `next.config`의 `watchOptions.pollIntervalMs`가 이 간격을 바꾼다. 100이면 서버 수정이 119 ms, 50이면 129 ms(123~132)와 Fast Refresh 97 ms였고, 유휴 중 렌더러 CPU는 10%에서 50일 때 20%로 늘었다. 이 값은 webpack의 감시도 폴링으로 바꾸므로 플랫폼 기본값으로 넣지 않았다.
+- `create-next-app` 기본 템플릿은 Turbopack에서 첫 페이지가 끝나지 않는다. `○ Compiling / ...`에서 멈춘다. Tailwind를 `turbopack.rules`의 로더로 쓰든 PostCSS로 쓰든, 아무 일도 하지 않는 로더 하나만 있어도 같다. 호스트 Node 24에서도 같아서 커널 문제가 아니다. 로더 워커 스레드가 바인딩을 다시 `require`해 WASI 인스턴스를 하나 더 만드는 것이 보였다(원인은 추정). 그래서 지금 기본 템플릿을 그대로 쓰려면 webpack과 PostCSS 설정, `lightningcss-wasm`이 필요하다.
 
 ## 14. 받아들인 절충
 
