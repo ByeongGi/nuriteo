@@ -17,9 +17,30 @@ export type GuestRequest = {
 /** Hosts without CORS reached through an embedder's server: the target URL, encoded, is appended to `endpoint`. */
 export type ServerRelay = { readonly endpoint: string; readonly hosts: readonly string[] };
 
+/**
+ * A host the guest may reach on narrower terms than a plain name: over https on port 443 only,
+ * with `methods` (each also in the policy's `methods`), at the paths `paths` names. A path that
+ * ends in `/` is a prefix; any other must match the whole path. The host must be named exactly
+ * as written, in lower case and without a trailing dot, both in the TLS server name or Host
+ * header and in the request-target.
+ */
+export type HostRule = { readonly host: string; readonly methods: readonly string[]; readonly paths: readonly string[] };
+
+/** A host name the guest may reach with any of the policy's methods, at any path, or a narrower rule. */
+export type AllowEntry = string | HostRule;
+
+/**
+ * What `next/font/google` fetches, at dev and at build: the CSS API on fonts.googleapis.com
+ * (`/css2?family=...`), then each font file that CSS names, under fonts.gstatic.com/s/.
+ */
+export const GOOGLE_FONTS: readonly HostRule[] = [
+  { host: "fonts.googleapis.com", methods: ["GET"], paths: ["/css2"] },
+  { host: "fonts.gstatic.com", methods: ["GET"], paths: ["/s/"] }
+];
+
 export type RelayPolicy = {
-  /** Lower-case host names the guest may reach. */
-  readonly allow: readonly string[];
+  /** Hosts the guest may reach: lower-case names, or rules that narrow a host to a scheme, methods, and paths. */
+  readonly allow: readonly AllowEntry[];
   /** Methods the guest may use; anything else gets a 403 before the browser sees it. */
   readonly methods: readonly string[];
   readonly serverRelay?: ServerRelay;
@@ -34,9 +55,13 @@ export type RelayPolicy = {
   readonly allowPrivateNetwork: boolean;
 };
 
-/** npm's default registry serves its packuments and tarballs from one host. */
+/**
+ * npm's default registry, which serves its packuments and tarballs from one host, and Google
+ * Fonts for `next/font/google` in create-next-app's template. An embedder that wants npm only
+ * passes `allow: ["registry.npmjs.org"]`.
+ */
 export const DEFAULT_POLICY: RelayPolicy = {
-  allow: ["registry.npmjs.org"],
+  allow: ["registry.npmjs.org", ...GOOGLE_FONTS],
   methods: ["GET", "HEAD"],
   headersTimeoutMs: 120_000,
   maxRequestBody: 32 << 20,
@@ -133,6 +158,39 @@ function siteOf(host: string): string {
   return host.split(".").slice(-2).join(".");
 }
 
+const entryHost = (entry: AllowEntry): string => (typeof entry === "string" ? entry : entry.host);
+
+const pathAllowed = (pathname: string, paths: readonly string[]): boolean =>
+  paths.some((path) => (path.endsWith("/") ? pathname.startsWith(path) : pathname === path));
+
+/**
+ * Whether the policy lets a guest reach `url` with `method`: undefined if so, else the refusal.
+ * `named` is the host as the guest named it (TLS server name or Host header), which a HostRule
+ * compares exactly.
+ */
+export function refusal(url: URL, named: string, method: string, policy: RelayPolicy, pageOrigin: string | undefined): Refusal | undefined {
+  const host = hostOf(url.hostname);
+  if (pageOrigin !== undefined) {
+    const site = siteOf(hostOf(new URL(pageOrigin).hostname));
+    if (host === site || host.endsWith(`.${site}`)) return { status: 403, reason: `${host} is on the page's own site (${site}), which guests may not reach` };
+  }
+  if (!policy.allowPrivateNetwork && isPrivateHost(host)) return { status: 403, reason: `${host} is a loopback or private-network host, which guests may not reach` };
+  const relayed = policy.serverRelay?.hosts.map(hostOf).includes(host) === true;
+  const listed = policy.allow.some((entry) => typeof entry === "string" && hostOf(entry) === host);
+  const rule = policy.allow.find((entry): entry is HostRule => typeof entry !== "string" && entry.host === named && entry.host === url.hostname);
+  if (!relayed && !listed && rule === undefined) {
+    const near = policy.allow.find((entry) => typeof entry !== "string" && entry.host === host);
+    if (near !== undefined) return { status: 403, reason: `${JSON.stringify(named)} is not ${entryHost(near)} as written exactly (lower case, no trailing dot)` };
+    return { status: 403, reason: `${host} is not on the network allowlist (allowed: ${policy.allow.map(entryHost).join(", ") || "none"})` };
+  }
+  if (!policy.methods.includes(method)) return { status: 403, reason: `${method} is not an allowed method (allowed: ${policy.methods.join(", ")})` };
+  if (relayed || listed || rule === undefined) return undefined;
+  if (url.protocol !== "https:" || url.port !== "") return { status: 403, reason: `${rule.host} is reachable over https on port 443 only` };
+  if (!rule.methods.includes(method)) return { status: 403, reason: `${method} is not an allowed method for ${rule.host} (allowed: ${rule.methods.join(", ")})` };
+  if (!pathAllowed(url.pathname, rule.paths)) return { status: 403, reason: `${url.pathname} is not an allowed path on ${rule.host} (allowed: ${rule.paths.join(", ")})` };
+  return undefined;
+}
+
 /**
  * The fetch for a guest request, or the refusal the guest gets instead. `pageOrigin` is the origin
  * fetches leave from: its whole site is refused, since that would reach the product's own API.
@@ -146,19 +204,12 @@ export function planFetch(request: GuestRequest, policy: RelayPolicy, pageOrigin
   } catch {
     return { status: 400, reason: `the request-target ${JSON.stringify(request.target)} is not a URL path` };
   }
+  if (url.username !== "" || url.password !== "") return { status: 400, reason: "the request names a user or password, which the relay does not send" };
   if (url.origin !== new URL(base).origin) return { status: 400, reason: `the request-target names ${url.origin}, but the connection is to ${base}` };
-  const host = hostOf(url.hostname);
-  if (pageOrigin !== undefined) {
-    const site = siteOf(hostOf(new URL(pageOrigin).hostname));
-    if (host === site || host.endsWith(`.${site}`)) return { status: 403, reason: `${host} is on the page's own site (${site}), which guests may not reach` };
-  }
-  if (!policy.allowPrivateNetwork && isPrivateHost(host)) return { status: 403, reason: `${host} is a loopback or private-network host, which guests may not reach` };
-  const relayed = policy.serverRelay?.hosts.map(hostOf).includes(host) === true;
-  if (!relayed && !policy.allow.map(hostOf).includes(host)) {
-    return { status: 403, reason: `${host} is not on the network allowlist (allowed: ${policy.allow.join(", ") || "none"})` };
-  }
   const method = request.method.toUpperCase();
-  if (!policy.methods.includes(method)) return { status: 403, reason: `${method} is not an allowed method (allowed: ${policy.methods.join(", ")})` };
+  const refused = refusal(url, request.host, method, policy, pageOrigin);
+  if (refused !== undefined) return refused;
+  const relayed = policy.serverRelay?.hosts.map(hostOf).includes(hostOf(url.hostname)) === true;
   const headers: [string, string][] = [];
   const dropped: Dropped[] = [];
   for (const [name, value] of request.headers) {

@@ -12,7 +12,8 @@ import zlib from "node:zlib";
 
 import { FetchRelay } from "../../../browser-host/src/net/fetch-relay.ts";
 import type { RelayEvent } from "../../../browser-host/src/net/fetch-relay.ts";
-import { DEFAULT_POLICY } from "../../../browser-host/src/net/relay-policy.ts";
+import { DEFAULT_POLICY, GOOGLE_FONTS, planFetch } from "../../../browser-host/src/net/relay-policy.ts";
+import type { GuestRequest } from "../../../browser-host/src/net/relay-policy.ts";
 import { ProcessHost } from "../../../browser-host/src/kernel/process-host.ts";
 import { nodeWorkerRunners } from "../../../browser-host/src/kernel/worker-runner.ts";
 import { kernelWasmBytes } from "../../../browser-host/test/kernel/harness.ts";
@@ -43,6 +44,9 @@ const server = http.createServer((req, res) => {
   if (path === "/big") return res.writeHead(200, { ...cors, "content-type": "application/octet-stream", "content-length": BIG_BYTES.byteLength }).end(BIG_BYTES);
   if (path === "/gzip") return res.writeHead(200, { ...cors, "content-type": "text/plain", "content-encoding": "gzip" }).end(zlib.gzipSync(PLAIN));
   if (path === "/redirect") return res.writeHead(302, { ...cors, location: "/small" }).end();
+  if (path === "/redirect-away") return res.writeHead(302, { ...cors, location: "/small?to=elsewhere.test" }).end();
+  if (path.startsWith("/css2?")) return res.writeHead(200, { ...cors, "content-type": "text/css" }).end("@font-face { src: url(https://fonts.gstatic.com/s/test/v1/a.woff2) }");
+  if (path === "/s/test/v1/a.woff2") return res.writeHead(200, { ...cors, "content-type": "font/woff2" }).end("wOF2");
   if (path === "/nocors") return res.writeHead(200, { "content-type": "text/plain" }).end("no cors here");
   if (path === "/headers") return res.writeHead(200, { ...cors, "content-type": "application/json" }).end(JSON.stringify(req.headers));
   if (path === "/reset") return req.socket.destroy();
@@ -97,7 +101,13 @@ const browserLikeFetch: typeof fetch = async (input, init) => {
   }
   const headers = new Headers();
   for (const [name, value] of response.headers) if (SAFELISTED_RESPONSE.has(name)) headers.append(name, value);
-  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+  const seenAs = new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+  if (response.redirected) {
+    // A redirect's target keeps the test's host name, or takes the one its `to` names.
+    const final = new URL(response.url);
+    Object.defineProperties(seenAs, { redirected: { value: true }, url: { value: `${url.protocol}//${final.searchParams.get("to") ?? url.host}${final.pathname}${final.search}` } });
+  }
+  return seenAs;
 };
 
 const events: RelayEvent[] = [];
@@ -107,7 +117,7 @@ const host = await ProcessHost.boot(kernelWasmBytes(), {
   relay: (net) =>
     (relay = new FetchRelay(net, {
       native: nativeModule,
-      policy: { ...DEFAULT_POLICY, allow: ["registry.test", "plain.test", "relay.test"], headersTimeoutMs: 1_500, serverRelay: { endpoint: "http://relay.test/relay?u=", hosts: ["nocors.test"] } },
+      policy: { ...DEFAULT_POLICY, allow: ["registry.test", "plain.test", "relay.test", ...GOOGLE_FONTS], headersTimeoutMs: 1_500, serverRelay: { endpoint: "http://relay.test/relay?u=", hosts: ["nocors.test"] } },
       fetch: browserLikeFetch,
       onEvent: (event) => events.push(event)
     }))
@@ -192,6 +202,46 @@ try {
     if (!(error instanceof SyscallError && error.errno === ERRNO.EEXIST)) throw error;
   }
 
+  {
+    // The default policy as data: npm's registry by name, Google Fonts by rule, and what stays refused.
+    const PAGE = "https://nuriteo.example";
+    const ask = (host: string, target: string, more: Partial<GuestRequest> = {}): string => {
+      const plan = planFetch({ scheme: "https", host, port: 443, method: "GET", target, headers: [], ...more }, DEFAULT_POLICY, PAGE);
+      return "status" in plan ? `${plan.status} ${plan.reason}` : `fetch ${plan.method} ${plan.url}`;
+    };
+    const CSS = "/css2?family=Geist:wght@100..900&display=swap";
+    const WOFF2 = "/s/geist/v5/gyByhwUxId8gMEwcGFWNOITd.woff2";
+    const cases: [string, string, RegExp][] = [
+      ["the CSS API", ask("fonts.googleapis.com", CSS), /^fetch GET https:\/\/fonts\.googleapis\.com\/css2\?family=Geist:wght@100\.\.900&display=swap$/],
+      ["a font file", ask("fonts.gstatic.com", WOFF2), /^fetch GET https:\/\/fonts\.gstatic\.com\/s\/geist\//],
+      ["npm's registry", ask("registry.npmjs.org", "/left-pad"), /^fetch GET https:\/\/registry\.npmjs\.org\/left-pad$/],
+      ["POST to the CSS API", ask("fonts.googleapis.com", CSS, { method: "POST" }), /^403 POST is not an allowed method/],
+      ["POST to the font files", ask("fonts.gstatic.com", WOFF2, { method: "POST" }), /^403 POST is not an allowed method/],
+      ["HEAD to a font file", ask("fonts.gstatic.com", WOFF2, { method: "HEAD" }), /^403 HEAD is not an allowed method for fonts\.gstatic\.com/],
+      ["the old CSS API", ask("fonts.googleapis.com", "/css?family=Geist"), /^403 \/css is not an allowed path on fonts\.googleapis\.com/],
+      ["another path", ask("fonts.googleapis.com", "/css2/../admin"), /^403 \/admin is not an allowed path/],
+      ["a gstatic path outside /s/", ask("fonts.gstatic.com", "/l/font?kit=x"), /^403 \/l\/font is not an allowed path/],
+      ["plain http", ask("fonts.googleapis.com", CSS, { scheme: "http", port: 80 }), /^403 fonts\.googleapis\.com is reachable over https on port 443 only$/],
+      ["a non-default port", ask("fonts.gstatic.com", WOFF2, { port: 8443 }), /^403 fonts\.gstatic\.com is reachable over https on port 443 only$/],
+      ["a lookalike suffix", ask("fonts.googleapis.com.evil.test", CSS), /^403 fonts\.googleapis\.com\.evil\.test is not on the network allowlist/],
+      ["a lookalike prefix", ask("evilfonts.gstatic.com", WOFF2), /^403 evilfonts\.gstatic\.com is not on the network allowlist/],
+      ["a subdomain", ask("x.fonts.gstatic.com", WOFF2), /^403 x\.fonts\.gstatic\.com is not on the network allowlist/],
+      ["a trailing dot", ask("fonts.googleapis.com.", CSS), /^403 "fonts\.googleapis\.com\." is not fonts\.googleapis\.com as written exactly/],
+      ["mixed case", ask("Fonts.GoogleAPIs.com", CSS), /^403 "Fonts\.GoogleAPIs\.com" is not fonts\.googleapis\.com as written exactly/],
+      ["a mixed-case lookalike", ask("FONTS.gstatic.com.evil.test", WOFF2), /^403 fonts\.gstatic\.com\.evil\.test is not on the network allowlist/],
+      ["userinfo in the request-target", ask("fonts.googleapis.com", `https://user:secret@fonts.googleapis.com${CSS}`), /^400 the request names a user or password/],
+      ["userinfo in the Host header", ask("user@fonts.googleapis.com", CSS, { scheme: "http", port: 80 }), /^400 the request names a user or password/],
+      ["another host in the request-target", ask("fonts.gstatic.com", "https://example.com/s/x.woff2"), /^400 the request-target names https:\/\/example\.com/],
+      ["an unlisted host", ask("example.com", "/"), /^403 example\.com is not on the network allowlist \(allowed: registry\.npmjs\.org, fonts\.googleapis\.com, fonts\.gstatic\.com\)$/],
+      ["the page's own site", ask("api.nuriteo.example", "/"), /^403 api\.nuriteo\.example is on the page's own site/],
+      ["localhost", ask("localhost", "/"), /^403 localhost is a loopback or private-network host/],
+      ["a private address", ask("10.0.0.1", "/"), /^403 10\.0\.0\.1 is a loopback or private-network host/],
+      ["a link-local address", ask("169.254.169.254", "/"), /^403 169\.254\.169\.254 is a loopback or private-network host/]
+    ];
+    for (const [what, answer, expected] of cases) assert.match(answer, expected, what);
+    ok(`policy: the default reaches registry.npmjs.org and, over https:443 with GET only, fonts.googleapis.com/css2 and fonts.gstatic.com/s/; ${cases.length - 3} lookalikes, other methods, paths, schemes, ports, userinfo, and private or own-site hosts are refused`);
+  }
+
   const names = await guest(`
 const dns = require('node:dns');
 const { promisify } = require('node:util');
@@ -271,7 +321,25 @@ const crypto = require('node:crypto');
 
   const redirected = await guest(`${GET} get('https://registry.test/redirect').then((r) => console.log(JSON.stringify({ status: r.status, body: r.body.toString() })));`);
   assert.deepEqual(redirected, { status: 200, body: '{"ok":true}' }, "fetch follows the redirect; the guest sees the final response");
-  ok("redirects: the browser follows them and the guest sees the final 200");
+  const away = await guest(`${GET} get('https://registry.test/redirect-away').then((r) => console.log(JSON.stringify({ status: r.status, body: JSON.parse(r.body.toString()) })));`);
+  assert.equal(away["status"], 403);
+  assert.match((away["body"] as { error: string }).error, /^https:\/\/registry\.test\/redirect-away redirected to https:\/\/elsewhere\.test\/small\?to=elsewhere\.test: elsewhere\.test is not on the network allowlist/);
+  ok("redirects: the browser follows them and the guest sees the final 200; a redirect to a host off the allowlist is not delivered (403)");
+
+  const fonts = await guest(`${GET}
+(async () => {
+  const pick = (r) => (r.error ? { error: r.error } : { status: r.status, body: r.body.toString() });
+  console.log(JSON.stringify({
+    css: pick(await get('https://fonts.googleapis.com/css2?family=Test&display=swap')),
+    woff2: pick(await get('https://fonts.gstatic.com/s/test/v1/a.woff2')),
+    post: (await get('https://fonts.googleapis.com/css2?family=Test', { method: 'POST', body: 'x' })).status,
+    lookalike: (await get('https://fonts.googleapis.com.evil.test/css2?family=Test')).status,
+    port: (await get('https://fonts.gstatic.com:8443/s/test/v1/a.woff2')).status,
+    plain: (await get('http://fonts.gstatic.com/s/test/v1/a.woff2')).status,
+  }));
+})();`);
+  assert.deepEqual(fonts, { css: { status: 200, body: "@font-face { src: url(https://fonts.gstatic.com/s/test/v1/a.woff2) }" }, woff2: { status: 200, body: "wOF2" }, post: 403, lookalike: 403, port: 403, plain: 403 });
+  ok("Google Fonts from a guest: GET /css2 and /s/... over https reach the network; POST, a lookalike host, port 8443, and plain http get the relay's 403");
 
   const pipelined = await guest(`
 const net = require('node:net');

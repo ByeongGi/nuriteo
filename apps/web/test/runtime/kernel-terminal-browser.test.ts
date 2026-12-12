@@ -125,10 +125,10 @@ const raw = (name) => { for (let o = Object.getPrototypeOf(globalThis); o; o = O
     mark = await type(page, fetchFrom("https://registry.npmjs.org/left-pad"));
     assert.match(await until(page, mark, /NET \d+ .*/u), /NET 200 \{"name":"from-the-test"\}/u);
     mark = await type(page, fetchFrom("https://example.com/"));
-    assert.match(await until(page, mark, /NET \d+ .*/u), /NET 403 \{"error":"example\.com is not on the network allowlist \(allowed: registry\.npmjs\.org\)","from":"nuriteo fetch relay"\}/u);
+    assert.match(await until(page, mark, /NET \d+ .*/u), /NET 403 \{"error":"example\.com is not on the network allowlist \(allowed: registry\.npmjs\.org, fonts\.googleapis\.com, fonts\.gstatic\.com\)","from":"nuriteo fetch relay"\}/u);
     assert.deepEqual(outbound, ["GET https://registry.npmjs.org/left-pad"], "only the allowed host reached the browser's network");
     await context.unrouteAll();
-    check("guest fetches leave the kernel through the relay: registry.npmjs.org is reached, any other host gets the relay's 403");
+    check("guest fetches leave the kernel through the relay: registry.npmjs.org is reached, any host off the default allowlist (npm, Google Fonts) gets the relay's 403");
   }
 
   await openInStudio(page, "notes.txt");

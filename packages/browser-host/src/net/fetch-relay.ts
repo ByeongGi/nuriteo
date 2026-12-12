@@ -5,7 +5,7 @@
 // relay policy, and the response streams back as HTTP/1.1 with the guest's buffer as backpressure.
 import type { KernelNet, NetRelay } from "../kernel/kernel-host.ts";
 import type { SockAddr } from "../../../protocol/src/sys/socket.ts";
-import { hasBody, planFetch, responseHead, syntheticResponse } from "./relay-policy.ts";
+import { hasBody, planFetch, refusal, responseHead, syntheticResponse } from "./relay-policy.ts";
 import type { Dropped, RelayPolicy } from "./relay-policy.ts";
 import { requestParsers } from "./request-parser.ts";
 import { TLS_BRIDGE_PREAMBLE } from "../../../node-layer/src/tls-bridge.ts";
@@ -272,6 +272,19 @@ export class FetchRelay implements NetRelay {
       return false;
     }
     clearTimeout(timeout);
+    // The browser follows redirects itself and cannot be asked first; a response from a place
+    // the policy does not allow is not delivered. The redirected request has already left.
+    if (response.redirected && planned.via === planned.url) {
+      const final = new URL(response.url);
+      const refused = refusal(final, final.hostname, planned.method, this.#options.policy, this.#options.pageOrigin);
+      if (refused !== undefined) {
+        void response.body?.cancel().catch(() => undefined);
+        const reason = `${planned.url} redirected to ${final.href}: ${refused.reason}`;
+        this.#options.onEvent?.({ kind: "blocked", method: planned.method, url: planned.url, status: 403, reason });
+        await this.#write(c, syntheticResponse(403, reason, head.method, keepAlive));
+        return keepAlive;
+      }
+    }
     const headersAt = performance.now();
     await this.#write(c, responseHead(response, head.method, keepAlive));
     let bytes = 0;

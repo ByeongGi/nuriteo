@@ -4,7 +4,7 @@ import type { InotifyEvent, SockAddr } from "../../../protocol/src/sys/socket.ts
 import type { DeviceTimings } from "../storage-opfs/device.ts";
 import type { BootFailure, PortEvent } from "./kernel-module.ts";
 import { DEFAULT_POLICY } from "../net/relay-policy.ts";
-import type { RelayPolicy } from "../net/relay-policy.ts";
+import type { AllowEntry, RelayPolicy } from "../net/relay-policy.ts";
 import type { RelayEvent } from "../net/fetch-relay.ts";
 import type { ProcessSnapshot } from "./process-host.ts";
 
@@ -179,6 +179,17 @@ function strings(value: unknown, what: string): readonly string[] {
   return value;
 }
 
+/** Host names, and host rules with their methods in upper case. */
+function allowEntries(value: unknown): readonly AllowEntry[] {
+  if (!Array.isArray(value)) throw new TypeError("allow must be a list of host names and host rules");
+  return value.map((entry: unknown): AllowEntry => {
+    if (typeof entry === "string") return entry;
+    const rule = fields(entry);
+    if (typeof rule["host"] !== "string") throw new TypeError("a host rule needs a host name");
+    return { host: rule["host"], methods: strings(rule["methods"], "a host rule's methods").map((method) => method.toUpperCase()), paths: strings(rule["paths"], "a host rule's paths") };
+  });
+}
+
 /** A policy from the page with DEFAULT_POLICY's value for each field it leaves out. */
 function networkConfig(value: unknown): NetworkConfig & { readonly policy: RelayPolicy } {
   const record = fields(value);
@@ -190,7 +201,7 @@ function networkConfig(value: unknown): NetworkConfig & { readonly policy: Relay
   return {
     native,
     policy: {
-      allow: policy["allow"] === undefined ? DEFAULT_POLICY.allow : strings(policy["allow"], "allow"),
+      allow: policy["allow"] === undefined ? DEFAULT_POLICY.allow : allowEntries(policy["allow"]),
       methods: policy["methods"] === undefined ? DEFAULT_POLICY.methods : strings(policy["methods"], "methods").map((method) => method.toUpperCase()),
       headersTimeoutMs: optionalInteger(policy, "headersTimeoutMs") ?? DEFAULT_POLICY.headersTimeoutMs,
       maxRequestBody: optionalInteger(policy, "maxRequestBody") ?? DEFAULT_POLICY.maxRequestBody,

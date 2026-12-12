@@ -20,6 +20,7 @@ import { KernelTerminal } from "./kernel-terminal.ts";
 import type { TerminalOptions } from "./kernel-terminal.ts";
 import { KernelWorkerClient } from "./kernel-worker-client.ts";
 import type { StorageConfig } from "./kernel-worker-protocol.ts";
+import type { RelayPolicy } from "../net/relay-policy.ts";
 
 export { KernelTerminal } from "./kernel-terminal.ts";
 export type { TerminalOptions, TerminalSize } from "./kernel-terminal.ts";
@@ -49,6 +50,8 @@ export type WorkbenchOptions = {
   readonly storage: { readonly kind: "opfs"; readonly project: string } | { readonly kind: "memory" };
   /** How long a reload waits for the previous page's kernel worker to let go of the project's lock. */
   readonly lockWaitMs?: number;
+  /** The fetch relay's policy, DEFAULT_POLICY's value for each field it leaves out; `allow: ["registry.npmjs.org"]` drops Google Fonts. */
+  readonly policy?: Partial<RelayPolicy>;
 };
 
 /** Why a workbench could not start or stopped, in the terms a person can act on. */
@@ -149,7 +152,7 @@ export class KernelWorkbench {
         throw new WorkbenchError({ kind: "assets", message: describe(error) });
       });
       const storage: StorageConfig = options.storage.kind === "opfs" ? { kind: "opfs", project: options.storage.project } : { kind: "memory" };
-      await KernelWorkbench.#boot(client, wasm, { storage, network: { native }, runner: { entry: assets.processWorker, programs: assets.programs, shared: { native, lib, network: "bridge" } } }, options.lockWaitMs ?? 3_000);
+      await KernelWorkbench.#boot(client, wasm, { storage, network: { native, ...(options.policy === undefined ? {} : { policy: options.policy }) }, runner: { entry: assets.processWorker, programs: assets.programs, shared: { native, lib, network: "bridge" } } }, options.lockWaitMs ?? 3_000);
       const modules = await startModuleService({
         endpoint: (await client.spawn()).endpoint,
         serviceWorkerUrl: assets.moduleServiceWorker,
