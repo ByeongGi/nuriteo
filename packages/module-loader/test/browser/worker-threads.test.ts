@@ -4,22 +4,22 @@
  * message order at exit, receiveMessageOnPort in a blocked worker, then tinypool and Piscina as
  * real packages and Rolldown's wasm binding. Exit status and stdout must equal host Node's. After
  * the runs the host must hold no thread, task or channel more than before, and Chrome no worker.
- * Package scenarios skip when their tree is missing:
- *
- *   VK_POOL_PKGS=<dir with node_modules of piscina@5 and tinypool@1> VK_VITE_PROJECT=<vite project> node packages/module-loader/test/browser/worker-threads.test.ts
+ * The packages are tests/fixtures/worker-pools and tests/fixtures/vite-smallest, installed from
+ * their pinned tarballs by `pnpm fetch:test-inputs`; without them the test fails.
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
 import { check } from "../report.ts";
 import { loadTree, openSession, runNode } from "./harness.ts";
+import { requireTree } from "./test-inputs.ts";
 
-const SCRATCH = "/private/tmp/claude-501/s/683499648818/scratchpad/vk-node-wasi";
 const scenarios = path.resolve(import.meta.dirname, "../../../node-layer/test/worker-scenarios");
-const pools = process.env["VK_POOL_PKGS"] ?? `${SCRATCH}/pool-pkgs`;
-const vite = process.env["VK_VITE_PROJECT"] ?? `${SCRATCH}/vite-proj`;
+const pools = requireTree("worker-pools");
+const vite = requireTree("vite-smallest");
 
 type Case = { readonly name: string; readonly dir: string; readonly mount: string; readonly file: string };
 
@@ -63,14 +63,10 @@ const ROLLDOWN_PROBE = [
   'console.log(binding.transformSync("a.ts", "const a: number = 1;").code.trim());'
 ].join("\n");
 
-const hasPools = fs.existsSync(path.join(pools, "node_modules/piscina/package.json")) && fs.existsSync(path.join(pools, "node_modules/tinypool/package.json"));
-if (hasPools) for (const [file, text] of Object.entries(POOL_FILES)) fs.writeFileSync(path.join(pools, file), text);
-else console.error(`  cannot run the pool packages: no node_modules/piscina and tinypool under ${pools} (set VK_POOL_PKGS); the run will fail`);
-const hasVite = fs.existsSync(path.join(vite, "node_modules/@rolldown/binding-wasm32-wasi/package.json"));
-if (hasVite) fs.writeFileSync(path.join(vite, "vk-rolldown-probe.mjs"), ROLLDOWN_PROBE);
-else console.error(`  cannot run the Rolldown probe: no binding under ${vite} (set VK_VITE_PROJECT); the run will fail`);
+for (const [file, text] of Object.entries(POOL_FILES)) fs.writeFileSync(path.join(pools, file), text);
+fs.writeFileSync(path.join(vite, "vk-rolldown-probe.mjs"), ROLLDOWN_PROBE);
 
-const cases = [...CASES, ...(hasPools ? PACKAGE_CASES : []), ...(hasVite ? [{ name: "Rolldown's wasm binding through createRequire, then transformSync", dir: vite, mount: "/workspace/vite", file: "vk-rolldown-probe.mjs" }] : [])];
+const cases = [...CASES, ...PACKAGE_CASES, { name: "Rolldown's wasm binding through createRequire, then transformSync", dir: vite, mount: "/workspace/vite", file: "vk-rolldown-probe.mjs" }];
 
 const session = await openSession();
 const { page } = session;
@@ -88,7 +84,7 @@ try {
   const before = await page.evaluate(() => window.vk.processes());
   const workersBefore = await workerTargets();
   for (const scenario of cases) {
-    const host = spawnSync(process.execPath, [scenario.file], { cwd: scenario.dir, encoding: "utf8", env: { PATH: process.env["PATH"] ?? "", HOME: SCRATCH, NAPI_RS_FORCE_WASI: "true" } });
+    const host = spawnSync(process.execPath, [scenario.file], { cwd: scenario.dir, encoding: "utf8", env: { PATH: process.env["PATH"] ?? "", HOME: os.tmpdir(), NAPI_RS_FORCE_WASI: "true" } });
     const run = await runNode(page, [scenario.file], { cwd: scenario.mount });
     const ours = { code: run.status.kind === "exited" ? run.status.code : null, stdout: run.stdout };
     assert.deepEqual(ours, { code: host.status, stdout: host.stdout }, `${scenario.name}\nchrome stderr: ${run.stderr}\nnode stderr: ${host.stderr}`);
@@ -111,8 +107,6 @@ try {
   check(`leaks: host snapshot equal before and after (${after.processes.length} processes, ${after.threads} threads, ${after.channels} channels, ${after.runners} runners); Chrome has ${workersAfter} worker targets before and after`);
 } finally {
   await session.close();
-  if (hasPools) for (const file of Object.keys(POOL_FILES)) fs.rmSync(path.join(pools, file), { force: true });
-  if (hasVite) fs.rmSync(path.join(vite, "vk-rolldown-probe.mjs"), { force: true });
+  for (const file of Object.keys(POOL_FILES)) fs.rmSync(path.join(pools, file), { force: true });
+  fs.rmSync(path.join(vite, "vk-rolldown-probe.mjs"), { force: true });
 }
-// The other cases have run; missing inputs still fail the test rather than pass it.
-if (!hasPools || !hasVite) process.exitCode = 1;

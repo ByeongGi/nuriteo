@@ -3,9 +3,8 @@
  * server for the smallest project and the React fixture, rendered in preview iframes. Vite's
  * client opens its HMR WebSocket through the preview's shim; an edit to the React fixture's
  * `message.js` updates the page without a reload and keeps its state, a syntax error shows
- * Vite's overlay, and fixing it recovers. Missing fixtures are skipped:
- *
- *   VK_VITE_PROJECT=<smallest project> VK_VITE_REACT=<React fixture> VK_SIRV_APP=<dir with node_modules/sirv and dist/> node packages/browser-host/test/preview/vite.test.ts
+ * Vite's overlay, and fixing it recovers. The projects are tests/fixtures/sirv-app, vite-smallest and
+ * vite-react-kernel, installed from their pinned tarballs by `pnpm fetch:test-inputs`; without them the test fails.
  */
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -13,13 +12,13 @@ import path from "node:path";
 import type { Frame, Page } from "@playwright/test";
 
 import { loadTree } from "../../../module-loader/test/browser/harness.ts";
+import { requireTree } from "../../../module-loader/test/browser/test-inputs.ts";
 import { check } from "../../../module-loader/test/report.ts";
 import { openPreviewSession } from "./harness.ts";
 
-const SCRATCH = "/private/tmp/claude-501/s/683499648818/scratchpad";
-const SMALLEST = process.env["VK_VITE_PROJECT"] ?? `${SCRATCH}/vk-node-wasi/vite-proj`;
-const REACT = process.env["VK_VITE_REACT"] ?? `${SCRATCH}/vk-node-wasi/vite-react`;
-const SIRV = process.env["VK_SIRV_APP"] ?? `${SCRATCH}/vk-preview/sirv-app`;
+const SMALLEST = requireTree("vite-smallest");
+const REACT = requireTree("vite-react-kernel");
+const SIRV = requireTree("sirv-app");
 const VITE = "node_modules/vite/bin/vite.js";
 const STANDINS = "/workspace/vk-standins.cjs";
 /** node:http2 loads a binding the node layer lacks; Vite loads it at start and a dev server over http/1.1 never uses it. */
@@ -33,7 +32,6 @@ Module._load = function (request, ...rest) { return request === "node:http2" || 
 const delay = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 const ENTRY = /<script[^>]*type="module"[^>]*src="([^"]+)"/;
 
-const hasVite = (dir: string): boolean => fs.existsSync(path.join(dir, "node_modules/@rolldown/binding-wasm32-wasi/package.json"));
 const entryOf = (dir: string): string => {
   const entry = ENTRY.exec(fs.readFileSync(path.join(dir, "index.html"), "utf8"))?.[1];
   if (entry === undefined) throw new Error(`${dir}/index.html loads no module script`);
@@ -67,7 +65,7 @@ const session = await openPreviewSession();
 const { page } = session;
 const logs: string[] = [];
 try {
-  if (fs.existsSync(path.join(SIRV, "node_modules/sirv")) && fs.existsSync(path.join(SIRV, "dist/index.html"))) {
+  {
     await loadTree(page, SIRV, "/workspace/sirv-app");
     logs.push("/tmp/sirv.log");
     await page.evaluate(() =>
@@ -87,12 +85,12 @@ try {
     const builtScript = /src="([^"]+\.js)"/.exec(fs.readFileSync(path.join(SIRV, "dist/index.html"), "utf8"))?.[1] ?? "";
     assert.equal(asset.length, fs.statSync(path.join(SIRV, "dist", builtScript)).size, "the built script arrives whole");
     assert.equal(asset.revalidated, 304);
-    check(`sirv serves the built React app: it renders "${text}", ${builtScript} arrives whole as ${asset.type}, and revalidates with 304`);
-  } else console.log(`  skip sirv: no node_modules/sirv and dist/ under ${SIRV}`);
+    check(`sirv serves a built app: it renders "${text}", ${builtScript} arrives whole as ${asset.type}, and revalidates with 304`);
+  }
 
   await page.evaluate(([file, text]) => window.vk.write(file, text), [STANDINS, STANDIN_SOURCE] as const);
 
-  if (hasVite(SMALLEST)) {
+  {
     const mount = `/workspace/${path.basename(SMALLEST)}`;
     await loadTree(page, SMALLEST, mount);
     logs.push("/tmp/vite-5174.log");
@@ -108,9 +106,9 @@ try {
     await frame.waitForFunction(() => document.querySelector("#app")?.textContent === "edited by the test", undefined, { polling: 100, timeout: 60_000 });
     assert.equal(await frame.evaluate(() => Reflect.get(globalThis, "__before")), undefined, "an edit to a module without an HMR boundary reloads the page");
     check(`smallest project: Vite's dev server on localhost renders in the preview, and an edit to ${entry} reloads it over the HMR WebSocket`);
-  } else console.log(`  skip smallest project: no Rolldown wasm binding under ${SMALLEST}`);
+  }
 
-  if (hasVite(REACT)) {
+  {
     const mount = `/workspace/${path.basename(REACT)}`;
     await loadTree(page, REACT, mount);
     logs.push("/tmp/vite-5173.log");
@@ -148,7 +146,7 @@ try {
     await frame.waitForFunction(() => document.querySelector("vite-error-overlay") === null && /^beta:\d+$/.test(document.querySelector("#app")?.textContent ?? ""), undefined, { polling: 100, timeout: 60_000 });
     check(`React fixture: a JSX syntax error in ${entry} shows Vite's overlay naming it, and fixing it renders the app again`);
     await page.evaluate(([file, text]) => window.vk.write(file, text), [`${mount}${message}`, original] as const);
-  } else console.log(`  skip React fixture: no Rolldown wasm binding under ${REACT}`);
+  }
 } catch (error) {
   console.log(session.console.join("\n"));
   for (const frame of page.frames()) console.log(`--- frame ${frame.url()}: ${await frame.evaluate(() => document.body?.innerText.slice(0, 300)).catch(String)}`);

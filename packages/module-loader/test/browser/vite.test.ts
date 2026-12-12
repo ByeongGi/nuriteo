@@ -4,9 +4,8 @@
  * linux/wasm32) installed, is copied into the kernel filesystem; `vite --version` and `vite build`
  * run as `node` processes and must match host Node 24.17.0 running the same wasm binding
  * (`NAPI_RS_FORCE_WASI=true`; `1` loads the native binding): the same version line, and every
- * emitted file byte for byte. Projects that are missing are skipped:
- *
- *   VK_VITE_PROJECT=<smallest project> VK_VITE_REACT=<tests/fixtures/vite-react, installed> node packages/module-loader/test/browser/vite.test.ts
+ * emitted file byte for byte. The projects are tests/fixtures/vite-smallest and tests/fixtures/vite-react-kernel,
+ * installed from their pinned tarballs by `pnpm fetch:test-inputs`; without them the test fails.
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -16,11 +15,11 @@ import path from "node:path";
 
 import { check } from "../report.ts";
 import { loadTree, openSession, runNode } from "./harness.ts";
+import { requireTree } from "./test-inputs.ts";
 
-const SCRATCH = "/private/tmp/claude-501/s/683499648818/scratchpad/vk-node-wasi";
 const PROJECTS = [
-  { name: "smallest project", dir: process.env["VK_VITE_PROJECT"] ?? `${SCRATCH}/vite-proj` },
-  { name: "React fixture", dir: process.env["VK_VITE_REACT"] ?? `${SCRATCH}/vite-react` }
+  { name: "smallest project", dir: requireTree("vite-smallest") },
+  { name: "React fixture", dir: requireTree("vite-react-kernel") }
 ] as const;
 const VITE = "node_modules/vite/bin/vite.js";
 const STANDINS = "/workspace/vk-standins.cjs";
@@ -91,63 +90,58 @@ function hostDigests(dir: string, relative = ""): Digests {
   return out;
 }
 
-const present = PROJECTS.filter((project) => fs.existsSync(path.join(project.dir, "node_modules/@rolldown/binding-wasm32-wasi/package.json")));
-for (const project of PROJECTS.filter((candidate) => !present.includes(candidate))) console.log(`  skip ${project.name}: no node_modules/@rolldown/binding-wasm32-wasi under ${project.dir}`);
+const session = await openSession();
+const { page } = session;
+try {
+  await page.evaluate(([file, text]) => window.vk.write(file, text, "entries"), [STANDINS, STANDIN_SOURCE] as const);
+  for (const project of PROJECTS) {
+    const mount = `/workspace/${path.basename(project.dir)}`;
+    fs.rmSync(path.join(project.dir, "dist"), { recursive: true, force: true });
+    const loaded = await loadTree(page, project.dir, mount);
+    console.log(`    ${project.name} in the kernel: ${loaded.files} files, ${loaded.links} symlinks, ${(loaded.bytes / 1e6).toFixed(1)} MB in ${(loaded.ms / 1000).toFixed(1)} s`);
+    const host = (args: readonly string[]) => spawnSync(process.execPath, [VITE, ...args], { cwd: project.dir, encoding: "utf8", env: { ...process.env, NAPI_RS_FORCE_WASI: "true" } });
+    const guest = (args: readonly string[]) => runNode(page, ["-r", STANDINS, VITE, ...args], { cwd: mount });
 
-if (present.length > 0) {
-  const session = await openSession();
-  const { page } = session;
-  try {
-    await page.evaluate(([file, text]) => window.vk.write(file, text, "entries"), [STANDINS, STANDIN_SOURCE] as const);
-    for (const project of present) {
-      const mount = `/workspace/${path.basename(project.dir)}`;
-      fs.rmSync(path.join(project.dir, "dist"), { recursive: true, force: true });
-      const loaded = await loadTree(page, project.dir, mount);
-      console.log(`    ${project.name} in the kernel: ${loaded.files} files, ${loaded.links} symlinks, ${(loaded.bytes / 1e6).toFixed(1)} MB in ${(loaded.ms / 1000).toFixed(1)} s`);
-      const host = (args: readonly string[]) => spawnSync(process.execPath, [VITE, ...args], { cwd: project.dir, encoding: "utf8", env: { ...process.env, NAPI_RS_FORCE_WASI: "true" } });
-      const guest = (args: readonly string[]) => runNode(page, ["-r", STANDINS, VITE, ...args], { cwd: mount });
+    const version = host(["--version"]);
+    const ourVersion = await guest(["--version"]);
+    // The guest is linux/wasm32 by design (design 5.1); the rest of the line must match.
+    const expectedVersion = version.stdout.replace(`${process.platform}-${process.arch}`, "linux-wasm32");
+    assert.deepEqual([ourVersion.status, ourVersion.stdout], [{ kind: "exited", code: 0 }, expectedVersion], `vite --version\n${ourVersion.stderr}`);
+    check(`${project.name}: vite --version prints ${ourVersion.stdout.trim()}, host Node's line with the guest's platform (${ourVersion.ms.toFixed(0)} ms)`);
 
-      const version = host(["--version"]);
-      const ourVersion = await guest(["--version"]);
-      // The guest is linux/wasm32 by design (design 5.1); the rest of the line must match.
-      const expectedVersion = version.stdout.replace(`${process.platform}-${process.arch}`, "linux-wasm32");
-      assert.deepEqual([ourVersion.status, ourVersion.stdout], [{ kind: "exited", code: 0 }, expectedVersion], `vite --version\n${ourVersion.stderr}`);
-      check(`${project.name}: vite --version prints ${ourVersion.stdout.trim()}, host Node's line with the guest's platform (${ourVersion.ms.toFixed(0)} ms)`);
+    const built = host(["build"]);
+    assert.equal(built.status, 0, `host vite build: ${built.stderr}`);
+    assert.match(built.stderr, /WASI is an experimental feature/, "host Node ran the wasm binding, not the native one");
+    const expected = hostDigests(path.join(project.dir, "dist"));
+    const run = await guest(["build"]);
+    assert.deepEqual(run.status, { kind: "exited", code: 0 }, `vite build in Chrome:\n${run.stdout}${run.stderr}`);
+    const ours: Digests = await page.evaluate((dir) => window.vk.digests(dir), `${mount}/dist`);
+    assert.deepEqual(ours, expected, "every emitted file equals host Node's");
+    const files = Object.keys(expected).length;
+    check(`${project.name}: vite build in ${run.ms.toFixed(0)} ms emits ${files} files byte for byte as host Node with the wasm binding: ${Object.keys(expected).sort().join(", ")}`);
 
-      const built = host(["build"]);
-      assert.equal(built.status, 0, `host vite build: ${built.stderr}`);
-      assert.match(built.stderr, /WASI is an experimental feature/, "host Node ran the wasm binding, not the native one");
-      const expected = hostDigests(path.join(project.dir, "dist"));
-      const run = await guest(["build"]);
-      assert.deepEqual(run.status, { kind: "exited", code: 0 }, `vite build in Chrome:\n${run.stdout}${run.stderr}`);
-      const ours: Digests = await page.evaluate((dir) => window.vk.digests(dir), `${mount}/dist`);
-      assert.deepEqual(ours, expected, "every emitted file equals host Node's");
-      const files = Object.keys(expected).length;
-      check(`${project.name}: vite build in ${run.ms.toFixed(0)} ms emits ${files} files byte for byte as host Node with the wasm binding: ${Object.keys(expected).sort().join(", ")}`);
-
-      if (project === PROJECTS[0]) {
-        await page.evaluate(([file, text]) => window.vk.write(file, text, "entries"), [`${mount}/dev-probe.mjs`, DEV_PROBE] as const);
-        const dev = await runNode(page, ["-r", STANDINS, "dev-probe.mjs"], { cwd: mount });
-        assert.deepEqual(dev.status, { kind: "exited", code: 0 }, `vite dev server in Chrome:\n${dev.stdout}${dev.stderr}`);
-        const entry = ENTRY.exec(fs.readFileSync(path.join(project.dir, "index.html"), "utf8"))?.[1];
-        assert.ok(entry !== undefined, `${project.name}: index.html loads no module script`);
-        assert.equal(
-          dev.stdout,
-          [
-            "http://127.0.0.1:5173/",
-            "/ 200 text/html original",
-            `${entry} 200 text/javascript original`,
-            "/@vite/client 200 text/javascript original",
-            "hmr connected full-reload",
-            `${entry} 200 text/javascript edited`,
-            ""
-          ].join("\n"),
-          "the dev server serves, transforms, and reloads over its HMR WebSocket after an edit"
-        );
-        check(`${project.name}: vite's dev server listens, serves /, ${entry}, and /@vite/client, and an edit to ${entry} reaches its HMR socket as full-reload (${dev.ms.toFixed(0)} ms)`);
-      }
+    if (project === PROJECTS[0]) {
+      await page.evaluate(([file, text]) => window.vk.write(file, text, "entries"), [`${mount}/dev-probe.mjs`, DEV_PROBE] as const);
+      const dev = await runNode(page, ["-r", STANDINS, "dev-probe.mjs"], { cwd: mount });
+      assert.deepEqual(dev.status, { kind: "exited", code: 0 }, `vite dev server in Chrome:\n${dev.stdout}${dev.stderr}`);
+      const entry = ENTRY.exec(fs.readFileSync(path.join(project.dir, "index.html"), "utf8"))?.[1];
+      assert.ok(entry !== undefined, `${project.name}: index.html loads no module script`);
+      assert.equal(
+        dev.stdout,
+        [
+          "http://127.0.0.1:5173/",
+          "/ 200 text/html original",
+          `${entry} 200 text/javascript original`,
+          "/@vite/client 200 text/javascript original",
+          "hmr connected full-reload",
+          `${entry} 200 text/javascript edited`,
+          ""
+        ].join("\n"),
+        "the dev server serves, transforms, and reloads over its HMR WebSocket after an edit"
+      );
+      check(`${project.name}: vite's dev server listens, serves /, ${entry}, and /@vite/client, and an edit to ${entry} reaches its HMR socket as full-reload (${dev.ms.toFixed(0)} ms)`);
     }
-  } finally {
-    await session.close();
   }
+} finally {
+  await session.close();
 }

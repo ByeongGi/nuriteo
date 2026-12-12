@@ -4,16 +4,12 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { requireTree } from "../../module-loader/test/browser/test-inputs.ts";
 import { openSession } from "./harness.ts";
 import type { GuestRun, Session } from "./harness.ts";
 
-const SCRATCH = process.env["VK_NODE_PKGS"] ?? "/private/tmp/claude-501/s/683499648818/scratchpad/vk-node/pkgs";
-const INSTALL = [
-  "S=/private/tmp/claude-501/s/683499648818/scratchpad/vk-node; mkdir -p $S/home $S/cache $S/pkgs; touch $S/npmrc; cd $S/pkgs;",
-  "echo '{\"name\":\"vk-node-pkgs\",\"private\":true}' > package.json;",
-  "HOME=$S/home npm_config_userconfig=$S/npmrc npm_config_cache=$S/cache npm install --registry=https://registry.npmjs.org/ --no-audit --no-fund",
-  "semver@7.8.6 minimist@1.2.8 glob@10.5.0 fast-glob@3.3.3 tar@6.2.1 acorn@8.19.0 prettier@3.10.2 jose@5.10.0 jsonwebtoken@9.0.2"
-].join(" ");
+/** tests/fixtures/node-layer-packages, installed from its pinned tarballs by `pnpm fetch:test-inputs`. */
+const PACKAGES = requireTree("node-layer-packages");
 const GUEST_DIR = "/workspace/pkgs";
 const BATCH = 200;
 const only = process.env["INVOCATION"];
@@ -24,8 +20,6 @@ type Invocation = {
   readonly argv: readonly string[];
   readonly expectCode?: number;
   readonly timeoutMs?: number;
-  /** Packages the invocation needs; it is skipped where the installed tree predates them. */
-  readonly needs?: readonly string[];
   /** An evidenced layer gap: host Node must succeed, the layer must fail with stderr matching `stderr`. */
   readonly gap?: { readonly reason: string; readonly stderr: RegExp };
 };
@@ -252,7 +246,7 @@ const INVOCATIONS: readonly Invocation[] = [
   { name: "acorn-typescript-plugin", argv: ["scripts/acorn.js", "node_modules/prettier/plugins/typescript.js"], timeoutMs: 120_000 },
   { name: "acorn-prettier-esm", argv: ["scripts/acorn.js", "node_modules/prettier/index.mjs", "module"], timeoutMs: 120_000 },
   { name: "acorn-cli", argv: ["node_modules/acorn/bin/acorn", "--ecma2024", "--locations", "node_modules/minimist/index.js"] },
-  { name: "jwt-and-aes-gcm", argv: ["scripts/jwt.js"], timeoutMs: 120_000, needs: ["jose", "jsonwebtoken"] },
+  { name: "jwt-and-aes-gcm", argv: ["scripts/jwt.js"], timeoutMs: 120_000 },
   { name: "prettier-standalone", argv: ["scripts/prettier-standalone.js", "input/ugly.js", "input/ugly.md", "node_modules/minimist/index.js"], timeoutMs: 120_000 },
   {
     name: "prettier-cli",
@@ -307,12 +301,7 @@ function runOnHost(dir: string, invocation: Invocation): HostRun {
   return { code: result.status ?? -1, stdout: result.stdout, stderr: result.stderr, ms: performance.now() - start };
 }
 
-if (!fs.existsSync(path.join(SCRATCH, "node_modules"))) {
-  console.log(`SKIP packages.test: no installed tree at ${SCRATCH}/node_modules. Install it with:\n  ${INSTALL}`);
-  process.exit(0);
-}
-
-const nodeModules = path.join(SCRATCH, "node_modules");
+const nodeModules = path.join(PACKAGES, "node_modules");
 const workspace: Record<string, string | Uint8Array> = { ...SCRIPTS, ...seededTree() };
 for (const rel of listTree(nodeModules)) workspace[`node_modules/${rel}`] = fs.readFileSync(path.join(nodeModules, rel));
 
@@ -331,11 +320,6 @@ try {
   console.log("timings are single runs: layer = session.run wall time (worker boot included), host = spawnSync wall time");
   for (const invocation of INVOCATIONS) {
     if (only !== undefined && invocation.name !== only) continue;
-    const absent = (invocation.needs ?? []).filter((name) => !fs.existsSync(path.join(nodeModules, name)));
-    if (absent.length > 0) {
-      console.log(`  SKIP ${invocation.name}: ${absent.join(", ")} not installed in ${SCRATCH}; reinstall with the command above`);
-      continue;
-    }
     const start = performance.now();
     const layer: GuestRun = await session.run({ argv: invocation.argv, cwd: GUEST_DIR, timeoutMs: invocation.timeoutMs ?? 60_000 });
     const layerMs = performance.now() - start;

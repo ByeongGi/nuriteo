@@ -4,15 +4,12 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { requireTree } from "../../../module-loader/test/browser/test-inputs.ts";
 import type { Case } from "./compare.ts";
 import { MEET, runCases } from "./compare.ts";
 
-const SCRATCH = process.env["VK_NODE_NET_PKGS"] ?? "/private/tmp/claude-501/s/683499648818/scratchpad/vk-node-net/pkgs";
-const INSTALL = [
-  "S=/private/tmp/claude-501/s/683499648818/scratchpad/vk-node-net; mkdir -p $S/home $S/cache $S/pkgs; touch $S/npmrc; cd $S/pkgs;",
-  "echo '{\"name\":\"vk-node-net-pkgs\",\"private\":true}' > package.json;",
-  "HOME=$S/home npm_config_userconfig=$S/npmrc npm_config_cache=$S/cache npm install --registry=https://registry.npmjs.org/ --no-audit --no-fund ws@8.23.2 sirv@3.0.2"
-].join(" ");
+/** tests/fixtures/node-layer-net-packages, installed from its pinned tarballs by `pnpm fetch:test-inputs`. */
+const PACKAGES = requireTree("node-layer-net-packages");
 
 function tree(root: string, prefix = ""): Record<string, string> {
   const files: Record<string, string> = {};
@@ -24,8 +21,7 @@ function tree(root: string, prefix = ""): Record<string, string> {
   return files;
 }
 
-if (!fs.existsSync(path.join(SCRATCH, "node_modules/ws/package.json"))) throw new Error(`packages are missing; install them with:\n${INSTALL}`);
-const modules = tree(SCRATCH, "node_modules");
+const modules = tree(PACKAGES, "node_modules");
 
 const wsServer = `${MEET}
 const { WebSocketServer } = require('ws');

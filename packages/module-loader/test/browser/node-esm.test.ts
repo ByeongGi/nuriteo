@@ -2,10 +2,9 @@
  * ES modules in real `node` processes in Chrome, each scenario compared with host Node 24.17.0
  * on the same files: exit status and stdout must match, and stderr must carry the same error.
  * Then ESM-only and dual packages from npm, prettier's CLI, and the process worker's CSP: guest
- * code reaches the module service's paths and nothing else on the origin. Package scenarios
- * skip when the tree is missing:
- *
- *   VK_ESM_PKGS=<dir with node_modules of chalk@5 node-fetch@3 execa@9 nanoid@5 uuid@11 prettier@3> node packages/module-loader/test/browser/node-esm.test.ts
+ * code reaches the module service's paths and nothing else on the origin. The packages are
+ * tests/fixtures/node-esm-packages, installed from their pinned tarballs by `pnpm fetch:test-inputs`;
+ * without them the test fails.
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -15,8 +14,9 @@ import path from "node:path";
 
 import { check } from "../report.ts";
 import { loadTree, openSession, runNode } from "./harness.ts";
+import { requireTree } from "./test-inputs.ts";
 
-const PACKAGES = process.env["VK_ESM_PKGS"] ?? "/private/tmp/claude-501/s/683499648818/scratchpad/vk-node-esm/esm-pkgs";
+const PACKAGES = requireTree("node-esm-packages");
 const MOUNT = "/workspace/esm";
 
 type Scenario = {
@@ -25,7 +25,6 @@ type Scenario = {
   readonly env?: Readonly<Record<string, string>>;
   /** Both sides' stderr must match this; stdout and status must be equal. */
   readonly stderr?: RegExp;
-  readonly packages?: true;
   /** Where the layer knowingly differs, with the check its own output must pass instead. */
   readonly differs?: { readonly reason: string; readonly ours: (run: { code: number | null; stdout: string; stderr: string }) => void };
 };
@@ -127,8 +126,8 @@ const SCENARIOS: readonly Scenario[] = [
       'import { AsyncLocalStorage } from "node:async_hooks"; const als = new AsyncLocalStorage(); const t = (ms) => new Promise((r) => setTimeout(r, ms)); const out = []; const go = async (tag, ms) => { await t(ms); try { await Promise.reject(new Error()); } catch { await t(ms); } out.push(tag + "=" + als.getStore()); }; await Promise.all([als.run("a", () => go("a", 3)), als.run("b", () => go("b", 1))]); console.log(out.sort().join());'
     ]
   },
-  { name: "ESM-only and dual packages: chalk 5, node-fetch 3, execa 9, nanoid 5, uuid 11", argv: ["pkgs.mjs"], env: { FORCE_COLOR: "1" }, packages: true },
-  { name: "prettier's CLI (an ES module entry behind a CommonJS bin)", argv: ["../node_modules/prettier/bin/prettier.cjs", "ugly.js"], packages: true }
+  { name: "ESM-only and dual packages: chalk 5, node-fetch 3, execa 9, nanoid 5, uuid 11", argv: ["pkgs.mjs"], env: { FORCE_COLOR: "1" } },
+  { name: "prettier's CLI (an ES module entry behind a CommonJS bin)", argv: ["../node_modules/prettier/bin/prettier.cjs", "ugly.js"] }
 ];
 
 const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "vk-node-esm-")));
@@ -138,25 +137,19 @@ for (const [file, text] of Object.entries(FILES).filter(([file]) => file !== "bi
   fs.writeFileSync(path.join(app, file), text);
 }
 fs.writeFileSync(path.join(app, "bin.mjs"), FILES["bin.mjs"] ?? "", { mode: 0o755 });
-const hasPackages = fs.existsSync(path.join(PACKAGES, "node_modules/prettier/package.json"));
-if (hasPackages) fs.symlinkSync(path.join(PACKAGES, "node_modules"), path.join(root, "node_modules"));
-else console.error(`  cannot run the package scenarios: no node_modules/prettier under ${PACKAGES} (set VK_ESM_PKGS); the run will fail`);
+fs.symlinkSync(path.join(PACKAGES, "node_modules"), path.join(root, "node_modules"));
 
-const packagesRoot = hasPackages ? fs.realpathSync(PACKAGES) : undefined;
-const normalize = (text: string, from: string): string => {
-  const rooted = text.replaceAll(from, "<root>");
-  return packagesRoot === undefined ? rooted : rooted.replaceAll(packagesRoot, "<root>");
-};
+const packagesRoot = fs.realpathSync(PACKAGES);
+const normalize = (text: string, from: string): string => text.replaceAll(from, "<root>").replaceAll(packagesRoot, "<root>");
 
 const session = await openSession();
 const { page } = session;
 try {
   await loadTree(page, app, `${MOUNT}/app`);
-  if (hasPackages) await loadTree(page, path.join(PACKAGES, "node_modules"), `${MOUNT}/node_modules`);
+  await loadTree(page, path.join(PACKAGES, "node_modules"), `${MOUNT}/node_modules`);
   // A packed tree carries no modes; the bin is made executable here.
   await page.evaluate(([file, text]) => window.vk.write(file, text, "entries", 0o755), [`${MOUNT}/app/bin.mjs`, FILES["bin.mjs"] ?? ""] as const);
   for (const scenario of SCENARIOS) {
-    if (scenario.packages === true && !hasPackages) continue;
     const env = scenario.env ?? {};
     const host = spawnSync(process.execPath, scenario.argv, { cwd: app, encoding: "utf8", env: { PATH: process.env["PATH"] ?? "", HOME: os.tmpdir(), ...env } });
     const run = await runNode(page, scenario.argv, { cwd: `${MOUNT}/app`, env: Object.entries(env).map(([key, value]) => `${key}=${value}`) });
@@ -214,5 +207,3 @@ try {
   await session.close();
   fs.rmSync(root, { recursive: true, force: true });
 }
-// The other scenarios have run; missing inputs still fail the test rather than pass it.
-if (!hasPackages) process.exitCode = 1;
