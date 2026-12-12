@@ -6,10 +6,12 @@
  * lightningcss-wasm. `npm run lint`, then `next dev` on webpack: Tailwind's styles are asserted as
  * computed styles, a CSS edit, a class edit and a component edit land without a reload, a client
  * component, NEXT_PUBLIC_ and server-only variables from .env.local, next/image and a route handler
- * work, and Google Fonts are refused by the network policy so Next falls back. `next build` with
- * next/font/google fails on the refused fetch; with the same Geist fonts from the `geist` package it
- * builds, `next start` serves it, and `output: "export"` writes every route. Skipped with a message
- * when the tarball cache is incomplete.
+ * work, and next/font/google downloads Geist and Geist Mono through the relay's default Google Fonts
+ * rules, so the page renders in them. `next build` with the template's layout unchanged builds,
+ * `next start` serves it, and `output: "export"` writes every route. A Playwright route stands in
+ * for fonts.googleapis.com and fonts.gstatic.com, so nothing reaches the internet: small CSS naming
+ * one latin file per family, and the files Geist's own (from Next's pinned tarball, which ships them
+ * for its dev overlay). Skipped with a message when the tarball cache is incomplete.
  *
  * VK_NEXT_STOP_AFTER=install|lint|dev|build|start stops early; VK_NEXT_TRACE=1 streams the server's
  * log; VK_NEXT_TIMINGS writes step timings.
@@ -19,11 +21,12 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { check } from "../../../module-loader/test/report.ts";
-import { startFakeRegistry } from "../../../module-loader/test/browser/npm-registry.ts";
+import { startFakeRegistry, untar } from "../../../module-loader/test/browser/npm-registry.ts";
 import { missingTarballs, NEXT_DEFAULT_FIXTURE, NEXT_TARBALLS, nextRegistryPackages } from "../../../module-loader/test/browser/next-tarballs.ts";
 import type { NodeRun } from "../../../module-loader/test/browser/page.ts";
 import type { Frame } from "@playwright/test";
 
+import { GOOGLE_FONTS } from "../../src/net/relay-policy.ts";
 import { openPreviewSession } from "./harness.ts";
 
 const missing = missingTarballs(NEXT_DEFAULT_FIXTURE);
@@ -40,8 +43,13 @@ const TRACE = process.env["VK_NEXT_TRACE"] === "1";
 const ENV = ["HOME=/home/user", "PATH=/home/user/.local/bin:/usr/bin:/bin", "TERM=dumb", "NEXT_TELEMETRY_DISABLED=1"];
 const WEBPACK_BANNER = /Next\.js [^\n]*\(webpack\)/;
 const SKIPPED = new Set(["tarballs.json", "README.md", "node_modules", ".next", "out"]);
-/** What the template's next/font/google asks for, and the relay's policy refuses. */
-const GOOGLE_FONTS = "https://fonts.googleapis.com/css2?family=";
+
+/** The CSS next/font/google asks for per family, and the one latin file the stand-in's CSS names, with its bytes. */
+const FONTS = [
+  { family: "Geist", css: "https://fonts.googleapis.com/css2?family=Geist:wght@100..900&display=swap", file: "https://fonts.gstatic.com/s/geist/v5/test-latin.woff2", source: "geist-latin.woff2" },
+  { family: "Geist Mono", css: "https://fonts.googleapis.com/css2?family=Geist+Mono:wght@100..900&display=swap", file: "https://fonts.gstatic.com/s/geistmono/v5/test-latin.woff2", source: "geist-mono-latin.woff2" }
+] as const;
+const FONT_URLS = FONTS.flatMap(({ css, file }) => [css, file]).sort();
 
 function fixtureFiles(dir = NEXT_DEFAULT_FIXTURE, prefix = ""): [string, Buffer][] {
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry): [string, Buffer][] => {
@@ -51,9 +59,30 @@ function fixtureFiles(dir = NEXT_DEFAULT_FIXTURE, prefix = ""): [string, Buffer]
   });
 }
 
-const registry = await startFakeRegistry(HOST, nextRegistryPackages(NEXT_DEFAULT_FIXTURE));
-const session = await openPreviewSession({ boot: { network: { policy: { allow: [HOST], allowPrivateNetwork: true } } }, ignoreHTTPSErrors: true });
+const packages = nextRegistryPackages(NEXT_DEFAULT_FIXTURE);
+const registry = await startFakeRegistry(HOST, packages);
+const nextTarball = untar(fs.readFileSync(packages.find((entry) => entry.name === "next")?.path ?? ""));
+const fontBytes = (name: string): Buffer => {
+  const bytes = nextTarball.get(`dist/next-devtools/server/font/${name}`)?.bytes;
+  if (bytes === undefined) throw new Error(`next's tarball has no ${name}`);
+  return bytes;
+};
+const session = await openPreviewSession({ boot: { network: { policy: { allow: [HOST, ...GOOGLE_FONTS], allowPrivateNetwork: true } } }, ignoreHTTPSErrors: true });
 const { page } = session;
+
+/** Requests that reached the browser's network for the font hosts, by the step that made them, with the user-agent the browser sent. */
+const fontRequests: { readonly step: string; readonly line: string; readonly userAgent: string }[] = [];
+let step = "install";
+await session.context.route(/^https?:\/\/fonts\.(googleapis|gstatic)\.com[:/]/u, async (route) => {
+  const request = route.request();
+  fontRequests.push({ step, line: `${request.method()} ${request.url()}`, userAgent: request.headers()["user-agent"] ?? "" });
+  const font = FONTS.find(({ css, file }) => request.url() === css || request.url() === file);
+  if (font === undefined || request.method() !== "GET") return route.fulfill({ status: 404, headers: { "access-control-allow-origin": "*" }, body: "not found" });
+  if (request.url() === font.file) return route.fulfill({ status: 200, headers: { "access-control-allow-origin": "*", "content-type": "font/woff2" }, body: fontBytes(font.source) });
+  // As Google answers: one @font-face per subset; only latin here.
+  const css = `/* latin */\n@font-face {\n  font-family: '${font.family}';\n  font-style: normal;\n  font-weight: 100 900;\n  font-display: swap;\n  src: url(${font.file}) format('woff2');\n  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;\n}\n`;
+  return route.fulfill({ status: 200, headers: { "access-control-allow-origin": "*", "content-type": "text/css; charset=utf-8" }, body: css });
+});
 const sh = (command: string): Promise<NodeRun> => page.evaluate(([line, env, cwd]) => window.vk.exec("/bin/sh", ["sh", "-c", line], { cwd, env }), [command, ENV, APP] as const);
 const ok = (run: NodeRun, label: string): void => assert.deepEqual(run.status, { kind: "exited", code: 0 }, `${label}:\n${run.stdout}\n${run.stderr}`);
 const read = (file: string): Promise<string> => page.evaluate((target) => window.vk.readText(target), file);
@@ -107,6 +136,24 @@ async function until(frame: Frame, pid: number, log: string, expression: string,
   const started = Date.now();
   await whileAlive(pid, log, frame.waitForFunction(expression, undefined, { polling: 100, timeout }));
   return Date.now() - started;
+}
+
+/** The families the h1 (font-sans) and the code element (font-mono) are set in, and the faces the page loaded. */
+async function fontsInUse(frame: Frame, pid: number, log: string, where: string): Promise<void> {
+  await whileAlive(pid, log, frame.waitForFunction(async () => {
+    await document.fonts.ready;
+    const loaded = new Set([...document.fonts].filter((face) => face.status === "loaded").map((face) => face.family.replace(/^["']|["']$/g, "")));
+    return loaded.has("Geist") && loaded.has("Geist Mono");
+  }, undefined, { polling: 250, timeout: 120_000 }));
+  const used = await frame.evaluate(() => ({
+    sans: getComputedStyle(document.querySelector("h1") ?? document.body).fontFamily,
+    mono: getComputedStyle(document.querySelector("code") ?? document.body).fontFamily,
+    sources: performance.getEntriesByType("resource").map((entry) => new URL(entry.name).pathname).filter((name) => name.endsWith(".woff2"))
+  }));
+  assert.match(used.sans, /^Geist, "Geist Fallback"/);
+  assert.match(used.mono, /^"Geist Mono", "Geist Mono Fallback"/);
+  assert.ok(used.sources.length > 0 && used.sources.every((source) => source.startsWith("/_next/static/media/")), `the faces come from the app's own media files: ${used.sources.join(", ")}`);
+  check(`${where}: the h1 is set in ${used.sans} and the code element in ${used.mono}; both faces loaded, from ${used.sources.join(", ")}`);
 }
 
 const styleOf = (selector: string, property: string): string => `getComputedStyle(document.querySelector(${JSON.stringify(selector)})).getPropertyValue(${JSON.stringify(property)})`;
@@ -196,6 +243,7 @@ sharp('public/photo.png').resize(32).webp().toBuffer().then((out) => { console.l
   check(`npm run lint passes in ${lint.ms.toFixed(0)} ms, and eslint-config-next's rules run (no-img-element on a probe file)`);
   if (done("lint")) return;
 
+  step = "dev";
   const devLog = "/tmp/next-dev.log";
   logs.push(devLog);
   const dev = await page.evaluate(([port, cwd, env, log]) => window.vk.spawnNode(["node_modules/next/dist/bin/next", "dev", "--port", String(port)], { cwd, log, env }), [PORT, APP, ENV, devLog] as const);
@@ -209,9 +257,9 @@ sharp('public/photo.png').resize(32).webp().toBuffer().then((out) => { console.l
   await tailwindApplied(frame, dev, devLog, "next dev");
   timings["devFirstPage"] = Date.now() - opened;
   check(`next dev on webpack: Ready ${timings["devReady"]} ms after spawn, first page styled ${timings["devFirstPage"]} ms after the preview opened`);
-  assert.match(await read(devLog), /Failed to download `Geist` from Google Fonts\. Using fallback font instead\./);
+  assert.doesNotMatch(await read(devLog), /Failed to download/);
   assert.match(await frame.evaluate(() => document.documentElement.className), /__variable_\w+ __variable_\w+ h-full antialiased/);
-  check("next dev: next/font/google's fetch is refused by the network policy; Next logs it and renders with the fallback font");
+  await fontsInUse(frame, dev, devLog, "next dev");
 
   await frame.evaluate(() => Reflect.set(globalThis, "__noReload", true));
   await write(`${APP}/app/globals.css`, source("app/globals.css").replace("--background: #ffffff;", "--background: #f0f0ff;"));
@@ -232,27 +280,16 @@ sharp('public/photo.png').resize(32).webp().toBuffer().then((out) => { console.l
   for (const file of ["app/globals.css", "app/page.tsx", "app/extras/counter.tsx"]) await write(`${APP}/${file}`, source(file));
   if (done("dev")) return;
 
-  const google = await sh("npm run build");
-  assert.notDeepEqual(google.status, { kind: "exited", code: 0 }, "next build with refused Google Fonts fails");
-  assert.match(google.stdout + google.stderr, /`next\/font` error:\nFailed to fetch `Geist` from Google Fonts\./);
-  check(`npm run build with next/font/google fails in ${google.ms.toFixed(0)} ms: the policy refuses fonts.googleapis.com, and Next has no fallback at build time`);
-
-  // The same Geist fonts as local files from the `geist` package: next/font/local, no network.
-  await write(
-    `${APP}/app/layout.tsx`,
-    source("app/layout.tsx")
-      .replace('import { Geist, Geist_Mono } from "next/font/google";', 'import { GeistSans } from "geist/font/sans";\nimport { GeistMono } from "geist/font/mono";')
-      .replace(/const geistSans = Geist\(\{[^}]*\}\);/, "const geistSans = GeistSans;")
-      .replace(/const geistMono = Geist_Mono\(\{[^}]*\}\);/, "const geistMono = GeistMono;")
-  );
+  step = "build";
   const build = await sh("npm run build");
   ok(build, "npm run build");
   timings["build"] = build.ms;
   assert.match(build.stdout, WEBPACK_BANNER);
   assert.match(build.stdout, /Route \(app\)\n┌ ○ \/\n├ ○ \/_not-found\n├ ○ \/api\/env\n└ ○ \/extras/);
-  check(`npm run build with the geist package's local fonts, on webpack with Cache Components, in ${build.ms.toFixed(0)} ms:\n${build.stdout.slice(build.stdout.indexOf("Route (app)")).trim()}`);
+  check(`npm run build with the template's next/font/google, on webpack with Cache Components, in ${build.ms.toFixed(0)} ms:\n${build.stdout.slice(build.stdout.indexOf("Route (app)")).trim()}`);
   if (done("build")) return;
 
+  step = "start";
   const startLog = "/tmp/next-start.log";
   logs.push(startLog);
   const served = await page.evaluate(([port, cwd, env, log]) => window.vk.spawnNode(["node_modules/next/dist/bin/next", "start", "--port", String(port)], { cwd, log, env }), [PORT + 1, APP, ENV, startLog] as const);
@@ -264,14 +301,14 @@ sharp('public/photo.png').resize(32).webp().toBuffer().then((out) => { console.l
   const startOpened = Date.now();
   await tailwindApplied(built, served, startLog, "next start");
   timings["startFirstPage"] = Date.now() - startOpened;
-  assert.match(await built.evaluate(() => getComputedStyle(document.querySelector("code") ?? document.body).fontFamily), /^GeistMono, /);
-  check("next start: the code element is in GeistMono, self-hosted from the geist package");
+  await fontsInUse(built, served, startLog, "next start");
   await useExtras(built, served, startLog, "next start");
   check(`next start: Ready ${timings["startReady"]} ms after spawn, first page styled ${timings["startFirstPage"]} ms after the preview opened`);
   await page.evaluate((pid) => window.vk.kill(pid, 15), served);
   if (done("start")) return;
 
   // A static export: Next refuses it with Cache Components, and a route handler needs force-static.
+  step = "export";
   await write(`${APP}/next.config.ts`, source("next.config.ts").replace("  cacheComponents: true,\n  partialPrefetching: true,\n", "").replace("/* config options here */", 'output: "export",\n  images: { unoptimized: true },'));
   await write(`${APP}/app/api/env/route.ts`, `export const dynamic = "force-static";\n\n${source("app/api/env/route.ts")}`);
   const exported = await sh("npm run build && find out -type f | sort && cat out/api/env");
@@ -287,11 +324,21 @@ sharp('public/photo.png').resize(32).webp().toBuffer().then((out) => { console.l
 
   const events = await page.evaluate(() => window.vk.takeNetEvents());
   const elsewhere = events.filter((event) => new URL(event.url).hostname !== HOST);
-  const refusedFonts = elsewhere.filter((event) => event.kind === "blocked" && event.url.startsWith(GOOGLE_FONTS));
+  const fonts = elsewhere.filter((event) => event.kind === "fetched" && event.method === "GET" && event.status === 200 && (FONT_URLS as readonly string[]).includes(event.url));
   const advisories = elsewhere.filter((event) => event.kind === "blocked" && event.url === "https://registry.npmjs.org/-/npm/v1/security/advisories/bulk");
-  assert.deepEqual(elsewhere.filter((event) => !refusedFonts.includes(event) && !advisories.includes(event)), [], "outside the local registry only Google Fonts and npm's advisory check were asked for, and refused");
-  assert.ok(refusedFonts.length > 0, "next/font/google asked for its CSS");
-  check(`the relay saw ${events.length} requests; outside the local registry only ${refusedFonts.length} refused GETs to fonts.googleapis.com (/css2 for Geist and Geist Mono) and ${advisories.length} refused advisory checks`);
+  assert.deepEqual(elsewhere.filter((event) => !fonts.includes(event) && !advisories.includes(event)), [], "outside the local registry only Google Fonts and npm's advisory check were asked for");
+  for (const event of fonts) {
+    assert.ok(event.kind === "fetched" && event.dropped.some(({ name, reason }) => name === "user-agent" && reason === "not-safelisted"), "Next's user-agent is not forwarded");
+  }
+  const left = (where: string): string[] => [...new Set(fontRequests.filter((request) => request.step === where).map((request) => request.line))].sort();
+  const expected = FONT_URLS.map((url) => `GET ${url}`);
+  for (const where of ["dev", "build"]) assert.deepEqual(left(where), expected, `next ${where} downloaded each family's CSS and its file`);
+  // The export build finds the layout's fonts in webpack's cache under .next/cache, so it may ask for none.
+  assert.ok(left("export").every((line) => expected.includes(line)), "the export build asked only for the same fonts");
+  assert.deepEqual(left("start"), [], "next start serves what the build downloaded");
+  assert.deepEqual([...new Set(fontRequests.map((request) => request.line))].sort(), expected, "nothing else left the kernel for the font hosts");
+  const agents = [...new Set(fontRequests.map((request) => request.userAgent))];
+  check(`the relay saw ${events.length} requests; outside the local registry only ${fonts.length} GETs to Google Fonts (${fontRequests.length} reached the browser's network: dev ${fontRequests.filter((r) => r.step === "dev").length}, build ${fontRequests.filter((r) => r.step === "build").length}, export ${fontRequests.filter((r) => r.step === "export").length} (webpack's cache had them), start 0) and ${advisories.length} refused advisory checks; the font hosts saw the browser's user-agent, not Next's: ${agents.join(" | ")}\n${expected.join("\n")}`);
 }
 
 try {

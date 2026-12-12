@@ -31,14 +31,16 @@ out because Next writes it. The rest differs on purpose:
   lightningcss has native bindings only. The kernel resolves `lightningcss` to `lightningcss-wasm`
   (packages/module-loader, substitution table), which has to be installed; without it the error
   names the package to install.
-- **`geist`.** `next/font/google` fetches from fonts.googleapis.com and fonts.gstatic.com, which
-  the network policy refuses. `next dev` logs the refusal and renders with fallback fonts; `next
-  build` fails. For the build the test swaps the layout's `Geist` and `Geist_Mono` for the same
-  fonts from the `geist` package, which uses `next/font/local`.
 - **Test pages.** `app/extras/page.tsx` and `app/extras/counter.tsx` (a client component with
   state, a `NEXT_PUBLIC_` variable, `next/image` with a static import and a public file),
   `app/api/env/route.ts` (a route handler reading a server-only variable) and `public/photo.png`.
   The test writes `.env.local` in the guest.
+
+`app/layout.tsx` keeps the template's `next/font/google` for dev and build. It fetches
+`fonts.googleapis.com/css2` and the files under `fonts.gstatic.com/s/` that the CSS names, which
+the relay's default policy allows (`GOOGLE_FONTS` in packages/browser-host/src/net/relay-policy.ts).
+The test serves both hosts from a Playwright route, with Geist's latin files from Next's own
+tarball, so it never reaches Google.
 
 For the static export the test removes `cacheComponents` and `partialPrefetching`, which Next does
 not support with `output: "export"`, and marks the route handler `force-static`.

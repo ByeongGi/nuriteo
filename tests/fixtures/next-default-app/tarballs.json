@@ -2047,12 +2047,6 @@
       "installed": true
     },
     {
-      "name": "geist",
-      "version": "1.10.0",
-      "integrity": "sha512-se//HRh8eqvCv5jtWppNgmtAegg9tDHEfLJJcd7uJTDD0PLNwD3HcLQISGXzksmKGEEqSOK2mAxU3foHLI1fjQ==",
-      "installed": true
-    },
-    {
       "name": "generator-function",
       "version": "2.0.1",
       "integrity": "sha512-SFdFmIJi+ybC0vjlHN0ZGVGHc3lgE0DxPAT0djjVg+kjOnSqclqmj0KQ7ykTOLP6YxoqOvuAODGdcHJn+43q3g==",
