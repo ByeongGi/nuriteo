@@ -44,8 +44,10 @@ jobs:
     timeout-minutes: 75
     env:
       NURITEO_QUALIFICATION_ARTIFACTS: ${{ github.workspace }}/artifacts/docker-compose
-      NURITEO_QUALIFICATION_TMP_ROOT: ${{ runner.temp }}/nuriteo-compose
     steps:
+      # The runner context is not available in job-level env, so take the temp root from a step.
+      - name: Place qualification scratch under the runner temp directory
+        run: echo "NURITEO_QUALIFICATION_TMP_ROOT=$RUNNER_TEMP/nuriteo-compose" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
         with:
