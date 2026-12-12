@@ -338,6 +338,15 @@ pub(super) fn kill_targets(s: &mut Script) {
     on(s, L0, sys::wait4(Arg::Pid(L5), 0));
 }
 
+/// Blocks L0 until child L2 reports the `state` change, leaving it to be collected later.
+fn wait_unreaped(s: &mut Script, state: u32) {
+    on(
+        s,
+        L0,
+        sys::waitid(wait::P_PID, Arg::Pid(L2), state | wait::WNOWAIT),
+    );
+}
+
 pub(super) fn sigchld_reports(s: &mut Script) {
     on(
         s,
@@ -350,9 +359,16 @@ pub(super) fn sigchld_reports(s: &mut Script) {
     on(s, L0, sys::deliveries());
     on(s, L0, sys::wait4(Arg::Pid(L1), 0));
     spawn(s, L0, Spawn::new(L2));
+    // Linux stops and continues the child some time after `kill` returns, and sends SIGCHLD only
+    // then. Waiting for each change without collecting it (WNOWAIT) lets the report be complete;
+    // waitid sees the continue as soon as SIGCONT is queued, before the child has run to send it.
     on(s, L0, sys::kill(Arg::Pid(L2), sig::SIGSTOP));
+    wait_unreaped(s, wait::WSTOPPED);
     on(s, L0, sys::deliveries());
     on(s, L0, sys::kill(Arg::Pid(L2), sig::SIGCONT));
+    wait_unreaped(s, wait::WCONTINUED);
+    // A continued child sends its SIGCHLD itself, on its next way back to user space.
+    on(s, L2, sys::getpid());
     on(s, L0, sys::deliveries());
     on(
         s,
@@ -365,8 +381,12 @@ pub(super) fn sigchld_reports(s: &mut Script) {
         sys::sigaction(sig::SIGCHLD, Some(Action::record(sig::SA_NOCLDSTOP)), true),
     );
     on(s, L0, sys::kill(Arg::Pid(L2), sig::SIGSTOP));
+    wait_unreaped(s, wait::WSTOPPED);
     on(s, L0, sys::deliveries());
     on(s, L0, sys::kill(Arg::Pid(L2), sig::SIGCONT));
+    wait_unreaped(s, wait::WCONTINUED);
+    // A continued child sends its SIGCHLD itself, on its next way back to user space.
+    on(s, L2, sys::getpid());
     on(s, L0, sys::deliveries());
     on(s, L0, sys::kill(Arg::Pid(L2), sig::SIGKILL));
     // Linux kills the child some time after `kill` returns, so wait for its death before asking
