@@ -61,12 +61,17 @@ export default async function WorkspaceProjectStudioPage({ params }: Props) {
  * NURITEO_VIRTUAL_KERNEL=1 runs the Studio terminal on the virtual kernel; the build must have
  * run with the same setting so public/kernel-runtime/ exists. The kernel runs on this user's
  * runtime origin for the project (runtime-origin.ts), named with the runtime signing key
- * (runtime-config.ts); without a runtime domain or that key the terminal says the deployment has
- * no kernel. Off by default.
+ * (runtime-config.ts). In loopback development without a runtime domain or key the terminal says
+ * the deployment has no kernel; a misconfigured deployment gets no Studio rather than a weaker
+ * kernel. Off by default.
  */
 async function virtualKernelProps(userId: () => Promise<string>, projectId: string): Promise<{ readonly virtualKernel?: { readonly runtimeOrigin?: string } }> {
   if (process.env.NURITEO_VIRTUAL_KERNEL !== "1") return {};
   const setup = virtualKernelSetup();
+  if (setup.status === "misconfigured") {
+    console.error(`NURITEO_VIRTUAL_KERNEL=1 is misconfigured: ${setup.problem}`);
+    throw new Error("the virtual kernel's runtime origin is misconfigured");
+  }
   if (setup.status !== "ready") return { virtualKernel: {} };
   return { virtualKernel: { runtimeOrigin: runtimeOrigin(setup.origin, await runtimeHostLabel(setup.signingKey, await userId(), projectId)) } };
 }

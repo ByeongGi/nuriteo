@@ -47,7 +47,11 @@ export async function middleware(request: NextRequest): Promise<NextResponse> {
     response.headers.set("Service-Worker-Allowed", "/");
     return response;
   }
-  if (process.env.NURITEO_VIRTUAL_KERNEL === "1") return kernelPreview(request, configuration.applicationOrigin);
+  if (process.env.NURITEO_VIRTUAL_KERNEL === "1") {
+    // Guest previews need the same separate site as the runtime origin (runtime-origin.ts).
+    if (virtualKernelSetup().status === "misconfigured") return previewErrorResponse(null, 503);
+    return kernelPreview(request, configuration.applicationOrigin);
+  }
   return previewErrorResponse(null, 404);
 }
 
@@ -94,6 +98,10 @@ function applicationRequestResponse(request: NextRequest): NextResponse {
 async function runtimeHostResponse(request: NextRequest, hostname: string): Promise<NextResponse | undefined> {
   if (process.env.NURITEO_VIRTUAL_KERNEL !== "1") return undefined;
   const setup = virtualKernelSetup();
+  if (setup.status === "misconfigured") {
+    // Refused at startup too (instrumentation.ts); a runtime host never falls through to the app.
+    return setup.baseDomain !== null && (hostname === setup.baseDomain || hostname.endsWith(`.${setup.baseDomain}`)) ? runtimeResponse(new NextResponse(null, { status: 503 }), { "Cache-Control": "no-store" }) : undefined;
+  }
   if (setup.status !== "ready") return undefined;
   const configuration = setup.origin;
   const label = parseRuntimeHost(hostname, configuration.baseDomain);

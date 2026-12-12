@@ -14,26 +14,56 @@ const DNS_NAME = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0
 const SIGNING_KEY = /^[A-Za-z0-9_-]{43}$/u;
 const encoder = new TextEncoder();
 
+export type RuntimeOriginProblem = "same-site" | "preview-same-site" | "overlaps-preview" | "single-label" | "wildcard-not-ready" | "invalid";
+
 export type RuntimeOriginConfiguration =
   | { readonly status: "enabled"; readonly applicationOrigin: string; readonly baseDomain: string; readonly protocol: "http:" | "https:"; readonly publicPort: string; readonly development: boolean }
-  | { readonly status: "disabled"; readonly reason: "not-configured" | "same-site" | "wildcard-not-ready" | "invalid" };
+  /** No runtime domain: a loopback app (`development`) runs without a kernel; anywhere else this is a misconfiguration. */
+  | { readonly status: "not-configured"; readonly development: boolean }
+  | { readonly status: "refused"; readonly problem: RuntimeOriginProblem; readonly baseDomain: string | null };
+
+/** What the operator reads when a configuration is refused. */
+export const RUNTIME_ORIGIN_PROBLEMS: Readonly<Record<RuntimeOriginProblem, string>> = Object.freeze({
+  "same-site": "NURITEO_RUNTIME_BASE_DOMAIN must be a registrable domain of its own: it may not equal the application host, contain it, sit under it, or share its last two DNS labels",
+  "preview-same-site": "NURITEO_PREVIEW_BASE_DOMAIN must not share a site with the application host when the virtual kernel runs guest previews: it may not equal the application host, contain it, sit under it, or share its last two DNS labels",
+  "overlaps-preview": "NURITEO_RUNTIME_BASE_DOMAIN and NURITEO_PREVIEW_BASE_DOMAIN must not be equal or nested in each other",
+  "single-label": "NURITEO_RUNTIME_BASE_DOMAIN must have at least two DNS labels outside loopback development",
+  "wildcard-not-ready": "the runtime origin needs an https NURITEO_EXTERNAL_URL and NURITEO_RUNTIME_WILDCARD_READY=true once wildcard DNS, TLS and proxy routing for *.<NURITEO_RUNTIME_BASE_DOMAIN> work",
+  invalid: "NURITEO_EXTERNAL_URL must be an http(s) origin and NURITEO_RUNTIME_BASE_DOMAIN a lowercase DNS name of at most 190 characters"
+});
 
 /**
- * Reads NURITEO_EXTERNAL_URL (the app) and NURITEO_RUNTIME_BASE_DOMAIN. Loopback apps may use a
- * `.localhost` domain over http; anything else needs https and NURITEO_RUNTIME_WILDCARD_READY=true,
- * as the preview domain does.
+ * Reads NURITEO_EXTERNAL_URL (the app), NURITEO_RUNTIME_BASE_DOMAIN and NURITEO_PREVIEW_BASE_DOMAIN.
+ * The runtime domain must be on another site than the app (sameSite), and so must the preview
+ * domain, which serves guest pages with the kernel on. The two may not nest, or one would swallow
+ * the other's hosts. Loopback development is a loopback app with a `.localhost` runtime domain over
+ * http; anything else needs https and NURITEO_RUNTIME_WILDCARD_READY=true, as the preview domain does.
  */
 export function resolveRuntimeOriginConfiguration(environment: Readonly<Record<string, string | undefined>>): RuntimeOriginConfiguration {
-  const rawDomain = environment["NURITEO_RUNTIME_BASE_DOMAIN"]?.trim().toLowerCase().replace(/\.$/u, "");
-  if (rawDomain === undefined || rawDomain === "") return { status: "disabled", reason: "not-configured" };
+  const rawDomain = normalizeDomain(environment["NURITEO_RUNTIME_BASE_DOMAIN"]);
   const external = environment["NURITEO_EXTERNAL_URL"];
-  if (external === undefined || !URL.canParse(external) || !DNS_NAME.test(rawDomain) || rawDomain.length > 190) return { status: "disabled", reason: "invalid" };
-  const app = new URL(external);
-  if ((app.protocol !== "http:" && app.protocol !== "https:") || app.pathname !== "/" || app.search !== "" || app.username !== "") return { status: "disabled", reason: "invalid" };
-  if (sameSite(app.hostname, rawDomain)) return { status: "disabled", reason: "same-site" };
-  const loopback = isLoopback(app.hostname) && rawDomain.endsWith("localhost");
-  if (!loopback && (app.protocol !== "https:" || environment["NURITEO_RUNTIME_WILDCARD_READY"] !== "true")) return { status: "disabled", reason: "wildcard-not-ready" };
-  return { status: "enabled", applicationOrigin: app.origin, baseDomain: rawDomain, protocol: app.protocol, publicPort: app.port, development: loopback };
+  const app = external !== undefined && URL.canParse(external) ? new URL(external) : null;
+  if (app === null || (app.protocol !== "http:" && app.protocol !== "https:") || app.pathname !== "/" || app.search !== "" || app.username !== "" || app.password !== "" || app.hash !== "") {
+    return rawDomain === "" ? { status: "not-configured", development: false } : refused("invalid", null);
+  }
+  if (rawDomain === "") return { status: "not-configured", development: isLoopback(app.hostname) };
+  if (!DNS_NAME.test(rawDomain) || rawDomain.length > 190) return refused("invalid", null);
+  if (sameSite(app.hostname, rawDomain)) return refused("same-site", rawDomain);
+  const previewDomain = normalizeDomain(environment["NURITEO_PREVIEW_BASE_DOMAIN"]);
+  if (previewDomain !== "" && (previewDomain === rawDomain || previewDomain.endsWith(`.${rawDomain}`) || rawDomain.endsWith(`.${previewDomain}`))) return refused("overlaps-preview", rawDomain);
+  if (previewDomain !== "" && sameSite(app.hostname, previewDomain)) return refused("preview-same-site", rawDomain);
+  const development = isLoopback(app.hostname) && rawDomain.endsWith(".localhost");
+  if (!development && !rawDomain.includes(".")) return refused("single-label", rawDomain);
+  if (!development && (app.protocol !== "https:" || environment["NURITEO_RUNTIME_WILDCARD_READY"] !== "true")) return refused("wildcard-not-ready", rawDomain);
+  return { status: "enabled", applicationOrigin: app.origin, baseDomain: rawDomain, protocol: app.protocol, publicPort: app.port, development };
+}
+
+function normalizeDomain(value: string | undefined): string {
+  return value?.trim().toLowerCase().replace(/\.$/u, "") ?? "";
+}
+
+function refused(problem: RuntimeOriginProblem, baseDomain: string | null): RuntimeOriginConfiguration {
+  return { status: "refused", problem, baseDomain };
 }
 
 function isLoopback(hostname: string): boolean {
@@ -42,7 +72,10 @@ function isLoopback(hostname: string): boolean {
 
 /**
  * Whether a runtime domain would share a site with the app: the same host, under it, or the same
- * last two labels. A stand-in for the registrable domain that errs toward refusing.
+ * last two labels. A stand-in for the registrable domain (eTLD+1) that errs toward refusing: a
+ * registrable domain has at least two labels, so two names in one share their last two. It refuses
+ * some separate sites under multi-label suffixes (`a.example.co.uk` and `b.other.co.uk`), and it sees
+ * only NURITEO_EXTERNAL_URL's host, not other names the operator serves the app or other sites on.
  */
 export function sameSite(appHostname: string, runtimeDomain: string): boolean {
   const app = appHostname.toLowerCase().replace(/\.$/u, "");
