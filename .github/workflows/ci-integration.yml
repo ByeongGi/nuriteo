@@ -67,6 +67,8 @@ jobs:
         run: node -e 'import("@playwright/test").then(({ chromium }) => { const path = chromium.executablePath(); console.log(`CHROME_PATH=${path}\nNURITEO_CHROME_PATH=${path}`); })' >> "$GITHUB_ENV"
       - run: pnpm build:wasm
       - run: pnpm build:kernel-wasm
+      # test:browser runs storage-opfs.test.ts, which loads the storage wasm.
+      - run: pnpm build:storage-wasm
       - run: pnpm check:system-wasm-terminal
       - run: pnpm test:browser-host
       - run: pnpm test:package-managers
