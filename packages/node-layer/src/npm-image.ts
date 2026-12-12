@@ -10,7 +10,7 @@ import type { AsyncSys } from "../../protocol/src/sys/index.ts";
 const { at: AT, open: O } = SYSCALL_FLAGS;
 
 /** npm 11.13.0 as Node v24.17.0 bundles it (deps/npm), Artistic-2.0; the digest covers every path, mode, and byte. */
-export const NPM_RELEASE = { version: "11.13.0", license: "Artistic-2.0", treeSha256: "79a59144c6b27703deb5370b410c7d45002a100a9cfbb53ca1db49527fbd89d7" } as const;
+export const NPM_RELEASE = { version: "11.13.0", license: "Artistic-2.0", treeSha256: "56e5a22393c28665b6271cfb8537e1f5afff51b8037bc55397252371c0294b21" } as const;
 
 export const NPM_PREFIX = "/home/user/.local";
 export const NPM_ROOT = `${NPM_PREFIX}/lib/node_modules/npm`;

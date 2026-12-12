@@ -20,6 +20,8 @@ type Walked = { readonly relative: string; readonly kind: "dir" | "file"; readon
 function walk(relative = ""): Walked[] {
   return fs
     .readdirSync(path.join(from, relative), { withFileTypes: true })
+    // Python writes __pycache__ beside node-gyp's gyp sources when it runs them; the distribution has none.
+    .filter((entry) => !(entry.isDirectory() && entry.name === "__pycache__"))
     .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
     .flatMap((entry): Walked[] => {
       const child = relative === "" ? entry.name : `${relative}/${entry.name}`;
