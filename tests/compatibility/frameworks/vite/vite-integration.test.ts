@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
+import { stripVTControlCharacters } from "node:util";
 import { chromium } from "@playwright/test";
 
 const root = new URL("../../../..", import.meta.url).pathname;
@@ -161,7 +162,8 @@ async function waitForViteUrl(child) {
   return await new Promise((resolve, reject) => {
     const timeout = setTimeout(() => reject(new Error(`Vite URL not found:\n${output}`)), 30000);
     const read = (chunk) => {
-      output += String(chunk);
+      // With CI set, Vite colours its banner and bolds the port inside the URL.
+      output += stripVTControlCharacters(String(chunk));
       const match = output.match(/http:\/\/127\.0\.0\.1:\d+\//);
       if (match) {
         clearTimeout(timeout);

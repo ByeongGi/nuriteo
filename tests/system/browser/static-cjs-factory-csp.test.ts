@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import net from "node:net";
 import path from "node:path";
+import { stripVTControlCharacters } from "node:util";
 import { chromium } from "@playwright/test";
 
 const root = new URL("../../..", import.meta.url).pathname;
@@ -14,7 +15,8 @@ const server = spawn(path.join(root, "node_modules/.bin/vite"), ["--host", "127.
 await new Promise<void>((resolve, reject) => {
   const timer = setTimeout(() => reject(new Error("static factory CSP server timeout")), 30_000);
   const ready = (chunk: unknown) => {
-    if (!String(chunk).includes("Local:")) return;
+    // With CI set, Vite colours its banner, which splits "Local" from the colon.
+    if (!stripVTControlCharacters(String(chunk)).includes("Local:")) return;
     clearTimeout(timer);
     resolve();
   };
