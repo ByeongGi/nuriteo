@@ -59,6 +59,23 @@ const server = http.createServer((req, res) => {
   if (url.pathname === '/redirect') { res.statusCode = 302; res.setHeader('location', 'http://localhost:' + port + '/echo'); return res.end(); }
   if (url.pathname === '/empty') { res.statusCode = 204; return res.end(); }
   if (url.pathname === '/state') return res.end(JSON.stringify(state));
+  if (url.pathname === '/cookies/set') {
+    res.setHeader('set-cookie', [
+      'sid=s1; Path=/; HttpOnly; SameSite=Lax',
+      'theme=dark; Path=/',
+      'strict=1; Path=/; SameSite=Strict',
+      'deep=d; Path=/cookies/deep',
+      'short=1; Path=/; Max-Age=1',
+      'foreign=1; Path=/; Domain=example.com',
+      'gone=1; Path=/; Max-Age=0'
+    ]);
+    return res.end('set');
+  }
+  if (url.pathname.endsWith('/cookies/echo')) { res.setHeader('content-type', 'application/json'); return res.end(JSON.stringify(req.headers.cookie ?? null)); }
+  if (url.pathname === '/cookies/page') {
+    res.setHeader('content-type', 'text/html');
+    return res.end('<!doctype html><html><head><script>window.early = document.cookie;</script></head><body><pre id="c">' + (req.headers.cookie ?? '') + '</pre></body></html>');
+  }
   res.statusCode = 404;
   res.end('no ' + url.pathname);
 });
@@ -210,6 +227,43 @@ try {
   assert.equal(await late.textContent("#t"), `hello from port ${LATE}`);
   assert.equal(await frame.textContent("#t"), `hello from port ${PORT}`);
   check(`a preview of an empty port says nothing listens on ${LATE}, then loads once a server starts there; two previews show at once`);
+
+  // Cookies: the worker's jar stands in for the browser's, which never sees a response the worker builds.
+  await page.evaluate(() => (document.cookie = "app-secret=1; path=/"));
+  const echo = (target: Frame, path = "/cookies/echo") => target.evaluate(async (p) => (await (await fetch(p)).json()) as string | null, path);
+  const setResponse = await frame.evaluate(async () => {
+    const response = await fetch("/cookies/set");
+    return { text: await response.text(), header: response.headers.get("set-cookie") };
+  });
+  assert.deepEqual(setResponse, { text: "set", header: null }, "page script never sees Set-Cookie, as in a browser");
+  assert.equal(await echo(frame), "sid=s1; theme=dark; strict=1; short=1", "the guest gets the cookies it set; a Domain it does not own and Max-Age=0 are dropped");
+  assert.equal(await echo(frame, "/cookies/deep/cookies/echo"), "deep=d; sid=s1; theme=dark; strict=1; short=1", "Path scopes a cookie, longer paths first");
+  assert.equal(await frame.evaluate(() => document.cookie), "theme=dark; strict=1; short=1", "document.cookie shows every cookie but the HttpOnly one");
+  await frame.evaluate(() => (document.cookie = "fromPage=1; path=/"));
+  await frame.evaluate(() => (document.cookie = "sid=forged; path=/"));
+  assert.equal(await echo(frame), "sid=s1; theme=dark; strict=1; short=1; fromPage=1", "a cookie page script sets reaches the guest; it cannot replace an HttpOnly one");
+  await frame.evaluate(() => location.assign("/cookies/page"));
+  await frame.waitForSelector("#c", { timeout: 30_000 });
+  assert.equal(await frame.textContent("#c"), "sid=s1; theme=dark; strict=1; short=1; fromPage=1", "a navigation carries the cookies too");
+  assert.equal(await frame.evaluate(() => Reflect.get(window, "early")), "theme=dark; strict=1; short=1; fromPage=1", "an inline script in the head already reads them");
+  await new Promise((resolve) => setTimeout(resolve, 1100));
+  assert.equal(await echo(frame), "sid=s1; theme=dark; strict=1; fromPage=1", "Max-Age=1 expires");
+  check("cookies: Set-Cookie from the guest is kept by the worker and sent back with Path, Domain, Max-Age, HttpOnly and SameSite honoured; document.cookie reads and writes the same jar");
+
+  assert.equal(await echo(late), null, `another port's preview (${LATE}) has its own jar`);
+  assert.equal(await late.evaluate(() => document.cookie), "");
+  const appCookies = await page.evaluate(() => document.cookie);
+  assert.ok(!/theme|sid|fromPage/.test(appCookies), `the app never sees the guest's cookies: ${appCookies}`);
+  assert.ok(!/app-secret/.test((await echo(frame)) ?? ""), "the guest never sees the app's cookies");
+  check("cookie isolation: one jar per preview origin; the app's cookies never reach the guest and the guest's never reach the app");
+
+  await stopServiceWorkers(page);
+  await frame.evaluate(() => location.assign("/cookies/page"));
+  await frame.waitForSelector("#c", { timeout: 30_000 });
+  assert.equal(await frame.textContent("#c"), "sid=s1; theme=dark; strict=1; fromPage=1", "the jar outlives its service worker (IndexedDB on the preview origin)");
+  check("cookies survive a stopped service worker");
+  await frame.evaluate(() => location.assign("/"));
+  await frame.waitForSelector("#t", { timeout: 30_000 });
 
   const inFlight = frame.evaluate(async () => {
     const response = await fetch("/hang");

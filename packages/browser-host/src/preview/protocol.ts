@@ -16,8 +16,16 @@ export const NET_GRANT = "vk-preview-net";
  */
 export type PageMode = "bootstrap" | "connect" | "wait-port";
 
-/** Where the preview's own scripts live on a preview origin; the service worker never answers these. */
+/** Where the preview's own scripts live on a preview origin; the service worker answers none but the two below. */
 export const ASSET_PREFIX = "/__vk_preview/";
+/** The classic script the worker serves for `document.cookie` (service-worker.ts), with the cookies of the moment. */
+export const COOKIE_SHIM = `${ASSET_PREFIX}cookie.js`;
+/** Response header with the cookies page script may read; request header with the cookies it wrote since its last request. */
+export const COOKIES_HEADER = "x-vk-preview-cookies";
+export const COOKIE_WRITES_HEADER = "x-vk-preview-cookie-writes";
+/** Document to worker: page script set a cookie. Worker to documents: the cookies page script may read changed. */
+export const COOKIE_WRITE = "vk-preview-cookie-write";
+export const COOKIES_CHANGED = "vk-preview-cookies";
 
 /**
  * Which guest port a preview origin shows. The first DNS label ends in `p<port>`, after a dash

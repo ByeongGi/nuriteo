@@ -2,7 +2,9 @@ import { ConnectionRefused, ConnectionReset, KernelNetClient } from "../net/conn
 import { GuestHttp } from "../net/guest-http.ts";
 import { HOP_BY_HOP, NoResponse } from "../net/http1.ts";
 import type { HeaderList } from "../net/http1.ts";
-import { ASSET_PREFIX, isGrant, NET_REQUEST, previewPortOf } from "./protocol.ts";
+import { CookieJar, indexedDbCookies } from "./cookie-jar.ts";
+import type { CookieStorage } from "./cookie-jar.ts";
+import { ASSET_PREFIX, COOKIE_SHIM, COOKIE_WRITE, COOKIE_WRITES_HEADER, COOKIES_CHANGED, COOKIES_HEADER, isGrant, NET_REQUEST, previewPortOf } from "./protocol.ts";
 import type { PageMode } from "./protocol.ts";
 
 type WaitUntilEvent = { waitUntil(promise: Promise<unknown>): void };
@@ -30,6 +32,8 @@ export type PreviewWorkerOptions = {
   readonly portWaitMs?: number;
   /** The worker's own pages in the product's language; English by default. */
   readonly messages?: PreviewMessages;
+  /** Where the preview's cookies are kept; the origin's IndexedDB by default (cookie-jar.ts). */
+  readonly cookieStorage?: CookieStorage;
 };
 
 /** What the worker's own pages say while the preview connects or waits for a server. */
@@ -48,6 +52,72 @@ const ENGLISH: PreviewMessages = {
 
 /** `headMs` sums, per request, the time from the fetch event to the guest's response head. */
 export type PreviewWorkerStats = { fetches: number; portRequests: number; grants: number; connects: number; reuses: number; retries: number; headMs: number };
+
+/**
+ * `document.cookie` for a page the worker controls, over a copy of the jar's script-visible cookies:
+ * this script arrives with the copy of the moment (`__COOKIES__`), each response of a `fetch` or
+ * XMLHttpRequest from the page brings a fresh one in COOKIES_HEADER before page code sees it, and
+ * the worker posts one when another response changes the jar. A write updates the copy at once,
+ * goes to the worker as a message, and rides along with the page's next same-origin request in
+ * COOKIE_WRITES_HEADER, so that request carries it whatever order the two arrive in.
+ */
+const COOKIE_SHIM_SOURCE = `(() => {
+  const container = navigator.serviceWorker;
+  if (!container || !container.controller) return;
+  let cookies = __COOKIES__;
+  let pending = [];
+  const here = () => location.pathname;
+  const matches = (path) => here() === path || (here().startsWith(path) && (path.endsWith("/") || here()[path.length] === "/"));
+  const apply = (encoded) => { if (typeof encoded === "string") cookies = JSON.parse(decodeURIComponent(encoded)); };
+  const sameOrigin = (url) => { try { return new URL(url, location.href).origin === location.origin; } catch { return false; } };
+  const take = () => { const writes = pending; pending = []; return writes.length === 0 ? undefined : encodeURIComponent(JSON.stringify(writes)); };
+  Object.defineProperty(document, "cookie", {
+    configurable: true,
+    enumerable: true,
+    get: () => cookies.filter((cookie) => matches(cookie[2])).map((cookie) => (cookie[0] === "" ? cookie[1] : cookie[0] + "=" + cookie[1])).join("; "),
+    set: (value) => {
+      const text = String(value);
+      const write = { text, path: here() };
+      pending.push(write);
+      container.controller?.postMessage({ kind: ${JSON.stringify(COOKIE_WRITE)}, ...write });
+      const [pair, ...attributes] = text.split(";");
+      const at = pair.indexOf("=");
+      const name = (at < 0 ? "" : pair.slice(0, at)).trim();
+      const lower = attributes.map((attribute) => attribute.trim().toLowerCase());
+      if (lower.includes("httponly")) return;
+      const pathAttribute = lower.find((attribute) => attribute.startsWith("path=/"));
+      const path = pathAttribute ? attributes[lower.indexOf(pathAttribute)].trim().slice(5) : (here().lastIndexOf("/") <= 0 ? "/" : here().slice(0, here().lastIndexOf("/")));
+      const maxAge = lower.find((attribute) => attribute.startsWith("max-age="));
+      const expires = lower.find((attribute) => attribute.startsWith("expires="));
+      const removed = (maxAge && Number(maxAge.slice(8)) <= 0) || (!maxAge && expires && Date.parse(expires.slice(8)) <= Date.now());
+      const kept = cookies.filter((cookie) => !(cookie[0] === name && cookie[2] === path));
+      cookies = removed ? kept : (kept.length === cookies.length ? [...kept, [name, (at < 0 ? pair : pair.slice(at + 1)).trim(), path]] : cookies.map((cookie) => (cookie[0] === name && cookie[2] === path ? [name, (at < 0 ? pair : pair.slice(at + 1)).trim(), path] : cookie)));
+    }
+  });
+  container.addEventListener("message", (event) => { if (event.data && event.data.kind === ${JSON.stringify(COOKIES_CHANGED)}) cookies = event.data.cookies; });
+  const nativeFetch = window.fetch;
+  window.fetch = function fetch(input, init) {
+    const url = input instanceof Request ? input.url : String(input);
+    const writes = sameOrigin(url) ? take() : undefined;
+    if (writes !== undefined) {
+      const headers = new Headers(init && init.headers !== undefined ? init.headers : input instanceof Request ? input.headers : undefined);
+      headers.set(${JSON.stringify(COOKIE_WRITES_HEADER)}, writes);
+      init = { ...init, headers };
+    }
+    return nativeFetch.call(this, input, init).then((response) => { apply(response.headers.get(${JSON.stringify(COOKIES_HEADER)})); return response; });
+  };
+  const open = XMLHttpRequest.prototype.open;
+  const send = XMLHttpRequest.prototype.send;
+  const targets = new WeakMap();
+  XMLHttpRequest.prototype.open = function (method, url, ...rest) { targets.set(this, String(url)); return open.call(this, method, url, ...rest); };
+  XMLHttpRequest.prototype.send = function (body) {
+    const writes = sameOrigin(targets.get(this) ?? "") ? take() : undefined;
+    if (writes !== undefined) this.setRequestHeader(${JSON.stringify(COOKIE_WRITES_HEADER)}, writes);
+    this.addEventListener("readystatechange", () => { if (this.readyState === 2) apply(this.getResponseHeader(${JSON.stringify(COOKIES_HEADER)})); });
+    return send.call(this, body);
+  };
+})();
+`;
 
 /** Larger HTML is passed through without the client script rather than buffered. */
 const MAX_INJECTED_HTML = 8 * 1024 * 1024;
@@ -70,6 +140,7 @@ export function servePreview(scope: PreviewWorkerScope, options: PreviewWorkerOp
   let waiting: PromiseWithResolvers<GuestHttp> | undefined;
   const isolation = { "cross-origin-resource-policy": "cross-origin", "cross-origin-embedder-policy": options.embedderPolicy ?? "require-corp" };
   const localOrigin = `http://localhost:${port}`;
+  const jar = new CookieJar(options.cookieStorage ?? (typeof indexedDB === "undefined" ? undefined : indexedDbCookies(indexedDB)));
 
   const take = (granted: MessagePort): void => {
     stats.grants += 1;
@@ -134,7 +205,8 @@ export function servePreview(scope: PreviewWorkerScope, options: PreviewWorkerOp
   const inject = async (body: ReadableStream<Uint8Array>): Promise<BodyInit> => {
     const html = await new Response(body).text();
     if (html.length > MAX_INJECTED_HTML) return html;
-    const tag = `<script type="module" src="${options.clientScript}"></script>`;
+    // The cookie shim is a classic script so it runs before the page's own scripts read document.cookie.
+    const tag = `<script src="${COOKIE_SHIM}"></script><script type="module" src="${options.clientScript}"></script>`;
     const head = /<head(\s[^>]*)?>/i.exec(html);
     if (head !== null) return html.slice(0, head.index + head[0].length) + tag + html.slice(head.index + head[0].length);
     const doctype = /^\s*<!doctype[^>]*>/i.exec(html);
@@ -142,7 +214,39 @@ export function servePreview(scope: PreviewWorkerScope, options: PreviewWorkerOp
     return html.slice(0, at) + tag + html.slice(at);
   };
 
-  const respond = async (request: Request): Promise<Response> => {
+  /** Started by a page of another site: a navigation from the app's panel, or a form another origin posts. */
+  const crossSite = (request: Request): boolean => {
+    if (request.referrer === "" || request.referrer === "about:client") return false;
+    try {
+      return new URL(request.referrer).origin !== self.origin;
+    } catch {
+      return false;
+    }
+  };
+
+  /** The cookie shim with the cookies of the moment, for a page that is loading. */
+  const cookieShim = async (): Promise<Response> =>
+    new Response(COOKIE_SHIM_SOURCE.replace("__COOKIES__", JSON.stringify(await jar.forScript()).replaceAll("<", "\\u003c")), {
+      headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store", ...isolation }
+    });
+
+  /** Page script's `document.cookie` writes, from a message or a request header. */
+  const writeFromPage = async (writes: unknown): Promise<void> => {
+    for (const write of Array.isArray(writes) ? writes : []) {
+      const { text, path } = (write ?? {}) as { text?: unknown; path?: unknown };
+      if (typeof text === "string" && typeof path === "string") await jar.write(text, path);
+    }
+  };
+
+  /** Tells the other pages of this origin that the cookies their script may read changed. */
+  const announce = async (except: string): Promise<void> => {
+    const cookies = await jar.forScript();
+    for (const client of await scope.clients.matchAll({ type: "window", includeUncontrolled: false })) {
+      if ((client as { id?: string }).id !== except) client.postMessage({ kind: COOKIES_CHANGED, cookies });
+    }
+  };
+
+  const respond = async (request: Request, clientId: string): Promise<Response> => {
     stats.fetches += 1;
     const started = performance.now();
     const navigation = request.mode === "navigate";
@@ -150,12 +254,23 @@ export function servePreview(scope: PreviewWorkerScope, options: PreviewWorkerOp
     if (client === undefined) return navigation ? page(503, "Connecting", messages.connecting, "connect") : new Response("the preview is not connected to the project", { status: 503, headers: isolation });
     const url = new URL(request.url);
     const hasBody = request.method !== "GET" && request.method !== "HEAD";
+    const writes = request.headers.get(COOKIE_WRITES_HEADER);
+    if (writes !== null) {
+      try {
+        await writeFromPage(JSON.parse(decodeURIComponent(writes)));
+      } catch {
+        // A malformed header carries no writes.
+      }
+    }
+    const cookie = await jar.header(url.pathname, { crossSite: crossSite(request), method: request.method, navigation });
+    const forwarded = requestHeaders(request).filter(([name]) => name !== COOKIE_WRITES_HEADER);
+    const headers: HeaderList = cookie === undefined ? forwarded : [...forwarded, ["cookie", cookie]];
     let response;
     try {
       response = await client.request(port, {
         method: request.method,
         target: url.pathname + url.search,
-        headers: requestHeaders(request),
+        headers,
         body: hasBody ? (request.body ?? new Uint8Array(await request.arrayBuffer())) : null,
         signal: request.signal
       });
@@ -171,40 +286,51 @@ export function servePreview(scope: PreviewWorkerScope, options: PreviewWorkerOp
     }
     stats.headMs += performance.now() - started;
     const { head } = response;
-    const headers = new Headers(isolation);
+    // The browser stores no Set-Cookie of a response a service worker builds: the jar keeps them.
+    const setCookies = head.headers.filter(([name]) => name === "set-cookie").map(([, value]) => value);
+    await jar.receive(setCookies, url.pathname);
+    if (setCookies.length > 0) void announce(clientId);
+    const responseHeaders = new Headers(isolation);
+    responseHeaders.set(COOKIES_HEADER, encodeURIComponent(JSON.stringify(await jar.forScript())));
     for (const [name, value] of head.headers) {
       if (HOP_BY_HOP.has(name) || name === "set-cookie" || name.startsWith("cross-origin-")) continue;
-      headers.append(name, name === "location" ? toPreviewOrigin(value) : value);
+      responseHeaders.append(name, name === "location" ? toPreviewOrigin(value) : value);
     }
     let body: BodyInit | null = response.body;
-    const encoding = headers.get("content-encoding")?.toLowerCase();
+    const encoding = responseHeaders.get("content-encoding")?.toLowerCase();
     if (encoding === "gzip" || encoding === "deflate") {
       body = response.body.pipeThrough(new DecompressionStream(encoding) as unknown as ReadableWritablePair<Uint8Array, Uint8Array>);
-      headers.delete("content-encoding");
-      headers.delete("content-length");
+      responseHeaders.delete("content-encoding");
+      responseHeaders.delete("content-length");
     }
     const document = request.destination === "document" || request.destination === "iframe";
-    if (document && body instanceof ReadableStream && (headers.get("content-type") ?? "").startsWith("text/html")) {
+    if (document && body instanceof ReadableStream && (responseHeaders.get("content-type") ?? "").startsWith("text/html")) {
       body = await inject(body);
-      headers.delete("content-length");
+      responseHeaders.delete("content-length");
     }
     const status = head.status < 200 || head.status > 599 ? 502 : head.status;
     const nullBody = request.method === "HEAD" || status === 204 || status === 205 || status === 304;
     if (nullBody && body instanceof ReadableStream) await body.cancel();
-    return new Response(nullBody ? null : body, { status, statusText: head.statusText, headers });
+    return new Response(nullBody ? null : body, { status, statusText: head.statusText, headers: responseHeaders });
   };
 
   scope.addEventListener("install", () => void scope.skipWaiting());
   scope.addEventListener("activate", (event) => event.waitUntil(scope.clients.claim()));
   scope.addEventListener("message", (event) => {
+    const data = event.data as { kind?: unknown; text?: unknown; path?: unknown } | null;
+    if (data?.kind === COOKIE_WRITE) {
+      const written = writeFromPage([data]).then(() => announce((event.source as { id?: string } | null)?.id ?? ""));
+      (event as unknown as { waitUntil?: (promise: Promise<unknown>) => void }).waitUntil?.(written);
+    }
     const granted = event.ports[0];
     if (isGrant(event.data) && granted !== undefined) take(granted);
     if ((event.data as { kind?: unknown } | null)?.kind === "vk-preview-stats") event.ports[0]?.postMessage({ ...stats, port });
   });
   scope.addEventListener("fetch", (event) => {
     const url = new URL(event.request.url);
+    if (url.origin === self.origin && url.pathname === COOKIE_SHIM) return event.respondWith(cookieShim());
     if (url.origin !== self.origin || url.pathname.startsWith(ASSET_PREFIX) || options.passThrough?.(url) === true) return;
-    event.respondWith(respond(event.request));
+    event.respondWith(respond(event.request, (event as { clientId?: string }).clientId ?? ""));
   });
   return stats;
 }

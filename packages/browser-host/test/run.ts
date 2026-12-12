@@ -27,3 +27,4 @@ import "./resources/large-node-modules-stress.test.ts";
 import "./reliability-recovery.test.ts";
 import "./resources/runtime-resource-policy.test.ts";
 import "./preview/service-worker.test.ts";
+import "./preview/cookie-jar.test.ts";

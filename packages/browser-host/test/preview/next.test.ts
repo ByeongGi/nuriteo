@@ -156,13 +156,31 @@ async function useApp(frame: Frame, pid: number, log: string, where: string): Pr
   assert.equal(middleware, "edge /api/hello string", "the middleware ran in the edge runtime's sandbox");
   check(`${where}: the route handler answers ${JSON.stringify(route)}, through middleware in the edge runtime sandbox (a vm context)`);
 
-  // The preview's service worker cannot see the frame's cookies, so the guest gets none; cookies()
-  // still has to find its request scope after a timer and an await, or it throws.
+  // cookies() has to find its request scope after a timer and an await, or it throws. The preview
+  // origin's jar may already hold the visits cookie an earlier run of this journey set.
   const dynamic = await frame.evaluate(async () => (await fetch("/request")).text());
   assert.match(dynamic, /agent seen/, "headers() read after an await");
-  assert.match(dynamic, /visits:(<!-- -->)?none/, "cookies() read after a timer and an await");
+  assert.match(dynamic, /visits:(<!-- -->)?(none|\d+)/, "cookies() read after a timer and an await");
   check(`${where}: a dynamic page reads headers() and cookies() after awaits (AsyncLocalStorage across await)`);
+
   return shown;
+}
+
+/**
+ * A Server Action sets a cookie and redirects; the page it lands on reads it. The service worker's
+ * jar carries the Set-Cookie of the action's response to the next request (preview/cookie-jar.ts).
+ * Last in each server's run: it navigates the frame away from the page the other steps use.
+ */
+async function rememberVisit(frame: Frame, pid: number, log: string, where: string): Promise<void> {
+  const visits = String(Date.now() % 100_000);
+  await frame.evaluate(() => location.assign("/request"));
+  await whileAlive(pid, log, frame.waitForSelector("#remember", { timeout: 120_000 }));
+  await frame.fill("#visits-input", visits);
+  await frame.click("#remember");
+  await whileAlive(pid, log, frame.waitForFunction((value) => document.querySelector("#visits")?.textContent === `visits:${value}`, visits, { polling: 200, timeout: 120_000 }));
+  assert.match(await frame.evaluate(() => document.cookie), new RegExp(`(^|; )visits=${visits}(;|$)`), "page script sees the cookie the action set");
+  assert.match(await frame.evaluate(async () => (await fetch("/request")).text()), new RegExp(`visits:(<!-- -->)?${visits}`), "and the guest gets it with later requests");
+  check(`${where}: a Server Action's cookies().set() then redirect lands on a page whose cookies() reads it (visits:${visits})`);
 }
 
 async function journey(): Promise<void> {
@@ -261,6 +279,7 @@ async function journey(): Promise<void> {
   await whileAlive(dev, devLog, frame.waitForFunction(`document.querySelector("#title")?.textContent === "hello from next" && !(${overlayText.toString()})().includes("app/page.tsx")`, undefined, { polling: 200, timeout: 120_000 }));
   check("a syntax error shows Next's error overlay naming app/page.tsx; fixing it renders the page again");
   await write(`${APP}/app/counter.tsx`, source("app/counter.tsx"));
+  await rememberVisit(frame, dev, devLog, "next dev");
 
   await page.evaluate((pid) => window.vk.kill(pid, 15), dev);
   if (done("edits")) return;
@@ -297,6 +316,7 @@ async function journey(): Promise<void> {
   assert.equal(image.status, 200, `the image optimizer answers: ${image.text}`);
   assert.match(image.type ?? "", /^image\//);
   check(`next start: /_next/image optimizes public/dot.png (${image.type}, ${image.bytes} bytes) with the wasm build of @next/safe-image-optimization in a worker thread`);
+  await rememberVisit(built, served, startLog, "next start");
   check(`next start printed Ready ${timings["startReady"]} ms after spawn; its first page showed ${timings["startFirstPage"]} ms after the preview opened`);
   await page.evaluate((pid) => window.vk.kill(pid, 15), served);
 
