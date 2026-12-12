@@ -193,9 +193,10 @@ main();
     main: "main.js",
     files: {
       "main.js": `
+// Only orders Node guarantees: each of these holds however long any step takes.
 const log = [];
-setTimeout(() => log.push('timeout 20'), 20);
 setTimeout(() => log.push('timeout 5'), 5);
+setTimeout(() => log.push('timeout 20'), 20);
 const t = setTimeout(() => log.push('never'), 1);
 clearTimeout(t);
 let n = 0;
@@ -206,14 +207,20 @@ require('fs').readFile(__filename, () => {
   setTimeout(() => log.push('io timeout'), 0);
   setImmediate(() => log.push('io immediate'));
 });
-setTimeout(() => {
-  const order = log.filter((e) => !e.startsWith('interval') && !e.startsWith('io'));
-  console.log(order.join(','));
+process.on('exit', () => {
+  console.log(log.filter((e) => !e.startsWith('interval') && !e.startsWith('io') && e !== 'timeout 20').join(','));
+  console.log(log.filter((e) => e.startsWith('timeout')).join(','));
   console.log(log.filter((e) => e.startsWith('io')).join(','));
   console.log(log.filter((e) => e.startsWith('interval')).join(','));
-}, 60);
+});
 const { setTimeout: sleep } = require('timers/promises');
 sleep(1, 'v').then((v) => console.log('timers/promises', v));
+// A timer and an immediate set in the same turn run in an order that depends on whether the timer
+// is due when the loop starts. Waiting the 5 ms out makes it due, so the first timers phase runs it
+// before the check phase runs any immediate. 'timeout 20' stays out of the first line: whether it
+// is due by then is up to the clock.
+const start = performance.now();
+while (performance.now() - start < 10);
 `
     }
   },
