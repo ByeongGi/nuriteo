@@ -14,7 +14,7 @@ export const AREAS = [
   { area: "signals", pattern: /^test-(signal-|process-kill-|process-remove-all-signal|sigint-)/, cap: 20 },
   { area: "tty", pattern: /^test-(tty|ttywrap)-/, cap: 20 },
   { area: "zlib", pattern: /^test-zlib/, cap: 100 },
-  { area: "crypto", pattern: /^test-crypto-(hash|hmac|oneshot-hash|default-shake|random)/, cap: 40 },
+  { area: "crypto", pattern: /^test-crypto-/, cap: 130 },
   { area: "worker", pattern: /^test-(worker|broadcastchannel|message-?(channel|port))/, cap: 120 },
   { area: "net", pattern: /^test-net-/, cap: 80 },
   { area: "http", pattern: /^test-http-/, cap: 100 },
@@ -22,11 +22,7 @@ export const AREAS = [
   { area: "dns", pattern: /^test-dns/, cap: 20 },
   { area: "async_local_storage", pattern: /^test-async-(local-storage|context-frame)/, cap: 20 },
   { area: "vm", pattern: /^test-vm-/, cap: 100 },
-  {
-    area: "webcrypto",
-    pattern: /^test-(webcrypto-(encrypt-decrypt-aes|digest|sign-verify-hmac|export-import|keygen)|crypto-(secret-keygen|key-objects))\.js$/,
-    cap: 20
-  }
+  { area: "webcrypto", pattern: /^test-webcrypto-/, cap: 50 }
 ] as const;
 export type Area = (typeof AREAS)[number]["area"];
 
@@ -40,7 +36,7 @@ const PREFILTER: readonly { readonly reason: string; readonly pattern: RegExp; r
   { reason: "needs CLI flags or env (// Flags: / // Env: header)", pattern: /^\/\/ (Flags|Env):/m },
   { reason: "needs TLS, HTTPS, or HTTP/2", pattern: /require\(['"](node:)?(https|http2|tls)['"]\)|common\/(http2|tls)/ },
   { reason: "needs sockets/net/http/dns", pattern: /require\(['"](node:)?(net|http|dgram|dns)['"]\)|common\/(net|dns|udp)/, except: ["net", "http", "dgram", "dns", "async_local_storage"] },
-  { reason: "needs crypto beyond digests and random", pattern: /require\(['"](node:)?crypto['"]\)|common\/crypto|\bcrypto\.\w|globalThis\.crypto|webcrypto/, except: ["crypto", "zlib", "webcrypto"] },
+  { reason: "needs crypto", pattern: /require\(['"](node:)?crypto['"]\)|common\/crypto|\bcrypto\.\w|globalThis\.crypto|webcrypto/, except: ["crypto", "zlib", "webcrypto"] },
   { reason: "needs worker_threads", pattern: /new Worker\(/, except: ["worker"] },
   { reason: "needs internals", pattern: /require\(['"]internal\/|internalBinding\(/ },
   { reason: "needs ESM", pattern: /\bimport\(|\.mjs['"`]/ },

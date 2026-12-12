@@ -25,9 +25,14 @@ type TestResult = {
 };
 
 function literalFixtures(source: string): string[] {
-  const paths = [...source.matchAll(/fixtures\.(?:path|readSync|fileURL)\(\s*((?:'[^']*'|"[^"]*")(?:\s*,\s*(?:'[^']*'|"[^"]*"))*)/g)].map((match) =>
-    path.posix.join("test/fixtures", ...[...(match[1] ?? "").matchAll(/['"]([^'"]*)['"]/g)].map((part) => part[1] ?? ""))
-  );
+  // readSync(file, encoding) names one file; path() and fileURL() join every argument.
+  const encodings = new Set(["utf8", "utf-8", "latin1", "ascii", "base64", "hex"]);
+  const paths = [...source.matchAll(/fixtures\.(path|readSync|fileURL)\(\s*((?:'[^']*'|"[^"]*")(?:\s*,\s*(?:'[^']*'|"[^"]*"))*)/g)].map((match) => {
+    const parts = [...(match[2] ?? "").matchAll(/['"]([^'"]*)['"]/g)].map((part) => part[1] ?? "");
+    const last = parts[parts.length - 1];
+    if (match[1] === "readSync" && parts.length > 1 && last !== undefined && encodings.has(last)) parts.pop();
+    return path.posix.join("test/fixtures", ...parts);
+  });
   const keys = [...source.matchAll(/fixtures\.readKey\(\s*['"]([^'"]+)['"]/g)].map((match) => `test/fixtures/keys/${match[1]}`);
   const modules = [...source.matchAll(/require\(['"]\.\.\/fixtures\/([^'"]+)['"]\)/g)].map((match) => {
     const file = `test/fixtures/${match[1]}`;
