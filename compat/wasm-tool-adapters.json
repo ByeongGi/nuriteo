@@ -6,7 +6,7 @@
     "rustc": "1.97.1",
     "target": "wasm32-unknown-unknown",
     "profile": "debug",
-    "sha256": "603f5250652b3e90b0a6f0b2d1b563ebb10f0b127717c98aa3b8080abbae0f81",
+    "sha256": "4f7862d6cab842e70b6525fd44d8df522ea254f72f9645bce74ba7a593d1c0c7",
     "exports": ["nuriteo_abi_version", "memory"],
     "rebuildHashStable": true,
     "result": "pass"

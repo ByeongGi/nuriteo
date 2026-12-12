@@ -25,7 +25,9 @@ export function buildSystemWasm(root: string, stdio: "inherit" | "pipe" = "inher
     cwd: root,
     encoding: "utf8",
     stdio,
-    env: { ...process.env, CARGO_ENCODED_RUSTFLAGS: [inherited, remap].filter(Boolean).join("\x1f") },
+    // Incremental compilation partitions code differently, so its bytes differ; CI's toolchain
+    // action turns it off, and a developer's cargo leaves it on. Pin it.
+    env: { ...process.env, CARGO_INCREMENTAL: "0", CARGO_ENCODED_RUSTFLAGS: [inherited, remap].filter(Boolean).join("\x1f") },
   });
   if (result.status !== 0) {
     if (stdio === "pipe") console.error(result.stderr || result.stdout);
