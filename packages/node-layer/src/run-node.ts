@@ -26,6 +26,7 @@ import { LocalEnv, ProcessEnv, SharedEnv } from "./env.ts";
 import { mainThreadShared, parseThreadPayload, ThreadClient } from "./threads.ts";
 import type { ThreadRole, Threads } from "./threads.ts";
 import type { BindingUse } from "./registry.ts";
+import { requireBuiltin as requireBuiltinOf } from "./runtime.ts";
 import type { Runtime, SymbolTable } from "./runtime.ts";
 
 /**
@@ -96,16 +97,20 @@ function holdLoopForWasm(loop: Loop): void {
 }
 
 /**
- * Inbox messages go through Node's own v8 Serializer: the plain one, which writes typed arrays as
- * the engine's clone does, so a Buffer arrives as a Uint8Array. Loaded once Node's lib can be.
+ * Inbox messages go through the serdes binding's Serializer, which is `v8.Serializer`: the plain
+ * one, which writes typed arrays as the engine's clone does, so a Buffer arrives as a Uint8Array.
+ * Taken from the binding rather than through `require('v8')`, which would load the v8 module and
+ * the heap and profiler modules it pulls in, in every thread that posts a message; Node's C++
+ * messaging loads none of them. A value it cannot write throws either way (without lib/v8.js's
+ * `_getDataCloneError` a TypeError), and the message goes through the engine.
  */
 const codecs = new WeakMap<Runtime, MessageCodec>();
 function messageCodec(runtime: Runtime): MessageCodec | undefined {
   const cached = codecs.get(runtime);
-  if (cached !== undefined || runtime.requireBuiltin === undefined) return cached;
+  if (cached !== undefined || runtime.internalBinding === undefined) return cached;
   type Serializer = { writeHeader(): void; writeValue(value: unknown): boolean; releaseBuffer(): Uint8Array };
   type Deserializer = { readHeader(): void; readValue(): unknown };
-  const v8 = runtime.requireBuiltin("v8") as { Serializer: new () => Serializer; Deserializer: new (bytes: Uint8Array) => Deserializer };
+  const v8 = runtime.internalBinding("serdes") as { Serializer: new () => Serializer; Deserializer: new (bytes: Uint8Array) => Deserializer };
   const codec: MessageCodec = {
     encode(value) {
       try {
@@ -289,6 +294,10 @@ export function runNode(options: RunNodeOptions): void {
     perIsolateSymbols,
     builtinIds: builtins.ids,
     compileBuiltin: (id) => builtins.compile(id),
+    patchBuiltin: (id, patch) => {
+      if (builtins.compiled().includes(id)) patch(Object(requireBuiltinOf(runtime, id)) as Record<string, unknown>);
+      else builtins.afterLoad(id, patch);
+    },
     perContextExports,
     process,
     exitInfo,

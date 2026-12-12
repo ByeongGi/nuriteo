@@ -32,6 +32,7 @@ export class Builtins {
   readonly ids: readonly string[];
   readonly #sources: BuiltinSources;
   readonly #compiled: string[] = [];
+  readonly #patches = new Map<string, (exports: Record<string, unknown>) => void>();
 
   constructor(sources: BuiltinSources) {
     this.#sources = sources;
@@ -42,7 +43,22 @@ export class Builtins {
     const source = this.#sources[id];
     if (source === undefined) throw new Error(`No such built-in module: ${id}`);
     this.#compiled.push(id);
-    return compileWrapped(parametersOf(id), source, `node:${id}`);
+    const compiled = compileWrapped(parametersOf(id), source, `node:${id}`);
+    const patch = this.#patches.get(id);
+    if (patch === undefined) return compiled;
+    this.#patches.delete(id);
+    // A module body's third argument is its `module`; the patch sees what the body left in `module.exports`.
+    return function (this: unknown, ...args: unknown[]): unknown {
+      const result = Reflect.apply(compiled, this, args);
+      patch(Object(Reflect.get(Object(args[2]), "exports")) as Record<string, unknown>);
+      return result;
+    };
+  }
+
+  /** Runs `patch` on module `id`'s exports right after its body runs, when it is compiled; for a module not compiled yet. */
+  afterLoad(id: string, patch: (exports: Record<string, unknown>) => void): void {
+    if (this.#compiled.includes(id)) throw new Error(`${id} is already compiled`);
+    this.#patches.set(id, patch);
   }
 
   /** Module ids compiled so far, in order. */

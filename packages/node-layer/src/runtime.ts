@@ -37,6 +37,12 @@ export type Runtime = {
   readonly perIsolateSymbols: SymbolTable;
   readonly builtinIds: readonly string[];
   readonly compileBuiltin: (id: string) => BuiltinFunction;
+  /**
+   * Runs `patch` on builtin `id`'s exports once it has loaded: now if it has, else right after its
+   * body runs, before the module that required it sees them. Lets the layer adjust a module
+   * without loading it before Node would.
+   */
+  readonly patchBuiltin: (id: string, patch: (exports: Record<string, unknown>) => void) => void;
   /** What the per-context scripts exported (`primordials`, `DOMException`, ...). */
   readonly perContextExports: Record<string, unknown>;
   /** The process object Node's bootstrap decorates. */

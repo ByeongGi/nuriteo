@@ -193,10 +193,14 @@ export function installEsm(rt: Runtime): NodeEsm {
   const awaits = libAwaitRewriter((id) => requireBuiltin(rt, id), "script", guestAwaitStore(rt.kernel.sys));
   const createRequire = (Module as unknown as { createRequire: (filename: string) => ((id: string) => unknown) & { resolve: (id: string) => string } }).createRequire;
   const { readFileSync } = Object(requireBuiltin(rt, "fs")) as { readFileSync: (path: string, encoding: string) => string };
-  const acornParse = Reflect.get(Object(requireBuiltin(rt, "internal/deps/acorn/acorn/dist/acorn")), "parse") as (source: string, options: object) => never;
+  // acorn and acorn-walk load on the first require() of an ES module, as Node loads nothing for it at boot.
+  const acornParse = (): ((source: string, options: object) => never) =>
+    Reflect.get(Object(requireBuiltin(rt, "internal/deps/acorn/acorn/dist/acorn")), "parse") as (source: string, options: object) => never;
+  const fullAncestor = (): RequireEsmHost["fullAncestor"] =>
+    Reflect.get(Object(requireBuiltin(rt, "internal/deps/acorn/acorn-walk/dist/walk")), "fullAncestor") as RequireEsmHost["fullAncestor"];
   const requireEsm = new RequireEsm({
-    parseModule: (source) => acornParse(source, { ecmaVersion: "latest", sourceType: "module", allowHashBang: true }),
-    fullAncestor: Reflect.get(Object(requireBuiltin(rt, "internal/deps/acorn/acorn-walk/dist/walk")), "fullAncestor") as RequireEsmHost["fullAncestor"],
+    parseModule: (source) => acornParse()(source, { ecmaVersion: "latest", sourceType: "module", allowHashBang: true }),
+    fullAncestor: (node, callback) => fullAncestor()(node, callback),
     require: (specifier, parent) => createRequire(parent)(specifier),
     resolveFile: (specifier, parent) => {
       const resolved = createRequire(parent).resolve(specifier);
@@ -265,9 +269,11 @@ export function installEsm(rt: Runtime): NodeEsm {
       throw Object.assign(error, { code: "ERR_VK_LOADER_HOOKS_UNSUPPORTED" });
     }
   };
-  const esmLoader = Object(requireBuiltin(rt, "internal/modules/esm/loader")) as Record<string, unknown>;
-  esmLoader["getOrInitializeCascadedLoader"] = () => cascaded;
-  esmLoader["isCascadedLoaderInitialized"] = () => true;
+  // Patched when it loads: a worker thread, as in Node, loads the ESM loader only when it imports.
+  rt.patchBuiltin("internal/modules/esm/loader", (esmLoader) => {
+    esmLoader["getOrInitializeCascadedLoader"] = () => cascaded;
+    esmLoader["isCascadedLoaderInitialized"] = () => true;
+  });
 
   return { loader, dynamicImport, unsettledEntry: () => (entry !== undefined && entry.linked && !entry.settled ? entry.url : undefined) };
 }
