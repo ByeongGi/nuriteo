@@ -46,7 +46,8 @@ const samples: Record<string, string> = {
   "eval with no await": `eval("1 + 2"); async function t() { await u; }`,
   "await only in a comment": "// await nothing\nconst x = 1;",
   "does not parse": "async function f() { await }}",
-  "non-ASCII": "async function ü() { return await \"ünïcode ✓\" + `${await 𝒳}`; }"
+  "non-ASCII": "async function ü() { return await \"ünïcode ✓\" + `${await 𝒳}`; }",
+  "every construct": "async function f() { try { await a; } catch { await b; } finally { c(); } for await (const x of y) { await x; } { await using r = q; } const g = async () => await h(await i); }"
 };
 const next = fs.globSync("node_modules/.pnpm/next@*/node_modules/next/dist/compiled/next-server/*.js", { cwd: path.resolve(import.meta.dirname, "../../..") }).slice(0, 3);
 for (const file of next) samples[path.basename(file)] = fs.readFileSync(path.resolve(import.meta.dirname, "../../..", file), "utf8");
@@ -57,6 +58,7 @@ for (const [name, body] of Object.entries(samples)) {
     if (expected !== null && compiles(source)) {
       assert.ok(compiles(expected), `${name}: the rewrite compiles`);
       assert.equal(expected.split("\n").length, source.split("\n").length, `${name}: the rewrite keeps every line where it was`);
+      assert.equal(referenceRewrite(expected), null, `${name}: rewritten source (a rewritten function's toString) is not rewritten again`);
     }
     const plan = planAwaits(source, parse);
     const stored = JSON.parse(JSON.stringify(plan)) as AwaitPlan | null;

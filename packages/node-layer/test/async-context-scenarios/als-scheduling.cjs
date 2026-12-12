@@ -15,12 +15,11 @@ als.run("create", () => {
   pending.then(() => mark("then registered in create"));
   thenable = { then(resolve) { mark("thenable.then called"); resolve(1); } };
 });
-// The handler runs in the frame the promise was rejected in on Node; the layer learns of the rejection a
-// task later from the browser and cannot know that frame (a documented difference), so only the call is compared.
-process.on("unhandledRejection", (error) => { seen.set(`unhandledRejection handler (${error.message}) ran`, "yes"); });
+process.on("unhandledRejection", (error) => { mark(`unhandledRejection handler (${error.message})`); });
 process.on("uncaughtException", (error) => { mark(`uncaughtException handler (${error.message})`); });
 als.run("emit", () => { emitter.emit("ev"); asyncEmitter.emit("ev"); });
 als.run("rejected", () => { Promise.reject(new Error("r1")); });
+als.run("rejected-in-then", () => { Promise.resolve().then(() => { throw new Error("r2"); }); });
 als.run("thrown", () => { setTimeout(() => { throw new Error("t1"); }, 2); });
 als.run("s", async () => {
   queueMicrotask(() => mark("queueMicrotask"));

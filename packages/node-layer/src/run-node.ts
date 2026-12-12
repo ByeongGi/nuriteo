@@ -1,5 +1,5 @@
 import { SYSCALL_FLAGS } from "../../protocol/src/syscall-abi.ts";
-import { installAsyncContext } from "./async-context.ts";
+import { installAsyncContext, rejectionFrame, runInFrame } from "./async-context.ts";
 import type { ProgramContext } from "../../process-runtime/src/runner.ts";
 
 import { bindingSpecs } from "./bindings/index.ts";
@@ -339,7 +339,8 @@ export function runNode(options: RunNodeOptions): void {
 
   context.trapFaults({
     error: (error) => onFatal(error, false),
-    unhandledRejection: (promise, reason) => runtime.promiseRejectCallback?.(PROMISE_REJECT_EVENTS.kPromiseRejectWithNoHandler, promise, reason),
+    // Node's callback records the current frame for the 'unhandledRejection' handler: put back the one the rejection happened in.
+    unhandledRejection: (promise, reason) => runInFrame(rejectionFrame(promise), () => runtime.promiseRejectCallback?.(PROMISE_REJECT_EVENTS.kPromiseRejectWithNoHandler, promise, reason)),
     rejectionHandled: (promise) => runtime.promiseRejectCallback?.(PROMISE_REJECT_EVENTS.kPromiseHandlerAddedAfterReject, promise, undefined)
   });
 

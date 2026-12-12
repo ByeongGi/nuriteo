@@ -31,6 +31,18 @@ const NO_FRAME = Object.freeze({});
 const box = (value: unknown): unknown => (value === undefined ? NO_FRAME : value);
 const unbox = (boxed: unknown): unknown => (boxed === NO_FRAME ? undefined : boxed);
 
+/**
+ * The frame a promise was rejected in, where the layer saw the rejection happen: `Promise.reject`,
+ * or a `then` callback that threw. V8 hands Node every rejection synchronously, in its frame; the
+ * browser reports an unhandled one a task later, when the frame is whatever ran last.
+ */
+const rejections = new WeakMap<object, unknown>();
+
+/** The frame `promise` was rejected in, if the layer saw it; else the frame current now. */
+export function rejectionFrame(promise: object): unknown {
+  return rejections.has(promise) ? rejections.get(promise) : frame;
+}
+
 /** Runs `fn` with `captured` as the frame and puts the caller's back: a callback's scope in node::MakeCallback. */
 export function runInFrame<T>(captured: unknown, fn: () => T): T {
   const prior = frame;
@@ -49,7 +61,8 @@ export function runInFrame<T>(captured: unknown, fn: () => T): T {
 export function installAsyncContext(): void {
   if (Object.prototype.hasOwnProperty.call(globalThis, CAPTURE_HOOK)) return;
   const nativeThen = Promise.prototype.then;
-  const bind = (callback: unknown, captured: unknown): unknown =>
+  const nativeReject = Promise.reject;
+  const bind = (callback: unknown, captured: unknown, derived: { promise?: object }): unknown =>
     typeof callback !== "function"
       ? callback
       : function (this: unknown, value: unknown): unknown {
@@ -57,16 +70,31 @@ export function installAsyncContext(): void {
           frame = captured;
           try {
             return Reflect.apply(callback, this, [value]);
+          } catch (error) {
+            // The reaction rejects the promise `then` returned, here, in this frame.
+            if (derived.promise !== undefined) rejections.set(derived.promise, captured);
+            throw error;
           } finally {
             frame = prior;
           }
         };
   const then = {
     then(this: Promise<unknown>, onFulfilled?: unknown, onRejected?: unknown): Promise<unknown> {
-      return Reflect.apply(nativeThen, this, [bind(onFulfilled, frame), bind(onRejected, frame)]) as Promise<unknown>;
+      const derived: { promise?: object } = {};
+      const promise = Reflect.apply(nativeThen, this, [bind(onFulfilled, frame, derived), bind(onRejected, frame, derived)]) as Promise<unknown>;
+      derived.promise = promise;
+      return promise;
     }
   }.then;
   Object.defineProperty(Promise.prototype, "then", { value: then, writable: true, configurable: true, enumerable: false });
+  const reject = {
+    reject(this: unknown, reason?: unknown): Promise<never> {
+      const promise = Reflect.apply(nativeReject, this, [reason]) as Promise<never>;
+      rejections.set(promise, frame);
+      return promise;
+    }
+  }.reject;
+  Object.defineProperty(Promise, "reject", { value: reject, writable: true, configurable: true, enumerable: false });
   const hooks: Record<string, unknown> = {
     [CAPTURE_HOOK]: () => box(frame),
     [RESTORE_HOOK]: (value: unknown, captured: unknown) => {
@@ -94,6 +122,7 @@ type Node = {
   readonly handler?: Node | null;
   readonly finalizer?: Node | null;
   readonly callee?: Node & { readonly name?: string };
+  readonly declarations?: readonly (Node & { readonly id?: Node & { readonly name?: string } })[];
   readonly arguments?: readonly (Node & { readonly value?: unknown })[];
 };
 export type Parse = (source: string) => Node;
@@ -165,6 +194,31 @@ type Edit = { readonly at: number; readonly step: PlanStep; readonly close: bool
 
 const FUNCTION_TYPES = new Set(["FunctionDeclaration", "FunctionExpression", "ArrowFunctionExpression"]);
 
+/** Whether `node` is a call of the hook `name`, as a statement's expression or alone. */
+function callsHook(node: Node | undefined, name: string): boolean {
+  const call = node?.type === "ExpressionStatement" ? (node as Node & { readonly expression?: Node }).expression : node;
+  return call?.type === "CallExpression" && call.callee?.type === "Identifier" && call.callee.name === name;
+}
+
+/** Whether `node` declares the variable `name` (`let __vkl=...`, `var __vkf,__vkv`). */
+function declares(node: Node | undefined, name: string): boolean {
+  return node?.type === "VariableDeclaration" && (node.declarations ?? []).some((declarator) => declarator.id?.name === name);
+}
+
+/**
+ * Source already rewritten, as Function.prototype.toString gives it back (a rewritten function
+ * handed to vm, `new Function` or a worker's eval), is left as it is: rewriting it twice would
+ * clear `__vkf` in the inner await before the outer one reads it.
+ */
+function rewritten(node: Node, ancestors: readonly Node[]): boolean {
+  const parent = ancestors[ancestors.length - 2];
+  if (node.type === "AwaitExpression") return callsHook(parent, RESTORE_HOOK) && parent?.arguments?.[0] === node;
+  if (node.type === "ForOfStatement") return node.body?.type === "BlockStatement" && callsHook((node.body as Node & { readonly body?: readonly Node[] }).body?.[0], RESTORE_HOOK);
+  // `await using`: its block sits in one that starts by declaring __vku.
+  const outer = ancestors[ancestors.length - 3] as (Node & { readonly body?: readonly Node[] }) | undefined;
+  return outer?.type === "BlockStatement" && declares(outer.body?.[0], "__vku");
+}
+
 /** The offset just past the `=>` of `arrow`, skipping comments; -1 when there is none. */
 function arrowAt(source: string, arrow: Node): number {
   const params = arrow.params ?? [];
@@ -223,7 +277,7 @@ export function planAwaits(source: string, parse: Parse): AwaitPlan | null {
     }
   };
   walk(program, (node, ancestors) => {
-    if (node.type === "AwaitExpression") {
+    if (node.type === "AwaitExpression" && !rewritten(node, ancestors)) {
       awaitPoint(ancestors);
       insert(node.start, AWAIT_OPEN, false, 0);
       insert(node.end, AWAIT_CLOSE, true, 0);
@@ -236,7 +290,7 @@ export function planAwaits(source: string, parse: Parse): AwaitPlan | null {
         edits.push({ at: code.start, step, close: false, rank: 0 });
       }
     }
-    if (node.type === "VariableDeclaration" && node.kind === "await using") {
+    if (node.type === "VariableDeclaration" && node.kind === "await using" && !rewritten(node, ancestors)) {
       awaitPoint(ancestors);
       const block = ancestors[ancestors.length - 2];
       const parent = ancestors[ancestors.length - 3];
@@ -245,7 +299,7 @@ export function planAwaits(source: string, parse: Parse): AwaitPlan | null {
         insert(block.end - 1, USING_END, true, block.end - block.start);
       }
     }
-    if (node.type !== "ForOfStatement" || node.await !== true || node.body === undefined) return;
+    if (node.type !== "ForOfStatement" || node.await !== true || node.body === undefined || rewritten(node, ancestors)) return;
     awaitPoint(ancestors);
     let statement = node;
     for (let index = ancestors.length - 2; index >= 0 && ancestors[index]?.type === "LabeledStatement"; index--) statement = ancestors[index] ?? statement;
