@@ -22,4 +22,5 @@ import "./wasm/wasm-adapters.test.ts";
 import "./wasm/wasi-boundary.test.ts";
 import "./modules/static-cjs-factory.test.ts";
 import "./package-managers/registry-installer.test.ts";
+import "./package-managers/cli-fs-bytes.test.ts";
 import "./modules/preview-package-modules.test.ts";

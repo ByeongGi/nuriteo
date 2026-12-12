@@ -123,7 +123,7 @@ export function createWorkspaceFsFacade(
       if (!writer) throw unsupportedFsMutation("copyFileSync");
       const normalizedSource = resolvePath(source);
       const normalizedTarget = resolvePath(target);
-      writer.writeText(normalizedTarget, decodeFsBytes(decoder, readWorkspaceBytes(reader, normalizedSource, encoder)));
+      writeFileBytes(normalizedTarget, readWorkspaceBytes(reader, normalizedSource, encoder));
       notifyFsChange(normalizedTarget, "change");
     },
     cp(source: string, target: string, optionsOrCallback?: CliCpOptions | ((error?: Error | null) => void), callback?: (error?: Error | null) => void): void {
@@ -172,17 +172,17 @@ export function createWorkspaceFsFacade(
     createWriteStream(path: string, options: CliCreateWriteStreamOptions = {}): Writable & { path: string } {
       if (!writer) throw unsupportedFsMutation("createWriteStream");
       const normalized = resolvePath(path);
-      const chunks: string[] = options.flags?.includes("a") && facade.existsSync(normalized)
-        ? [reader.readText(normalized)]
+      const chunks: Uint8Array[] = options.flags?.includes("a") && facade.existsSync(normalized)
+        ? [readWorkspaceBytes(reader, normalized, encoder)]
         : [];
       const stream = new Writable({
         write(chunk, _encoding, callback) {
-          chunks.push(decodeFsData(chunk as RuntimeFsData));
+          chunks.push(encodeFsWriteData(chunk as RuntimeFsData, {}, encoder));
           callback();
         },
         final(callback) {
           try {
-            writer.writeText(normalized, chunks.join(""));
+            writeFileBytes(normalized, concatBytes(chunks));
             notifyFsChange(normalized, "change");
             callback();
           } catch (error) {
@@ -247,14 +247,14 @@ export function createWorkspaceFsFacade(
     appendFileSync(path: string, data: RuntimeFsData): void {
       if (!writer) throw unsupportedFsMutation("appendFileSync");
       const normalized = resolvePath(path);
-      let existing = "";
+      let existing: Uint8Array = new Uint8Array(0);
       try {
-        existing = reader.readText(normalized);
+        existing = readWorkspaceBytes(reader, normalized, encoder);
       } catch (error) {
         const code = typeof error === "object" && error && "code" in error ? (error as { code?: unknown }).code : undefined;
         if (code !== "ENOENT") throw error;
       }
-      writer.writeText(normalized, `${existing}${decodeFsData(data)}`);
+      writeFileBytes(normalized, concatBytes([existing, encodeFsWriteData(data, {}, encoder)]));
       touchPath(normalized);
       notifyFsChange(normalized, "change");
     },
@@ -672,7 +672,7 @@ export function createWorkspaceFsFacade(
     writeFileSync(path: string, data: RuntimeFsData): void {
       if (!writer) throw unsupportedFsMutation("writeFileSync");
       const normalized = resolvePath(path);
-      writer.writeText(normalized, decodeFsData(data));
+      writeFileBytes(normalized, encodeFsWriteData(data, {}, encoder));
       touchPath(normalized);
       notifyFsChange(normalized, "change");
     },
@@ -798,9 +798,7 @@ export function createWorkspaceFsFacade(
     next.set(file.bytes);
     next.set(bytes, position);
     file.bytes = next;
-    // A written file holds bytes; decoding them as UTF-8 would replace every invalid sequence.
-    if (writer.writeBytes) writer.writeBytes(file.path, next);
-    else writer.writeText(file.path, decodeFsBytes(decoder, next));
+    writeFileBytes(file.path, next);
     touchPath(file.path);
     notifyFsChange(file.path, "change");
     return bytes.byteLength;
@@ -830,11 +828,21 @@ export function createWorkspaceFsFacade(
     };
   }
 
-  function decodeFsData(data: RuntimeFsData): string {
-    if (typeof data === "string") return data;
-    if (data instanceof Uint8Array) return decodeFsBytes(decoder, data);
-    if (ArrayBuffer.isView(data)) return decodeFsBytes(decoder, data);
-    return decodeFsBytes(decoder, data);
+  /** A written file holds bytes; decoding them as UTF-8 would replace every invalid sequence. A text-only writer still gets text. */
+  function writeFileBytes(path: string, bytes: Uint8Array): void {
+    if (!writer) throw unsupportedFsMutation("write");
+    if (writer.writeBytes) writer.writeBytes(path, bytes);
+    else writer.writeText(path, decodeFsBytes(decoder, bytes));
+  }
+
+  function concatBytes(parts: readonly Uint8Array[]): Uint8Array {
+    const joined = new Uint8Array(parts.reduce((total, part) => total + part.byteLength, 0));
+    let at = 0;
+    for (const part of parts) {
+      joined.set(part, at);
+      at += part.byteLength;
+    }
+    return joined;
   }
 
   function encodeFsWriteData(data: RuntimeFsData, options: CliWriteOptions, encoder: TextEncoder): Uint8Array {
