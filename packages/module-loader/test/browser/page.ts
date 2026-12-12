@@ -492,6 +492,14 @@ const vk = {
     service?.invalidate({ kind: change, path });
   },
 
+  /** As `write`, for a binary file: `base64` holds its bytes. */
+  async writeBytes(path: string, base64: string, mode = 0o644): Promise<void> {
+    const { sys: target } = booted();
+    await writeFile(target, path, Uint8Array.from(atob(base64), (char) => char.charCodeAt(0)), mode);
+    host?.invalidate({ kind: "content", path });
+    service?.invalidate({ kind: "content", path });
+  },
+
   async hostStats(): Promise<HostStats> {
     if (service !== undefined) return (await service.stats()) as HostStats;
     const helper = pageHost();

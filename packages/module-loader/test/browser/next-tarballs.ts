@@ -1,7 +1,8 @@
 /**
  * The tarballs the Next.js fixtures need, each pinned by integrity in the fixture's tarballs.json and
- * cached outside git, so the Next tests install with the real npm from a local registry and never
- * reach the internet. The fixtures share one cache.
+ * cached outside git, so `test:next-chrome` and `test:next-default-chrome` install with the real npm
+ * from a local registry and never reach the internet. The fixtures are tests/fixtures/next-app and
+ * tests/fixtures/next-default-app; they share one cache.
  *
  *   node packages/module-loader/test/browser/next-tarballs.ts           # fetch what the cache lacks, verify all
  *   node packages/module-loader/test/browser/next-tarballs.ts --check   # verify only; exit 1 when incomplete
@@ -21,7 +22,9 @@ import { untar } from "./npm-registry.ts";
 import type { FixturePackage } from "./npm-registry.ts";
 
 export const NEXT_FIXTURE = path.resolve(import.meta.dirname, "../../../../tests/fixtures/next-app");
-const FIXTURES = [NEXT_FIXTURE];
+/** What `create-next-app` writes with its default answers, plus what the default journey test adds. */
+export const NEXT_DEFAULT_FIXTURE = path.resolve(import.meta.dirname, "../../../../tests/fixtures/next-default-app");
+const FIXTURES = [NEXT_FIXTURE, NEXT_DEFAULT_FIXTURE];
 export const NEXT_TARBALLS = process.env["NURITEO_NEXT_TARBALLS"] ?? path.join(NEXT_FIXTURE, ".tarballs");
 /** The npm that ships with this Node; its semver orders and matches versions as npm does. */
 const NPM_CLI = path.join(path.dirname(process.execPath), "../lib/node_modules/npm/bin/npm-cli.js");

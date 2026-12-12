@@ -16,7 +16,7 @@ It differs from `create-next-app` in two ways, each on purpose:
 
 - The layout has no `next/font/google`. That module fetches fonts from Google at build and dev
   time, which the network allowlist does not permit.
-- There is no Tailwind. Its oxide and lightningcss native bindings are a separate step.
+- There is no Tailwind. `tests/fixtures/next-default-app` has it, with the rest of the default template.
 
 The test installs the project with the real npm in the guest, from a local registry that serves
 the tarballs pinned in `tarballs.json`. The tarballs are not in git: Next.js alone is 45 MB.

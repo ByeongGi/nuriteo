@@ -122,6 +122,7 @@
     "bench:preview-chrome": "node packages/browser-host/test/preview/bench.ts",
     "fetch:next-tarballs": "node packages/module-loader/test/browser/next-tarballs.ts",
     "test:next-chrome": "node packages/browser-host/test/preview/next.test.ts",
+    "test:next-default-chrome": "node packages/browser-host/test/preview/next-default.test.ts",
     "bench:next-chrome": "node packages/browser-host/test/preview/next-bench.ts",
     "test:module-loader": "node packages/module-loader/test/run.ts",
     "test:module-loader-kernel": "node packages/module-loader/test/kernel/resolver-kernel.test.ts",
