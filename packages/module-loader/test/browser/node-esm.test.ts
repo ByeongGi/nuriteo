@@ -142,7 +142,11 @@ const hasPackages = fs.existsSync(path.join(PACKAGES, "node_modules/prettier/pac
 if (hasPackages) fs.symlinkSync(path.join(PACKAGES, "node_modules"), path.join(root, "node_modules"));
 else console.log(`  skip package scenarios: no node_modules/prettier under ${PACKAGES} (set VK_ESM_PKGS)`);
 
-const normalize = (text: string, from: string): string => text.replaceAll(from, "<root>").replaceAll(fs.realpathSync(PACKAGES), "<root>");
+const packagesRoot = hasPackages ? fs.realpathSync(PACKAGES) : undefined;
+const normalize = (text: string, from: string): string => {
+  const rooted = text.replaceAll(from, "<root>");
+  return packagesRoot === undefined ? rooted : rooted.replaceAll(packagesRoot, "<root>");
+};
 
 const session = await openSession();
 const { page } = session;
