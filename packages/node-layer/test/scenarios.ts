@@ -420,6 +420,16 @@ console.log(typeof report);
     args: ["extra-arg"]
   },
   {
+    name: "navigator-language",
+    main: "main.js",
+    files: {
+      "main.js": `
+console.log(typeof navigator.language, navigator.language.length > 0, navigator.languages.length);
+console.log(navigator.language === new Intl.DateTimeFormat().resolvedOptions().locale);
+`
+    }
+  },
+  {
     name: "stdin-echo",
     main: "main.js",
     stdin: "first line\nsecond line\n",

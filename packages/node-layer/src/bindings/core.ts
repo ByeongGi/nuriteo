@@ -413,7 +413,9 @@ export function configBinding(): BindingObject {
     hasNodeOptions: true,
     noBrowserGlobals: false,
     isDebugBuild: false,
-    bits: 32
+    bits: 32,
+    // node_i18n's ICU default locale, which is also Intl's default; here the engine's. navigator.language reads it on every access.
+    getDefaultLocale: (): string => new Intl.DateTimeFormat().resolvedOptions().locale
   };
 }
 
