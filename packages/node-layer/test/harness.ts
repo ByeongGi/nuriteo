@@ -150,8 +150,9 @@ function parseReport(bytes: Uint8Array | undefined): NodeLayerReport | undefined
   return JSON.parse(decoder.decode(bytes)) as NodeLayerReport;
 }
 
-export async function openSession(): Promise<Session> {
-  const kernel = await bootKernel({ runner: { entry: RUNNER_ENTRY.href, programs: [...PROGRAM_PATHS], shared: { native: nativeModule }, warm: TEST_WARM } });
+/** `cpuCount`: the CPUs the kernel reports; without it the host's. */
+export async function openSession(options: { readonly cpuCount?: number } = {}): Promise<Session> {
+  const kernel = await bootKernel({ runner: { entry: RUNNER_ENTRY.href, programs: [...PROGRAM_PATHS], shared: { native: nativeModule }, warm: TEST_WARM }, ...options });
   const { plumber, pid } = await Plumber.start(kernel);
   const control = asyncSys(new AsyncClient(attachChannel((await kernel.client.spawn()).endpoint)));
   let runs = 0;

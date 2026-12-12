@@ -29,6 +29,8 @@ export type BootOptions = {
   readonly transferList?: readonly Transferable[];
   /** The worker entry and programs the kernel's process host runs children with. */
   readonly runner?: RunnerConfig;
+  /** CPUs the kernel reports; without it the host's. */
+  readonly cpuCount?: number;
 };
 
 export async function bootKernel(options: BootOptions = {}): Promise<Kernel> {
@@ -37,7 +39,10 @@ export async function bootKernel(options: BootOptions = {}): Promise<Kernel> {
     transferList: [...(options.transferList ?? [])]
   });
   const client = new KernelWorkerClient({ postMessage: (command, transfer) => worker.postMessage(command, (transfer ?? []) as readonly Transferable[]), onMessage: (listener) => worker.on("message", listener) });
-  await client.boot(kernelWasmBytes(), options.runner === undefined ? {} : { runner: options.runner });
+  await client.boot(kernelWasmBytes(), {
+    ...(options.runner === undefined ? {} : { runner: options.runner }),
+    ...(options.cpuCount === undefined ? {} : { cpuCount: options.cpuCount })
+  });
   return { client, worker };
 }
 

@@ -29,7 +29,8 @@ import type { Runtime, SymbolTable } from "./runtime.ts";
 
 /**
  * Variables every Node process here starts with unless its own environment sets them, for tools
- * that pick a native path by default and have a wasm-capable one behind a switch.
+ * that pick a native path by default and have a wasm-capable one behind a switch, or size
+ * themselves for native threads.
  *
  * IS_WEBPACK_TEST: Next.js 16 defaults to Turbopack, which needs native bindings (its wasm SWC has
  * none), so plain `next dev` and `next build` would fail. Next's bundler choice
@@ -37,8 +38,16 @@ import type { Runtime, SymbolTable } from "./runtime.ts";
  * variable as if `--webpack` were given; nothing else in Next reads it. An explicit `--turbopack`
  * still conflicts with it and Next exits with "Multiple bundler flags set". The Next tests assert
  * that webpack ran, so an upgrade that drops the variable fails them.
+ *
+ * TURBO_TASKS_AVAILABLE_PARALLELISM: Turbopack built for WASI runs its task threads in one shared
+ * WebAssembly memory, and with the C library's single-lock allocator more threads wait on each
+ * other instead of working. Its loader sets the variable to the CPU count capped at 8 when it is
+ * unset. On the Next fixture with 12 CPUs, 2 threads instead of 8 took the first page from 6.6 s
+ * to 3.5 s, `next build` from 14.1 s to 6.8 s and the tab's peak memory from 3.1 to 2.6 GiB. Programs
+ * that size pools from the CPU count are left alone: independent guest threads scale like host
+ * threads, and webpack, Vite and npm ran no faster with fewer CPUs reported.
  */
-const PLATFORM_ENVIRONMENT: Readonly<Record<string, string>> = { IS_WEBPACK_TEST: "1" };
+const PLATFORM_ENVIRONMENT: Readonly<Record<string, string>> = { IS_WEBPACK_TEST: "1", TURBO_TASKS_AVAILABLE_PARALLELISM: "2" };
 
 const SIG = SYSCALL_FLAGS.signal;
 const ALL_SIGNALS = (1n << 64n) - 1n;
