@@ -5,7 +5,7 @@
  * source reaches the engine: a module the helper serves, source evaluated as a module
  * (`--input-type=module`, a worker's eval), and a `data:` URL module. Returns null to keep the source.
  */
-export type SourceRewrite = (source: string, filename: string) => string | null;
+export type SourceRewrite = (source: string, filename: string) => string | null | Promise<string | null>;
 
 const DATA_JS = /^data:(?:text|application)\/javascript(;[^,]*)?,/i;
 
@@ -14,7 +14,7 @@ const DATA_JS = /^data:(?:text|application)\/javascript(;[^,]*)?,/i;
  * nothing to rewrite, malformed). The same URL always yields the same rewritten URL, so it stays one
  * module instance per source as Node's is; the instance's own `import.meta.url` is the rewritten one.
  */
-export function rewriteDataModule(url: string, rewrite: SourceRewrite | undefined): string {
+export async function rewriteDataModule(url: string, rewrite: SourceRewrite | undefined): Promise<string> {
   if (rewrite === undefined) return url;
   const match = DATA_JS.exec(url);
   if (match === null) return url;
@@ -26,6 +26,6 @@ export function rewriteDataModule(url: string, rewrite: SourceRewrite | undefine
   } catch {
     return url;
   }
-  const rewritten = rewrite(source, url);
+  const rewritten = await rewrite(source, url);
   return rewritten === null ? url : `data:text/javascript;charset=utf-8,${encodeURIComponent(rewritten)}`;
 }

@@ -251,7 +251,7 @@ export class EsmRuntime implements EsmLoader {
   }
 
   importModule(specifier: string, parent: Filename | undefined, options?: unknown): Promise<object> {
-    return this.#started(this.#importModule(specifier, parent, options));
+    return this.#started(this.#importModule(specifier, parent, options, this.#asyncContext?.capture()));
   }
 
   #started<T>(pending: Promise<T>): Promise<T> {
@@ -263,10 +263,10 @@ export class EsmRuntime implements EsmLoader {
     if (latest !== undefined) this.#asyncContext?.enter(latest.context);
   }
 
-  /** Keeps the caller's async context for the modules `load` evaluates, until it settles. */
-  async #inContext<T>(load: () => Promise<T>): Promise<T> {
+  /** Keeps `context`, the caller's async context when it called, for the modules `load` evaluates, until it settles. */
+  async #inContext<T>(context: unknown, load: () => Promise<T>): Promise<T> {
     if (this.#asyncContext === undefined) return load();
-    const entry = { context: this.#asyncContext.capture() };
+    const entry = { context };
     this.#pendingContexts.push(entry);
     try {
       return await load();
@@ -275,7 +275,7 @@ export class EsmRuntime implements EsmLoader {
     }
   }
 
-  async #importModule(specifier: string, parent: Filename | undefined, options?: unknown): Promise<object> {
+  async #importModule(specifier: string, parent: Filename | undefined, options: unknown, context: unknown): Promise<object> {
     const attributes = attributesOf(options);
     const outcome = this.resolve({ specifier, parent, mode: "import" });
     if (!outcome.ok) throw toError(outcome.failure);
@@ -284,8 +284,8 @@ export class EsmRuntime implements EsmLoader {
     const target = importTarget(resolution, attributes, null);
     if (target.kind === "failure") throw toError(target.failure);
     try {
-      const url = new HostUrl(rewriteDataModule(target.url, this.#rewriteSource), this.#origin).href;
-      return await this.#inContext(() => import(url));
+      const url = new HostUrl(await rewriteDataModule(target.url, this.#rewriteSource), this.#origin).href;
+      return await this.#inContext(context, () => import(url));
     } catch (error) {
       throw translateLinkError(error);
     }
@@ -297,11 +297,11 @@ export class EsmRuntime implements EsmLoader {
    * the filesystem serves it.
    */
   evalModule(source: string, parent: Filename): Promise<object> {
-    return this.#started(this.#evalModule(source, parent));
+    return this.#started(this.#evalModule(source, parent, this.#asyncContext?.capture()));
   }
 
-  async #evalModule(original: string, parent: Filename): Promise<object> {
-    const source = this.#rewriteSource?.(original, parent) ?? original;
+  async #evalModule(original: string, parent: Filename, context: unknown): Promise<object> {
+    const source = (await this.#rewriteSource?.(original, parent)) ?? original;
     const parsed = parseEsm(source, parent);
     let code = source;
     if (!("error" in parsed)) {
@@ -310,13 +310,14 @@ export class EsmRuntime implements EsmLoader {
         const outcome = this.resolve({ specifier: site.specifier, parent, mode: "import" });
         const target = outcome.ok ? importTarget(outcome.resolution, site.attributes ?? [], site.phase) : ({ kind: "failure", failure: outcome.failure } as const);
         const url = target.kind === "url" ? target.url : moduleUrl({ kind: "unresolved", failure: target.failure });
-        return { url: url.startsWith("data:") ? rewriteDataModule(url, this.#rewriteSource) : new HostUrl(url, this.#origin).href, blankAttributes: target.kind === "url" && target.blankAttributes };
+        return { url: url.startsWith("data:") ? url : new HostUrl(url, this.#origin).href, blankAttributes: target.kind === "url" && target.blankAttributes };
       });
+      for (const [at, target] of targets.entries()) if (target.url.startsWith("data:")) targets[at] = { ...target, url: await rewriteDataModule(target.url, this.#rewriteSource) };
       code = renderEsm(source, scan, targets, { path: parent, url: null, prelink: null });
     }
     try {
       const url = `data:text/javascript;charset=utf-8,${encodeURIComponent(code)}`;
-      return await this.#inContext(() => import(url));
+      return await this.#inContext(context, () => import(url));
     } catch (error) {
       throw translateLinkError(error);
     }

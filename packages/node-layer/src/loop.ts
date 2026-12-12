@@ -2,7 +2,7 @@ import { SyscallError } from "../../protocol/src/kernel-channel/index.ts";
 import { ERRNO, SYSCALL_FLAGS } from "../../protocol/src/syscall-abi.ts";
 import type { EpollEvent } from "../../protocol/src/sys/index.ts";
 
-import { runInFrame } from "./async-context.ts";
+import { asyncContextFrame } from "./async-context.ts";
 import { AsyncWrap } from "./bindings/async-wrap.ts";
 import type { Host, HostTimer } from "./host.ts";
 import type { Kernel } from "./kernel.ts";
@@ -108,17 +108,16 @@ export class Loop {
    * the `nextTick` queue if any, after the frame is put back.
    */
   callback(resource: AsyncWrap | null, fn: () => unknown): void {
-    if (resource === null) this.#call(fn);
-    else runInFrame(AsyncWrap.frameOf(resource), () => this.#call(fn));
-    this.#runTicksIfScheduled();
-  }
-
-  #call(fn: () => unknown): void {
+    const prior = resource === null ? undefined : asyncContextFrame.get();
+    if (resource !== null) asyncContextFrame.set(AsyncWrap.frameOf(resource));
     try {
       fn();
     } catch (error) {
       this.#onUncaught(error);
+    } finally {
+      if (resource !== null) asyncContextFrame.set(prior);
     }
+    this.#runTicksIfScheduled();
   }
 
   /** Queues a native completion (fs request, stream event) to run as its own callback. */

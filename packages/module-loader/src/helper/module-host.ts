@@ -283,7 +283,7 @@ export class ModuleHost {
 
   async #esm(path: string, search: string, original: string): Promise<ModuleResponse> {
     // Rewritten first, so the lexer's offsets below are the rewritten source's.
-    const source = this.#rewriteSource?.(original, path) ?? original;
+    const source = (await this.#rewriteSource?.(original, path)) ?? original;
     const parsed = parseEsm(source, path);
     // A source the lexer rejects goes to the engine unchanged, so the SyntaxError is the engine's own.
     if ("error" in parsed) return javascript(`${source}\n//# sourceURL=${pathToFileUrl(path).href}`);
@@ -298,7 +298,7 @@ export class ModuleHost {
     const outcome = await this.#resolve(site.specifier, parent, "import");
     if (!outcome.ok) return link({ kind: "unresolved", failure: outcome.failure });
     const target = importTarget(outcome.resolution, site.attributes ?? [], site.phase);
-    return target.kind === "url" ? { url: rewriteDataModule(target.url, this.#rewriteSource), blankAttributes: target.blankAttributes } : link({ kind: "unresolved", failure: target.failure });
+    return target.kind === "url" ? { url: await rewriteDataModule(target.url, this.#rewriteSource), blankAttributes: target.blankAttributes } : link({ kind: "unresolved", failure: target.failure });
   }
 
   /**

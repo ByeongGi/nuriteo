@@ -16,7 +16,8 @@ function vendored(file: string): Record<string, unknown> {
   new Function("exports", "module", fs.readFileSync(path.resolve(import.meta.dirname, "../third_party/node/deps/acorn", file), "utf8"))(module.exports, module);
   return module.exports;
 }
-const acorn = vendored("acorn/dist/acorn.js") as Acorn;
+const fullAncestor = vendored("acorn-walk/dist/walk.js")["fullAncestor"] as Acorn["fullAncestor"];
+const acorn = { ...(vendored("acorn/dist/acorn.js") as Omit<Acorn, "fullAncestor">), fullAncestor } as Acorn;
 const options = { ecmaVersion: "latest", sourceType: "script", allowHashBang: true, allowReturnOutsideFunction: true };
 const parse: Parse = (source) => acorn.parse(source, options) as ReturnType<Parse>;
 const scriptAwaitRewriter = (_load: unknown, store?: AwaitPlanStore): ((source: string) => string | null) => awaitRewriter(acorn, "script", store);
@@ -33,7 +34,7 @@ function compiles(source: string): boolean {
 }
 
 /** The rewrite with no store: what every stored or reused plan must reproduce byte for byte. */
-const referenceRewrite = (source: string): string | null => rewriteAwaits(source, parse);
+const referenceRewrite = (source: string): string | null => rewriteAwaits(source, parse, fullAncestor);
 
 const padding = `/*${"x".repeat(STORE_MIN_LENGTH)}*/\n`;
 const inner = "async function g() { for await (const y of z) { await y; } return await (await h()); }";
@@ -60,7 +61,7 @@ for (const [name, body] of Object.entries(samples)) {
       assert.equal(expected.split("\n").length, source.split("\n").length, `${name}: the rewrite keeps every line where it was`);
       assert.equal(referenceRewrite(expected), null, `${name}: rewritten source (a rewritten function's toString) is not rewritten again`);
     }
-    const plan = planAwaits(source, parse);
+    const plan = planAwaits(source, parse, fullAncestor);
     const stored = JSON.parse(JSON.stringify(plan)) as AwaitPlan | null;
     assert.equal(stored === null ? null : applyPlan(source, stored), expected, `${name}: a plan read back from JSON gives the same bytes`);
 
@@ -78,7 +79,7 @@ for (const [name, body] of Object.entries(samples)) {
 
 // A plan that does not fit its source is never applied.
 const source = padding + samples["plain"];
-const plan = planAwaits(source, parse) ?? [];
+const plan = planAwaits(source, parse, fullAncestor) ?? [];
 assert.throws(() => applyPlan(source, [[plan[0]?.[0] ?? 0, 0], [0, 1]]), /out of order/);
 assert.throws(() => applyPlan(source, [[1, 0]]), /no piece/);
 assert.throws(() => applyPlan(source, [[source.length + 1, 1]]), /out of order/);

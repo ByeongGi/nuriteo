@@ -32,15 +32,19 @@ const box = (value: unknown): unknown => (value === undefined ? NO_FRAME : value
 const unbox = (boxed: unknown): unknown => (boxed === NO_FRAME ? undefined : boxed);
 
 /**
- * The frame a promise was rejected in, where the layer saw the rejection happen: `Promise.reject`,
- * or a `then` callback that threw. V8 hands Node every rejection synchronously, in its frame; the
- * browser reports an unhandled one a task later, when the frame is whatever ran last.
+ * The frame a rejection happened in, where the layer saw it (`Promise.reject`, or a `then`
+ * callback that threw), keyed by the reason. V8 hands Node every rejection synchronously, in its
+ * frame; the browser reports an unhandled one a task later, when the frame is whatever ran last.
  */
 const rejections = new WeakMap<object, unknown>();
 
-/** The frame `promise` was rejected in, if the layer saw it; else the frame current now. */
-export function rejectionFrame(promise: object): unknown {
-  return rejections.has(promise) ? rejections.get(promise) : frame;
+function noteRejection(reason: unknown, captured: unknown): void {
+  if ((typeof reason === "object" && reason !== null) || typeof reason === "function") rejections.set(reason, captured);
+}
+
+/** The frame a rejection with `reason` happened in, if the layer saw it; else the frame current now. */
+export function rejectionFrame(reason: unknown): unknown {
+  return (typeof reason === "object" && reason !== null) || typeof reason === "function" ? (rejections.has(reason) ? rejections.get(reason) : frame) : frame;
 }
 
 /** Runs `fn` with `captured` as the frame and puts the caller's back: a callback's scope in node::MakeCallback. */
@@ -62,7 +66,7 @@ export function installAsyncContext(): void {
   if (Object.prototype.hasOwnProperty.call(globalThis, CAPTURE_HOOK)) return;
   const nativeThen = Promise.prototype.then;
   const nativeReject = Promise.reject;
-  const bind = (callback: unknown, captured: unknown, derived: { promise?: object }): unknown =>
+  const bind = (callback: unknown, captured: unknown): unknown =>
     typeof callback !== "function"
       ? callback
       : function (this: unknown, value: unknown): unknown {
@@ -71,8 +75,8 @@ export function installAsyncContext(): void {
           try {
             return Reflect.apply(callback, this, [value]);
           } catch (error) {
-            // The reaction rejects the promise `then` returned, here, in this frame.
-            if (derived.promise !== undefined) rejections.set(derived.promise, captured);
+            // The reaction rejects the promise `then` returned with this, here, in this frame.
+            noteRejection(error, captured);
             throw error;
           } finally {
             frame = prior;
@@ -80,18 +84,14 @@ export function installAsyncContext(): void {
         };
   const then = {
     then(this: Promise<unknown>, onFulfilled?: unknown, onRejected?: unknown): Promise<unknown> {
-      const derived: { promise?: object } = {};
-      const promise = Reflect.apply(nativeThen, this, [bind(onFulfilled, frame, derived), bind(onRejected, frame, derived)]) as Promise<unknown>;
-      derived.promise = promise;
-      return promise;
+      return Reflect.apply(nativeThen, this, [bind(onFulfilled, frame), bind(onRejected, frame)]) as Promise<unknown>;
     }
   }.then;
   Object.defineProperty(Promise.prototype, "then", { value: then, writable: true, configurable: true, enumerable: false });
   const reject = {
     reject(this: unknown, reason?: unknown): Promise<never> {
-      const promise = Reflect.apply(nativeReject, this, [reason]) as Promise<never>;
-      rejections.set(promise, frame);
-      return promise;
+      noteRejection(reason, frame);
+      return Reflect.apply(nativeReject, this, [reason]) as Promise<never>;
     }
   }.reject;
   Object.defineProperty(Promise, "reject", { value: reject, writable: true, configurable: true, enumerable: false });
@@ -126,28 +126,8 @@ type Node = {
   readonly arguments?: readonly (Node & { readonly value?: unknown })[];
 };
 export type Parse = (source: string) => Node;
-type Visit = (node: Node, ancestors: readonly Node[]) => void;
-
-/** Every node of `root` with its ancestors (outermost first, the node last), as acorn-walk's fullAncestor gives them. */
-function walk(root: Node, visit: Visit): void {
-  const ancestors: Node[] = [];
-  const enter = (node: Node): void => {
-    ancestors.push(node);
-    visit(node, ancestors);
-    for (const key in node) {
-      const value: unknown = (node as unknown as Record<string, unknown>)[key];
-      if (Array.isArray(value)) {
-        for (const item of value) if (isNode(item)) enter(item);
-      } else if (isNode(value)) enter(value);
-    }
-    ancestors.pop();
-  };
-  enter(root);
-}
-
-function isNode(value: unknown): value is Node {
-  return typeof value === "object" && value !== null && typeof (value as { type?: unknown }).type === "string" && typeof (value as { start?: unknown }).start === "number";
-}
+/** acorn-walk's `fullAncestor`: every node with its ancestors, outermost first and the node last. */
+export type FullAncestor = (node: Node, callback: (node: Node, state: unknown, ancestors: readonly Node[]) => void) => void;
 
 /**
  * The text the rewrite inserts, by the index a plan step names. In each function that awaits,
@@ -244,7 +224,8 @@ function arrowAt(source: string, arrow: Node): number {
  * Code a direct `eval` runs from a string literal is rewritten inside the literal: webpack's
  * `eval-source-map` devtool, which next dev uses for its server bundles, puts every module there.
  */
-export function planAwaits(source: string, parse: Parse): AwaitPlan | null {
+export function planAwaits(source: string, parse: Parse, fullAncestor: FullAncestor): AwaitPlan | null {
+  const walk = (root: Node, visit: (node: Node, ancestors: readonly Node[]) => void): void => fullAncestor(root, (node, _state, ancestors) => visit(node, ancestors));
   if (!source.includes("await")) return null;
   let program: Node;
   try {
@@ -284,7 +265,7 @@ export function planAwaits(source: string, parse: Parse): AwaitPlan | null {
     }
     const code = node.arguments?.[0];
     if (node.type === "CallExpression" && node.callee?.type === "Identifier" && node.callee.name === "eval" && code?.type === "Literal" && typeof code.value === "string") {
-      const inner = planAwaits(code.value, parse);
+      const inner = planAwaits(code.value, parse, fullAncestor);
       if (inner !== null) {
         const step: PlanStep = jsonString(source.slice(code.start, code.end)) === code.value ? [code.start, code.end, inner] : [code.start, code.end, JSON.stringify(applyPlan(code.value, inner))];
         edits.push({ at: code.start, step, close: false, rank: 0 });
@@ -371,8 +352,8 @@ export function applyPlan(source: string, plan: AwaitPlan): string {
 }
 
 /** `source` rewritten as `planAwaits` describes, or null when it needs no rewrite. */
-export function rewriteAwaits(source: string, parse: Parse): string | null {
-  const plan = planAwaits(source, parse);
+export function rewriteAwaits(source: string, parse: Parse, fullAncestor: FullAncestor): string | null {
+  const plan = planAwaits(source, parse, fullAncestor);
   return plan === null ? null : applyPlan(source, plan);
 }
 
@@ -388,8 +369,8 @@ export type AwaitPlanStore = {
 /** Sources shorter than this are rewritten each time: in Chrome a stored plan's round trip (about 45 µs) costs what rewriting them does. */
 export const STORE_MIN_LENGTH = 1024;
 
-/** What the rewrite needs of acorn: its `parse` and its version (part of a stored plan's key). */
-export type Acorn = { readonly parse: (source: string, options: object) => unknown; readonly version: string };
+/** What the rewrite needs of acorn: its `parse` and its version (part of a stored plan's key), and acorn-walk's `fullAncestor`. */
+export type Acorn = { readonly parse: (source: string, options: object) => unknown; readonly version: string; readonly fullAncestor: FullAncestor };
 
 /**
  * `rewriteAwaits` with `acorn`, parsing `source` as a script (a CommonJS body, vm code, a Function
@@ -397,14 +378,11 @@ export type Acorn = { readonly parse: (source: string, options: object) => unkno
  * same text is reused; the key covers the text, the rewriter's own code and acorn's version.
  */
 export function awaitRewriter(acorn: Acorn, sourceType: "script" | "module", store?: AwaitPlanStore): (source: string) => string | null {
-  const options = sourceType === "script" ? { ecmaVersion: "latest", sourceType, allowHashBang: true, allowReturnOutsideFunction: true } : { ecmaVersion: "latest", sourceType, allowHashBang: true };
-  const parse: Parse = (text) => acorn.parse(text, options) as Node;
-  let version: string | undefined;
+  const planner = awaitPlanner(acorn, sourceType);
   return (source) => {
     if (!source.includes("await")) return null;
-    if (store === undefined || source.length < STORE_MIN_LENGTH) return rewriteAwaits(source, parse);
-    version ??= contentHash(`${acorn.version}\n${JSON.stringify(options)}\n${PIECES.join("\n")}\n${planAwaits.toString()}\n${walk.toString()}\n${applyPlan.toString()}\n${jsonString.toString()}`);
-    const key = `${version}-${contentHash(source)}`;
+    if (store === undefined || source.length < STORE_MIN_LENGTH) return planner.rewrite(source);
+    const key = planner.key(source);
     const stored = store.read(key);
     if (stored === null) return null;
     if (stored !== undefined) {
@@ -414,9 +392,52 @@ export function awaitRewriter(acorn: Acorn, sourceType: "script" | "module", sto
         // A plan that does not fit is planned again and replaced.
       }
     }
-    const plan = planAwaits(source, parse);
+    const plan = planner.plan(source);
     store.write(key, plan);
     return plan === null ? null : applyPlan(source, plan);
+  };
+}
+
+/** Plans kept where reads and writes are asynchronous (the module helper's IndexedDB). */
+export type AsyncAwaitPlanStore = {
+  read(key: string): Promise<AwaitPlan | null | undefined>;
+  write(key: string, plan: AwaitPlan | null): Promise<void>;
+};
+
+/** `awaitRewriter` over an asynchronous store. */
+export function asyncAwaitRewriter(acorn: Acorn, sourceType: "script" | "module", store: AsyncAwaitPlanStore): (source: string) => Promise<string | null> {
+  const planner = awaitPlanner(acorn, sourceType);
+  return async (source) => {
+    if (!source.includes("await")) return null;
+    if (source.length < STORE_MIN_LENGTH) return planner.rewrite(source);
+    const key = planner.key(source);
+    const stored = await store.read(key).catch(() => undefined);
+    if (stored === null) return null;
+    if (stored !== undefined) {
+      try {
+        return applyPlan(source, stored);
+      } catch {
+        // Planned again below.
+      }
+    }
+    const plan = planner.plan(source);
+    await store.write(key, plan).catch(() => undefined);
+    return plan === null ? null : applyPlan(source, plan);
+  };
+}
+
+/** Parsing as `sourceType`, a source's plan, its rewrite, and the key a stored plan is kept under. */
+function awaitPlanner(acorn: Acorn, sourceType: "script" | "module"): { plan(source: string): AwaitPlan | null; rewrite(source: string): string | null; key(source: string): string } {
+  const options = sourceType === "script" ? { ecmaVersion: "latest", sourceType, allowHashBang: true, allowReturnOutsideFunction: true } : { ecmaVersion: "latest", sourceType, allowHashBang: true };
+  const parse: Parse = (text) => acorn.parse(text, options) as Node;
+  let version: string | undefined;
+  return {
+    plan: (source) => planAwaits(source, parse, acorn.fullAncestor),
+    rewrite: (source) => rewriteAwaits(source, parse, acorn.fullAncestor),
+    key: (source) => {
+      version ??= contentHash(`${acorn.version}\n${JSON.stringify(options)}\n${PIECES.join("\n")}\n${planAwaits.toString()}\n${rewritten.toString()}\n${applyPlan.toString()}\n${jsonString.toString()}`);
+      return `${version}-${contentHash(source)}`;
+    }
   };
 }
 
@@ -425,7 +446,11 @@ export function libAwaitRewriter(load: (id: string) => unknown, sourceType: "scr
   let rewrite: ((source: string) => string | null) | undefined;
   return (source) => {
     if (!source.includes("await")) return null;
-    rewrite ??= awaitRewriter(Object(load("internal/deps/acorn/acorn/dist/acorn")) as Acorn, sourceType, store);
+    if (rewrite === undefined) {
+      const acorn = Object(load("internal/deps/acorn/acorn/dist/acorn")) as Omit<Acorn, "fullAncestor">;
+      const fullAncestor = Reflect.get(Object(load("internal/deps/acorn/acorn-walk/dist/walk")), "fullAncestor") as FullAncestor;
+      rewrite = awaitRewriter({ parse: acorn.parse, version: acorn.version, fullAncestor }, sourceType, store);
+    }
     return rewrite(source);
   };
 }

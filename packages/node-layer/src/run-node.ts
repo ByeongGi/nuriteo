@@ -340,7 +340,7 @@ export function runNode(options: RunNodeOptions): void {
   context.trapFaults({
     error: (error) => onFatal(error, false),
     // Node's callback records the current frame for the 'unhandledRejection' handler: put back the one the rejection happened in.
-    unhandledRejection: (promise, reason) => runInFrame(rejectionFrame(promise), () => runtime.promiseRejectCallback?.(PROMISE_REJECT_EVENTS.kPromiseRejectWithNoHandler, promise, reason)),
+    unhandledRejection: (promise, reason) => runInFrame(rejectionFrame(reason), () => runtime.promiseRejectCallback?.(PROMISE_REJECT_EVENTS.kPromiseRejectWithNoHandler, promise, reason)),
     rejectionHandled: (promise) => runtime.promiseRejectCallback?.(PROMISE_REJECT_EVENTS.kPromiseHandlerAddedAfterReject, promise, undefined)
   });
 
