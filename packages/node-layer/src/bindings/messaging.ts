@@ -3,6 +3,7 @@ import { boxBuffers, parseBoxBuffers, PortInbox } from "./port-inbox.ts";
 import type { MessageCodec, PortBoxBuffers, PortBoxes } from "./port-inbox.ts";
 import type { BindingObject } from "../registry.ts";
 import type { Runtime } from "../runtime.ts";
+import { resourceFor } from "./async-wrap.ts";
 
 /** What a port needs of its thread's runtime; it exists before the runtime does. */
 export type PortContext = Pick<Runtime, "host" | "loop" | "perIsolateSymbols" | "perContextExports" | "privateSymbols"> & {
@@ -144,6 +145,8 @@ export class PortHub {
   /** Gives an engine port Node's prototype and state, once; returns it. `boxes` came with a port another thread sent. */
   adopt(endpoint: object, kind: PortState["kind"] = "port", boxes?: unknown): object {
     if (this.#states.has(endpoint)) return endpoint;
+    // A MessagePort is a HandleWrap: its messages and close run in the frame it was made in.
+    resourceFor(endpoint);
     const state: PortState = {
       kind,
       queue: [],
@@ -221,7 +224,7 @@ export class PortHub {
     this.#detach(port, state);
     const onclose = this.#rt.perIsolateSymbols["handle_onclose"];
     const emit = (): void =>
-      this.#rt.loop.callback(() => {
+      this.#rt.loop.callback(resourceFor(port), () => {
         const handler: unknown = onclose === undefined ? undefined : Reflect.get(port, onclose);
         if (typeof handler === "function") Reflect.apply(handler, port, []);
       });
@@ -368,7 +371,7 @@ export class PortHub {
     if (message.type === "close") return this.close(port, false);
     const emitMessage = this.#rt.perContextExports["emitMessage"];
     if (typeof emitMessage !== "function") return;
-    this.#rt.loop.callback(() => Reflect.apply(emitMessage, port, [message.data, message.ports, message.type]));
+    this.#rt.loop.callback(resourceFor(port), () => Reflect.apply(emitMessage, port, [message.data, message.ports, message.type]));
   }
 
   #post(port: object, args: readonly unknown[]): boolean | undefined {

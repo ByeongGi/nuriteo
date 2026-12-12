@@ -33,7 +33,8 @@ const CASES: readonly Case[] = [
   ["every message on every port before 'exit'", "ordering.mjs"],
   ["receiveMessageOnPort in a worker blocked in Atomics.wait", "blocking.mjs"],
   ["a large message, a small one, then parentPort.close(): both arrive", "close-after.mjs"],
-  ["no worker sees a global its process or another worker left, alone or eight at once", "isolation.mjs"]
+  ["no worker sees a global its process or another worker left, alone or eight at once", "isolation.mjs"],
+  ["AsyncLocalStorage: port and worker events run in the frame their port or worker was made in", "async-context.cjs"]
 ].map(([name, file]) => ({ name: name ?? "", dir: scenarios, mount: "/workspace/worker-scenarios", file: file ?? "" }));
 
 const PACKAGE_CASES: readonly Case[] = [

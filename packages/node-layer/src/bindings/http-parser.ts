@@ -8,6 +8,8 @@ import type { BindingObject } from "../registry.ts";
 import type { Runtime } from "../runtime.ts";
 import { requireBuiltin } from "../runtime.ts";
 import { bytesOf } from "./buffer.ts";
+import { runInFrame } from "../async-context.ts";
+import { AsyncWrap } from "./async-wrap.ts";
 
 const REQUEST = 1;
 const RESPONSE = 2;
@@ -163,7 +165,9 @@ export function httpParserClasses(native: Native, environment: ParserEnvironment
     /** Runs a JS callback; a throw is kept for execute() to rethrow, as V8 keeps a pending exception. */
     #call(callback: Callback, args: readonly unknown[]): { readonly ok: true; readonly value: unknown } | { readonly ok: false } {
       try {
-        return { ok: true, value: callback.apply(this.self, args as unknown[]) };
+        // node_http_parser.cc calls back through MakeCallback, in the frame the parser was initialized in.
+        const self = this.self as unknown as AsyncWrap;
+        return { ok: true, value: runInFrame(AsyncWrap.frameOf(self), () => callback.apply(this.self, args as unknown[])) };
       } catch (error) {
         this.#thrown ??= { error };
         return { ok: false };
@@ -346,7 +350,7 @@ export function httpParserClasses(native: Native, environment: ParserEnvironment
     return parser !== undefined && parser.pointer !== 0 ? parser : undefined;
   };
 
-  class HTTPParser {
+  class HTTPParser extends AsyncWrap {
     static readonly REQUEST = REQUEST;
     static readonly RESPONSE = RESPONSE;
     static readonly kOnMessageBegin = kOnMessageBegin;
@@ -358,6 +362,7 @@ export function httpParserClasses(native: Native, environment: ParserEnvironment
     static readonly kOnTimeout = kOnTimeout;
 
     constructor() {
+      super();
       parsers.set(this, new Parser(this as unknown as HTTPParserLike));
     }
 
@@ -366,6 +371,8 @@ export function httpParserClasses(native: Native, environment: ParserEnvironment
       if (typeof resource !== "object" || resource === null) throw new TypeError("http_parser: initialize() needs a resource object");
       const parser = live(this);
       if (parser === undefined) return;
+      // Parsers are pooled; initialize is AsyncWrap::AsyncReset for the connection that takes one.
+      this.asyncReset();
       const [maxHeaderSize, lenient, list] = rest;
       if (rest.length > 0 && typeof maxHeaderSize !== "number") throw new TypeError("http_parser: maxHeaderSize must be a number");
       if (rest.length > 1 && (typeof lenient !== "number" || !Number.isInteger(lenient))) throw new TypeError("http_parser: lenient flags must be an int32");

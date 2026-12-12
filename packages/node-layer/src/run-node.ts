@@ -319,7 +319,7 @@ export function runNode(options: RunNodeOptions): void {
   let dispatchedAtBeforeExit = -1;
   const emit = (event: string, code: number): void => {
     const emitFn = process["emit"];
-    if (isCallable(emitFn)) loop.callback(() => emitFn.call(process, event, code));
+    if (isCallable(emitFn)) loop.callback(null, () => emitFn.call(process, event, code));
   };
   function onIdle(): void {
     if (dispatchedAtBeforeExit !== loop.dispatched) {
@@ -369,7 +369,7 @@ export function runNode(options: RunNodeOptions): void {
     builtins.compile(id)(process, requireBuiltin, internalBinding, primordials);
   }
   options.onBootstrapped?.();
-  loop.callback(() => {
+  loop.callback(null, () => {
     runtime.esm = installEsm(runtime);
     const turbopackCli = bundler?.turbopackCli;
     if (turbopackCli !== undefined && !turbopackBindingReady(turbopackCli, requireBuiltin, writeStderr)) return exit(1);

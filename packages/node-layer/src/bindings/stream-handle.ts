@@ -11,6 +11,7 @@ import { isCallable } from "../builtins.ts";
 import type { Loop } from "../loop.ts";
 import type { Runtime } from "../runtime.ts";
 import { bytesOf, encodeString, encodingNamed } from "./buffer.ts";
+import { AsyncWrap, asResource } from "./async-wrap.ts";
 
 const { epoll: EPOLL, fcntl: F, open: O, socket: SO } = SYSCALL_FLAGS;
 const READ_SIZE = 65536;
@@ -63,7 +64,7 @@ type Phase =
   | { readonly kind: "closed" };
 
 /** A libuv stream over one non-blocking descriptor. Subclasses add the address family's calls. */
-export class StreamHandle {
+export class StreamHandle extends AsyncWrap {
   readonly isStreamBase = true;
   /** Owned by lib/: set before `readStart` and cleared before `readStop` for backpressure. */
   reading = false;
@@ -87,6 +88,7 @@ export class StreamHandle {
   readonly #ready = (events: number): void => this.#onReady(events);
 
   constructor(context: StreamContext) {
+    super();
     this.ctx = context;
   }
 
@@ -194,7 +196,7 @@ export class StreamHandle {
     // libuv never closes descriptors 0 to 2 (uv__stream_close).
     if (this.#fd > 2) uvResult(() => sys.close(this.#fd));
     this.closed();
-    if (isCallable(callback)) loop.post(() => loop.callback(() => callback.call(this)));
+    if (isCallable(callback)) loop.post(() => loop.callback(this, () => callback.call(this)));
   }
 
   ref(): void {
@@ -280,6 +282,8 @@ export class StreamHandle {
   protected closed(): void {}
 
   #adopt(fd: number): this {
+    // ConnectionWrap::OnConnection makes the client outside any callback scope.
+    this.detachFrame();
     this.#fd = fd;
     this.#socket = true;
     this.#phase = { kind: "stream" };
@@ -354,7 +358,7 @@ export class StreamHandle {
   #complete(request: StreamRequest, status: number): void {
     const { loop } = this.ctx;
     loop.post(() =>
-      loop.callback(() => {
+      loop.callback(asResource(request), () => {
         const oncomplete = request.oncomplete;
         if (isCallable(oncomplete)) Reflect.apply(oncomplete, request, [status, this, undefined]);
       })
@@ -374,7 +378,7 @@ export class StreamHandle {
     const { loop } = this.ctx;
     const ok = status === 0;
     loop.post(() =>
-      loop.callback(() => {
+      loop.callback(asResource(request), () => {
         const oncomplete = request.oncomplete;
         if (isCallable(oncomplete)) Reflect.apply(oncomplete, request, [status, this, request, ok, ok]);
       })
@@ -417,11 +421,11 @@ export class StreamHandle {
         if (!(error instanceof SyscallError)) throw error;
         if (error.errno === ERRNO.EAGAIN || error.errno === ERRNO.ECONNABORTED) return;
         const errno = error.errno;
-        loop.callback(() => this.#connection(-errno, undefined));
+        loop.callback(this, () => this.#connection(-errno, undefined));
         return;
       }
       const client = this.peer().#adopt(fd);
-      loop.callback(() => this.#connection(0, client));
+      loop.callback(this, () => this.#connection(0, client));
     }
   }
 
@@ -468,7 +472,7 @@ export class StreamHandle {
 
   #deliver(nread: number, buffer: ArrayBuffer | undefined, offset: number): void {
     const { loop, state } = this.ctx;
-    loop.callback(() => {
+    loop.callback(this, () => {
       state[STREAM_STATE.kReadBytesOrError] = nread;
       state[STREAM_STATE.kArrayBufferOffset] = offset;
       const onread = this.onread;

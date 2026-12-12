@@ -13,6 +13,7 @@ import type { Runtime } from "../runtime.ts";
 import { requireBuiltin } from "../runtime.ts";
 import { codedError } from "./errors.ts";
 import { readText } from "./process.ts";
+import { AsyncWrap, asResource } from "./async-wrap.ts";
 
 const UV = new Map(UV_ERRORS.map(([name, code]) => [name, code]));
 const uv = (name: string): number => UV.get(name) ?? -38;
@@ -211,7 +212,7 @@ export function caresBinding(rt: Runtime, network: NetworkMode = "offline"): Bin
 
   const complete = (request: object, args: readonly unknown[]): void => {
     loop.post(() =>
-      loop.callback(() => {
+      loop.callback(asResource(request), () => {
         const oncomplete: unknown = Reflect.get(request, "oncomplete");
         if (isCallable(oncomplete)) Reflect.apply(oncomplete, request, [...args]);
       })
@@ -252,13 +253,13 @@ export function caresBinding(rt: Runtime, network: NetworkMode = "offline"): Bin
     return network === "bridge" && hostname.includes(".") ? bridged(hostname.replace(/\.$/, "").toLowerCase(), family, hints) : { status: uv("EAI_AGAIN") };
   }
 
-  class GetAddrInfoReqWrap {
+  class GetAddrInfoReqWrap extends AsyncWrap {
     oncomplete: unknown = undefined;
   }
-  class GetNameInfoReqWrap {
+  class GetNameInfoReqWrap extends AsyncWrap {
     oncomplete: unknown = undefined;
   }
-  class QueryReqWrap {
+  class QueryReqWrap extends AsyncWrap {
     oncomplete: unknown = undefined;
   }
 
@@ -335,7 +336,7 @@ export function caresBinding(rt: Runtime, network: NetworkMode = "offline"): Bin
 
     #finish(request: object, args: readonly unknown[]): void {
       this.#pending.delete(request);
-      loop.callback(() => {
+      loop.callback(asResource(request), () => {
         const oncomplete: unknown = Reflect.get(request, "oncomplete");
         if (isCallable(oncomplete)) Reflect.apply(oncomplete, request, [...args]);
       });

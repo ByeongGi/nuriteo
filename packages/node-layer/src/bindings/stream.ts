@@ -11,6 +11,7 @@ import type { Runtime } from "../runtime.ts";
 import { negativeErrno } from "./process.ts";
 import type { StreamRequest } from "./stream-handle.ts";
 import { STREAM_STATE, StreamHandle, streamContext, uvResult } from "./stream-handle.ts";
+import { AsyncWrap } from "./async-wrap.ts";
 
 const { at: AT, fcntl: F, open: O, socket: SO, termios: T } = SYSCALL_FLAGS;
 const PTS = "/dev/pts/";
@@ -24,13 +25,13 @@ function fitsSunPath(name: string): boolean {
 
 export { STREAM_STATE };
 
-class WriteWrap {
+class WriteWrap extends AsyncWrap {
   oncomplete: unknown = undefined;
   handle: unknown = undefined;
   error: unknown = undefined;
 }
 
-class ShutdownWrap {
+class ShutdownWrap extends AsyncWrap {
   oncomplete: unknown = undefined;
   handle: unknown = undefined;
   error: unknown = undefined;
@@ -199,7 +200,7 @@ export function streamBindings(rt: Runtime): { stream_wrap: BindingObject; pipe_
     },
     pipe_wrap: {
       Pipe,
-      PipeConnectWrap: class PipeConnectWrap {},
+      PipeConnectWrap: class PipeConnectWrap extends AsyncWrap {},
       constants: { SOCKET: 0, SERVER: 1, IPC: 2, UV_READABLE: 1, UV_WRITABLE: 2 }
     },
     tty_wrap: { isTTY: (fd: number) => isTerminal(fd), TTY }

@@ -14,6 +14,7 @@ import type { Runtime } from "../runtime.ts";
 import { requireBuiltin } from "../runtime.ts";
 import { bytesOf } from "./buffer.ts";
 import { negativeErrno } from "./process.ts";
+import { AsyncWrap } from "./async-wrap.ts";
 
 const { at: AT, fcntl: F, open: O, poll: POLL, signal: SIG, socket: SOCK, wait: WAIT } = SYSCALL_FLAGS;
 const READ_SIZE = 65536;
@@ -230,7 +231,7 @@ export function childBindings(rt: Runtime): { process_wrap: BindingObject; spawn
   };
 
   /** uv_process_t. */
-  class Process {
+  class Process extends AsyncWrap {
     pid: number | undefined = undefined;
     onexit: unknown = undefined;
     #refed = true;
@@ -272,7 +273,7 @@ export function childBindings(rt: Runtime): { process_wrap: BindingObject; spawn
       this.#updateRef();
       const { code, signal } = exitReport(status);
       const onexit = this.onexit;
-      if (isCallable(onexit)) loop.callback(() => onexit.call(this, code, signalName(signal)));
+      if (isCallable(onexit)) loop.callback(this, () => onexit.call(this, code, signalName(signal)));
     }
 
     close(callback?: unknown): void {
@@ -281,7 +282,7 @@ export function childBindings(rt: Runtime): { process_wrap: BindingObject; spawn
       if (this.pid !== undefined) children.delete(this.pid);
       this.#running = false;
       this.#updateRef();
-      if (isCallable(callback)) loop.post(() => loop.callback(() => callback.call(this)));
+      if (isCallable(callback)) loop.post(() => loop.callback(this, () => callback.call(this)));
     }
 
     ref(): void {

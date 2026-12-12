@@ -18,6 +18,7 @@ import { codedError } from "./errors.ts";
 import { OpenSSL } from "./openssl.ts";
 import { tlsCryptoMembers } from "./tls-wrap.ts";
 import { secretKeyMembers } from "./webcrypto.ts";
+import { resourceFor } from "./async-wrap.ts";
 
 type Encoding = (typeof ENCODINGS)[number];
 
@@ -293,9 +294,10 @@ export function cryptoBinding(rt: Runtime, native: Native): BindingObject {
         fillRandom(this.#target);
         return [undefined, undefined];
       }
+      const resource = resourceFor(this);
       rt.loop.post(() => {
         fillRandom(this.#target);
-        rt.loop.callback(() => {
+        rt.loop.callback(resource, () => {
           const ondone = this.ondone;
           if (typeof ondone === "function") Reflect.apply(ondone, this, [undefined, undefined]);
         });

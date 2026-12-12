@@ -2,6 +2,7 @@
 // [err, result]; kCryptoJobAsync does the work on a later turn of the loop (the layer has no thread
 // pool) and hands [err, result] to the job's `ondone`, as AfterThreadPoolWork does.
 import type { Runtime } from "../runtime.ts";
+import { resourceFor } from "./async-wrap.ts";
 
 export const JOB = { async: 0, sync: 1 } as const;
 
@@ -32,11 +33,13 @@ export function runJob(rt: Runtime, job: JobHost, mode: number, work: () => unkn
       return [error, undefined];
     }
   }
+  // lib/ runs a job as it makes it, so the frame now is the one CryptoJob (an AsyncWrap) records.
+  const resource = resourceFor(job);
   const handle = {};
   rt.loop.ref(handle);
   const finish = (error: unknown, result: unknown): void => {
     rt.loop.unref(handle);
-    rt.loop.callback(() => {
+    rt.loop.callback(resource, () => {
       const ondone = job.ondone;
       if (typeof ondone === "function") Reflect.apply(ondone, job, [error, result]);
     });

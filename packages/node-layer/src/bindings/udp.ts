@@ -11,6 +11,7 @@ import type { BindingObject } from "../registry.ts";
 import type { Runtime } from "../runtime.ts";
 import { requireBuiltin } from "../runtime.ts";
 import { bytesOf } from "./buffer.ts";
+import { AsyncWrap, asResource } from "./async-wrap.ts";
 
 const { epoll: EPOLL, socket: SO } = SYSCALL_FLAGS;
 /** libuv reads at most this many datagrams per readiness report (uv__udp_recvmsg). */
@@ -28,7 +29,7 @@ type Family = "inet" | "inet6";
 type IpAddr = Exclude<SockAddr, { readonly family: "unix" }>;
 
 /** The request Node's dgram creates per send; `oncomplete(status, bytes)` runs only when it asked for a callback. */
-class SendWrap {
+class SendWrap extends AsyncWrap {
   oncomplete: unknown = undefined;
 }
 
@@ -98,7 +99,7 @@ export function udpBinding(rt: Runtime): BindingObject {
   const nameOf = (code: number): string => UV_ERRORS.find(([, value]) => value === code)?.[0] ?? `Unknown system error ${code}`;
 
   /** A uv_udp_t: the socket appears on the first bind, connect, send, or recvStart, as libuv defers it. */
-  class UDP {
+  class UDP extends AsyncWrap {
     onmessage: unknown = undefined;
     #fd = -1;
     #family: Family = "inet";
@@ -287,7 +288,7 @@ export function udpBinding(rt: Runtime): BindingObject {
       for (const send of this.#queue.splice(0)) this.#complete(send, uv("ECANCELED"));
       this.#update();
       if (this.#fd >= 0) status(() => sys.close(this.#fd));
-      if (isCallable(callback)) loop.post(() => loop.callback(() => callback.call(this)));
+      if (isCallable(callback)) loop.post(() => loop.callback(this, () => callback.call(this)));
     }
 
     #nonblocking(): void {
@@ -413,7 +414,7 @@ export function udpBinding(rt: Runtime): BindingObject {
     #complete(send: PendingSend, err: number): void {
       if (!send.wantsCallback) return;
       loop.post(() =>
-        loop.callback(() => {
+        loop.callback(asResource(send.request), () => {
           const oncomplete: unknown = Reflect.get(send.request, "oncomplete");
           if (isCallable(oncomplete)) Reflect.apply(oncomplete, send.request, [err, send.size]);
         })
@@ -437,7 +438,7 @@ export function udpBinding(rt: Runtime): BindingObject {
     }
 
     #deliver(args: unknown[]): void {
-      loop.callback(() => {
+      loop.callback(this, () => {
         const onmessage = this.onmessage;
         if (isCallable(onmessage)) Reflect.apply(onmessage, this, args);
       });

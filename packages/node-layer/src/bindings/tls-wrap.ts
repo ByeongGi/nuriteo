@@ -11,6 +11,8 @@ import { TLS_BRIDGE_ISSUER, TLS_BRIDGE_PREAMBLE } from "../tls-bridge.ts";
 import { codedError } from "./errors.ts";
 import { STREAM_STATE, streamContext } from "./stream-handle.ts";
 import type { StreamHandle, StreamRequest } from "./stream-handle.ts";
+import { runInFrame } from "../async-context.ts";
+import { AsyncWrap } from "./async-wrap.ts";
 
 const NOT_BRIDGED = "ERR_NODE_LAYER_TLS_NOT_BRIDGED";
 const LOOPBACK = /^(127\.|::1$|::ffff:127\.)/;
@@ -25,10 +27,10 @@ export function tlsWrapBinding(rt: Runtime): BindingObject {
     if (fastBuffer === undefined) throw new Error("internal/buffer has no FastBuffer");
     return new fastBuffer(0);
   };
-  const later = (run: () => void): void => loop.post(() => loop.callback(run));
+  const later = (wrap: AsyncWrap, run: () => void): void => loop.post(() => loop.callback(wrap, run));
   const { state } = streamContext(rt);
 
-  class TLSWrap {
+  class TLSWrap extends AsyncWrap {
     onread: unknown = undefined;
     onerror: unknown = undefined;
     onhandshakestart: unknown = undefined;
@@ -46,11 +48,13 @@ export function tlsWrapBinding(rt: Runtime): BindingObject {
     #held: (() => number)[] = [];
 
     constructor(parent: Parent) {
+      super();
       this.#parent = parent;
       // The parent's reads are this stream's reads: the relay already removed the TLS.
       parent.onread = (buffer: unknown) => {
         const onread = this.onread;
-        if (isCallable(onread)) Reflect.apply(onread, this, [buffer]);
+        // The parent's callback scope carries the socket's frame; TLSWrap calls back in its own.
+        if (isCallable(onread)) runInFrame(AsyncWrap.frameOf(this), () => Reflect.apply(onread, this, [buffer]));
       };
     }
 
@@ -99,7 +103,7 @@ export function tlsWrapBinding(rt: Runtime): BindingObject {
       if (isCallable(named)) Reflect.apply(named, this.#parent, [peer]);
       const address = typeof peer["address"] === "string" ? peer["address"] : "";
       if (LOOPBACK.test(address)) {
-        later(() => this.#fail(codedError(Error, NOT_BRIDGED, `TLS to ${address} needs a TLS stack; the node layer bridges TLS only to hosts outside the kernel, through the browser's fetch`)));
+        later(this, () => this.#fail(codedError(Error, NOT_BRIDGED, `TLS to ${address} needs a TLS stack; the node layer bridges TLS only to hosts outside the kernel, through the browser's fetch`)));
         return;
       }
       this.#parent.writeLatin1String({}, `${TLS_BRIDGE_PREAMBLE}${this.#servername ?? ""}\n`);
@@ -107,7 +111,7 @@ export function tlsWrapBinding(rt: Runtime): BindingObject {
       // A real handshake reads from the socket, which keeps the loop alive while the handle is ref'd.
       const holds = this.#parent.hasRef();
       if (holds) loop.ref(this);
-      later(() => {
+      later(this, () => {
         if (holds) loop.unref(this);
         const done = this.onhandshakedone;
         if (isCallable(done)) Reflect.apply(done, this, []);
@@ -130,7 +134,7 @@ export function tlsWrapBinding(rt: Runtime): BindingObject {
       this.#held.push(() => {
         const status = write();
         if (status === 0 && (completesAsync || state[STREAM_STATE.kLastWriteWasAsync] === 1)) return 0;
-        later(() => {
+        later(this, () => {
           const oncomplete = request.oncomplete;
           if (isCallable(oncomplete)) Reflect.apply(oncomplete, request, [status, this, undefined]);
         });

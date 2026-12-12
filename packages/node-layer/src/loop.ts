@@ -2,6 +2,8 @@ import { SyscallError } from "../../protocol/src/kernel-channel/index.ts";
 import { ERRNO, SYSCALL_FLAGS } from "../../protocol/src/syscall-abi.ts";
 import type { EpollEvent } from "../../protocol/src/sys/index.ts";
 
+import { runInFrame } from "./async-context.ts";
+import { AsyncWrap } from "./bindings/async-wrap.ts";
 import type { Host, HostTimer } from "./host.ts";
 import type { Kernel } from "./kernel.ts";
 
@@ -100,14 +102,23 @@ export class Loop {
     return this.#now;
   }
 
-  /** Calls into guest code the way node::MakeCallback does: then the `nextTick` queue if any. */
-  callback(fn: () => unknown): void {
+  /**
+   * Calls into guest code the way node::MakeCallback does: in the async context frame `resource`
+   * was made in (null: the process's own callbacks, whose lib/ code sets its frames itself), then
+   * the `nextTick` queue if any, after the frame is put back.
+   */
+  callback(resource: AsyncWrap | null, fn: () => unknown): void {
+    if (resource === null) this.#call(fn);
+    else runInFrame(AsyncWrap.frameOf(resource), () => this.#call(fn));
+    this.#runTicksIfScheduled();
+  }
+
+  #call(fn: () => unknown): void {
     try {
       fn();
     } catch (error) {
       this.#onUncaught(error);
     }
-    this.#runTicksIfScheduled();
   }
 
   /** Queues a native completion (fs request, stream event) to run as its own callback. */
@@ -251,7 +262,7 @@ export class Loop {
     this.#queue.push(() => {
       this.#immediateQueued = false;
       const processImmediate = this.callbacks.processImmediate;
-      if (processImmediate !== undefined && (this.immediateInfo[IMMEDIATE.count] ?? 0) > 0) this.callback(processImmediate);
+      if (processImmediate !== undefined && (this.immediateInfo[IMMEDIATE.count] ?? 0) > 0) this.callback(null, processImmediate);
     });
     return true;
   }

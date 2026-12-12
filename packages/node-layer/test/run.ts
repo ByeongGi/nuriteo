@@ -1,6 +1,7 @@
 // Needs the kernel wasm (pnpm build:kernel-wasm) and the lib table (pnpm build:node-layer).
 await import("./lib-table.test.ts");
 await import("./await-plans.test.ts");
+await import("./binding-callbacks.test.ts");
 await import("./scenarios.test.ts");
 await import("./pipeline.test.ts");
 await import("./cpus.test.ts");

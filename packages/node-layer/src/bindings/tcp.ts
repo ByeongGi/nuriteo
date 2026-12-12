@@ -7,6 +7,7 @@ import type { BindingObject } from "../registry.ts";
 import type { Runtime } from "../runtime.ts";
 import type { StreamContext, StreamRequest } from "./stream-handle.ts";
 import { StreamHandle, streamContext, uvResult } from "./stream-handle.ts";
+import { AsyncWrap } from "./async-wrap.ts";
 
 const { socket: SO } = SYSCALL_FLAGS;
 
@@ -34,7 +35,7 @@ function describe(addr: SockAddr, out: Record<string, unknown>): void {
   out["port"] = addr.port;
 }
 
-export class TCPConnectWrap {
+export class TCPConnectWrap extends AsyncWrap {
   oncomplete: unknown = undefined;
   address: unknown = undefined;
   port: unknown = undefined;

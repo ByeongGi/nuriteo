@@ -14,6 +14,7 @@ import { requireBuiltin } from "../runtime.ts";
 import { FIRST_READ, READ_CHUNK, readWholeFile } from "../kernel.ts";
 import { bytesOf } from "./buffer.ts";
 import { statWatcherClass } from "./fs-event.ts";
+import { AsyncWrap, asResource, requestWrap } from "./async-wrap.ts";
 
 const { open: O, at: AT, mode: S, dirent: DT, statx: STATX } = SYSCALL_FLAGS;
 const IOV_MAX = SYSCALL_FLAGS.limits.UIO_MAXIOV;
@@ -93,8 +94,10 @@ function settler(rt: Runtime, kUsePromises: symbol): <T>(request: Request, run: 
     }
     if (request === kUsePromises) {
       const settled = Promise.withResolvers<T>();
+      // FSReqPromise: made by this call, in the caller's frame.
+      const resource = requestWrap();
       loop.post(() =>
-        loop.callback(() => {
+        loop.callback(resource, () => {
           if (outcome.ok) settled.resolve(outcome.value);
           else settled.reject(outcome.error);
         })
@@ -103,7 +106,7 @@ function settler(rt: Runtime, kUsePromises: symbol): <T>(request: Request, run: 
     }
     if (typeof request === "object") {
       loop.post(() =>
-        loop.callback(() => {
+        loop.callback(asResource(request), () => {
           const oncomplete = request.oncomplete;
           if (oncomplete === undefined) return;
           if (!outcome.ok) oncomplete.call(request, outcome.error);
@@ -363,11 +366,12 @@ export function fsBinding(rt: Runtime): BindingObject {
   };
   const times = (atime: number, mtime: number) => [timespec(atime), timespec(mtime)] as const;
 
-  class FSReqCallback {
+  class FSReqCallback extends AsyncWrap {
     oncomplete: ((...args: unknown[]) => unknown) | undefined = undefined;
     context: unknown = undefined;
     readonly bigint: boolean;
     constructor(bigint?: boolean) {
+      super();
       this.bigint = bigint === true;
     }
   }

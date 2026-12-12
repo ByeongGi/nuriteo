@@ -1,0 +1,35 @@
+// Every place a binding calls a guest function goes through Loop.callback (or, inside one, through
+// runInFrame), which runs it in the async context frame of the resource it belongs to, as
+// node::MakeCallback does. This fails when a binding gains a call into guest code that is not
+// within a few lines of one of those, unless it is listed below with the reason it needs none.
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+
+const dir = path.resolve(import.meta.dirname, "../src/bindings");
+/** A call of a guest-supplied function: an `on*` handler, a completion, or a close callback. */
+const GUEST_CALL = /Reflect\.apply\((on[a-z]+|oncomplete|ondone|handler|emitMessage|done|callback)\b|\b(on[a-z]+|callback)\.call\(|\bonexit\?\.\(|#callback\?\.call/;
+const SCOPES = /loop\.callback\(|later\(this|runInFrame\(/;
+const WINDOW = 6;
+/** Calls that need no scope of their own, by file and a fragment of the line. */
+const ALLOWED: readonly (readonly [string, string, string])[] = [
+  ["crypto-keys.ts", "Reflect.apply(callback, undefined, [NativeKeyObject])", "runs synchronously while lib/ builds its KeyObject classes"],
+  ["stream-handle.ts", "Reflect.apply(onconnection, this, [status, client])", "#connection runs only inside loop.callback"],
+  ["tls-wrap.ts", "Reflect.apply(onerror, this, [error])", "#fail runs only inside later(this, ...)"],
+  ["zlib.ts", "Reflect.apply(onerror, this, [error.message, error.err, error.code])", "emitError runs inside #afterWork's loop.callback, or synchronously in the guest's own write"]
+];
+
+const unscoped: string[] = [];
+let calls = 0;
+for (const file of fs.readdirSync(dir).filter((name) => name.endsWith(".ts")).sort()) {
+  const lines = fs.readFileSync(path.join(dir, file), "utf8").split("\n");
+  lines.forEach((line, index) => {
+    if (!GUEST_CALL.test(line)) return;
+    calls += 1;
+    if (ALLOWED.some(([name, fragment]) => name === file && line.includes(fragment))) return;
+    if (lines.slice(Math.max(0, index - WINDOW), index + 1).some((near) => SCOPES.test(near))) return;
+    unscoped.push(`${file}:${index + 1}: ${line.trim()}`);
+  });
+}
+assert.deepEqual(unscoped, [], "a binding calls guest code outside Loop.callback; route it through loop.callback(resource, ...)");
+console.log(`binding callbacks test ok: ${calls} guest calls in the bindings, each inside Loop.callback or runInFrame or listed`);

@@ -11,6 +11,7 @@ import type { BindingObject } from "../registry.ts";
 import type { Runtime } from "../runtime.ts";
 import { requireBuiltin } from "../runtime.ts";
 import { decodeBytes, encodeString, encodingNamed } from "./buffer.ts";
+import { AsyncWrap } from "./async-wrap.ts";
 
 type Encoding = ReturnType<typeof encodingNamed>;
 
@@ -110,7 +111,7 @@ export function fsEventBinding(rt: Runtime): BindingObject {
     return isCallable(from) ? Reflect.apply(from, Buffer, [name, "utf8"]) : name;
   };
 
-  class FSEvent {
+  class FSEvent extends AsyncWrap {
     onchange: unknown = undefined;
     #state: FsEventState = { kind: "new" };
     #refed = true;
@@ -124,7 +125,7 @@ export function fsEventBinding(rt: Runtime): BindingObject {
       if (this.#state.kind !== "new") return -EINVAL;
       const nameEncoding = typeof encoding === "string" ? encodingNamed(encoding) : "utf8";
       const listener: Listener = (eventType, filename) =>
-        loop.callback(() => {
+        loop.callback(this, () => {
           const onchange = this.onchange;
           if (isCallable(onchange)) Reflect.apply(onchange, this, [0, eventType, encodeName(filename, nameEncoding)]);
         });
@@ -145,7 +146,7 @@ export function fsEventBinding(rt: Runtime): BindingObject {
       if (state.kind === "active") removeWatch(state.wd, state.listener);
       this.#state = { kind: "closed" };
       this.#updateRef();
-      if (isCallable(callback)) loop.post(() => loop.callback(() => callback.call(this)));
+      if (isCallable(callback)) loop.post(() => loop.callback(this, () => callback.call(this)));
     }
 
     ref(): void {
@@ -215,13 +216,14 @@ function sameStat(a: Statx, b: Statx): boolean {
 export function statWatcherClass(rt: Runtime, deps: StatWatcherDeps): new (bigint: unknown) => object {
   const { loop, host } = rt;
 
-  return class StatWatcher {
+  return class StatWatcher extends AsyncWrap {
     onchange: unknown = undefined;
     readonly #bigint: boolean;
     #poll: Poll | undefined;
     #refed = true;
 
     constructor(bigint: unknown) {
+      super();
       this.#bigint = bigint === true;
     }
 
@@ -240,7 +242,7 @@ export function statWatcherClass(rt: Runtime, deps: StatWatcherDeps): new (bigin
       poll.timer?.cancel();
       this.#poll = undefined;
       this.#updateRef();
-      if (isCallable(callback)) loop.post(() => loop.callback(() => callback.call(this)));
+      if (isCallable(callback)) loop.post(() => loop.callback(this, () => callback.call(this)));
     }
 
     ref(): void {
@@ -296,7 +298,7 @@ export function statWatcherClass(rt: Runtime, deps: StatWatcherDeps): new (bigin
           else values.fill(0, offset, offset + half);
         } else deps.pack(st, values, offset);
       }
-      loop.callback(() => {
+      loop.callback(this, () => {
         const onchange = this.onchange;
         if (isCallable(onchange)) Reflect.apply(onchange, this, [status, values]);
       });

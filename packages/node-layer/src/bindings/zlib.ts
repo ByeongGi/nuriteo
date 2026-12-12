@@ -8,6 +8,7 @@ import type { BindingObject } from "../registry.ts";
 import type { Runtime } from "../runtime.ts";
 import { bytesOf, encodeString } from "./buffer.ts";
 import { codedError } from "./errors.ts";
+import { AsyncWrap } from "./async-wrap.ts";
 
 const constant = (name: string): number => {
   const value = ZLIB_CONSTANTS[name];
@@ -63,7 +64,7 @@ export function zlibBinding(rt: Runtime, native: Native): BindingObject {
     return call(native.copyIn(scratch, bytesOf(dictionary)), dictionary.byteLength);
   };
 
-  class CompressionStream {
+  class CompressionStream extends AsyncWrap {
     onerror: unknown = undefined;
     readonly #owned: Owned;
     #initDone = false;
@@ -75,6 +76,7 @@ export function zlibBinding(rt: Runtime, native: Native): BindingObject {
     #last: LastWrite | undefined;
 
     constructor(mode: number) {
+      super();
       this.#owned = { ctx: wasm.nz_create(mode), input: new NativeBuffer(native), output: new NativeBuffer(native) };
       finalizer.register(this, this.#owned);
     }
@@ -197,7 +199,7 @@ export function zlibBinding(rt: Runtime, native: Native): BindingObject {
 
     /** AfterThreadPoolWork: report an error or hand back the offsets, then a close that waited on the write. */
     #afterWork(): void {
-      rt.loop.callback(() => {
+      rt.loop.callback(this, () => {
         this.#writeInProgress = false;
         try {
           if (!this.#checkError()) return;

@@ -4,6 +4,7 @@ import { NodeCliError, parseNodeCommand } from "../cli.ts";
 import type { BindingObject } from "../registry.ts";
 import type { Runtime } from "../runtime.ts";
 import type { ThreadPayload } from "../threads.ts";
+import { AsyncWrap } from "./async-wrap.ts";
 
 /** node_worker.h's resource limit slots. */
 const LIMITS = { kMaxYoungGenerationSizeMb: 0, kMaxOldGenerationSizeMb: 1, kCodeRangeSizeMb: 2, kStackSizeMb: 3, kTotalResourceLimitCount: 4 } as const;
@@ -42,7 +43,7 @@ export function workerBinding(rt: Runtime): BindingObject {
   };
   if (ports === undefined) return binding;
 
-  class Worker {
+  class Worker extends AsyncWrap {
     readonly messagePort: object;
     readonly threadId: number;
     readonly threadName: string;
@@ -57,6 +58,7 @@ export function workerBinding(rt: Runtime): BindingObject {
     #refed = true;
 
     constructor(_url: unknown, env: unknown, execArgv: unknown, resourceLimits: unknown, _trackUnmanagedFds: unknown, isInternal: unknown, name: unknown) {
+      super();
       this.threadId = Atomics.add(shared.ids, 0, 1) + 1;
       this.threadName = String(name);
       const [near, far] = ports!.channel();
@@ -158,7 +160,7 @@ export function workerBinding(rt: Runtime): BindingObject {
       phase.grace?.cancel();
       this.#phase = { kind: "exited" };
       rt.loop.post(() =>
-        rt.loop.callback(() => {
+        rt.loop.callback(this, () => {
           rt.loop.unref(this);
           this.onexit?.(code, customErr, reason);
         })

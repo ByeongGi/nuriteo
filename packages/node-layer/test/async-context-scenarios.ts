@@ -8,7 +8,7 @@ import type { Scenario } from "./scenarios.ts";
 
 const program = (name: string): Readonly<Record<string, string>> => ({ "main.js": fs.readFileSync(new URL(`./async-context-scenarios/${name}.cjs`, import.meta.url), "utf8") });
 
-export const ASYNC_CONTEXT_SCENARIOS: readonly Scenario[] = ["als-enter-with", "als-api", "als-scheduling", "als-syntax", "als-lib"].map((name) => ({
+export const ASYNC_CONTEXT_SCENARIOS: readonly Scenario[] = ["als-enter-with", "als-api", "als-scheduling", "als-syntax", "als-lib", "als-bindings"].map((name) => ({
   name,
   main: "main.js",
   files: program(name)

@@ -20,6 +20,7 @@ import {
 import type { BindingObject } from "../registry.ts";
 import type { Runtime } from "../runtime.ts";
 import { requireBuiltin } from "../runtime.ts";
+import { AsyncWrap } from "./async-wrap.ts";
 
 const { clock: CLOCK } = SYSCALL_FLAGS;
 const PATH_MAX = 4096;
@@ -312,14 +313,14 @@ export function negativeErrno(call: () => unknown): number {
 
 /** uv_signal_t over the kernel's signals: `onsignal` runs as a loop callback per delivery. */
 export function signalWrapBinding(rt: Runtime): BindingObject {
-  class Signal {
+  class Signal extends AsyncWrap {
     onsignal: unknown = undefined;
     #signal = 0;
     #ref = true;
     #closed = false;
     readonly #listener = (signal: number): void => {
       const onsignal = this.onsignal;
-      if (isCallable(onsignal)) rt.loop.callback(() => onsignal.call(this, signal));
+      if (isCallable(onsignal)) rt.loop.callback(this, () => onsignal.call(this, signal));
     };
 
     start(signal: number): number {
@@ -344,7 +345,7 @@ export function signalWrapBinding(rt: Runtime): BindingObject {
       if (this.#closed) return;
       this.#closed = true;
       this.stop();
-      if (callback !== undefined) rt.loop.post(() => rt.loop.callback(callback));
+      if (callback !== undefined) rt.loop.post(() => rt.loop.callback(this, callback));
     }
 
     ref(): void {
