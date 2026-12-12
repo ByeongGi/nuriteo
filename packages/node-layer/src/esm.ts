@@ -30,12 +30,18 @@ export type NodeEsm = {
 export const DYNAMIC_IMPORT_HOOK = "__vkd_";
 
 /**
+ * What every dynamic import starts with: `import`, then `(` or a comment (whitespace may come
+ * between). A source without it has none, so the lexer neither parses it nor exists for it.
+ */
+const DYNAMIC_IMPORT_START = /import\s*(?:\(|\/[/*])/;
+
+/**
  * Rewrites each `import(` in script source to `__vkd_(`, or returns null when there is none. A
  * worker's native `import()` resolves against the worker's own URL, which is neither Node's
  * semantics nor the guest's filesystem.
  */
 export function rewriteDynamicImports(source: string, name: string): string | null {
-  if (!source.includes("import")) return null;
+  if (!DYNAMIC_IMPORT_START.test(source)) return null;
   const parsed = parseEsm(source, name);
   if ("error" in parsed) return null;
   const starts = parsed.imports.filter((entry) => entry.type === "dynamic" && entry.phase === null).map((entry) => entry.importStart);
