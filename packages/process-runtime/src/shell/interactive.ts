@@ -149,7 +149,7 @@ export class Jobs implements JobControl {
     const statuses = job.pids.map((pid) => job.ends.get(pid) as number);
     const last = statuses.at(-1) ?? 0;
     if (last === 128 + SIG.SIGINT) this.#shell.writeErr("\n");
-    else this.#shell.reportSignal(last);
+    else this.#shell.reportSignal(last > 128 ? last - 128 : undefined);
     if (this.#shell.options.pipefail) return [...statuses].reverse().find((status) => status !== 0) ?? 0;
     return last;
   }

@@ -13,7 +13,7 @@
  */
 import { SyscallError } from "../../../protocol/src/kernel-channel/index.ts";
 import { ERRNO, SYSCALL_FLAGS } from "../../../protocol/src/syscall-abi.ts";
-import type { Sys } from "../../../protocol/src/sys/index.ts";
+import type { Sigaction, Sys } from "../../../protocol/src/sys/index.ts";
 import { waitStatus } from "../../../protocol/src/sys/index.ts";
 import { UTILITIES } from "../coreutils/registry.ts";
 import { SH_PATH } from "../exec.ts";
@@ -31,7 +31,6 @@ import { signalName, signalNumber } from "./signals.ts";
 const { at: AT, fcntl: F, open: O, signal: SIG, seek: SEEK } = SYSCALL_FLAGS;
 const SAVED_FD_MIN = 10;
 const SIGSET_SIZE = 8;
-const SIG_DFL = 0n;
 const SIG_IGN = 1n;
 const ALL_SIGNALS = ((1n << 64n) - 1n) & ~(1n << BigInt(SIG.SIGKILL - 1)) & ~(1n << BigInt(SIG.SIGSTOP - 1));
 const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -127,7 +126,26 @@ export type BuiltinTable = { readonly special: ReadonlyMap<string, Builtin>; rea
 type Saved = { readonly fd: number; readonly copy: number | undefined };
 
 /** Where a subshell keeps what it must give back. */
-type SubshellFrame = { cwd: number | undefined; umask: number | undefined; readonly fds: Saved[] };
+type SubshellFrame = {
+  cwd: number | undefined;
+  umask: number | undefined;
+  readonly fds: Saved[];
+  /** A command substitution: bash dies of a SIGINT that came while it ran, once it ends, even if it went on. */
+  readonly substitution: boolean;
+  /** dash: SIGINT is at its default action here (an enclosing shell traps it), so it ends this subshell at once. */
+  readonly sigintDefault: boolean;
+  /** bash: a SIGINT forgiven inside this substitution still ends the shell that waits for it. */
+  held: boolean;
+  /** An enclosing shell traps SIGINT: the signal ends this subshell and runs that trap. */
+  readonly enclosingTrap: boolean;
+};
+
+/**
+ * How a non-interactive shell takes SIGINT when no trap is set. `defer` is dash in `sh -c` and
+ * scripts: it waits for the foreground child, then dies. `wce` is bash's wait-and-cooperative-exit:
+ * it waits for the child and dies only if the child died of SIGINT too.
+ */
+export type InterruptMode = "defer" | "wce";
 
 /** Utilities cheap and non-blocking enough to run inside the shell's own process (see measurements in the report). */
 export const IN_PROCESS_UTILITIES = new Set([
@@ -203,6 +221,8 @@ export class Shell implements ExpandHost {
   readonly #pending = new Set<number>();
   /** Signals the shell ignored on entry or by `trap ''`: children keep them ignored. */
   readonly #ignored = new Set<number>();
+  /** Signals ignored when the shell started: a non-interactive shell cannot trap or reset them. */
+  readonly #ignoredOnEntry = new Set<number>();
   #tempCounter = 0;
   /** The status the last command substitution left, for a command with no command name. */
   #substStatus: number | undefined;
@@ -214,7 +234,7 @@ export class Shell implements ExpandHost {
   readonly children = new Set<number>();
   /** Set by the interactive ^C handler, and by the SIGINT handler `deferInterrupts` installs. */
   interrupted = false;
-  #defersInterrupts = false;
+  #interruptMode: InterruptMode | undefined;
   /** Job control hooks, installed by the interactive front end. */
   jobs: JobControl | undefined;
 
@@ -290,7 +310,7 @@ export class Shell implements ExpandHost {
     const temp = this.#tempFile();
     let status: number;
     try {
-      status = await this.subshell(() => this.runList(body), [{ from: temp, to: 1 }]);
+      status = await this.subshell(() => this.runList(body), [{ from: temp, to: 1 }], false, true);
       this.sys.lseek(temp, 0, SEEK.SEEK_SET);
       const chunks: Uint8Array[] = [];
       for (let chunk = this.sys.read(temp, 65_536); chunk.byteLength > 0; chunk = this.sys.read(temp, 65_536)) chunks.push(chunk.slice());
@@ -428,6 +448,7 @@ export class Shell implements ExpandHost {
   }
 
   async runPipeline(pipeline: Pipeline): Promise<number> {
+    this.pollSignals();
     if (this.interrupted) throw new Interrupt();
     const run = async (): Promise<number> =>
       pipeline.commands.length === 1 ? this.runCommand(pipeline.commands[0] as Command) : this.#pipeline(pipeline.commands);
@@ -518,6 +539,7 @@ export class Shell implements ExpandHost {
     this.loopDepth += 1;
     try {
       while (await next()) {
+        this.pollSignals();
         if (this.interrupted) throw new Interrupt();
         try {
           status = await this.runList(body);
@@ -834,8 +856,10 @@ export class Shell implements ExpandHost {
       trapFaults: () => undefined
     };
     const sigpipe = this.sys.rt_sigaction(SIG.SIGPIPE, { sa_handler: SIG_IGN, sa_flags: 0n, sa_restorer: 0n, sa_mask: 0n }, SIGSET_SIZE);
-    // A forked child would start with SIGINT at its default action and die of it, then so would the shell.
-    const sigint = this.#defersInterrupts && !this.state.traps.has("INT") ? this.sys.rt_sigaction(SIG.SIGINT, { sa_handler: SIG_DFL, sa_flags: 0n, sa_restorer: 0n, sa_mask: 0n }, SIGSET_SIZE) : undefined;
+    // A forked child would start with SIGINT at its default action and die of it at once, while the
+    // shell went on by its own rule: hold it (dash), wait-and-cooperative-exit (bash), or run its trap.
+    const trapped = (this.state.traps.get("INT") ?? "") !== "" || this.#subshells.at(-1)?.enclosingTrap === true;
+    const sigint = this.#interruptMode !== undefined || trapped ? this.#interruptProgram() : undefined;
     try {
       return (await program(context)) & 0xff;
     } catch (error) {
@@ -846,6 +870,18 @@ export class Shell implements ExpandHost {
       this.sys.rt_sigaction(SIG.SIGPIPE, sigpipe, SIGSET_SIZE);
       if (sigint !== undefined) this.sys.rt_sigaction(SIG.SIGINT, sigint, SIGSET_SIZE);
     }
+  }
+
+  /** Makes SIGINT end an in-process program as it would end a forked one; returns the shell's own action to put back. */
+  #interruptProgram(): Sigaction {
+    const saved = this.sys.rt_sigaction(SIG.SIGINT, null, SIGSET_SIZE);
+    this.context.signals.handle(SIG.SIGINT, () => {
+      const own = (this.state.traps.get("INT") ?? "") !== "";
+      if (own || this.#subshells.at(-1)?.enclosingTrap === true) this.pend(SIG.SIGINT);
+      if (!own) this.interrupted = true;
+      throw new Killed(SIG.SIGINT);
+    });
+    return saved;
   }
 
   /** The signals a child must start with at their default action: all but those this shell keeps ignored. */
@@ -874,18 +910,29 @@ export class Shell implements ExpandHost {
   /** Waits for a foreground job's processes; the status is the last one's (or pipefail's). */
   async waitForeground(pids: readonly number[], text: string): Promise<number> {
     if (this.jobs !== undefined) return this.jobs.foreground(pids, text);
-    const statuses: number[] = [];
-    for (const pid of pids) statuses.push(this.waitPid(pid));
-    this.reportSignal(statuses.at(-1) ?? 0);
-    return this.#pipelineStatus(statuses);
+    const ends = pids.map((pid) => this.waitEnd(pid));
+    this.#cooperate(ends);
+    this.reportSignal(ends.at(-1)?.signal);
+    return this.#pipelineStatus(ends.map((end) => end.status));
   }
 
-  /** dash names the signal that killed a foreground job, except SIGINT and SIGPIPE. */
-  reportSignal(status: number): void {
-    const signal = status - 128;
-    if (signal <= 0 || signal === SIG.SIGINT || signal === SIG.SIGPIPE) return;
-    const text = SIGNAL_TEXT[signal];
+  /** dash names the signal that killed a foreground job, except SIGINT and SIGPIPE; a plain `exit 143` prints nothing. */
+  reportSignal(signal: number | undefined): void {
+    if (signal === undefined || signal === SIG.SIGINT || signal === SIG.SIGPIPE) return;
+    const text = signalText(signal);
     if (text !== undefined) this.writeErr(`${text}\n`);
+  }
+
+  /**
+   * bash's wait-and-cooperative-exit after a foreground job that SIGINT reached: when one of its
+   * processes did not die of SIGINT, bash takes the signal as handled and goes on; when they all
+   * died of it, bash dies too (at its next step). dash dies either way.
+   */
+  #cooperate(ends: readonly ProcessEnd[]): void {
+    if (!this.interrupted || this.#interruptMode !== "wce" || !ends.some((end) => end.signal !== SIG.SIGINT)) return;
+    this.interrupted = false;
+    const substitution = this.#subshells.findLast((frame) => frame.substitution);
+    if (substitution !== undefined) substitution.held = true;
   }
 
   #pipelineStatus(statuses: readonly number[]): number {
@@ -895,16 +942,27 @@ export class Shell implements ExpandHost {
 
   /** `wait4(pid)` until it exits, through signal interruptions; 128+N for a signal death. */
   waitPid(pid: number): number {
+    return this.waitEnd(pid).status;
+  }
+
+  /**
+   * `wait4(pid)` until it exits, through signal interruptions. Inside a dash subshell whose SIGINT
+   * is at its default action, SIGINT ends the wait (and the subshell) at once, the child still running.
+   */
+  waitEnd(pid: number): ProcessEnd {
     for (;;) {
       try {
         const { wstatus } = this.sys.wait4(pid, 0);
-        if (wstatus === null) return 127;
+        if (wstatus === null) return { status: 127, signal: undefined };
         const status = waitStatus(wstatus);
-        if (status.kind === "exited") return status.code;
-        if (status.kind === "signaled") return 128 + status.signal;
+        if (status.kind === "exited") return { status: status.code, signal: undefined };
+        if (status.kind === "signaled") return { status: 128 + status.signal, signal: status.signal };
       } catch (error) {
-        if (error instanceof SyscallError && error.errno === ERRNO.EINTR) continue;
-        if (error instanceof SyscallError && error.errno === ERRNO.ECHILD) return 127;
+        if (error instanceof SyscallError && error.errno === ERRNO.EINTR) {
+          if (this.interrupted && this.#subshells.at(-1)?.sigintDefault === true && !this.state.traps.has("INT")) throw new Interrupt();
+          continue;
+        }
+        if (error instanceof SyscallError && error.errno === ERRNO.ECHILD) return { status: 127, signal: undefined };
         throw error;
       }
     }
@@ -929,6 +987,7 @@ export class Shell implements ExpandHost {
     const pids: (number | undefined)[] = [];
     let pgroup = 0;
     let localStatus = 0;
+    let localSignal: number | undefined;
     try {
       for (let index = 0; index < commands.length; index += 1) {
         if (index === local) {
@@ -949,7 +1008,14 @@ export class Shell implements ExpandHost {
           if (index !== local - 1) this.#closeQuietly(read);
           if (index !== local) this.#closeQuietly(write);
         }
-        localStatus = await this.subshell(() => this.runCommand(commands[local] as Command), moves, true);
+        try {
+          localStatus = await this.subshell(() => this.runCommand(commands[local] as Command), moves, true);
+        } catch (error) {
+          // The stage died of SIGINT: as a forked stage would, it ends with the signal while the shell waits for the others.
+          if (!(error instanceof Interrupt)) throw error;
+          localSignal = SIG.SIGINT;
+          localStatus = 128 + SIG.SIGINT;
+        }
       }
     } finally {
       for (const [read, write] of pipes) {
@@ -959,9 +1025,9 @@ export class Shell implements ExpandHost {
     }
     const spawned = pids.filter((pid): pid is number => pid !== undefined);
     if (this.jobs !== undefined) return this.jobs.foreground(spawned, commands.map(describe).join(" | "));
-    const statuses: number[] = [];
-    for (const pid of pids) statuses.push(pid === undefined ? localStatus : this.waitPid(pid));
-    return this.#pipelineStatus(statuses);
+    const ends = pids.map((pid) => (pid === undefined ? { status: localStatus, signal: localSignal } : this.waitEnd(pid)));
+    this.#cooperate(ends);
+    return this.#pipelineStatus(ends.map((end) => end.status));
   }
 
   /** Expands and spawns one external stage of a pipeline without waiting for it. */
@@ -1006,7 +1072,7 @@ export class Shell implements ExpandHost {
 
   /** Starts a child `sh` running `list` with a copy of this shell's state; returns its pid. */
   spawnShell(list: List, pgroup = 0, extra: { async?: boolean } = {}): number | undefined {
-    const payload = JSON.stringify(serializeState(this, list));
+    const payload = JSON.stringify(serializeState(this, list, extra.async === true));
     const [read, write] = this.sys.pipe2(O.O_CLOEXEC);
     let pid: number | string;
     const target = this.sys.fcntl(read, F.F_DUPFD_CLOEXEC, 64);
@@ -1094,13 +1160,17 @@ export class Shell implements ExpandHost {
    * descriptors, `exit` and signal deaths contained. `pipelineStage` makes a broken pipe end it
    * with 141 rather than the whole shell.
    */
-  async subshell<T extends number>(body: () => Promise<T>, moves: readonly { from: number; to: number }[] = [], pipelineStage = false): Promise<number> {
+  async subshell<T extends number>(body: () => Promise<T>, moves: readonly { from: number; to: number }[] = [], pipelineStage = false, substitution = false): Promise<number> {
     const saved = this.state;
+    const parentTraps = (saved.traps.get("INT") ?? "") !== "";
     const savedStatus = this.status;
     const savedLoop = this.loopDepth;
     const savedFunc = this.funcDepth;
     this.state = cloneState(saved, true);
-    const frame: SubshellFrame = { cwd: undefined, umask: undefined, fds: [] };
+    // dash resets a trapped SIGINT to its default action in a subshell; bash's subshell waits for its child as bash does.
+    const sigintDefault = this.jobs === undefined && !this.bash && (parentTraps || this.#subshells.at(-1)?.sigintDefault === true);
+    const enclosingTrap = parentTraps || this.#subshells.at(-1)?.enclosingTrap === true;
+    const frame: SubshellFrame = { cwd: undefined, umask: undefined, fds: [], substitution, sigintDefault, held: false, enclosingTrap };
     this.#subshells.push(frame);
     const sigpipe = pipelineStage ? this.sys.rt_sigaction(SIG.SIGPIPE, { sa_handler: SIG_IGN, sa_flags: 0n, sa_restorer: 0n, sa_mask: 0n }, SIGSET_SIZE) : undefined;
     let status: number;
@@ -1109,8 +1179,13 @@ export class Shell implements ExpandHost {
       try {
         status = await body();
       } catch (signal) {
-        status = this.#subshellEnd(signal);
+        // The subshell died of SIGINT; the enclosing shell's trap runs for it once it is back.
+        if (signal instanceof Interrupt && parentTraps && this.jobs === undefined) {
+          this.interrupted = false;
+          status = 128 + SIG.SIGINT;
+        } else status = this.#subshellEnd(signal);
       }
+      if (frame.held && !parentTraps) this.interrupted = true;
       const exitTrap = this.state.traps.get("EXIT");
       if (exitTrap !== undefined && exitTrap !== "") {
         this.state.traps.delete("EXIT");
@@ -1357,14 +1432,21 @@ export class Shell implements ExpandHost {
   async runTraps(): Promise<void> {
     if (this.#pending.size === 0) return;
     const pending = [...this.#pending];
-    this.#pending.clear();
     for (const signal of pending) {
       const action = this.state.traps.get(signalName(signal) ?? "");
+      // A subshell's traps were reset: the signal is for the shell around it, once the subshell ends.
+      if ((action === undefined || action === "") && this.#subshells.length > 0) continue;
+      this.#pending.delete(signal);
       if (action === undefined || action === "") continue;
       const status = this.status;
       await this.runSource(action);
       this.status = status;
     }
+  }
+
+  /** The first signal whose trap waits to run, for `wait`'s 128+N. */
+  get pendingTrap(): number | undefined {
+    return this.#pending.values().next().value;
   }
 
   get hasPendingTraps(): boolean {
@@ -1379,10 +1461,16 @@ export class Shell implements ExpandHost {
       return;
     }
     const signal = signalNumber(name) as number;
+    // POSIX: a signal ignored on entry to a non-interactive shell cannot be trapped or reset. dash
+    // records the trap and lists it; bash keeps listing it as ignored.
+    if (this.#ignoredOnEntry.has(signal) && !this.state.options.interactive) {
+      if (!this.bash && action !== undefined) this.state.traps.set(name, action);
+      return;
+    }
     if (action === undefined) {
       this.state.traps.delete(name);
       this.#ignored.delete(signal);
-      if (signal === SIG.SIGINT && this.#defersInterrupts) this.#catchInterrupt();
+      if (signal === SIG.SIGINT && this.#interruptMode !== undefined) this.#catchInterrupt();
       else this.jobs?.resetSignal(signal) ?? this.context.signals.reset(signal);
     } else if (action === "") {
       this.state.traps.set(name, "");
@@ -1391,12 +1479,32 @@ export class Shell implements ExpandHost {
     } else {
       this.state.traps.set(name, action);
       this.#ignored.delete(signal);
-      this.context.signals.handle(signal, (taken) => this.pend(taken));
+      this.context.signals.handle(signal, (taken) => {
+        this.pend(taken);
+        // In a subshell whose traps were reset, SIGINT ends the subshell (dash) or follows bash's wait rule.
+        if (taken === SIG.SIGINT && this.#subshells.length > 0 && !this.state.traps.has("INT") && this.jobs === undefined) this.interrupted = true;
+      });
     }
   }
 
-  markIgnored(signal: number): void {
+  /** `entry`: ignored when the shell started, so it stays ignored whatever `trap` says. */
+  markIgnored(signal: number, entry = false): void {
     this.#ignored.add(signal);
+    if (entry) this.#ignoredOnEntry.add(signal);
+  }
+
+  /** Signals ignored on entry, for a child shell to keep. */
+  get ignoredOnEntry(): readonly number[] {
+    return [...this.#ignoredOnEntry];
+  }
+
+  get interruptMode(): InterruptMode | undefined {
+    return this.#interruptMode;
+  }
+
+  /** Runs the handlers of signals that came while the shell ran builtins only, which make no syscall that would. */
+  pollSignals(): void {
+    if (this.context.signals.pending) this.context.signals.deliver();
   }
 
   /**
@@ -1404,9 +1512,9 @@ export class Shell implements ExpandHost {
    * finishes first, and the shell dies of the signal at its next step (`Interrupt`, which `finish`
    * turns into the death). A shell that started with SIGINT ignored keeps ignoring it.
    */
-  deferInterrupts(): void {
+  deferInterrupts(mode: InterruptMode = this.bash ? "wce" : "defer"): void {
     if (this.#ignored.has(SIG.SIGINT)) return;
-    this.#defersInterrupts = true;
+    this.#interruptMode = mode;
     this.#catchInterrupt();
   }
 
@@ -1449,6 +1557,14 @@ export interface JobControl {
 }
 
 class RedirectError extends Error {}
+
+/** How a waited-for process ended: its `$?`, and the signal that killed it, if one did. */
+export type ProcessEnd = { readonly status: number; readonly signal: number | undefined };
+
+/** glibc's `strsignal` text for `signal`, as shells print a job's death. */
+export function signalText(signal: number): string | undefined {
+  return SIGNAL_TEXT[signal];
+}
 
 /** Loaded on the first `test`, then reused: a fresh `import()` per call costs a module resolution. */
 let testEngine: Promise<typeof import("../coreutils/lib/test.ts")> | undefined;
@@ -1577,11 +1693,19 @@ export type Serialized = {
   readonly positional: readonly string[];
   readonly options: Record<OptionName, boolean>;
   readonly ignored: readonly string[];
+  readonly ignoredOnEntry: readonly number[];
+  /** The SIGINT rule the child shell keeps, if it is not at its default action. */
+  readonly interrupts: InterruptMode | undefined;
+  /** An async list without job control: the child shell ignores SIGINT and SIGQUIT. */
+  readonly async: boolean;
   readonly run: List;
 };
 
-export function serializeState(shell: Shell, run: List): Serialized {
+export function serializeState(shell: Shell, run: List, async = false): Serialized {
   const { state } = shell;
+  const trapped = (state.traps.get("INT") ?? "") !== "";
+  // dash's child keeps catching SIGINT unless this shell traps it (then it is at its default action); bash's always waits as bash does.
+  const interrupts = shell.bash ? (shell.interruptMode !== undefined || shell.jobs !== undefined ? "wce" : undefined) : trapped ? undefined : shell.interruptMode;
   return {
     bash: shell.bash,
     arg0: shell.arg0,
@@ -1596,6 +1720,9 @@ export function serializeState(shell: Shell, run: List): Serialized {
     positional: state.positional,
     options: { ...state.options, interactive: false, monitor: false },
     ignored: [...state.traps].filter(([, action]) => action === "").map(([name]) => name),
+    ignoredOnEntry: shell.ignoredOnEntry,
+    interrupts,
+    async: async && !state.options.monitor,
     run
   };
 }

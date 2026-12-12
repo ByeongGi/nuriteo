@@ -12,7 +12,7 @@ import { applyOptions, builtinTable } from "./builtins.ts";
 import { Incomplete, Parser, ShellSyntaxError } from "./parser.ts";
 import { ExitSignal, Interrupt, OPTION_NAMES, Shell, ShellFatal } from "./shell.ts";
 import type { OptionName, Serialized, ShellState, Variable } from "./shell.ts";
-import { signalNumber } from "./signals.ts";
+import { signalName, signalNumber } from "./signals.ts";
 
 const { at: AT, signal: SIG } = SYSCALL_FLAGS;
 const decoder = new TextDecoder();
@@ -54,7 +54,10 @@ function defaults(shell: Shell): void {
 function noteIgnored(shell: Shell): void {
   for (const signal of [SIG.SIGHUP, SIG.SIGINT, SIG.SIGQUIT, SIG.SIGTERM]) {
     const action = shell.sys.rt_sigaction(signal, null, 8);
-    if (action.sa_handler === SIG_IGN) shell.markIgnored(signal);
+    if (action.sa_handler !== SIG_IGN) continue;
+    shell.markIgnored(signal, true);
+    // bash lists a signal it inherited ignored as trapped with ''.
+    if (shell.bash) shell.state.traps.set(signalName(signal) as string, "");
   }
 }
 
@@ -143,6 +146,16 @@ async function childShell(context: ProgramContext, programs: () => Programs, fd:
     const signal = signalNumber(name);
     if (signal !== undefined && signal > 0) shell.markIgnored(signal);
   }
+  for (const signal of payload.ignoredOnEntry) shell.markIgnored(signal, true);
+  if (payload.async) {
+    // An async list without job control ignores SIGINT and SIGQUIT. dash's children inherit that;
+    // bash puts them back to their default action for the commands the list runs.
+    for (const signal of [SIG.SIGINT, SIG.SIGQUIT]) {
+      context.signals.ignore(signal);
+      if (!payload.bash) shell.markIgnored(signal);
+    }
+  }
+  if (payload.interrupts !== undefined && !payload.async) shell.deferInterrupts(payload.interrupts);
   return finish(shell, () => shell.runList(payload.run));
 }
 
@@ -228,7 +241,10 @@ export function shProgram(programs: () => Programs, bash: boolean): Program {
       const { interactive } = await import("./interactive.ts");
       return interactive(shell, invocation.source);
     }
-    if (invocation.kind !== "stdin") shell.deferInterrupts();
+    // dash catches SIGINT in `sh -c` and scripts but not when it reads commands from stdin; bash
+    // waits for its child in every non-interactive shell, and ignores SIGQUIT itself (not for its children).
+    if (bash || invocation.kind !== "stdin") shell.deferInterrupts();
+    if (bash && !shell.ignoredOnEntry.includes(SIG.SIGQUIT)) context.signals.ignore(SIG.SIGQUIT);
     return finish(shell, () => runTopLevel(shell, invocation.source ?? readAllFd(context, 0)));
   };
 }

@@ -201,7 +201,8 @@ const times: Builtin = (shell) => {
 
 const trap: Builtin = (shell, args) => {
   if (args.length === 0) {
-    const lines = [...shell.state.traps].map(([name, action]) => `trap -- ${shellQuote(action)} ${name}\n`);
+    // bash names signals with their SIG prefix: `trap -- 'echo T' SIGINT`.
+    const lines = [...shell.state.traps].map(([name, action]) => `trap -- ${shellQuote(action)} ${shell.bash && name !== "EXIT" ? `SIG${name}` : name}\n`);
     shell.write(1, lines.join(""));
     return 0;
   }
@@ -861,7 +862,9 @@ const wait: Builtin = (shell, args) => {
         if (!(error instanceof SyscallError)) throw error;
         if (error.errno === ERRNO.EINTR) {
           if (shell.interrupted) throw new Interrupt();
-          if (shell.hasPendingTraps) return 129;
+          // A trapped signal ends `wait` with 128 plus its number; the trap runs next.
+          const trapped = shell.pendingTrap;
+          if (trapped !== undefined) return 128 + trapped;
           continue;
         }
         shell.children.delete(pid);
