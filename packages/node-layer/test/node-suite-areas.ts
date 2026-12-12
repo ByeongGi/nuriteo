@@ -18,6 +18,7 @@ export const AREAS = [
   { area: "worker", pattern: /^test-(worker|broadcastchannel|message-?(channel|port))/, cap: 120 },
   { area: "net", pattern: /^test-net-/, cap: 80 },
   { area: "http", pattern: /^test-http-/, cap: 100 },
+  { area: "http2", pattern: /^test-http2-/, cap: 300 },
   { area: "dgram", pattern: /^test-dgram-/, cap: 40 },
   { area: "dns", pattern: /^test-dns/, cap: 20 },
   { area: "async_local_storage", pattern: /^test-(async-local-storage|internal-async-context-frame)/, cap: 20 },
@@ -31,13 +32,17 @@ const mod = (names: string): RegExp => new RegExp(`require\\(['"](node:)?(${name
 
 /**
  * Source features the layer does not provide yet; a test matching one is skipped before it runs.
- * A rule naming `except` does not apply to tests of those areas, which exercise the part that exists.
+ * A rule naming `except` does not apply to tests of those areas, which exercise the part that exists;
+ * one naming `only` applies to those areas alone.
  */
-const PREFILTER: readonly { readonly reason: string; readonly pattern: RegExp; readonly except?: readonly Area[] }[] = [
+const PREFILTER: readonly { readonly reason: string; readonly pattern: RegExp; readonly except?: readonly Area[]; readonly only?: readonly Area[] }[] = [
   { reason: "needs CLI flags or env (// Flags: / // Env: header)", pattern: /^\/\/ (Flags|Env):/m },
-  { reason: "needs TLS, HTTPS, or HTTP/2", pattern: /require\(['"](node:)?(https|http2|tls)['"]\)|common\/(http2|tls)/ },
-  { reason: "needs sockets/net/http/dns", pattern: /require\(['"](node:)?(net|http|dgram|dns)['"]\)|common\/(net|dns|udp)/, except: ["net", "http", "dgram", "dns", "async_local_storage", "async_hooks"] },
-  { reason: "needs crypto", pattern: /require\(['"](node:)?crypto['"]\)|common\/crypto|\bcrypto\.\w|globalThis\.crypto|webcrypto/, except: ["crypto", "zlib", "webcrypto"] },
+  { reason: "needs TLS or HTTPS", pattern: /require\(['"](node:)?(https|tls)['"]\)|common\/tls/ },
+  // TLS between two guest endpoints needs a TLS stack in tls_wrap; the layer's tls_wrap only bridges a client to the browser.
+  { reason: "needs TLS (a secure HTTP/2 server or client)", pattern: /createSecureServer|secureConnect|fixtures\.readKey\(/, only: ["http2"] },
+  { reason: "needs HTTP/2", pattern: /require\(['"](node:)?http2['"]\)|common\/http2/, except: ["http2"] },
+  { reason: "needs sockets/net/http/dns", pattern: /require\(['"](node:)?(net|http|dgram|dns)['"]\)|common\/(net|dns|udp)/, except: ["net", "http", "http2", "dgram", "dns", "async_local_storage", "async_hooks"] },
+  { reason: "needs crypto", pattern: /require\(['"](node:)?crypto['"]\)|common\/crypto|\bcrypto\.\w|globalThis\.crypto|webcrypto/, except: ["crypto", "zlib", "webcrypto", "http2"] },
   { reason: "needs worker_threads", pattern: /new Worker\(/, except: ["worker"] },
   { reason: "needs internals", pattern: /require\(['"]internal\/|internalBinding\(/ },
   { reason: "needs ESM", pattern: /\bimport\(|\.mjs['"`]/ },
@@ -51,7 +56,9 @@ const PREFILTER: readonly { readonly reason: string; readonly pattern: RegExp; r
 ];
 
 export function prefilter(source: string, area: Area | undefined): string | undefined {
-  return PREFILTER.find((rule) => !(area !== undefined && rule.except?.includes(area)) && rule.pattern.test(source))?.reason;
+  return PREFILTER.find(
+    (rule) => !(area !== undefined && rule.except?.includes(area)) && (rule.only === undefined || (area !== undefined && rule.only.includes(area))) && rule.pattern.test(source)
+  )?.reason;
 }
 
 /** `name` is a test's path under test/: `parallel/` is left off; another directory (`async-hooks/`) stays. */
