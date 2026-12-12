@@ -64,6 +64,103 @@ The default is `false`. Missing acknowledgement, non-HTTPS application URLs, inv
 
 An example reverse-proxy shape is provided in `Caddyfile.preview.example`. Replace both example domains and mount a certificate covering the application host and wildcard Preview host. Automated wildcard certificate issuance requires a DNS provider integration and remains operator-owned.
 
+## Virtual kernel runtime origin
+
+With `NURITEO_VIRTUAL_KERNEL=1`, the Studio runs guest code (npm packages, dev servers, build tools) in an invisible iframe on a per-project runtime origin, `k-<label>.${NURITEO_RUNTIME_BASE_DOMAIN}`, and shows guest pages on the signed Preview origins `r-<id>-p<port>.${NURITEO_PREVIEW_BASE_DOMAIN}`. Web signs each runtime label with a key used for nothing else, so a page cannot name the runtime origin of another user or project. The flag is off by default. With the flag off, none of this section applies and nothing below changes Web's behavior.
+
+### Why the runtime domain must be a separate registrable domain
+
+A browser groups origins into sites by registrable domain (the public suffix plus one label, for example `example-run.net`). Origins on one site send each other `SameSite=Lax` and `SameSite=Strict` cookies, count as same-site in `Sec-Fetch-Site` checks, can set cookies with `Domain=` on their shared parent domain, and may share a renderer process, where a timing side channel can read memory across origins. If the runtime domain were `runtime.example.com` beside an application at `studio.example.com`, guest code that escaped the Node layer would run same-site with the application. It could send credentialed same-site requests to the application, toss cookies such as the theme or Preview client cookie onto `example.com` for the application to read, and share a process with the application's pages. The session and CSRF cookies keep their `__Host-` prefix, which blocks a `Domain=` overwrite, but the other same-site privileges remain. On a separate registrable domain (for example the application on `example.com` and the runtime on `example-run.net`), the runtime frame is cross-site. It gets no application cookies, its storage is partitioned under the application's site, and Chrome's site isolation puts it in another process. Preview origins with the flag on serve guest pages, so the same rule applies to `NURITEO_PREVIEW_BASE_DOMAIN`.
+
+### What Web enforces
+
+When the flag is on and the application URL is not a loopback URL, the Web process logs the problem and exits with status 1 at startup if any of these is true:
+
+- `NURITEO_RUNTIME_BASE_DOMAIN` is unset, is not a DNS name with at least two labels, or `NURITEO_EXTERNAL_URL` is not an `https` origin.
+- The runtime domain equals the application host, contains it, sits under it, or shares its last two DNS labels. The last rule is a stand-in for the registrable domain that needs no Public Suffix List. It never accepts two names on one registrable domain, but it also refuses separate sites under a multi-label suffix (for example `studio.example.co.uk` with `run.other.co.uk`). Choose a runtime domain whose last two labels differ from the application's.
+- `NURITEO_PREVIEW_BASE_DOMAIN` fails the same site check against the application host, or equals, contains, or sits under the runtime domain.
+- `NURITEO_RUNTIME_WILDCARD_READY` is not `true`.
+- `NURITEO_RUNTIME_SIGNING_KEY_FILE` is unset, unreadable, not a 43-character unpadded base64url key, or holds the same key as `NURITEO_PREVIEW_SIGNING_KEY_FILE`. Web never falls back to the Preview key.
+
+If the configuration changes after startup, the Studio shows an error instead of a terminal, and runtime hosts and kernel previews answer `503`. Local development with a loopback application URL and a `.localhost` runtime domain (for example `runtime.localhost`) needs no wildcard acknowledgement, and it may leave the runtime key unset, in which case Web uses the Preview key with a separate purpose string. A loopback application without `NURITEO_RUNTIME_BASE_DOMAIN` runs without a kernel, as before.
+
+The check sees only the host in `NURITEO_EXTERNAL_URL`. It cannot detect these cases, so avoid them yourself:
+
+- The application is also served under another name (an alias domain) that shares a site with the runtime domain.
+- Another service runs on the runtime domain's registrable domain and sets cookies for the whole domain, or the runtime domain is used for anything else.
+
+Use the runtime registrable domain only for Nuriteo runtime and Preview hosts.
+
+### Operator steps
+
+1. Register a domain that is separate from the application's registrable domain. This guide uses `example-run.net`, with runtime hosts under `run.example-run.net` and Preview hosts under `preview.example-run.net`. Two separate registrable domains also work. The runtime and Preview base domains must not be equal or nested.
+2. Create wildcard DNS records that point to the reverse proxy:
+
+   ```text
+   *.run.example-run.net.      300 IN A     203.0.113.10
+   *.run.example-run.net.      300 IN AAAA  2001:db8::10
+   *.preview.example-run.net.  300 IN A     203.0.113.10
+   *.preview.example-run.net.  300 IN AAAA  2001:db8::10
+   ```
+
+   A `CNAME` to the proxy's name works as well.
+3. Obtain wildcard certificates for `*.run.example-run.net` and `*.preview.example-run.net`. ACME issues wildcard certificates only through the DNS-01 challenge, so the ACME client needs an API token for the DNS provider of `example-run.net`. A wildcard covers one label only, so `*.example-run.net` does not cover `k-<label>.run.example-run.net`.
+4. Route the hosts to Web and preserve the `Host` header. Do not strip or rewrite `Content-Security-Policy`, `Cross-Origin-Embedder-Policy`, `Cross-Origin-Opener-Policy`, or `Cross-Origin-Resource-Policy`. For Caddy:
+
+   ```caddyfile
+   https://studio.example.com, https://*.run.example-run.net, https://*.preview.example-run.net {
+   	tls /run/tls/fullchain.pem /run/tls/private-key.pem
+   	reverse_proxy web:3000 {
+   		header_up Host {host}
+   	}
+   }
+   ```
+
+   For nginx, use `server_name *.run.example-run.net;` with `proxy_set_header Host $host;`. For a Kubernetes Ingress, add rules for the host `*.run.example-run.net` and a TLS entry for the wildcard secret.
+5. Generate the runtime signing key. Use a new key, not the Preview key:
+
+   ```sh
+   umask 077
+   node -e 'process.stdout.write(require("node:crypto").randomBytes(32).toString("base64url"))' > runtime-signing-key
+   # or: openssl rand 32 | basenc --base64url | tr -d '=\n' > runtime-signing-key
+   ```
+
+   The file must contain 43 characters. Mount it into Web only. Core does not need it.
+6. Build the Web image with `NURITEO_VIRTUAL_KERNEL=1`, because the build writes the kernel's files to `public/kernel-runtime/`. Then set these variables for Web, for example in a `compose.override.yaml` that adds the environment and a `runtime_signing_key` secret to the `web` service:
+
+   ```sh
+   NURITEO_VIRTUAL_KERNEL=1
+   NURITEO_EXTERNAL_URL=https://studio.example.com
+   NURITEO_RUNTIME_BASE_DOMAIN=run.example-run.net
+   NURITEO_RUNTIME_WILDCARD_READY=true          # only after step 7 passes
+   NURITEO_RUNTIME_SIGNING_KEY_FILE=/run/secrets/runtime_signing_key
+   NURITEO_PREVIEW_BASE_DOMAIN=preview.example-run.net
+   NURITEO_PREVIEW_WILDCARD_READY=true
+   ```
+
+   The bundled `compose.yaml`, the Helm chart, and `web.Dockerfile` do not set these values yet.
+7. Verify the deployment:
+
+   | Check | Command | Expected result |
+   |---|---|---|
+   | Web started | `docker compose ps web` and `docker compose logs web` | Web is running. A misconfiguration makes Web exit with status 1 after it logs `NURITEO_VIRTUAL_KERNEL=1 is misconfigured: <problem>` |
+   | Wildcard DNS | `dig +short k-test.run.example-run.net` | The proxy's address |
+   | Wildcard TLS | `openssl s_client -connect k-test.run.example-run.net:443 -servername k-test.run.example-run.net </dev/null \| openssl x509 -noout -ext subjectAltName` | `DNS:*.run.example-run.net` |
+   | Unsigned label refused | `curl -sI https://k-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.run.example-run.net/kernel-runtime/frame.html` | `404` with `cache-control: no-store` |
+   | Signed runtime origin | Open a project's Studio, then find the iframe `src` in the browser's developer tools and request it with `curl -sI` | `200` with `content-security-policy` containing `frame-ancestors https://studio.example.com`, `cross-origin-embedder-policy: require-corp`, and `cross-origin-resource-policy: cross-origin` |
+   | No application on runtime hosts | `curl -sI https://k-test.run.example-run.net/` | `404`, not the sign-in page |
+   | No kernel files on the application | `curl -sI https://studio.example.com/kernel-runtime/manifest.json` | `404` |
+   | Cross-site frame | In the Studio, open the browser's developer tools and inspect the request for the runtime iframe's `frame.html` | `Sec-Fetch-Site: cross-site` and no `Cookie` header |
+   | Terminal works | Open a terminal in the Studio and run `echo kernel-ok` | `kernel-ok`, not a message that the deployment has no kernel |
+
+### Rotating the runtime signing key
+
+There is no previous-key ring. The runtime label is derived from the key, so a new key gives every user and project a new runtime origin. Open Studio tabs must reload. Files that exist only in the kernel's browser storage on the old origin (for example `node_modules`, `.git`, and files the workspace cannot store) stay with the old origin and are not visible on the new one. Workspace files sync again from the server. Rotate the key only when you suspect it has leaked.
+
+### Optional: Public Suffix List
+
+All projects share one runtime registrable domain, so two projects' runtime origins are same-site with each other. Their storage is separate, but Chrome may put them in one renderer process, where a timing side channel could read across them. If you add the runtime base domain (for example `run.example-run.net`) to the private section of the [Public Suffix List](https://publicsuffix.org/), each `k-<label>.run.example-run.net` becomes a site of its own. The cost: inclusion takes weeks and reaches users only as browsers update their list, removal is slow, and the domain must then carry only these per-project hosts. Cookies set for the whole runtime domain are refused. Nuriteo does not use such cookies. This choice belongs to the operator. Nuriteo does not require it.
+
 ## Startup lifecycle
 
 `compose up` enforces this order:
