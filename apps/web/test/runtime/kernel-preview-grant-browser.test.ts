@@ -12,8 +12,9 @@ import { buildFixture, followTerminal, kernelScreen, openTerminal, profileContex
 
 const REACT_FIXTURE = process.env["VK_VITE_REACT"] ?? "/private/tmp/claude-501/s/683499648818/scratchpad/vk-node-wasi/vite-react";
 if (!fs.existsSync(path.join(REACT_FIXTURE, "node_modules/@rolldown/binding-wasm32-wasi/package.json"))) {
-  console.log(`kernel preview grant browser test skipped: no React fixture with node_modules under ${REACT_FIXTURE}`);
-  process.exit(0);
+  // A test that cannot find its inputs fails; a skip that exits 0 reads as a pass.
+  console.error(`kernel preview grant browser test cannot run: no React fixture with node_modules under ${REACT_FIXTURE} (set VK_VITE_REACT)`);
+  process.exit(1);
 }
 const { PORT, PROJECT, REACT, startDevServer, writeSources } = await import("./kernel-preview-harness.ts");
 const NEIGHBOUR = 4100;

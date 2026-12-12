@@ -65,10 +65,10 @@ const ROLLDOWN_PROBE = [
 
 const hasPools = fs.existsSync(path.join(pools, "node_modules/piscina/package.json")) && fs.existsSync(path.join(pools, "node_modules/tinypool/package.json"));
 if (hasPools) for (const [file, text] of Object.entries(POOL_FILES)) fs.writeFileSync(path.join(pools, file), text);
-else console.log(`  skip pool packages: no node_modules/piscina and tinypool under ${pools} (set VK_POOL_PKGS)`);
+else console.error(`  cannot run the pool packages: no node_modules/piscina and tinypool under ${pools} (set VK_POOL_PKGS); the run will fail`);
 const hasVite = fs.existsSync(path.join(vite, "node_modules/@rolldown/binding-wasm32-wasi/package.json"));
 if (hasVite) fs.writeFileSync(path.join(vite, "vk-rolldown-probe.mjs"), ROLLDOWN_PROBE);
-else console.log(`  skip the Rolldown probe: no binding under ${vite} (set VK_VITE_PROJECT)`);
+else console.error(`  cannot run the Rolldown probe: no binding under ${vite} (set VK_VITE_PROJECT); the run will fail`);
 
 const cases = [...CASES, ...(hasPools ? PACKAGE_CASES : []), ...(hasVite ? [{ name: "Rolldown's wasm binding through createRequire, then transformSync", dir: vite, mount: "/workspace/vite", file: "vk-rolldown-probe.mjs" }] : [])];
 
@@ -114,3 +114,5 @@ try {
   if (hasPools) for (const file of Object.keys(POOL_FILES)) fs.rmSync(path.join(pools, file), { force: true });
   if (hasVite) fs.rmSync(path.join(vite, "vk-rolldown-probe.mjs"), { force: true });
 }
+// The other cases have run; missing inputs still fail the test rather than pass it.
+if (!hasPools || !hasVite) process.exitCode = 1;

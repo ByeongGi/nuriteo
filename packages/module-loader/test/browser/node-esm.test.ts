@@ -140,7 +140,7 @@ for (const [file, text] of Object.entries(FILES).filter(([file]) => file !== "bi
 fs.writeFileSync(path.join(app, "bin.mjs"), FILES["bin.mjs"] ?? "", { mode: 0o755 });
 const hasPackages = fs.existsSync(path.join(PACKAGES, "node_modules/prettier/package.json"));
 if (hasPackages) fs.symlinkSync(path.join(PACKAGES, "node_modules"), path.join(root, "node_modules"));
-else console.log(`  skip package scenarios: no node_modules/prettier under ${PACKAGES} (set VK_ESM_PKGS)`);
+else console.error(`  cannot run the package scenarios: no node_modules/prettier under ${PACKAGES} (set VK_ESM_PKGS); the run will fail`);
 
 const packagesRoot = hasPackages ? fs.realpathSync(PACKAGES) : undefined;
 const normalize = (text: string, from: string): string => {
@@ -214,3 +214,5 @@ try {
   await session.close();
   fs.rmSync(root, { recursive: true, force: true });
 }
+// The other scenarios have run; missing inputs still fail the test rather than pass it.
+if (!hasPackages) process.exitCode = 1;

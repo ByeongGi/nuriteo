@@ -35,8 +35,9 @@ const TURBOPACK = process.argv.includes("--turbopack");
 const PINS = TURBOPACK ? NEXT_TURBOPACK_FIXTURE : NEXT_FIXTURE;
 const missing = missingTarballs(PINS);
 if (missing.length > 0) {
-  console.log(`  skip next: ${missing.length} pinned tarballs are missing from ${NEXT_TARBALLS}; run node packages/module-loader/test/browser/next-tarballs.ts`);
-  process.exit(0);
+  // A test that cannot find its inputs fails; a skip that exits 0 reads as a pass.
+  console.error(`next cannot run: ${missing.length} pinned tarballs are missing from ${NEXT_TARBALLS}; run node packages/module-loader/test/browser/next-tarballs.ts`);
+  process.exit(1);
 }
 
 const HOST = "registry.localhost";

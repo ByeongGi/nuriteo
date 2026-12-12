@@ -13,6 +13,7 @@ import path from "node:path";
 import { BROKEN_WORKER_PROJECT, buildFixture, followTerminal, kernelScreen, openInStudio, openTerminal, privateContext, SCRATCH, screen, seed, STANDINS, STANDINS_PATH, startServer, studioReady, type, until, waitForPrompt } from "./kernel-terminal-harness.ts";
 
 const VITE_PROJECT = process.env["VK_VITE_PROJECT"] ?? path.join(SCRATCH, "vite-proj");
+const notRun: string[] = [];
 const hasVite = fs.existsSync(path.join(VITE_PROJECT, "node_modules/@rolldown/binding-wasm32-wasi/package.json"));
 let checks = 0;
 const check = (name: string): void => {
@@ -80,7 +81,7 @@ try {
     assert.equal(await page.evaluate(() => window.__kernelJourney.adapter?.workspace.getState().files.some((file) => file.path.startsWith("node_modules/"))), false, "node_modules stays in the kernel");
     check("node_modules/.bin/vite build runs in the terminal and its dist/ appears in the editor's file tree, node_modules does not");
   } else {
-    console.log(`  skip vite build: no node_modules/@rolldown/binding-wasm32-wasi under ${VITE_PROJECT}`);
+    notRun.push(`vite build: no node_modules/@rolldown/binding-wasm32-wasi under ${VITE_PROJECT} (set VK_VITE_PROJECT)`);
   }
 
   {
@@ -209,4 +210,10 @@ const raw = (name) => { for (let o = Object.getPrototypeOf(globalThis); o; o = O
   await browser.close();
   await server.close();
 }
-console.log(`kernel terminal browser test ok (${checks} checks)`);
+// A check that could not find its inputs fails the run after the others have run.
+if (notRun.length > 0) {
+  console.error(`kernel terminal browser test: ${checks} checks passed, ${notRun.length} could not run:\n  ${notRun.join("\n  ")}`);
+  process.exitCode = 1;
+} else {
+  console.log(`kernel terminal browser test ok (${checks} checks)`);
+}
