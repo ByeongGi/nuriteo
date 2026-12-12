@@ -102,6 +102,19 @@ fn environment_differences(uid: u32, gid: u32) -> Vec<String> {
             "scratch directory is on file system {fs_type:#x}, not tmpfs"
         ));
     }
+    // Rootless containers leave the owner of /dev nodes and inherited pipes unmapped, and the
+    // kernel then reports the overflow id instead of root.
+    let dev_owner = {
+        use std::os::unix::fs::MetadataExt;
+        std::fs::metadata("/dev/null")
+            .map(|meta| (meta.uid(), meta.gid()))
+            .ok()
+    };
+    if dev_owner != Some((0, 0)) {
+        found.push(format!(
+            "/dev/null is owned by {dev_owner:?}, not root: the container's root is not mapped"
+        ));
+    }
     for (name, want) in SYSCTLS {
         let path = format!("/proc/sys/{name}");
         let got = std::fs::read_to_string(&path).ok();
