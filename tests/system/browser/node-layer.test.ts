@@ -195,6 +195,18 @@ try {
     );
     try { await main.unlinkat(AT.AT_FDCWD, "/workspace/chrome/port", 0); } catch {}
     const [httpServer, httpClient] = await Promise.all([runGuest(["/workspace/chrome/http-server.js"]), runGuest(["/workspace/chrome/http-client.js"])]);
+    await write(
+      "/workspace/chrome/h2.js",
+      `const http2 = require('http2');
+       const server = http2.createServer((req, res) => { let n = 0; req.on('data', (d) => (n += d.length)).on('end', () => res.end(req.method + ' ' + req.url + ' ' + n)); });
+       server.listen(0, '127.0.0.1', () => {
+         const client = http2.connect('http://127.0.0.1:' + server.address().port);
+         const req = client.request({ ':path': '/h2', ':method': 'POST' });
+         let body = ''; req.setEncoding('utf8').on('data', (d) => (body += d)).on('end', () => { console.log(client.alpnProtocol, body); client.close(); server.close(); });
+         req.end(Buffer.alloc(300000, 'x'));
+       });`
+    );
+    const h2 = await runGuest(["/workspace/chrome/h2.js"]);
     const processes = await kernel.processes();
     kernelWorker.terminate();
     return {
@@ -206,6 +218,7 @@ try {
       zlib: { status: zlibRun.status, stdout: zlibRun.stdout, stderr: zlibRun.stderr },
       httpServer: { status: httpServer.status, stdout: httpServer.stdout, stderr: httpServer.stderr },
       httpClient: { status: httpClient.status, stdout: httpClient.stdout, stderr: httpClient.stderr },
+      h2: { status: h2.status, stdout: h2.stdout, stderr: h2.stderr },
       processes
     };
   }, runs);
@@ -233,6 +246,8 @@ try {
     "200:GET /a 0:new | 200:262144:reused | 200:POST /p 100000:reused | 101 PING | 200:bye:new\n",
     "an http server in one guest and a client in another: keep-alive, a 256 KiB body, a POST, and an upgrade to a raw socket"
   );
+  assert.deepEqual(result.h2.status, { kind: "exited", code: 0 }, `http2 exits 0: ${result.h2.stderr}`);
+  assert.equal(result.h2.stdout, "h2c POST /h2 300000\n", "an HTTP/2 server and client through nghttp2 in node-native.wasm in Chrome, a 300 KB body past the flow control window");
   assert.deepEqual(result.processes.processes.map((process) => process.runner), [false], "only the page's own process is left");
   assert.equal(result.processes.runners, 0, "every process worker was terminated");
   const sorted = (values: number[]): number[] => [...values].sort((a, b) => a - b);
