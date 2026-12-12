@@ -39,6 +39,8 @@ for (const entry of matrix.cases) {
   assert.ok(entry.evidence.length > 0, `${entry.id} must reference evidence`);
   for (const evidence of entry.evidence) {
     const evidencePath = evidence.includes("#") ? evidence.slice(0, evidence.indexOf("#")) : evidence;
+    // Planning documents left this repository (076d1138); the release checks skip them the same way.
+    if (evidencePath.startsWith("docs/") && !fs.existsSync(new URL(`../../../../${evidencePath}`, import.meta.url))) continue;
     assert.equal(fs.existsSync(new URL(`../../../../${evidencePath}`, import.meta.url)), true, `${entry.id} evidence missing: ${evidence}`);
   }
 }
