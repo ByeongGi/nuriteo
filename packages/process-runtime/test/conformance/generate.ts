@@ -12,7 +12,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { caseHash, caseId, EXPECTED_DIR, loadGroups } from "./cases.ts";
+import { caseHash, caseId, caseStdin, EXPECTED_DIR, loadGroups } from "./cases.ts";
 import type { Expected, ExpectedFile } from "./cases.ts";
 import { CASE_ROOT, ENV, HOME, MTIME, TREE } from "./tree.ts";
 
@@ -68,7 +68,7 @@ for (const group of groups) {
     const id = caseId(group.name, entry);
     fs.mkdirSync(path.join(casesDir, id));
     fs.writeFileSync(path.join(casesDir, id, "script"), entry.script);
-    if (entry.stdin !== undefined) fs.writeFileSync(path.join(casesDir, id, "stdin"), entry.stdin);
+    if (entry.stdin !== undefined || entry.stdinBase64 !== undefined) fs.writeFileSync(path.join(casesDir, id, "stdin"), caseStdin(entry));
     fs.writeFileSync(path.join(casesDir, id, "shell"), entry.shell ?? "sh");
     ids.set(id, { group: group.name, name: entry.name, hash: caseHash(entry) });
   }
@@ -81,7 +81,7 @@ fs.writeFileSync(
   path.join(work, "run.sh"),
   `set -u
 mkdir -p ${HOME} ${CASE_ROOT}
-printf '@@REFERENCE %s\\n' "$(dpkg-query -W -f '\${Package} \${Version}, ' dash coreutils grep sed findutils diffutils)"
+printf '@@REFERENCE %s\\n' "$(dpkg-query -W -f '\${Package} \${Version}, ' dash coreutils grep sed findutils diffutils tar gzip)"
 cd /work/cases
 for id in *; do
   w=${CASE_ROOT}/$id

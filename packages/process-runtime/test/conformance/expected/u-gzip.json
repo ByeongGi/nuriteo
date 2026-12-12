@@ -1,0 +1,275 @@
+{
+ "reference": "coreutils 9.1-1, dash 0.5.12-2, diffutils 1:3.8-4, findutils 4.9.0-4, grep 3.8-5, gzip 1.12-1, sed 4.9-1+deb12u1, tar 1.34+dfsg-1.2+deb12u1",
+ "cases": {
+  "roundtrip": {
+   "hash": "3bf7c27b53d6d733",
+   "stdout": "a.txt.gz\nalpha\nbeta\ngamma\na.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "keep": {
+   "hash": "37b033611c969c89",
+   "stdout": "a.txt\na.txt.gz\n",
+   "stderr": "",
+   "status": 0
+  },
+  "stdout": {
+   "hash": "34fd823a26727794",
+   "stdout": "alpha\nbeta\ngamma\n",
+   "stderr": "",
+   "status": 0
+  },
+  "stdin-pipe": {
+   "hash": "0e6e1fab73d3f638",
+   "stdout": "line 1\nline 2\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8\nline 9\nline 10\nline 11\nline 12\nline 13\nline 14\nline 15\nline 16\nline 17\nline 18\nline 19\nline 20\n",
+   "stderr": "",
+   "status": 0
+  },
+  "zcat": {
+   "hash": "498a9a4a006a9b90",
+   "stdout": "alpha\nbeta\ngamma\nalpha\nbeta\ngamma\n",
+   "stderr": "",
+   "status": 0
+  },
+  "zcat-suffixless": {
+   "hash": "6364789b9e123fce",
+   "stdout": "alpha\nbeta\ngamma\n",
+   "stderr": "",
+   "status": 0
+  },
+  "gunzip-c": {
+   "hash": "c4a0e7fb561974b8",
+   "stdout": "one two three\nfour five\n  indented line\nx.gz\n",
+   "stderr": "",
+   "status": 0
+  },
+  "mode-mtime": {
+   "hash": "dc116a8f461ab84a",
+   "stdout": "old.txt.gz 640 1685620800\nold.txt 640 1685620800\n",
+   "stderr": "",
+   "status": 0
+  },
+  "exists": {
+   "hash": "075bd5086e4c5a87",
+   "stdout": "status 2\n",
+   "stderr": "gzip: a.txt.gz already exists;\tnot overwritten\n",
+   "status": 0
+  },
+  "force": {
+   "hash": "625619fa35ac88e7",
+   "stdout": "status 0\nalpha\nbeta\ngamma\n",
+   "stderr": "",
+   "status": 0
+  },
+  "dir": {
+   "hash": "e8b91c9a4bba8c42",
+   "stdout": "status 2\n",
+   "stderr": "gzip: dir is a directory -- ignored\n",
+   "status": 0
+  },
+  "recursive": {
+   "hash": "a0306fc6d56c5ff9",
+   "stdout": "dir\ndir/.dot.gz\ndir/empty\ndir/sub\ndir/sub/deep.txt.gz\ndir/sub/z.js.gz\ndir/x.js.gz\ndir/y.json.gz\ndir\ndir/.dot\ndir/empty\ndir/sub\ndir/sub/deep.txt\ndir/sub/z.js\ndir/x.js\ndir/y.json\ndeep alpha\ndeep beta\n",
+   "stderr": "",
+   "status": 0
+  },
+  "missing": {
+   "hash": "b20c07aea36c5d88",
+   "stdout": "status 1\n",
+   "stderr": "gzip: nope: No such file or directory\n",
+   "status": 0
+  },
+  "missing-d": {
+   "hash": "0fe4120d1f201df3",
+   "stdout": "status 1\n",
+   "stderr": "gzip: nope.gz: No such file or directory\n",
+   "status": 0
+  },
+  "unknown-suffix": {
+   "hash": "b90dd7a07ac605fb",
+   "stdout": "status 2\n",
+   "stderr": "gzip: a.txt: unknown suffix -- ignored\n",
+   "status": 0
+  },
+  "unknown-suffix-q": {
+   "hash": "aae870c4b1dcbc99",
+   "stdout": "status 0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "not-gzip": {
+   "hash": "03f4630639b761ed",
+   "stdout": "status 1\nx.gz\n",
+   "stderr": "\ngzip: x.gz: not in gzip format\n",
+   "status": 0
+  },
+  "not-gzip-stdin": {
+   "hash": "dffde440420c3528",
+   "stdout": "status 1\n",
+   "stderr": "\ngzip: stdin: not in gzip format\n",
+   "status": 0
+  },
+  "suffix-tgz": {
+   "hash": "05c60da9d29e8402",
+   "stdout": "a.tar\na.txt\n",
+   "stderr": "",
+   "status": 0
+  },
+  "suffix-S": {
+   "hash": "db38e3b0b4f46e3d",
+   "stdout": "a.txt.zz\nalpha\nbeta\ngamma\n",
+   "stderr": "",
+   "status": 0
+  },
+  "already-gz": {
+   "hash": "db3e37c5ac35c4b2",
+   "stdout": "status 0\n",
+   "stderr": "gzip: x.gz already has .gz suffix -- unchanged\n",
+   "status": 0
+  },
+  "test": {
+   "hash": "9903aaed50ea3cfc",
+   "stdout": "status 0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "symlink": {
+   "hash": "cfae3019f0df93f7",
+   "stdout": "status 1\n",
+   "stderr": "gzip: link: Too many levels of symbolic links\n",
+   "status": 0
+  },
+  "symlink-f": {
+   "hash": "809001364e6a26bb",
+   "stdout": "status 0\na.txt\nlink.gz\n",
+   "stderr": "",
+   "status": 0
+  },
+  "levels": {
+   "hash": "8558cb1833e26c11",
+   "stdout": "status 0\n",
+   "stderr": "",
+   "status": 0
+  },
+  "fast-best": {
+   "hash": "aa3538991975a781",
+   "stdout": "alpha\nbeta\ngamma\nalpha\nbeta\ngamma\n",
+   "stderr": "",
+   "status": 0
+  },
+  "empty": {
+   "hash": "b60de91655467f58",
+   "stdout": "0\nempty.gz\n",
+   "stderr": "",
+   "status": 0
+  },
+  "many": {
+   "hash": "d1407ea509928197",
+   "stdout": "a.txt.gz\nb.txt.gz\nalpha\nbeta\ngamma\none two three\nfour five\n  indented line\n",
+   "stderr": "",
+   "status": 0
+  },
+  "concat": {
+   "hash": "15060e0f82b15eb7",
+   "stdout": "alpha\nbeta\ngamma\none two three\nfour five\n  indented line\n",
+   "stderr": "",
+   "status": 0
+  },
+  "stdout-tty-check": {
+   "hash": "87b7117b6fdb8d93",
+   "stdout": "wrote\n",
+   "stderr": "",
+   "status": 0
+  },
+  "dash-operand": {
+   "hash": "8aa4e181fd36a5b1",
+   "stdout": "alpha\nbeta\ngamma\n",
+   "stderr": "",
+   "status": 0
+  },
+  "fx-hello": {
+   "hash": "37102745a82993e8",
+   "stdout": "hello\n",
+   "stderr": "",
+   "status": 0
+  },
+  "fx-multi": {
+   "hash": "723802dc2bbd046f",
+   "stdout": "one\ntwo\n",
+   "stderr": "",
+   "status": 0
+  },
+  "fx-crc": {
+   "hash": "a0a81bfa1429f395",
+   "stdout": "hello\nstatus 1\n",
+   "stderr": "\ngzip: stdin: invalid compressed data--crc error\n",
+   "status": 0
+  },
+  "fx-trailing": {
+   "hash": "246f7d4effe61b72",
+   "stdout": "hello\nstatus 2\n",
+   "stderr": "\ngzip: stdin: decompression OK, trailing garbage ignored\n",
+   "status": 0
+  },
+  "fx-short": {
+   "hash": "e384984c952c64a4",
+   "stdout": "hellstatus 1\n",
+   "stderr": "\ngzip: stdin: unexpected end of file\n",
+   "status": 0
+  },
+  "fx-test-crc": {
+   "hash": "211fc0ca1a893fa7",
+   "stdout": "status 1\n",
+   "stderr": "\ngzip: stdin: invalid compressed data--crc error\n",
+   "status": 0
+  },
+  "fx-named-N": {
+   "hash": "5ecf7a5839c76cf5",
+   "stdout": "ls: cannot access 'x*': No such file or directory\nnamed.txt\nnamed.txt 1704164645\n",
+   "stderr": "",
+   "status": 0
+  },
+  "fx-named-default": {
+   "hash": "13b12f092a143041",
+   "stdout": "x 1700000000\n",
+   "stderr": "",
+   "status": 0
+  },
+  "fx-list": {
+   "hash": "a2ea5261be1cc79c",
+   "stdout": "         compressed        uncompressed  ratio uncompressed_name\n                 36                   6 -33.3% x\n",
+   "stderr": "",
+   "status": 0
+  },
+  "fx-zcat": {
+   "hash": "d51bd922937cae0e",
+   "stdout": "one\ntwo\n",
+   "stderr": "",
+   "status": 0
+  },
+  "fx-gunzip-stdin": {
+   "hash": "65ab82b12fa9bca5",
+   "stdout": "hello\n",
+   "stderr": "",
+   "status": 0
+  },
+  "zcat-f-plain": {
+   "hash": "c819c9e31e9cdc0b",
+   "stdout": "alpha\nbeta\ngamma\n",
+   "stderr": "",
+   "status": 0
+  },
+  "zcat-plain": {
+   "hash": "4b6f1fa0e8479672",
+   "stdout": "status 1\n",
+   "stderr": "\ngzip: a.txt: not in gzip format\n",
+   "status": 0
+  },
+  "help-bad": {
+   "hash": "9c069ce61d606890",
+   "stdout": "status 1\n",
+   "stderr": "gzip: unrecognized option '--nope'\nTry `gzip --help' for more information.\n",
+   "status": 0
+  }
+ }
+}

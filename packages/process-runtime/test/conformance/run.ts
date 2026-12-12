@@ -10,7 +10,7 @@ import type { AsyncSys } from "../../../protocol/src/sys/index.ts";
 import { waitStatus } from "../../../protocol/src/sys/index.ts";
 import { bootMachine, hostProcess, shutdown, withTimeout } from "../harness.ts";
 import type { HostProcess } from "../harness.ts";
-import { caseHash, caseId, expectedStdout, loadGroups, readExpected } from "./cases.ts";
+import { caseHash, caseId, caseStdin, expectedStdout, loadGroups, readExpected } from "./cases.ts";
 import type { Case, Expected } from "./cases.ts";
 import { CASE_ROOT, ENV, HOME, MTIME, TREE } from "./tree.ts";
 
@@ -73,7 +73,7 @@ async function runCase(lane: HostProcess, id: string, entry: Case): Promise<Outc
   const dir = `${CASE_ROOT}/${id}`;
   await materialize(sys, dir);
   const input = `${IO}/${id}.in`;
-  await writeFile(sys, input, entry.stdin ?? "");
+  await writeFile(sys, input, caseStdin(entry));
   const shell = entry.shell ?? "sh";
   const pid = await sys.nuriteo_spawn(AT.AT_FDCWD, `/bin/${shell}`, {
     argv: [shell, "-c", entry.script],

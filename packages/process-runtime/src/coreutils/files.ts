@@ -8,6 +8,8 @@ export const FILES_UTILITIES: UtilityTable = {
   df: async () => (await import("./df.ts")).default,
   dirname: async () => (await import("./dirname.ts")).default,
   du: async () => (await import("./du.ts")).default,
+  gunzip: async () => (await import("./gzip.ts")).gunzipProgram,
+  gzip: async () => (await import("./gzip.ts")).default,
   ln: async () => (await import("./ln.ts")).default,
   ls: async () => (await import("./ls.ts")).default,
   mkdir: async () => (await import("./mkdir.ts")).default,
@@ -19,5 +21,6 @@ export const FILES_UTILITIES: UtilityTable = {
   rm: async () => (await import("./rm.ts")).default,
   rmdir: async () => (await import("./rmdir.ts")).default,
   stat: async () => (await import("./stat.ts")).default,
-  touch: async () => (await import("./touch.ts")).default
+  touch: async () => (await import("./touch.ts")).default,
+  zcat: async () => (await import("./gzip.ts")).zcatProgram
 };

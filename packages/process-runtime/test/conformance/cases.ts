@@ -10,6 +10,8 @@ export type Case = {
   readonly name: string;
   readonly script: string;
   readonly stdin?: string;
+  /** Binary standard input (a GNU-made `.gz` or `.tar.gz`), in place of `stdin`. */
+  readonly stdinBase64?: string;
   readonly stderr?: "exact";
   /** The interpreter: `sh` (dash) unless the case is about bash mode. */
   readonly shell?: "bash";
@@ -37,7 +39,7 @@ const CASES_DIR = new URL("./cases/", ROOT);
 export const EXPECTED_DIR = new URL("./expected/", ROOT);
 
 export function caseHash(entry: Case): string {
-  return createHash("sha256").update(`${entry.shell ?? ""}${entry.script}\0${entry.stdin ?? ""}`).digest("hex").slice(0, 16);
+  return createHash("sha256").update(`${entry.shell ?? ""}${entry.script}\0${entry.stdin ?? ""}${entry.stdinBase64 === undefined ? "" : `\0${entry.stdinBase64}`}`).digest("hex").slice(0, 16);
 }
 
 /** The case's directory name: the same on both sides, so printed paths agree. */
@@ -73,4 +75,9 @@ export function readExpected(group: string): ExpectedFile | undefined {
 
 export function expectedStdout(expected: Expected): Buffer {
   return expected.stdoutBase64 === undefined ? Buffer.from(expected.stdout ?? "", "utf8") : Buffer.from(expected.stdoutBase64, "base64");
+}
+
+/** The bytes a case gives its standard input. */
+export function caseStdin(entry: Case): string | Uint8Array {
+  return entry.stdinBase64 === undefined ? (entry.stdin ?? "") : Buffer.from(entry.stdinBase64, "base64");
 }
