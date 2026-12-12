@@ -798,7 +798,9 @@ export function createWorkspaceFsFacade(
     next.set(file.bytes);
     next.set(bytes, position);
     file.bytes = next;
-    writer.writeText(file.path, decodeFsBytes(decoder, next));
+    // A written file holds bytes; decoding them as UTF-8 would replace every invalid sequence.
+    if (writer.writeBytes) writer.writeBytes(file.path, next);
+    else writer.writeText(file.path, decodeFsBytes(decoder, next));
     touchPath(file.path);
     notifyFsChange(file.path, "change");
     return bytes.byteLength;

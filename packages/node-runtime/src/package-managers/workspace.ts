@@ -18,6 +18,7 @@ export interface PackageManagerWorkspaceWriter {
   rename?(source: string, target: string): void;
   symlink?(target: string, path: string): void;
   writeText(path: string, data: string): void;
+  writeBytes?(path: string, data: Uint8Array): void;
 }
 
 export interface PackageManagerWorkspace extends PackageManagerWorkspaceReader, PackageManagerWorkspaceWriter {}
