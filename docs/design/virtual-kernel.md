@@ -353,6 +353,8 @@ Linux의 시그널 번호 전체, 처리기, 마스크, `sigaltstack`, `rt_sigti
 
 실행기는 프로세스 워커 안에서 `ProcessImage`(경로, `argv`, `envp`, 종류)를 받아 프로그램을 고른다. 프로그램은 `ProgramContext`(시스템 콜 클라이언트, 인자, 환경)를 받아 종료 코드를 돌려주는 함수다(`packages/process-runtime/src/runner.ts`). 커널 호스트 쪽에서는 `RunnerFactory`가 실행기를 만들고, 실행기의 `gone`이 끝나면 커널에 알린다(`packages/browser-host/src/kernel/process-host.ts`).
 
+터미널 설정은 `stty`가 맡는다(`packages/process-runtime/src/coreutils/stty.ts`). GNU coreutils 9.1의 `stty`를 Linux와 glibc 기준으로 옮겼다. `-a`, `-g`와 그 문자열로 되돌리기, `size`, `speed`, `rows`, `cols`, `line`, `sane`, `raw`, `cooked`, `cbreak`, 모드 플래그와 제어 문자(`^C`, `undef`, 수 표기), `-F`, 오류 문구와 종료 상태가 GNU와 같다. glibc가 하는 일도 따라 한다. 제어 문자는 32칸으로 다루고 커널에는 앞의 19칸만 넘긴다. `ispeed`나 `ospeed` 하나만 바꾸면 GNU처럼 "unable to perform all requested operations"로 끝난다. pty는 `cs8 cread -parenb`를 강제하므로 `parenb`, `cs7`, `-cread`는 glibc처럼 `EINVAL`로 끝난다. 기대값은 Debian bookworm에서 util-linux `script`가 만든 pty로 기록한다(`test/conformance/cases/u-stty.ts`). 대조 사례의 `tty: true`는 표준 입력을 새 pty의 슬레이브이자 제어 터미널로 준다. 새 pty의 `stty -a`와 `stty -g`는 Linux 6.17의 새 pty와 같았다(2026-12-13, 실측).
+
 ### 8.2 프로세스 생성은 `spawn`이다
 
 JS 실행기는 `fork`를 할 수 없다. 실행 중인 JS 스택을 복제할 방법이 없기 때문이다. 그래서 확장 시스템 콜 `nuriteo_spawn`을 둔다. 의미는 `posix_spawn`과 같다. `dirfd` 기준 경로, 자식의 디스크립터 조작 목록, 프로세스 그룹, 세션, 시그널 마스크와 기본값을 인자로 받는다. `clone`, `clone3`, `execve`, `execveat`는 `ENOSYS`다. CPU 상태를 복제할 수 있는 번역기 실행기가 생기면 그때 구현한다.
@@ -566,6 +568,7 @@ Rolldown의 wasm 바인딩이 Chrome에서 로드되고, `vite build`가 호스�
 - **비동기 목록.** 작업 제어가 없으면 `SIGINT`와 `SIGQUIT`를 무시한다. dash는 그 자식도 무시하고, bash는 복합 명령이 실행하는 자식을 기본 동작으로 되돌린다. `wait`는 트랩이 걸린 신호에 128+N으로 돌아온다.
 - **내장 명령만 도는 루프.** 시스템 콜이 없어도 셸이 매 반복과 매 파이프라인 앞에서 신호 칸을 확인하므로 `while :; do :; done`도 `SIGINT`로 끝난다.
 - **대화형 셸의 보고.** 포그라운드 작업이 `SIGINT`로 죽었을 때만 줄을 바꾼다. 신호를 잡고 130으로 끝난 작업에는 줄을 바꾸지 않는다. 그 밖의 신호는 bash처럼 `Killed`, `Terminated`, `Segmentation fault` 따위를 출력하고 `SIGPIPE`는 출력하지 않는다. 커널이 코어 파일을 쓰지 않으므로 `(core dumped)`는 붙이지 않는다. 백그라운드 작업은 `Done`, `Exit N`, 신호 이름으로 보고한다.
+- **터미널 설정과 행업.** 대화형 셸은 줄을 읽기 전마다 지금의 터미널 설정을 저장한다(readline과 같다). 정상으로 끝난 포그라운드 작업이 바꾼 설정은 셸의 설정이 되고, 멈추거나 시그널로 죽은 작업 뒤에는 셸의 설정을 되돌린다(bash의 `wait_for`와 같다). 그래서 `stty tostop`이 다음 줄에도 남는다. 터미널이 끊기면 셸은 bash 5.2처럼 한다. 프롬프트에서 끊기면 모든 작업에 `SIGHUP`을 보내고 멈춘 작업에는 `SIGCONT`도 보낸다. 명령이 도는 중에 끊기면 실행 중인 백그라운드 작업은 건드리지 않는다. 어느 쪽이든 멈춘 작업에는 `SIGTERM`과 `SIGCONT`를 보내고, `EXIT` 트랩을 돌린 뒤 `SIGHUP`으로 죽는다. 커널은 Linux처럼 세션 리더가 끊긴 터미널의 포그라운드 그룹을 기억했다가, 리더가 끝날 때 그 그룹에 `SIGHUP`과 `SIGCONT`를 보낸다(`tty_old_pgrp`, 대조 스크립트 `pty_hangup_jobs`). bash는 Debian bookworm의 `script`로 띄운 pty에서 같은 순서로 대조했다(2026-12-13, 실측). 비대화형 셸의 `set -m`은 아직 작업 제어를 켜지 않는다. dash와 bash는 켠다.
 
 ### 8.9 코어 유틸리티
 

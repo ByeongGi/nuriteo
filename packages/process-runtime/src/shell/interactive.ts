@@ -12,6 +12,7 @@ import type { Sys } from "../../../protocol/src/sys/index.ts";
 import { LineEditor } from "./editor.ts";
 import type { Completion } from "./editor.ts";
 import { Incomplete, Parser, ShellSyntaxError, expansionWord } from "./parser.ts";
+import { Killed } from "../runner.ts";
 import { ExitSignal, Interrupt, ShellFatal, signalText, writeAll } from "./shell.ts";
 import type { JobControl, Shell } from "./shell.ts";
 
@@ -77,10 +78,17 @@ export class Jobs implements JobControl {
     }
   }
 
-  #takeBack(job: Job | undefined): void {
+  /**
+   * Takes the terminal back after a foreground job, as bash's `wait_for` does: a job that ended
+   * normally leaves its modes as the shell's (so `stty tostop` sticks); one that stopped keeps its
+   * modes for `fg`, and after a stop or a signal death the shell's own modes come back.
+   */
+  #takeBack(job: Job | undefined, normal: boolean): void {
     this.#give(this.#sys.getpgid(0));
-    if (job !== undefined) job.modes = this.#sys.ioctl(this.#tty, "TCGETS").slice();
-    this.#sys.ioctl(this.#tty, "TCSETSW", this.shellModes);
+    const current = this.#sys.ioctl(this.#tty, "TCGETS").slice();
+    if (job !== undefined) job.modes = current;
+    if (normal) this.shellModes = current;
+    else this.#sys.ioctl(this.#tty, "TCSETSW", this.shellModes);
   }
 
   #create(pids: readonly number[], text: string): Job {
@@ -140,7 +148,7 @@ export class Jobs implements JobControl {
       if (status.kind === "signaled") job.killedBy.set(reaped.pid, status.signal);
     }
     const stopped = job.pids.some((pid) => job.ends.get(pid) === "stopped");
-    this.#takeBack(stopped ? job : undefined);
+    this.#takeBack(stopped ? job : undefined, !stopped && job.killedBy.size === 0);
     if (stopped) {
       job.state = "stopped";
       job.notified = true;
@@ -275,16 +283,37 @@ export class Jobs implements JobControl {
     return this.#waitFor(job);
   }
 
-  /** SIGHUP: hang up every job (continuing stopped ones so they see it), as a login shell does. */
+  /**
+   * SIGHUP, as bash 5.2 takes it: at the prompt every job gets SIGHUP (and SIGCONT when stopped);
+   * while a command runs, running jobs are left alone and the kernel hangs up the foreground
+   * group when the shell exits. Either way stopped jobs then get SIGTERM and SIGCONT, as bash's
+   * `terminate_stopped_jobs` does on exit.
+   */
   hangup(): void {
-    for (const job of this.#jobs) {
+    const kill = (job: Job, signal: number): void => {
       try {
-        this.#sys.kill(-job.pgid, SIG.SIGHUP);
-        if (job.state === "stopped") this.#sys.kill(-job.pgid, SIG.SIGCONT);
+        this.#sys.kill(-job.pgid, signal);
       } catch (error) {
         if (errno(error) === undefined) throw error;
       }
+    };
+    for (const job of this.#jobs) {
+      if (!this.#shell.readingCommand) break;
+      kill(job, SIG.SIGHUP);
+      if (job.state === "stopped") kill(job, SIG.SIGCONT);
     }
+    for (const job of this.#jobs) {
+      if (job.state !== "stopped") continue;
+      kill(job, SIG.SIGTERM);
+      kill(job, SIG.SIGCONT);
+    }
+  }
+}
+
+/** Thrown by the SIGHUP handler to leave the command or the line being read. */
+class Hangup extends Error {
+  constructor() {
+    super("hangup");
   }
 }
 
@@ -317,9 +346,13 @@ function installSignals(shell: Shell, jobs: Jobs | undefined, editor: LineEditor
     },
     { restart: true }
   );
+  // The hangup unwinds whatever the shell was doing; the loop then runs the EXIT trap and the
+  // shell dies of SIGHUP, as bash does.
   signals.handle(SIG.SIGHUP, () => {
+    if (shell.hungUp) return;
+    shell.hungUp = true;
     jobs?.hangup();
-    shell.context.exit(128 + SIG.SIGHUP);
+    throw new Hangup();
   });
 }
 
@@ -560,79 +593,105 @@ export async function interactive(shell: Shell, source: string | undefined): Pro
     updateSize(shell);
   } else installSignals(shell, undefined, undefined);
   const historyFile = editor === undefined ? undefined : loadHistory(shell, editor);
-  const shellModes = tty ? (jobs?.shellModes ?? sys.ioctl(0, "TCGETS").slice()) : undefined;
+  let shellModes = tty ? (jobs?.shellModes ?? sys.ioctl(0, "TCGETS").slice()) : undefined;
   let pending = "";
   let warnedStopped = false;
-  for (;;) {
-    jobs?.reap();
-    shell.interrupted = false;
-    const prompt = await expandPrompt(shell, pending === "" ? (shell.getVar("PS1") ?? "$ ") : (shell.getVar("PS2") ?? "> "));
-    let line: string | undefined;
-    if (editor !== undefined && shellModes !== undefined) {
-      sys.ioctl(0, "TCSETSW", rawModes(shellModes));
-      let result;
-      try {
-        result = editor.read(prompt);
-      } finally {
-        sys.ioctl(0, "TCSETSW", shellModes);
-      }
-      if (result.kind === "interrupt") {
-        pending = "";
-        shell.status = 130;
-        continue;
-      }
-      if (result.kind === "eof") {
-        if (pending !== "") {
+  try {
+    for (;;) {
+      jobs?.reap();
+      shell.interrupted = false;
+      const prompt = await expandPrompt(shell, pending === "" ? (shell.getVar("PS1") ?? "$ ") : (shell.getVar("PS2") ?? "> "));
+      let line: string | undefined;
+      if (editor !== undefined && shellModes !== undefined) {
+        // The modes as they are now, as readline saves them before each line: what a command
+        // such as `stty` changed stays once the line is read.
+        shellModes = sys.ioctl(0, "TCGETS").slice();
+        if (jobs !== undefined) jobs.shellModes = shellModes;
+        sys.ioctl(0, "TCSETSW", rawModes(shellModes));
+        let result;
+        shell.readingCommand = true;
+        try {
+          result = editor.read(prompt);
+        } finally {
+          shell.readingCommand = false;
+          sys.ioctl(0, "TCSETSW", shellModes);
+        }
+        if (result.kind === "interrupt") {
           pending = "";
+          shell.status = 130;
           continue;
         }
-        if (jobs?.stopped === true && !warnedStopped) {
-          shell.writeErr("There are stopped jobs.\n");
-          warnedStopped = true;
-          continue;
+        if (result.kind === "eof") {
+          if (pending !== "") {
+            pending = "";
+            continue;
+          }
+          if (jobs?.stopped === true && !warnedStopped) {
+            shell.writeErr("There are stopped jobs.\n");
+            warnedStopped = true;
+            continue;
+          }
+          break;
         }
-        break;
+        line = result.text;
+      } else {
+        shell.writeErr(prompt);
+        shell.readingCommand = true;
+        try {
+          line = plainLine(shell);
+        } finally {
+          shell.readingCommand = false;
+        }
+        if (line === undefined) break;
       }
-      line = result.text;
-    } else {
-      shell.writeErr(prompt);
-      line = plainLine(shell);
-      if (line === undefined) break;
+      warnedStopped = false;
+      const text = pending + line + "\n";
+      try {
+        new Parser(text, { bash: shell.bash, aliases: shell.state.aliases }).parseAll();
+      } catch (error) {
+        if (error instanceof Incomplete) {
+          pending = text;
+          continue;
+        }
+        if (!(error instanceof ShellSyntaxError)) throw error;
+      }
+      pending = "";
+      if (editor !== undefined && text.trim() !== "") {
+        const entry = text.replace(/\n$/, "");
+        if (editor.history.at(-1) !== entry) {
+          editor.history.push(entry);
+          if (editor.history.length > HISTORY_LIMIT) editor.history.shift();
+          appendHistory(shell, historyFile, entry.replaceAll("\n", " "));
+        }
+      }
+      try {
+        await runInteractive(shell, text);
+      } catch (error) {
+        if (error instanceof ExitSignal) {
+          if (jobs?.stopped === true && !warnedStopped) {
+            shell.writeErr("There are stopped jobs.\n");
+            warnedStopped = true;
+            continue;
+          }
+          shell.status = error.status;
+          break;
+        }
+        throw error;
+      }
     }
-    warnedStopped = false;
-    const text = pending + line + "\n";
+  } catch (error) {
+    // Anything the SIGHUP unwound, such as a terminal call that now fails with EIO.
+    if (!shell.hungUp) throw error;
+  }
+  if (shell.hungUp) {
+    shell.context.signals.reset(SIG.SIGHUP);
+    shell.status = 128 + SIG.SIGHUP;
     try {
-      new Parser(text, { bash: shell.bash, aliases: shell.state.aliases }).parseAll();
-    } catch (error) {
-      if (error instanceof Incomplete) {
-        pending = text;
-        continue;
-      }
-      if (!(error instanceof ShellSyntaxError)) throw error;
+      await shell.runExitTrap();
+    } catch {
+      // The terminal is gone; the trap's own output may fail.
     }
-    pending = "";
-    if (editor !== undefined && text.trim() !== "") {
-      const entry = text.replace(/\n$/, "");
-      if (editor.history.at(-1) !== entry) {
-        editor.history.push(entry);
-        if (editor.history.length > HISTORY_LIMIT) editor.history.shift();
-        appendHistory(shell, historyFile, entry.replaceAll("\n", " "));
-      }
-    }
-    try {
-      await runInteractive(shell, text);
-    } catch (error) {
-      if (error instanceof ExitSignal) {
-        if (jobs?.stopped === true && !warnedStopped) {
-          shell.writeErr("There are stopped jobs.\n");
-          warnedStopped = true;
-          continue;
-        }
-        shell.status = error.status;
-        break;
-      }
-      throw error;
-    }
+    throw new Killed(SIG.SIGHUP);
   }
   await shell.runExitTrap();
   return shell.status;

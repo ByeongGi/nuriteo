@@ -1,6 +1,7 @@
 // The interactive shell on a kernel PTY, driven through the master as a terminal emulator would:
 // line editing, history, completion, ^C, ^Z with fg and bg, a three-process job, a member stopped
-// from outside, a resize, and the hangup when the terminal closes.
+// from outside, stty tostop and background reads, a resize, and the hangup when the terminal
+// closes, at the prompt and while a command runs.
 import assert from "node:assert/strict";
 
 import { SYSCALL_FLAGS } from "../../protocol/src/syscall-abi.ts";
@@ -18,6 +19,14 @@ const check = (name: string): void => {
   checks += 1;
   console.log(`  ok ${name}`);
 };
+
+async function readText(sys: AsyncSys, file: string): Promise<string> {
+  try {
+    return new TextDecoder().decode((await sys.nuriteo_readfile(AT.AT_FDCWD, file, 0, 65_536)).buf);
+  } catch {
+    return "";
+  }
+}
 
 async function writeFile(sys: AsyncSys, file: string, text: string): Promise<void> {
   const fd = await sys.openat(AT.AT_FDCWD, file, O.O_WRONLY | O.O_CREAT | O.O_TRUNC | O.O_CLOEXEC, 0o644);
@@ -199,12 +208,45 @@ try {
   await screen.until(prompt);
   check("a pipeline with one member stopped from outside reports Stopped once the others ended");
 
+  /** Runs `command` at the prompt until its output matches `expected`: for a state another process reaches on its own. */
+  const poll = async (command: string, expected: RegExp, ms = 10_000): Promise<string> => {
+    const deadline = Date.now() + ms;
+    for (;;) {
+      await type(`${command}\r`);
+      // The editor redraws the prompt after "\r" as it echoes; the next prompt comes after "\r\n".
+      const seen = await screen.until(`\r\n${prompt}`, 5_000);
+      if (expected.test(seen)) return seen;
+      assert.ok(Date.now() < deadline, `${expected} in ${JSON.stringify(seen)}`);
+      await sleep(100);
+    }
+  };
+  // Compared with bash 5.2 in a pty (script(1) in Debian bookworm): with tostop a background
+  // write stops the job with SIGTTOU, a background read stops it with SIGTTIN, and without
+  // tostop the write goes through.
+  await type("stty tostop\r");
+  await screen.until(prompt);
+  await type("sh -c 'echo bg-out; echo bg-done >/dev/null' &\r");
+  await screen.until(prompt);
+  assert.doesNotMatch(await poll("jobs", /Stopped/), /bg-out/);
+  await type("cat &\r");
+  await screen.until(prompt);
+  await poll("jobs", /Stopped\s+cat/);
+  await type("kill -9 %1 %2; stty -tostop; sleep 0.2\r");
+  await expectOutput(/Killed\s+cat/);
+  await type("sh -c 'echo bg-free' &\r");
+  await expectOutput(/bg-free/);
+  await type("sleep 0.2\r");
+  await expectOutput(/Done\s+sh -c/);
+  check("stty tostop stops a background writer with SIGTTOU, a background reader stops with SIGTTIN, -tostop lets the write through");
+
   await sys.ioctl(master, "TIOCSWINSZ", Winsize.encode({ ws_row: 30, ws_col: 100, ws_xpixel: 0, ws_ypixel: 0 }));
   await sleep(200);
   await type("echo $COLUMNS x $LINES\r");
   await expectOutput(/100 x 30/);
   check("SIGWINCH updates COLUMNS and LINES");
 
+  await type("trap 'echo shell-exit >/tmp/interactive/exit-trap' EXIT\r");
+  await screen.until(prompt);
   await type("sleep 60 &\r");
   let background: number | undefined;
   for (let waited = 0; background === undefined; waited += 50) {
@@ -213,12 +255,66 @@ try {
     if (background === undefined) await sleep(50);
   }
   await sys.close(master);
-  assert.deepEqual(await wait(terminal, shellPid), { kind: "exited", code: 128 + SIG.SIGHUP }, "the shell exits on hangup");
+  assert.deepEqual(await wait(terminal, shellPid), { kind: "signaled", signal: SIG.SIGHUP, core: false }, "the shell dies of SIGHUP, as bash does");
   for (let waited = 0; (await procPids(machine)).includes(background); waited += 50) {
     assert.ok(waited < 5_000, "the background job got SIGHUP and ended");
     await sleep(50);
   }
-  check("closing the terminal hangs up the shell, which hangs up its jobs");
+  assert.equal(await readText(machine.shell, `${DIR}/exit-trap`), "shell-exit\n");
+  check("closing the terminal at the prompt hangs up the shell, which hangs up its jobs and runs its EXIT trap");
+
+  // A hangup while a command runs, as bash 5.2 takes it: the running background job is left
+  // alone, a stopped job gets SIGTERM, the EXIT trap runs, and once the shell is gone the kernel
+  // hangs up the group that was in the foreground.
+  {
+    const second = await sys.openat(AT.AT_FDCWD, "/dev/ptmx", O.O_RDWR | O.O_NOCTTY | O.O_CLOEXEC, 0);
+    await sys.ioctl(second, "TIOCSPTLCK", new Uint8Array(4));
+    const secondSlave = `/dev/pts/${new DataView((await sys.ioctl(second, "TIOCGPTN")).buffer).getInt32(0, true)}`;
+    const secondScreen = new Lines(terminal.reader, second);
+    const run = async (line: string, marker = `\r\n${prompt}`): Promise<void> => {
+      await sys.write(second, encoder.encode(`${line}\r`));
+      await secondScreen.until(marker, 10_000);
+    };
+    const log = `${DIR}/hangup-log`;
+    const pid = await sys.nuriteo_spawn(AT.AT_FDCWD, SH_PATH, {
+      argv: ["sh", "-i"],
+      envp: [`PATH=/usr/bin:/bin`, `HOME=${DIR}`, `PS1=${prompt}`, "HISTFILE=/dev/null"],
+      setsid: true,
+      actions: [
+        { kind: "open", fd: 0, path: secondSlave, flags: O.O_RDWR, mode: 0 },
+        { kind: "dup2", from: 0, to: 1 },
+        { kind: "dup2", from: 0, to: 2 },
+        { kind: "chdir", path: DIR }
+      ]
+    });
+    await secondScreen.until(prompt, 15_000);
+    await run(`trap 'echo shell-exit >>${log}' EXIT`);
+    await run(`sh -c 'trap "echo stopped-hup >>${log}" HUP; read x </dev/tty; echo stopped-read >>${log}' &`);
+    await run(`sh -c 'trap "echo bg-hup >>${log}; exit 1" HUP; echo $$ >${DIR}/bg-pid; while :; do sleep 0.1; done' &`);
+    for (let waited = 0; !/Stopped/.test(await (async () => {
+      await sys.write(second, encoder.encode("jobs\r"));
+      return secondScreen.until(`\r\n${prompt}`, 5_000);
+    })()); waited += 100) {
+      assert.ok(waited < 10_000, "the reader stops on SIGTTIN");
+      await sleep(100);
+    }
+    await run(`sh -c 'trap "echo fg-hup >>${log}; exit 1" HUP; echo fg-started; while :; do sleep 0.1; done'`, "fg-started\r\n");
+    await sys.close(second);
+    assert.deepEqual(await wait(terminal, pid), { kind: "signaled", signal: SIG.SIGHUP, core: false });
+    let text = "";
+    for (let waited = 0; !text.includes("fg-hup"); waited += 50) {
+      assert.ok(waited < 5_000, `the foreground job got SIGHUP once the shell left: ${JSON.stringify(text)}`);
+      await sleep(50);
+      text = await readText(machine.shell, log);
+    }
+    await sleep(300);
+    text = await readText(machine.shell, log);
+    assert.deepEqual(text.split("\n").filter(Boolean).sort(), ["fg-hup", "shell-exit"], "neither the running nor the stopped background job saw SIGHUP");
+    const backgroundPid = Number((await readText(machine.shell, `${DIR}/bg-pid`)).trim());
+    assert.ok((await procPids(machine)).includes(backgroundPid), "the running background job keeps running");
+    await machine.shell.kill(-backgroundPid, SIG.SIGKILL);
+    check("a hangup while a command runs: EXIT trap, SIGHUP to the foreground job after the shell, background jobs not hung up");
+  }
 
   await machine.client.release(terminal.pid);
   for (let waited = 0; (await procPids(machine)).join() !== pidsBefore.join(); waited += 50) {

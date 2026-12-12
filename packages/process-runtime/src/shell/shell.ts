@@ -237,6 +237,10 @@ export class Shell implements ExpandHost {
   #interruptMode: InterruptMode | undefined;
   /** Job control hooks, installed by the interactive front end. */
   jobs: JobControl | undefined;
+  /** The interactive shell is reading a command, not running one (bash's `interactive`). */
+  readingCommand = false;
+  /** The terminal hung up: whatever the SIGHUP unwound ends the shell. */
+  hungUp = false;
 
   constructor(options: ShellOptions) {
     this.sys = options.context.sys;
