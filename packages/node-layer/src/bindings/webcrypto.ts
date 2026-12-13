@@ -1,6 +1,6 @@
 // internalBinding('crypto'), WebCrypto's secret-key jobs: HashJob, HmacJob, AESCipherJob, and
 // ChaCha20Poly1305CipherJob, as src/crypto/crypto_{hash,hmac,aes,chacha20_poly1305}.cc expose them to
-// lib/internal/crypto. Digests run in native/crypto.zig, the ciphers in OpenSSL (native/openssl.cc),
+// lib/internal/crypto. Digests and HMAC run as crypto.ts runs them, the ciphers in OpenSSL (native/openssl.cc),
 // synchronously for kCryptoJobSync and on a later loop turn for kCryptoJobAsync.
 import type { Runtime } from "../runtime.ts";
 import { runJob } from "./crypto-job.ts";
@@ -12,9 +12,10 @@ const CIPHER_ENCRYPT = 0;
 const INT_MAX = 0x7fffffff;
 
 export type SecretKeyDeps = {
-  /** The digest of `data` by a Node hash name, `length` bytes for an XOF. */
-  readonly digest: (algorithm: string, data: Uint8Array, length: number | undefined) => Uint8Array;
-  readonly hmac: (algorithm: string, key: Uint8Array, data: Uint8Array) => Uint8Array;
+  /** HashTraits::AdditionalConfig for a hash name and output length in bits (throwing its errors), then DeriveBits. */
+  readonly digestJob: (algorithm: string, lengthBits: number | undefined) => (data: Uint8Array) => Uint8Array;
+  /** HmacTraits::AdditionalConfig for a hash name (throwing its errors), then DeriveBits. */
+  readonly hmacJob: (algorithm: string) => (key: Uint8Array, data: Uint8Array) => Uint8Array;
   /** A view's bytes. */
   readonly bytes: (source: unknown) => Uint8Array;
   readonly isBufferSource: (value: unknown) => boolean;
@@ -52,17 +53,15 @@ export function secretKeyMembers(rt: Runtime, openssl: OpenSSL, deps: SecretKeyD
   class HashJob {
     ondone: unknown = undefined;
     readonly #mode: number;
-    readonly #algorithm: string;
+    readonly #digest: (data: Uint8Array) => Uint8Array;
     readonly #data: Uint8Array;
-    readonly #length: number | undefined;
     constructor(mode: number, algorithm: string, data: unknown, length?: number) {
       this.#mode = mode;
-      this.#algorithm = algorithm;
-      this.#data = deps.bytes(data).slice();
-      this.#length = length === undefined ? undefined : length / 8;
+      this.#digest = deps.digestJob(algorithm, length);
+      this.#data = sized(data, "data is too big");
     }
     run(): unknown {
-      return runJob(rt, this, this.#mode, () => arrayBuffer(deps.digest(this.#algorithm, this.#data, this.#length)));
+      return runJob(rt, this, this.#mode, () => arrayBuffer(this.#digest(this.#data)));
     }
   }
 
@@ -70,21 +69,21 @@ export function secretKeyMembers(rt: Runtime, openssl: OpenSSL, deps: SecretKeyD
     ondone: unknown = undefined;
     readonly #mode: number;
     readonly #sign: boolean;
-    readonly #algorithm: string;
+    readonly #hmac: (key: Uint8Array, data: Uint8Array) => Uint8Array;
     readonly #key: Uint8Array;
     readonly #data: Uint8Array;
     readonly #signature: Uint8Array | undefined;
     constructor(mode: number, signMode: number, algorithm: string, handle: unknown, data: unknown, signature?: unknown) {
       this.#mode = mode;
       this.#sign = signMode === 0;
-      this.#algorithm = algorithm;
+      this.#hmac = deps.hmacJob(algorithm);
       this.#key = secretOf(handle).slice();
       this.#data = deps.bytes(data).slice();
       this.#signature = signature === undefined ? undefined : deps.bytes(signature).slice();
     }
     run(): unknown {
       return runJob(rt, this, this.#mode, () => {
-        const mac = deps.hmac(this.#algorithm, this.#key, this.#data);
+        const mac = this.#hmac(this.#key, this.#data);
         if (this.#sign) return arrayBuffer(mac);
         const signature = this.#signature ?? new Uint8Array(0);
         let difference = signature.byteLength ^ mac.byteLength;

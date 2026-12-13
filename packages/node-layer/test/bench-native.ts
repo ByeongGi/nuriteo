@@ -68,16 +68,22 @@ function direct(module: WebAssembly.Module, input: Uint8Array): Sample {
   const t1 = performance.now();
   const back = run(ZLIB_CONSTANTS["GUNZIP"] ?? 4, gz, (ctx) => wasm.nz_zlib_init(ctx, -1, 15, 8, 0, 0, 0));
   const t2 = performance.now();
-  const sha512 = new TextDecoder().decode(native.view(wasm.hash_names(), wasm.hash_names_len())).split("\0").indexOf("sha512");
-  const handle = wasm.hash_new(sha512);
+  // sha512 runs in OpenSSL's EVP (native/digest.cc), as the binding runs it.
+  const dg = wasm as unknown as Record<string, (...args: number[]) => number>;
+  const call = (name: string, ...args: number[]): number => (dg[name] ?? ((): never => { throw new Error(`no ${name}`); }))(...args);
+  const name = native.alloc(7);
+  native.view(name, 7).set(new TextEncoder().encode("sha512\0"));
+  const id = native.alloc(4);
+  const handle = call("oc_dg_ctx_new", call("oc_dg_lookup", name, id), 0);
   const block = native.alloc(1 << 20);
   for (let at = 0; at < input.byteLength; at += 1 << 20) {
     const part = input.subarray(at, at + (1 << 20));
     native.view(block, part.byteLength).set(part);
-    wasm.hash_update(handle, block, part.byteLength);
+    call("oc_dg_ctx_update", handle, block, part.byteLength);
   }
   const out = native.alloc(64);
-  wasm.hash_digest(handle, out, 64);
+  call("oc_dg_ctx_final", handle, out, 64);
+  call("oc_dg_ctx_free", handle);
   const t3 = performance.now();
   return {
     gzipMs: t1 - t0,

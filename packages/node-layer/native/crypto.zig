@@ -1,29 +1,25 @@
-// Message digests for internalBinding('crypto'), from the Zig standard library. A hash handle is a
-// heap object holding one algorithm's state; HMAC is composed from these by src/bindings/crypto.ts.
+// Message digests for internalBinding('crypto'), from the Zig standard library: the ones that run
+// faster here than OpenSSL's portable C in the same module (packages/node-layer/test/bench-digest.ts
+// measures both). src/bindings/crypto.ts resolves names through OpenSSL and hashes with these when
+// the digest is one of them. A hash handle is a heap object holding one algorithm's state.
 const std = @import("std");
 const hash = std.crypto.hash;
 
 const allocator = std.heap.c_allocator;
 
-/// OpenSSL's names as Node reports them; the index is the algorithm id the binding passes back.
+/// Each digest's name as OpenSSL's EVP_MD_get0_name gives it; the index is the algorithm id the binding passes back.
 const Algorithm = enum(u32) {
-    md5,
-    sha1,
-    sha224,
-    sha256,
-    sha384,
-    sha512,
-    @"sha512-224",
-    @"sha512-256",
-    @"sha3-224",
-    @"sha3-256",
-    @"sha3-384",
-    @"sha3-512",
-    shake128,
-    shake256,
-    blake2b512,
-    blake2s256,
-    @"md5-sha1",
+    MD5,
+    SHA1,
+    @"SHA3-224",
+    @"SHA3-256",
+    @"SHA3-384",
+    @"SHA3-512",
+    @"SHAKE-128",
+    @"SHAKE-256",
+    @"BLAKE2B-512",
+    @"BLAKE2S-256",
+    @"MD5-SHA1",
 };
 
 const Md5Sha1 = struct {
@@ -48,57 +44,36 @@ const Md5Sha1 = struct {
 
 fn Impl(comptime algorithm: Algorithm) type {
     return switch (algorithm) {
-        .md5 => hash.Md5,
-        .sha1 => hash.Sha1,
-        .sha224 => hash.sha2.Sha224,
-        .sha256 => hash.sha2.Sha256,
-        .sha384 => hash.sha2.Sha384,
-        .sha512 => hash.sha2.Sha512,
-        .@"sha512-224" => hash.sha2.Sha512_224,
-        .@"sha512-256" => hash.sha2.Sha512_256,
-        .@"sha3-224" => hash.sha3.Sha3_224,
-        .@"sha3-256" => hash.sha3.Sha3_256,
-        .@"sha3-384" => hash.sha3.Sha3_384,
-        .@"sha3-512" => hash.sha3.Sha3_512,
-        .shake128 => hash.sha3.Shake128,
-        .shake256 => hash.sha3.Shake256,
-        .blake2b512 => hash.blake2.Blake2b512,
-        .blake2s256 => hash.blake2.Blake2s256,
-        .@"md5-sha1" => Md5Sha1,
+        .MD5 => hash.Md5,
+        .SHA1 => hash.Sha1,
+        .@"SHA3-224" => hash.sha3.Sha3_224,
+        .@"SHA3-256" => hash.sha3.Sha3_256,
+        .@"SHA3-384" => hash.sha3.Sha3_384,
+        .@"SHA3-512" => hash.sha3.Sha3_512,
+        .@"SHAKE-128" => hash.sha3.Shake128,
+        .@"SHAKE-256" => hash.sha3.Shake256,
+        .@"BLAKE2B-512" => hash.blake2.Blake2b512,
+        .@"BLAKE2S-256" => hash.blake2.Blake2s256,
+        .@"MD5-SHA1" => Md5Sha1,
     };
 }
 
 fn isXof(comptime algorithm: Algorithm) bool {
-    return algorithm == .shake128 or algorithm == .shake256;
-}
-
-/// OpenSSL's default output lengths for the XOFs: half their capacity.
-fn defaultLength(comptime algorithm: Algorithm) u32 {
-    return switch (algorithm) {
-        .shake128 => 16,
-        .shake256 => 32,
-        else => Impl(algorithm).digest_length,
-    };
+    return algorithm == .@"SHAKE-128" or algorithm == .@"SHAKE-256";
 }
 
 const State = union(Algorithm) {
-    md5: Impl(.md5),
-    sha1: Impl(.sha1),
-    sha224: Impl(.sha224),
-    sha256: Impl(.sha256),
-    sha384: Impl(.sha384),
-    sha512: Impl(.sha512),
-    @"sha512-224": Impl(.@"sha512-224"),
-    @"sha512-256": Impl(.@"sha512-256"),
-    @"sha3-224": Impl(.@"sha3-224"),
-    @"sha3-256": Impl(.@"sha3-256"),
-    @"sha3-384": Impl(.@"sha3-384"),
-    @"sha3-512": Impl(.@"sha3-512"),
-    shake128: Impl(.shake128),
-    shake256: Impl(.shake256),
-    blake2b512: Impl(.blake2b512),
-    blake2s256: Impl(.blake2s256),
-    @"md5-sha1": Impl(.@"md5-sha1"),
+    MD5: Impl(.MD5),
+    SHA1: Impl(.SHA1),
+    @"SHA3-224": Impl(.@"SHA3-224"),
+    @"SHA3-256": Impl(.@"SHA3-256"),
+    @"SHA3-384": Impl(.@"SHA3-384"),
+    @"SHA3-512": Impl(.@"SHA3-512"),
+    @"SHAKE-128": Impl(.@"SHAKE-128"),
+    @"SHAKE-256": Impl(.@"SHAKE-256"),
+    @"BLAKE2B-512": Impl(.@"BLAKE2B-512"),
+    @"BLAKE2S-256": Impl(.@"BLAKE2S-256"),
+    @"MD5-SHA1": Impl(.@"MD5-SHA1"),
 };
 
 const names = blk: {
@@ -113,24 +88,6 @@ export fn hash_names() [*]const u8 {
 
 export fn hash_names_len() u32 {
     return names.len;
-}
-
-export fn hash_is_xof(id: u32) bool {
-    return switch (@as(Algorithm, @enumFromInt(id))) {
-        inline else => |algorithm| isXof(algorithm),
-    };
-}
-
-export fn hash_digest_size(id: u32) u32 {
-    return switch (@as(Algorithm, @enumFromInt(id))) {
-        inline else => |algorithm| defaultLength(algorithm),
-    };
-}
-
-export fn hash_block_size(id: u32) u32 {
-    return switch (@as(Algorithm, @enumFromInt(id))) {
-        inline else => |algorithm| Impl(algorithm).block_length,
-    };
 }
 
 export fn hash_new(id: u32) ?*State {
@@ -153,7 +110,7 @@ export fn hash_update(handle: *State, data: [*]const u8, len: u32) void {
     }
 }
 
-/// Writes the digest to `out`: `length` bytes for an XOF, the digest length for the rest.
+/// Writes the digest to `out`: `length` bytes for an XOF, the digest length for the rest (the binding asks for no other).
 export fn hash_digest(handle: *State, out: [*]u8, length: u32) void {
     switch (handle.*) {
         inline else => |*state, algorithm| {

@@ -1,8 +1,9 @@
 // internalBinding('crypto'): digests, HMAC, CSPRNG, and timingSafeEqual, as
 // src/crypto/crypto_{hash,hmac,random,timing,util}.cc expose them, and secret keys (webcrypto.ts).
-// Digests run synchronously in node-native.wasm (native/crypto.zig); random bytes come from the
-// kernel's getrandom. Ciphers, keys, signatures, KDFs, X.509, and TLS contexts are OpenSSL's,
-// in the crypto-*.ts, tls-context.ts, and webcrypto.ts members.
+// Digest names, aliases, and getHashes are OpenSSL's (native/digest.cc); a digest runs in
+// native/crypto.zig when that has it (the ones Zig runs faster in wasm), else in OpenSSL's EVP.
+// HMAC is OpenSSL's. Random bytes come from the kernel's getrandom. Ciphers, keys, signatures,
+// KDFs, X.509, and TLS contexts are OpenSSL's, in the crypto-*.ts, tls-context.ts, and webcrypto.ts members.
 import { ENCODINGS } from "../generated/node-data.ts";
 import { NativeBuffer } from "../native.ts";
 import type { Native } from "../native.ts";
@@ -24,6 +25,18 @@ import { secretKeyMembers } from "./webcrypto.ts";
 import { resourceFor } from "./async-wrap.ts";
 
 type Encoding = (typeof ENCODINGS)[number];
+
+/** native/digest.cc's exports called on hot paths, without OpenSSL.call's error-queue reset. */
+type DigestExports = {
+  readonly oc_dg_info: (md: number, ints: number) => number;
+  readonly oc_dg_by_name: (name: number) => number;
+  readonly oc_dg_lookup: (name: number, id: number) => number;
+  readonly oc_dg_cached: (id: number) => number;
+  readonly oc_dg_ctx_update: (ctx: number, data: number, length: number) => number;
+  readonly oc_dg_ctx_free: (ctx: number) => void;
+  readonly oc_dg_hmac_update: (ctx: number, data: number, length: number) => number;
+  readonly oc_dg_hmac_free: (ctx: number) => void;
+};
 
 /** The values node_crypto.cc defines on the binding, as host Node v24.17.0 reports them. */
 export const CRYPTO_BINDING_CONSTANTS: Readonly<Record<string, number>> = {
@@ -50,35 +63,6 @@ export const CRYPTO_BINDING_CONSTANTS: Readonly<Record<string, number>> = {
 const JOB = { async: 0, sync: 1 } as const;
 /** Bytes per trip through wasm memory or the kernel's getrandom. */
 const CHUNK = 1 << 20;
-
-/**
- * Every name host Node's getHashes() lists, then the other spellings OpenSSL 3 fetches, mapped to
- * the native algorithm. `null` marks a digest Node has that this layer does not implement.
- */
-export const DIGEST_NAMES: readonly (readonly [string, string | null, "listed" | "alias"])[] = [
-  ["RSA-MD5", "md5", "listed"], ["RSA-RIPEMD160", null, "listed"], ["RSA-SHA1", "sha1", "listed"], ["RSA-SHA1-2", "sha1", "listed"],
-  ["RSA-SHA224", "sha224", "listed"], ["RSA-SHA256", "sha256", "listed"], ["RSA-SHA3-224", "sha3-224", "listed"], ["RSA-SHA3-256", "sha3-256", "listed"],
-  ["RSA-SHA3-384", "sha3-384", "listed"], ["RSA-SHA3-512", "sha3-512", "listed"], ["RSA-SHA384", "sha384", "listed"], ["RSA-SHA512", "sha512", "listed"],
-  ["RSA-SHA512/224", "sha512-224", "listed"], ["RSA-SHA512/256", "sha512-256", "listed"], ["RSA-SM3", null, "listed"],
-  ["blake2b512", "blake2b512", "listed"], ["blake2s256", "blake2s256", "listed"],
-  ["id-rsassa-pkcs1-v1_5-with-sha3-224", "sha3-224", "listed"], ["id-rsassa-pkcs1-v1_5-with-sha3-256", "sha3-256", "listed"],
-  ["id-rsassa-pkcs1-v1_5-with-sha3-384", "sha3-384", "listed"], ["id-rsassa-pkcs1-v1_5-with-sha3-512", "sha3-512", "listed"],
-  ["md5", "md5", "listed"], ["md5-sha1", "md5-sha1", "listed"], ["md5WithRSAEncryption", "md5", "listed"], ["ripemd", null, "listed"],
-  ["ripemd160", null, "listed"], ["ripemd160WithRSA", null, "listed"], ["rmd160", null, "listed"], ["sha1", "sha1", "listed"],
-  ["sha1WithRSAEncryption", "sha1", "listed"], ["sha224", "sha224", "listed"], ["sha224WithRSAEncryption", "sha224", "listed"],
-  ["sha256", "sha256", "listed"], ["sha256WithRSAEncryption", "sha256", "listed"], ["sha3-224", "sha3-224", "listed"], ["sha3-256", "sha3-256", "listed"],
-  ["sha3-384", "sha3-384", "listed"], ["sha3-512", "sha3-512", "listed"], ["sha384", "sha384", "listed"], ["sha384WithRSAEncryption", "sha384", "listed"],
-  ["sha512", "sha512", "listed"], ["sha512-224", "sha512-224", "listed"], ["sha512-224WithRSAEncryption", "sha512-224", "listed"],
-  ["sha512-256", "sha512-256", "listed"], ["sha512-256WithRSAEncryption", "sha512-256", "listed"], ["sha512WithRSAEncryption", "sha512", "listed"],
-  ["shake128", "shake128", "listed"], ["shake256", "shake256", "listed"], ["sm3", null, "listed"], ["sm3WithRSAEncryption", null, "listed"],
-  ["ssl3-md5", "md5", "listed"], ["ssl3-sha1", "sha1", "listed"],
-  ["SHA-1", "sha1", "alias"], ["SHA2-224", "sha224", "alias"], ["SHA-224", "sha224", "alias"], ["SHA2-256", "sha256", "alias"], ["SHA-256", "sha256", "alias"],
-  ["SHA2-384", "sha384", "alias"], ["SHA-384", "sha384", "alias"], ["SHA2-512", "sha512", "alias"], ["SHA-512", "sha512", "alias"],
-  ["SHA2-512/224", "sha512-224", "alias"], ["SHA-512/224", "sha512-224", "alias"], ["SHA512-224", "sha512-224", "alias"],
-  ["SHA2-512/256", "sha512-256", "alias"], ["SHA-512/256", "sha512-256", "alias"], ["SHA512-256", "sha512-256", "alias"],
-  ["SHAKE-128", "shake128", "alias"], ["SHAKE-256", "shake256", "alias"], ["BLAKE2B-512", "blake2b512", "alias"], ["BLAKE2S-256", "blake2s256", "alias"],
-  ["RIPEMD-160", null, "alias"], ["RIPEMD160", null, "alias"], ["MD5-SHA1", "md5-sha1", "alias"]
-];
 
 /** node::ParseEncoding: a case-insensitive name, or `fallback` for anything else. */
 const ENCODING_NAMES: ReadonlyMap<string, Encoding> = new Map([
@@ -107,8 +91,13 @@ function check(condition: boolean, what: string): asserts condition {
   if (!condition) throw new Error(`crypto binding: ${what}`);
 }
 
-/** A digest the native module implements: its id and sizes. */
-type Digest = { readonly id: number; readonly size: number; readonly blockSize: number; readonly xof: boolean };
+/**
+ * An EVP_MD: EVP_MD_size, the output length HashInit and OneShotDigest default to, its XOF flag,
+ * and the native/crypto.zig algorithm that runs it, if any.
+ */
+type Digest = { readonly md: number; readonly size: number; readonly length: number; readonly xof: boolean; readonly zig: number | undefined };
+/** A running digest: native/crypto.zig's state or an EVP_MD_CTX. */
+type DigestState = { readonly zig: boolean; readonly handle: number };
 
 /**
  * InitCryptoOnce and node.cc's OpenSSL setup, run when crypto is first loaded (Node runs them at
@@ -143,21 +132,32 @@ export function cryptoBinding(rt: Runtime, native: Native): BindingObject {
   initCryptoOnce(rt);
   const { exports: wasm } = native;
   const io = new NativeBuffer(native);
-  const finalizer = new FinalizationRegistry<number>((handle) => wasm.hash_free(handle));
+  const dg = native.exports as unknown as DigestExports;
+  const stateFinalizer = new FinalizationRegistry<DigestState>((state) => (state.zig ? wasm.hash_free(state.handle) : dg.oc_dg_ctx_free(state.handle)));
+  const hmacFinalizer = new FinalizationRegistry<number>((ctx) => dg.oc_dg_hmac_free(ctx));
 
-  const nativeNames = String.fromCharCode(...native.view(wasm.hash_names(), wasm.hash_names_len())).split("\0").filter(Boolean);
-  const digests = new Map<string, Digest>(
-    nativeNames.map((name, id) => [name, { id, size: wasm.hash_digest_size(id), blockSize: wasm.hash_block_size(id), xof: wasm.hash_is_xof(id) !== 0 }])
-  );
-  /** Lower-cased name to digest; `null` for a name Node knows but this layer lacks. */
-  const byName = new Map<string, Digest | null>(
-    DIGEST_NAMES.map(([name, target]) => {
-      const digest = target === null ? null : digests.get(target);
-      if (digest === undefined) throw new Error(`node-native.wasm has no ${target ?? ""} digest`);
-      return [name.toLowerCase(), digest] as const;
-    })
-  );
-  const ids = [...digests.values()];
+  const zigIds = new Map(String.fromCharCode(...native.view(wasm.hash_names(), wasm.hash_names_len())).split("\0").filter(Boolean).map((name, id) => [name, id] as const));
+  const digests = new Map<number, Digest>();
+  const scratchInts = native.alloc(12);
+  /** The binding's view of an EVP_MD, read once. */
+  const describe = (md: number): Digest => {
+    let digest = digests.get(md);
+    if (digest === undefined) {
+      const name = native.cString(dg.oc_dg_info(md, scratchInts));
+      digest = { md, size: native.i32(scratchInts), length: native.i32(scratchInts + 4), xof: native.i32(scratchInts + 8) !== 0, zig: zigIds.get(name) };
+      digests.set(md, digest);
+    }
+    return digest;
+  };
+  /** Digest::FromName (ncrypto::getDigestByName), which has no side effects to repeat. */
+  const fromName = new Map<string, Digest | undefined>();
+  const digestByName = (name: string): Digest | undefined => {
+    if (!fromName.has(name)) {
+      const md = openssl.scoped((a) => dg.oc_dg_by_name(a.string(name)));
+      fromName.set(name, md === 0 ? undefined : describe(md));
+    }
+    return fromName.get(name);
+  };
 
   let fastBuffer: (new (buffer: ArrayBufferLike, offset: number, length: number) => Uint8Array) | undefined;
   const toBuffer = (bytes: Uint8Array): Uint8Array => {
@@ -187,42 +187,66 @@ export function cryptoBinding(rt: Runtime, native: Native): BindingObject {
     return bytesOf(data);
   };
 
-  /** GetDigestImplementation: by cached id when the caller has one, else by name, caching the id. */
-  const lookup = (algorithm: unknown, cacheId: unknown, cache: unknown): Digest | null | undefined => {
-    if (typeof cacheId === "number" && cacheId !== -1) return ids[cacheId];
-    const digest = byName.get(String(algorithm).toLowerCase());
-    if (digest === null) throw codedError(Error, "ERR_NODE_LAYER_BINDING_NOT_IMPLEMENTED", `the ${String(algorithm)} digest is not implemented by the node layer`);
-    if (digest !== undefined && typeof cache === "object" && cache !== null) Reflect.set(cache, String(algorithm), digest.id);
-    return digest;
+  /** GetDigestImplementation: the cached EVP_MD by id, else FetchAndMaybeCacheMD by name, recording its id in `cache`. */
+  const lookup = (algorithm: unknown, cacheId: unknown, cache: unknown): Digest | undefined => {
+    if (typeof cacheId === "number" && cacheId !== -1) return describe(dg.oc_dg_cached(cacheId));
+    const name = String(algorithm);
+    const md = openssl.scoped((a) => dg.oc_dg_lookup(a.string(name), scratchInts));
+    const id = native.i32(scratchInts);
+    if (id !== -1 && typeof cache === "object" && cache !== null) Reflect.set(cache, name, id);
+    return md === 0 ? undefined : describe(md);
   };
 
-  const newHandle = (digest: Digest): number => {
-    const handle = wasm.hash_new(digest.id);
-    if (handle === 0) throw new RangeError("node-native.wasm could not allocate a digest");
-    return handle;
+  const newState = (digest: Digest): DigestState => {
+    if (digest.zig !== undefined) {
+      const handle = wasm.hash_new(digest.zig);
+      if (handle === 0) throw new RangeError("node-native.wasm could not allocate a digest");
+      return { zig: true, handle };
+    }
+    const handle = openssl.call("oc_dg_ctx_new", digest.md, 0);
+    if (handle === 0) openssl.fail();
+    return { zig: false, handle };
   };
-  const update = (handle: number, bytes: Uint8Array): void => {
+  const copyState = (state: DigestState): DigestState => {
+    const handle = state.zig ? wasm.hash_copy(state.handle) : openssl.call("oc_dg_ctx_new", 0, state.handle);
+    if (handle === 0) {
+      if (state.zig) throw new RangeError("node-native.wasm could not allocate a digest");
+      openssl.fail();
+    }
+    return { zig: state.zig, handle };
+  };
+  const freeState = (state: DigestState): void => (state.zig ? wasm.hash_free(state.handle) : dg.oc_dg_ctx_free(state.handle));
+  const update = (state: DigestState, bytes: Uint8Array): boolean => {
     for (let at = 0; at < bytes.byteLength; at += CHUNK) {
       const part = bytes.subarray(at, Math.min(at + CHUNK, bytes.byteLength));
-      wasm.hash_update(handle, native.copyIn(io, part), part.byteLength);
+      const pointer = native.copyIn(io, part);
+      if (state.zig) wasm.hash_update(state.handle, pointer, part.byteLength);
+      else if (dg.oc_dg_ctx_update(state.handle, pointer, part.byteLength) === 0) return false;
     }
+    return true;
   };
-  const final = (handle: number, length: number): Uint8Array => {
+  /** EVPMDCtxPointer::digestFinal(length): ThrowCryptoError's error when OpenSSL fails. */
+  const final = (state: DigestState, length: number): Uint8Array => {
     const out = io.reserve(Math.max(length, 1));
-    wasm.hash_digest(handle, out, length);
+    if (state.zig) wasm.hash_digest(state.handle, out, length);
+    else if (openssl.call("oc_dg_ctx_final", state.handle, out, length) === 0) openssl.fail();
     return native.view(out, length).slice();
   };
-
-  /** The output length HashInit settles on, or an error for a length a fixed-size digest cannot give. */
-  const outputLength = (digest: Digest, requested: number | undefined): number => {
-    if (requested === undefined || requested === digest.size) return digest.size;
-    if (!digest.xof) throw opensslError("030000B2", "digital envelope routines", "not XOF or invalid length", "ERR_OSSL_EVP_NOT_XOF_OR_INVALID_LENGTH");
-    return requested;
+  /** `length` bytes of the digest of `data`: hashDigest, xofHashDigest, and HashTraits::DeriveBits. */
+  const digestOf = (digest: Digest, data: Uint8Array, length: number): Uint8Array => {
+    const state = newState(digest);
+    try {
+      update(state, data);
+      return final(state, length);
+    } finally {
+      freeState(state);
+    }
   };
 
   class Hash {
     readonly #digest: Digest;
-    readonly #handle: number;
+    /** Freed once digest() has the result: lib/ refuses update() and copy() after it. */
+    #state: DigestState | undefined;
     readonly #length: number;
     #result: Uint8Array | undefined;
 
@@ -230,71 +254,79 @@ export function cryptoBinding(rt: Runtime, native: Native): BindingObject {
       const original = algorithm instanceof Hash ? algorithm : undefined;
       const digest = original === undefined ? lookup(algorithm, algorithmId, cache) : original.#digest;
       if (xofLen !== undefined) check(isUint32(xofLen), "xofLen must be a uint32");
-      if (digest === undefined || digest === null) throw new Error("Digest method not supported");
+      if (digest === undefined) throw new Error("Digest method not supported");
+      // Hash::HashInit: a length other than the digest's is an XOF's alone.
+      let length = xofLen === undefined ? digest.length : digest.size;
+      if (xofLen !== undefined && xofLen !== length) {
+        if (!digest.xof) throw opensslError("030000B2", "digital envelope routines", "not XOF or invalid length", "ERR_OSSL_EVP_NOT_XOF_OR_INVALID_LENGTH");
+        length = xofLen;
+      }
+      const from = original === undefined ? undefined : original.#state;
+      if (original !== undefined && from === undefined) throw new Error("Digest copy error");
       this.#digest = digest;
-      this.#length = outputLength(digest, xofLen);
-      this.#handle = original === undefined ? newHandle(digest) : wasm.hash_copy(original.#handle);
-      finalizer.register(this, this.#handle);
+      this.#length = length;
+      this.#state = from === undefined ? newState(digest) : copyState(from);
+      stateFinalizer.register(this, this.#state, this);
     }
 
     update(data: unknown, encoding: unknown): boolean {
-      update(this.#handle, inputBytes(data, encoding));
-      return true;
+      const bytes = inputBytes(data, encoding);
+      return this.#state === undefined ? true : update(this.#state, bytes);
     }
 
     digest(...args: unknown[]): Uint8Array | string {
       const encoding = args.length >= 1 ? parseEncoding(args[0], "buffer") : "buffer";
-      if (this.#result === undefined) this.#result = this.#length > 0 ? final(this.#handle, this.#length) : new Uint8Array(0);
-      return encodeOutput(this.#result, encoding);
+      const state = this.#state;
+      if (this.#result === undefined && state !== undefined) {
+        this.#result = this.#length > 0 ? final(state, this.#length) : new Uint8Array(0);
+        // A synchronous loop never lets the registry's cleanup run, so the state goes now.
+        stateFinalizer.unregister(this);
+        freeState(state);
+        this.#state = undefined;
+      }
+      return encodeOutput(this.#result ?? new Uint8Array(0), encoding);
     }
   }
 
   class Hmac {
-    #digest: Digest | undefined;
-    #inner = 0;
-    #outerKey: Uint8Array | undefined;
+    #ctx = 0;
 
     init(hmac: unknown, key: unknown): void {
       const name = String(hmac);
-      const digest = byName.get(name.toLowerCase());
+      const digest = digestByName(name);
       if (digest === undefined) throw codedError(TypeError, "ERR_CRYPTO_INVALID_DIGEST", `Invalid digest: ${name}`);
-      if (digest === null) throw codedError(Error, "ERR_NODE_LAYER_BINDING_NOT_IMPLEMENTED", `the ${name} digest is not implemented by the node layer`);
-      let block = isBufferSource(key) ? sourceBytes(key) : secretOfKey(key);
-      if (block.byteLength > digest.blockSize) {
-        const hashed = newHandle(digest);
-        update(hashed, block);
-        block = final(hashed, digest.size);
-        wasm.hash_free(hashed);
-      }
-      const padded = new Uint8Array(digest.blockSize);
-      padded.set(block);
-      this.#digest = digest;
-      this.#inner = newHandle(digest);
-      finalizer.register(this, this.#inner);
-      update(this.#inner, padded.map((byte) => byte ^ 0x36));
-      this.#outerKey = padded.map((byte) => byte ^ 0x5c);
+      const bytes = isBufferSource(key) ? sourceBytes(key) : secretOfKey(key);
+      this.#release();
+      const ctx = openssl.scoped((a) => openssl.call("oc_dg_hmac_new", digest.md, a.bytes(bytes), bytes.byteLength));
+      if (ctx === 0) openssl.fail();
+      this.#ctx = ctx;
+      hmacFinalizer.register(this, ctx, this);
     }
 
     update(data: unknown, encoding: unknown): boolean {
-      if (this.#digest === undefined) return false;
-      update(this.#inner, inputBytes(data, encoding));
+      if (this.#ctx === 0) return false;
+      const bytes = inputBytes(data, encoding);
+      for (let at = 0; at < bytes.byteLength; at += CHUNK) {
+        const part = bytes.subarray(at, Math.min(at + CHUNK, bytes.byteLength));
+        if (dg.oc_dg_hmac_update(this.#ctx, native.copyIn(io, part), part.byteLength) === 0) return false;
+      }
       return true;
     }
 
     digest(...args: unknown[]): Uint8Array | string {
       const encoding = args.length >= 1 ? parseEncoding(args[0], "buffer") : "buffer";
-      const digest = this.#digest;
-      const outerKey = this.#outerKey;
-      if (digest === undefined || outerKey === undefined) return encodeOutput(new Uint8Array(0), encoding);
-      if (digest.xof) throw new Error("error:00000000:lib(0)::reason(0)");
-      const inner = final(this.#inner, digest.size);
-      const outer = newHandle(digest);
-      update(outer, outerKey);
-      update(outer, inner);
-      const mac = final(outer, digest.size);
-      wasm.hash_free(outer);
-      this.#digest = undefined;
-      return encodeOutput(mac, encoding);
+      if (this.#ctx === 0) return encodeOutput(new Uint8Array(0), encoding);
+      const ok = openssl.call("oc_dg_hmac_digest", this.#ctx);
+      this.#release();
+      if (ok === 0) openssl.fail();
+      return encodeOutput(openssl.takeOut(), encoding);
+    }
+
+    #release(): void {
+      if (this.#ctx === 0) return;
+      hmacFinalizer.unregister(this);
+      dg.oc_dg_hmac_free(this.#ctx);
+      this.#ctx = 0;
     }
   }
 
@@ -339,26 +371,29 @@ export function cryptoBinding(rt: Runtime, native: Native): BindingObject {
     }
   }
 
-  const digestOf = (algorithm: string, data: Uint8Array, length: number | undefined): Uint8Array => {
-    const digest = lookup(algorithm, -1, undefined);
-    if (digest === undefined || digest === null) throw new Error(`Digest method ${algorithm} is not supported`);
-    const handle = newHandle(digest);
-    try {
-      update(handle, data);
-      return final(handle, outputLength(digest, length));
-    } finally {
-      wasm.hash_free(handle);
-    }
-  };
   const secretKeys = secretKeyMembers(rt, openssl, {
     handleOf: (value) => keys.handleOf(value),
     isBufferSource,
-    digest: digestOf,
-    hmac: (algorithm, key, data) => {
-      const mac = new Hmac();
-      mac.init(algorithm, key);
-      mac.update(data, undefined);
-      return mac.digest() as Uint8Array;
+    // HashTraits::AdditionalConfig, then DeriveBits.
+    digestJob: (algorithm, lengthBits) => {
+      const digest = digestByName(algorithm);
+      if (digest === undefined) throw codedError(TypeError, "ERR_CRYPTO_INVALID_DIGEST", `Invalid digest: ${algorithm}`);
+      let length = digest.size;
+      if (isUint32(lengthBits)) {
+        length = Math.floor(lengthBits / 8);
+        if (length !== digest.size && !digest.xof) throw codedError(TypeError, "ERR_CRYPTO_INVALID_DIGEST", "Digest method not supported");
+      }
+      return (data) => (length > 0 ? digestOf(digest, data, length) : new Uint8Array(0));
+    },
+    // HmacTraits::AdditionalConfig, then DeriveBits.
+    hmacJob: (algorithm) => {
+      if (digestByName(algorithm) === undefined) throw codedError(TypeError, "ERR_CRYPTO_INVALID_DIGEST", `Invalid digest: ${algorithm}`);
+      return (key, data) => {
+        const mac = new Hmac();
+        mac.init(algorithm, key);
+        mac.update(data, undefined);
+        return mac.digest() as Uint8Array;
+      };
     },
     bytes: (source) => {
       check(isBufferSource(source), "data must be an ArrayBuffer or ArrayBufferView");
@@ -426,25 +461,28 @@ export function cryptoBinding(rt: Runtime, native: Native): BindingObject {
       check(args.length === 7, "oneShotDigest takes 7 arguments");
       const [algorithm, algorithmId, cache, input, outputEncoding, encodingId, length] = args;
       const digest = lookup(algorithm, algorithmId, cache);
-      if (digest === undefined || digest === null) throw new Error(`Digest method ${String(algorithm)} is not supported`);
+      if (digest === undefined) throw new Error(`Digest method ${String(algorithm)} is not supported`);
       const encoding = isUint32(encodingId) ? (ENCODINGS[encodingId] ?? "hex") : parseEncoding(outputEncoding, "hex");
-      let size = digest.size;
+      let size = digest.xof ? digest.length : digest.size;
       if (length !== undefined) {
         check(isUint32(length), "outputLength must be a uint32");
         if (!digest.xof && length !== digest.size) throw new Error(`Output length ${length} is invalid for ${String(algorithm)}, which does not support XOF`);
         size = length;
       }
       if (size === 0) return encodeOutput(new Uint8Array(0), encoding);
-      const handle = newHandle(digest);
-      try {
-        update(handle, typeof input === "string" ? encodeString(input, "utf8") : inputBytes(input, undefined));
-        return encodeOutput(final(handle, size), encoding);
-      } finally {
-        wasm.hash_free(handle);
-      }
+      return encodeOutput(digestOf(digest, typeof input === "string" ? encodeString(input, "utf8") : inputBytes(input, undefined), size), encoding);
     },
-    getHashes: (): string[] => DIGEST_NAMES.filter(([, target, kind]) => target !== null && kind === "listed").map(([name]) => name),
-    getCachedAliases: (): Record<string, number> => Object.create(null) as Record<string, number>,
+    getHashes: (): string[] => {
+      openssl.call("oc_dg_hashes");
+      return String.fromCharCode(...openssl.takeOut()).split("\0").slice(0, -1);
+    },
+    getCachedAliases: (): Record<string, number> => {
+      openssl.call("oc_dg_cached_aliases");
+      const parts = String.fromCharCode(...openssl.takeOut()).split("\0");
+      const aliases = Object.create(null) as Record<string, number>;
+      for (let i = 0; i + 1 < parts.length; i += 2) aliases[parts[i] ?? ""] = Number(parts[i + 1]);
+      return aliases;
+    },
     timingSafeEqual(buf1: unknown, buf2: unknown): boolean {
       if (!isBufferSource(buf1)) throw codedError(TypeError, "ERR_INVALID_ARG_TYPE", 'The "buf1" argument must be an instance of ArrayBuffer, Buffer, TypedArray, or DataView.');
       if (!isBufferSource(buf2)) throw codedError(TypeError, "ERR_INVALID_ARG_TYPE", 'The "buf2" argument must be an instance of ArrayBuffer, Buffer, TypedArray, or DataView.');

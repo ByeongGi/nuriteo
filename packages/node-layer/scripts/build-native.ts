@@ -30,7 +30,7 @@ const ZLIB_SOURCES = ["adler32", "compress", "cpu_features", "crc32", "deflate",
 const LLHTTP_SOURCES = ["llhttp", "api", "http"].map((name) => `deps/llhttp/src/${name}.c`);
 const DEFINES = ["CPU_NO_SIMD", "HAVE_HIDDEN", "XXH_NAMESPACE=ZSTD_", "ZSTD_DISABLE_ASM"];
 const INCLUDES = ["deps/zlib", "deps/brotli/c/include", "deps/zstd/lib", "deps/zstd/lib/common", "deps/llhttp/include"];
-const CRYPTO_EXPORTS = ["hash_names", "hash_names_len", "hash_new", "hash_update", "hash_digest", "hash_copy", "hash_free", "hash_digest_size", "hash_block_size", "hash_is_xof"];
+const CRYPTO_EXPORTS = ["hash_names", "hash_names_len", "hash_new", "hash_update", "hash_digest", "hash_copy", "hash_free"];
 /**
  * OpenSSL as node.gyp builds it without assembly (deps/openssl/openssl.gyp with openssl_no_asm.gypi):
  * the linux-elf no-asm configuration, which is the 32-bit little-endian one wasm32 matches, with the
@@ -68,7 +68,7 @@ const OPENSSL_THREAD_POOL = ["crypto/thread/internal.c", "crypto/thread/arch.c",
   (file) => `deps/openssl/openssl/${file}`
 );
 /** The glue over OpenSSL and ncrypto, each file the part of Node's src/crypto it names (glue.h is what they share). */
-const GLUE_CXX = ["openssl.cc", "x509.cc", "tls.cc", "pqc.cc"];
+const GLUE_CXX = ["openssl.cc", "x509.cc", "tls.cc", "pqc.cc", "digest.cc"];
 
 /** The C++ the binding glue builds on: Node's ncrypto, from deps/ncrypto. */
 const CXX_FLAGS = ["-std=c++20", "-fno-exceptions", "-fno-rtti"];

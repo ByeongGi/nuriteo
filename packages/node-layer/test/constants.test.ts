@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
-import { CRYPTO_BINDING_CONSTANTS, DIGEST_NAMES } from "../src/bindings/crypto.ts";
+import { CRYPTO_BINDING_CONSTANTS } from "../src/bindings/crypto.ts";
 import { OPENSSL_CRYPTO_CONSTANTS } from "../src/bindings/process.ts";
 import { STREAM_STATE } from "../src/bindings/stream.ts";
 import { PROMISE_REJECT_EVENTS, UTIL_CONSTANTS } from "../src/bindings/core.ts";
@@ -94,8 +94,6 @@ if (host["version"] !== NODE_VERSIONS.node) {
   assert.deepEqual(Object.entries(host["cryptoConstants"]), Object.entries(OPENSSL_CRYPTO_CONSTANTS), "crypto.constants, in order");
   for (const [name, value] of Object.entries(CRYPTO_CONSTANTS)) assert.equal(OPENSSL_CRYPTO_CONSTANTS[name], value, `${name} agrees with node_constants.cc`);
   ok("hand-written internal enums match host Node");
-  assert.deepEqual(DIGEST_NAMES.filter(([, , kind]) => kind === "listed").map(([name]) => name), host["hashes"], "every digest name host Node lists, in its order");
-  ok(`the digest table names all ${String(host["hashes"].length)} digests host Node lists`);
   assert.deepEqual(JSON.parse(JSON.stringify(ZLIB_CONSTANTS)), host["zlib"], "zlib, brotli, and zstd constants");
   ok(`${Object.keys(ZLIB_CONSTANTS).length} zlib constants parsed from node_zlib.cc and the zlib, brotli, and zstd headers match host Node`);
 
