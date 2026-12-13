@@ -8,16 +8,21 @@ const cert = fs.readFileSync('keys/agent1-cert.pem');
 const ca = fs.readFileSync('keys/ca1-cert.pem');
 
 const log = (...a) => console.log(...a);
+// The server's and the client's events interleave in no order Node guarantees: the server's are
+// printed together, sorted, at exit.
+const serverLines = [];
+const slog = (...a) => serverLines.push(a.join(' '));
+process.on('exit', () => serverLines.sort().forEach((line) => console.log(line)));
 const pick = (c) => c && { subject: c.subject, issuer: c.issuer, valid_from: c.valid_from, fingerprint256: c.fingerprint256, serialNumber: c.serialNumber, bits: c.bits, chainSelf: c.issuerCertificate === c, chainNext: c.issuerCertificate && c.issuerCertificate.subject && c.issuerCertificate.subject.CN };
 
 function step1() {
   const server = tls.createServer({ key, cert, ALPNProtocols: ['h2', 'http/1.1'] }, (s) => {
-    log('server secure', s.alpnProtocol, s.servername, s.getProtocol(), JSON.stringify(s.getCipher()));
-    log('server peer cert', JSON.stringify(s.getPeerCertificate()));
+    slog('server secure', s.alpnProtocol, s.servername, s.getProtocol(), JSON.stringify(s.getCipher()));
+    slog('server peer cert', JSON.stringify(s.getPeerCertificate()));
     s.setEncoding('utf8');
-    s.on('data', (d) => { log('server got', d); s.end('pong:' + d); });
-    s.on('end', () => log('server end'));
-    s.on('close', () => log('server close'));
+    s.on('data', (d) => { slog('server got', d); s.end('pong:' + d); });
+    s.on('end', () => slog('server end'));
+    s.on('close', () => slog('server close'));
   });
   server.listen(0, '127.0.0.1', () => {
     const port = server.address().port;
@@ -42,7 +47,7 @@ function step1() {
 function step2() {
   // Self-signed from the client's view (no ca): rejected by default.
   const server = tls.createServer({ key, cert });
-  server.on('tlsClientError', (e) => log('server tlsClientError', e.code));
+  server.on('tlsClientError', (e) => slog('server tlsClientError', e.code));
   server.listen(0, '127.0.0.1', () => {
     const port = server.address().port;
     const c = tls.connect({ port, host: '127.0.0.1', servername: 'agent1' });
@@ -93,7 +98,7 @@ function step4() {
 function step5() {
   // Client certificates: the server requests and checks one.
   const server = tls.createServer({ key, cert, ca, requestCert: true, rejectUnauthorized: true }, (s) => {
-    log('server sees client', s.authorized, s.getPeerCertificate().subject.CN);
+    slog('server sees client', s.authorized, s.getPeerCertificate().subject.CN);
     s.end('ok');
   });
   server.listen(0, '127.0.0.1', () => {

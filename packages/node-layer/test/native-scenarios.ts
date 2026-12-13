@@ -18,7 +18,7 @@ const keys = (): Readonly<Record<string, string>> =>
   );
 
 export const NATIVE_SCENARIOS: readonly Scenario[] = [
-  ...["zlib-formats", "zlib-streams", "zlib-errors", "crypto-hash", "crypto-random", "large-inputs"].map((name) => ({ name, main: "main.js", files: program(name) })),
+  ...["zlib-formats", "zlib-streams", "zlib-errors", "crypto-hash", "crypto-random", "large-inputs", "crypto-openssl-options"].map((name) => ({ name, main: "main.js", files: program(name) })),
   // Every X509Certificate accessor and check over every fixture certificate; TLS servers and clients
   // inside the kernel (loopback, a second process, a Unix socket), with ALPN, SNI, sessions,
   // client certificates, and verification failures.

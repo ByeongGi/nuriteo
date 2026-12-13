@@ -30,6 +30,13 @@ const BUILD_MACROS: ReadonlyMap<string, number> = new Map([
   ["NODE_WANT_INTERNALS", 1]
 ]);
 
+/**
+ * The option table is Node's as an OpenSSL build has it: the layer's crypto and TLS are OpenSSL
+ * (node-native.wasm), so --openssl-config, --tls-cipher-list, --use-system-ca, --secure-heap and
+ * the rest exist and parse as in host Node. Only node_options.{h,cc} see these.
+ */
+const OPTION_MACROS: ReadonlyMap<string, number> = new Map([...BUILD_MACROS, ["HAVE_OPENSSL", 1], ["OPENSSL_VERSION_MAJOR", 3]]);
+
 const read = (rel: string): string => fs.readFileSync(path.join(nodeRoot, rel), "utf8");
 
 /** C source without comments; string literals are kept whole. */
@@ -97,14 +104,14 @@ function cDefines(source: string): Map<string, number> {
 }
 
 /** The lines of `source` that survive its `#if` blocks under BUILD_MACROS and `isDefined`. */
-function preprocess(source: string, isDefined: (name: string) => boolean): string[] {
+function preprocess(source: string, isDefined: (name: string) => boolean, macros: ReadonlyMap<string, number> = BUILD_MACROS): string[] {
   // As the C preprocessor does: `defined(X)` is 0 or 1, and any other unknown identifier is 0.
-  const macroDefined = (name: string): boolean => (BUILD_MACROS.has(name) ? BUILD_MACROS.get(name) !== 0 : isDefined(name));
+  const macroDefined = (name: string): boolean => (macros.has(name) ? macros.get(name) !== 0 : isDefined(name));
   const evaluate = (condition: string): boolean => {
     const expr = condition
       .replace(/\/\/.*$|\/\*.*?\*\//g, "")
       .replace(/defined\s*\(?\s*(\w+)\s*\)?/g, (_m, name: string) => (macroDefined(name) ? "1" : "0"))
-      .replace(/\b[A-Za-z_]\w*\b/g, (name) => String(BUILD_MACROS.get(name) ?? 0))
+      .replace(/\b[A-Za-z_]\w*\b/g, (name) => String(macros.get(name) ?? 0))
       .replace(/(\d+)L\b/g, "$1");
     if (!/^[\d\s()!&|<>=+\-*xa-fA-F]*$/.test(expr)) throw new Error(`cannot evaluate #if ${condition}`);
     return Boolean(Function(`return (${expr});`)());
@@ -130,7 +137,7 @@ function preprocess(source: string, isDefined: (name: string) => boolean): strin
           ? false
           : kind === "if"
             ? evaluate(rest)
-            : (BUILD_MACROS.has(name) ? BUILD_MACROS.get(name) !== 0 : isDefined(name)) === (kind === "ifdef");
+            : (macros.has(name) ? macros.get(name) !== 0 : isDefined(name)) === (kind === "ifdef");
         stack.push({ active: value, taken: value });
         break;
       }
@@ -311,7 +318,7 @@ function splitArgs(text: string): string[] {
 
 /** Each `class X : public Options` member: its C++ type and initializer. */
 function optionMembers(): Map<string, { type: string; init: string | undefined; statics: Map<string, string> }> {
-  const header = preprocess(stripComments(read("src/node_options.h")), () => false).join("\n");
+  const header = preprocess(stripComments(read("src/node_options.h")), () => false, OPTION_MACROS).join("\n");
   const members = new Map<string, { type: string; init: string | undefined; statics: Map<string, string> }>();
   for (const cls of header.matchAll(/^class (\w+) : public Options \{([\s\S]*?)^\};/gm)) {
     const [, className, body = ""] = cls;
@@ -370,7 +377,7 @@ const ENV_SETTINGS: Record<string, number> = { kAllowedInEnvvar: 0, kDisallowedI
 
 function cliOptions(): { options: OptionInfo[]; aliases: [string, string[]][] } {
   const members = optionMembers();
-  const source = preprocess(stripComments(read("src/node_options.cc")), () => false).join("\n");
+  const source = preprocess(stripComments(read("src/node_options.cc")), () => false, OPTION_MACROS).join("\n");
   const options = new Map<string, OptionInfo>();
   const aliases: [string, string[]][] = [];
   for (const call of source.matchAll(/\b(AddOption|AddAlias)\(((?:[^;])*?)\);/g)) {

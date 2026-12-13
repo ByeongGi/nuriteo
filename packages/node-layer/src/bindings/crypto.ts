@@ -110,7 +110,37 @@ function check(condition: boolean, what: string): asserts condition {
 /** A digest the native module implements: its id and sizes. */
 type Digest = { readonly id: number; readonly size: number; readonly blockSize: number; readonly xof: boolean };
 
+/**
+ * InitCryptoOnce and node.cc's OpenSSL setup, run when crypto is first loaded (Node runs them at
+ * process start): --secure-heap cannot set up a secure heap in wasm, which Node reports as it does
+ * when CRYPTO_secure_malloc_init fails; an OpenSSL configuration file is not read.
+ */
+function initCryptoOnce(rt: Runtime): void {
+  const option = (name: string): unknown => rt.config.options.get(name);
+  const stderr = (text: string): void => {
+    const process = Reflect.get(globalThis, "process") as { stderr?: { write?: (text: string) => void } } | undefined;
+    process?.stderr?.write?.(text);
+  };
+  if (Number(option("--secure-heap") ?? 0) !== 0) stderr("Unable to initialize openssl secure heap.\n");
+  const explicit = typeof option("--openssl-config") === "string" && option("--openssl-config") !== "" ? String(option("--openssl-config")) : rt.config.env["OPENSSL_CONF"];
+  const file = explicit !== undefined && explicit !== "" ? explicit : "/etc/ssl/openssl.cnf";
+  let text: string;
+  try {
+    text = new TextDecoder().decode((requireBuiltin(rt, "fs") as { readFileSync: (path: string) => Uint8Array }).readFileSync(file));
+  } catch {
+    // CONF_MFLAGS_IGNORE_MISSING_FILE: a missing file is no error.
+    return;
+  }
+  // The default file applies only through its nodejs_conf section (or openssl_conf with --openssl-shared-config).
+  const section = option("--openssl-shared-config") === true ? "openssl_conf" : "nodejs_conf";
+  if (explicit === undefined || explicit === "") {
+    if (!new RegExp(`^\\s*${section}\\s*=`, "m").test(text)) return;
+  }
+  throw codedError(Error, "ERR_NODE_LAYER_BINDING_NOT_IMPLEMENTED", `the OpenSSL configuration file ${file} is not loaded by the node layer`);
+}
+
 export function cryptoBinding(rt: Runtime, native: Native): BindingObject {
+  initCryptoOnce(rt);
   const { exports: wasm } = native;
   const io = new NativeBuffer(native);
   const finalizer = new FinalizationRegistry<number>((handle) => wasm.hash_free(handle));
@@ -425,8 +455,10 @@ export function cryptoBinding(rt: Runtime, native: Native): BindingObject {
       for (let i = 0; i < a.byteLength; i += 1) difference |= (a[i] ?? 0) ^ (b[i] ?? 0);
       return difference === 0;
     },
+    // DataPointer::SecureAlloc falls back to the ordinary heap when the secure heap is not set up,
+    // which it never is here (OPENSSL_NO_SECURE_MEMORY: wasm has no mlock or guard pages).
     secureBuffer: (size: unknown): Uint8Array => new Uint8Array(Number(size)),
-    secureHeapUsed: (): undefined => undefined,
+    secureHeapUsed: (): bigint => 0n,
     getFipsCrypto: (): number => openssl.call("oc_fips_enabled"),
     setFipsCrypto(enable: unknown): void {
       if (openssl.call("oc_set_fips", enable ? 1 : 0) === 0) openssl.fail();
@@ -434,6 +466,21 @@ export function cryptoBinding(rt: Runtime, native: Native): BindingObject {
     ...spkacMembers(),
     // tls.js starts reading the system CA store at load; there is none to read yet.
     startLoadingCertificatesOffThread: (): void => {},
-    testFipsCrypto: (): boolean => false
+    testFipsCrypto: (): boolean => false,
+    /** SSLPointer::getSecurityLevel: the level a default SSL_CTX gets. */
+    getOpenSSLSecLevelCrypto(): number {
+      const level = openssl.call("oc_ssl_security_level");
+      if (level < 0) throw new Error("getOpenSSLSecLevel");
+      return level;
+    },
+    /**
+     * SetEngine: EnginePointer::getEngineByName(id).setAsDefault(flags). No engine can load here
+     * (no dlopen in wasm), so for any id but a built-in one this is false and lib/ throws
+     * ERR_CRYPTO_ENGINE_UNKNOWN, as Node does for an engine it cannot find.
+     */
+    setEngine(id: unknown, flags: unknown): boolean {
+      check(typeof id === "string", "setEngine takes a string id");
+      return openssl.scoped((a) => openssl.call("oc_engine", a.string(id), Number(flags) >>> 0)) === 1;
+    }
   };
 }

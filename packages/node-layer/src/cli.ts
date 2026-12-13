@@ -93,10 +93,25 @@ export function parseNodeCommand(argv: readonly string[], nodeOptions = ""): Nod
   const envEnd = consume(argv0, fromEnv, 0, options, undefined);
   if (envEnd < fromEnv.length) throw new NodeCliError(`${argv0}: ${fromEnv[envEnd] ?? ""} is not allowed in NODE_OPTIONS`);
   const at = consume(argv0, argv, 1, options, execArgv);
+  checkOpenSSLOptions(argv0, options);
   const rest = argv.slice(at);
   if (options.has("--eval")) return { argv: [argv0, ...rest], execArgv, options, main: "eval_string" };
   if (rest.length > 0 && rest[0] !== "-") return { argv: [argv0, ...rest], execArgv, options, main: "run_main_module" };
   return { argv: [argv0, ...rest], execArgv, options, main: "eval_stdin" };
+}
+
+/** PerProcessOptions::CheckOptions' OpenSSL checks (src/node_options.cc): every error, each on its line, before any JS runs. */
+function checkOpenSSLOptions(argv0: string, options: ReadonlyMap<string, CliOptionValue>): void {
+  const errors: string[] = [];
+  if (options.get("--use-openssl-ca") === true && options.get("--use-bundled-ca") === true) errors.push("either --use-openssl-ca or --use-bundled-ca can be used, not both");
+  const heap = Number(options.get("--secure-heap") ?? 0);
+  if (heap >= 2) {
+    const powerOfTwo = (value: number): boolean => (value & (value - 1)) === 0;
+    if (!powerOfTwo(heap)) errors.push("--secure-heap must be a power of 2");
+    const min = Math.max(2, Math.min(heap, Number(options.get("--secure-heap-min") ?? 2), 2 ** 31 - 1));
+    if (!powerOfTwo(min)) errors.push("--secure-heap-min must be a power of 2");
+  }
+  if (errors.length > 0) throw new NodeCliError(errors.map((error) => `${argv0}: ${error}`).join("\n"));
 }
 
 /** Parses option words from `start` into `options`; returns where the options end. `execArgv` is undefined for NODE_OPTIONS. */

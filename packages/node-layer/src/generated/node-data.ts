@@ -1622,6 +1622,14 @@ export const CLI_OPTIONS: readonly CliOption[] = [
     "type": "v8"
   },
   {
+    "name": "--enable-fips",
+    "helpText": "enable FIPS crypto at startup",
+    "envVarSettings": 0,
+    "defaultIsTrue": false,
+    "type": "boolean",
+    "value": false
+  },
+  {
     "name": "--enable-source-maps",
     "helpText": "Source Map V3 support for stack traces",
     "envVarSettings": 0,
@@ -1960,6 +1968,14 @@ export const CLI_OPTIONS: readonly CliOption[] = [
     "value": false
   },
   {
+    "name": "--force-fips",
+    "helpText": "force FIPS crypto (cannot be disabled)",
+    "envVarSettings": 0,
+    "defaultIsTrue": false,
+    "type": "boolean",
+    "value": false
+  },
+  {
     "name": "--force-node-api-uncaught-exceptions-policy",
     "helpText": "enforces 'uncaughtException' event on Node API asynchronous callbacks",
     "envVarSettings": 0,
@@ -2202,6 +2218,30 @@ export const CLI_OPTIONS: readonly CliOption[] = [
     "value": true
   },
   {
+    "name": "--openssl-config",
+    "helpText": "load OpenSSL configuration from the specified file (overrides OPENSSL_CONF)",
+    "envVarSettings": 0,
+    "defaultIsTrue": false,
+    "type": "string",
+    "value": ""
+  },
+  {
+    "name": "--openssl-legacy-provider",
+    "helpText": "enable OpenSSL 3.0 legacy provider",
+    "envVarSettings": 0,
+    "defaultIsTrue": false,
+    "type": "boolean",
+    "value": false
+  },
+  {
+    "name": "--openssl-shared-config",
+    "helpText": "enable OpenSSL shared configuration",
+    "envVarSettings": 0,
+    "defaultIsTrue": false,
+    "type": "boolean",
+    "value": false
+  },
+  {
     "name": "--pending-deprecation",
     "helpText": "emit pending deprecation warnings",
     "envVarSettings": 0,
@@ -2387,6 +2427,22 @@ export const CLI_OPTIONS: readonly CliOption[] = [
     "defaultIsTrue": false,
     "type": "string",
     "value": ""
+  },
+  {
+    "name": "--secure-heap",
+    "helpText": "total size of the OpenSSL secure heap",
+    "envVarSettings": 0,
+    "defaultIsTrue": false,
+    "type": "integer",
+    "value": 0
+  },
+  {
+    "name": "--secure-heap-min",
+    "helpText": "minimum allocation size from the OpenSSL secure heap",
+    "envVarSettings": 0,
+    "defaultIsTrue": false,
+    "type": "integer",
+    "value": 2
   },
   {
     "name": "--security-revert",
@@ -2613,6 +2669,14 @@ export const CLI_OPTIONS: readonly CliOption[] = [
     "value": ""
   },
   {
+    "name": "--tls-cipher-list",
+    "helpText": "use an alternative default TLS cipher list",
+    "envVarSettings": 0,
+    "defaultIsTrue": false,
+    "type": "string",
+    "value": ""
+  },
+  {
     "name": "--tls-keylog",
     "helpText": "log TLS decryption keys to named file for traffic analysis",
     "envVarSettings": 0,
@@ -2797,6 +2861,14 @@ export const CLI_OPTIONS: readonly CliOption[] = [
     "value": ""
   },
   {
+    "name": "--use-bundled-ca",
+    "helpText": "use bundled CA store (default)",
+    "envVarSettings": 0,
+    "defaultIsTrue": false,
+    "type": "boolean",
+    "value": false
+  },
+  {
     "name": "--use-env-proxy",
     "helpText": "parse proxy settings from HTTP_PROXY/HTTPS_PROXY/NO_PROXYenvironment variables and apply the setting in global HTTP/HTTPS clients",
     "envVarSettings": 0,
@@ -2811,6 +2883,22 @@ export const CLI_OPTIONS: readonly CliOption[] = [
     "defaultIsTrue": false,
     "type": "string",
     "value": "off"
+  },
+  {
+    "name": "--use-openssl-ca",
+    "helpText": "use OpenSSL's default CA store",
+    "envVarSettings": 0,
+    "defaultIsTrue": false,
+    "type": "boolean",
+    "value": false
+  },
+  {
+    "name": "--use-system-ca",
+    "helpText": "use system's CA store",
+    "envVarSettings": 0,
+    "defaultIsTrue": false,
+    "type": "boolean",
+    "value": false
   },
   {
     "name": "--v8-options",
@@ -2910,6 +2998,14 @@ export const CLI_OPTIONS: readonly CliOption[] = [
   },
   {
     "name": "[has_test_random_seed]",
+    "helpText": "",
+    "envVarSettings": 1,
+    "defaultIsTrue": false,
+    "type": "boolean",
+    "value": false
+  },
+  {
+    "name": "[ssl_openssl_cert_store]",
     "helpText": "",
     "envVarSettings": 1,
     "defaultIsTrue": false,

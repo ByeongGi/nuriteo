@@ -456,25 +456,21 @@ const TYPE_CODE: Record<string, number> = {
 
 /** Values as GetCLIOptionsValues serializes them: booleans also get their `--no-` form. */
 /**
- * The string options an OpenSSL build adds, which tls reads at load and on every connect. The
- * option table is generated as a build without OpenSSL; the TLS bridge (tls-wrap.ts) needs these.
- * Values from host Node v24.17.0.
+ * node_options.h's tls_cipher_list default, DEFAULT_CIPHER_LIST_CORE (src/node_constants.h), which
+ * the option table generator cannot evaluate. Value from host Node v24.17.0.
  */
-const OPENSSL_STRING_OPTIONS: Readonly<Record<string, string>> = {
-  "--tls-cipher-list":
-    "TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_GCM_SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-AES256-GCM-SHA384:DHE-RSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-SHA256:DHE-RSA-AES128-SHA256:ECDHE-RSA-AES256-SHA384:DHE-RSA-AES256-SHA384:ECDHE-RSA-AES256-SHA256:DHE-RSA-AES256-SHA256:HIGH:!aNULL:!eNULL:!EXPORT:!DES:!RC4:!MD5:!PSK:!SRP:!CAMELLIA",
-  "--tls-keylog": "",
-  "--openssl-config": ""
-};
+const TLS_CIPHER_LIST_DEFAULT =
+  "TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_GCM_SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-AES256-GCM-SHA384:DHE-RSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-SHA256:DHE-RSA-AES128-SHA256:ECDHE-RSA-AES256-SHA384:DHE-RSA-AES256-SHA384:ECDHE-RSA-AES256-SHA256:DHE-RSA-AES256-SHA256:HIGH:!aNULL:!eNULL:!EXPORT:!DES:!RC4:!MD5:!PSK:!SRP:!CAMELLIA";
 
 function optionValues(overrides: ReadonlyMap<string, CliOptionValue>): Record<string, unknown> {
-  const values: Record<string, unknown> = Object.assign(Object.create(null) as Record<string, unknown>, OPENSSL_STRING_OPTIONS);
+  const values = Object.create(null) as Record<string, unknown>;
   const copy = (value: CliOptionValue): unknown =>
     Array.isArray(value) ? [...value] : typeof value === "object" && value !== null ? { __proto__: null, ...value } : value;
   for (const option of CLI_OPTIONS) {
     values[option.name] = option.name === "--abort-on-uncaught-exception" ? false : copy(option.value);
     if (option.type === "boolean") values[`--no${option.name.slice(1)}`] = option.value !== true;
   }
+  values["--tls-cipher-list"] = TLS_CIPHER_LIST_DEFAULT;
   for (const [name, value] of overrides) {
     values[name] = copy(value);
     if (typeof value === "boolean") values[`--no${name.slice(1)}`] = !value;
