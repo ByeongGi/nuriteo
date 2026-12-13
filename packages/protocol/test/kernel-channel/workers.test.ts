@@ -1,16 +1,6 @@
 import assert from "node:assert/strict";
 
-import {
-  AsyncClient,
-  attachChannel,
-  DOORBELL_WORD,
-  FRAME_FIELD,
-  input,
-  markEndpointDead,
-  output,
-  SLOT_STATE
-} from "../../src/kernel-channel/index.ts";
-import type { Channel } from "../../src/kernel-channel/index.ts";
+import { AsyncClient, attachChannel, input, markEndpointDead, output } from "../../src/kernel-channel/index.ts";
 import { NR } from "./fake-kernel.ts";
 import { ClientProcess, KernelProcess, message, nowMs, num, str, withTimeout } from "./harness.ts";
 import type { Message } from "./harness.ts";
@@ -20,7 +10,6 @@ const HAMMER_CALLS = STRESS ? 50_000 : 2_000;
 const STRESS_CALLS = STRESS ? 100_000 : 10_000;
 const DEADLINE_MS = STRESS ? 600_000 : 20_000;
 const DEATH_BOUND_MS = 1_000;
-const LOST_WAKEUP_MS = 20;
 
 async function waitForBlocked(kernel: KernelProcess, count: number): Promise<Message[]> {
   const blocked: Message[] = [];
@@ -155,34 +144,13 @@ for (const death of ["trap", "terminated"] as const) {
   console.log(`  kernel ${death}: ${outcomes.length} waiters threw KernelDiedError, slowest after ${slowest.toFixed(1)} ms`);
 }
 
+// Liveness of the doorbell under a kernel that parks after every pass. Whether a wakeup can be lost
+// is settled by doorbell-interleaving.test.ts over every interleaving; here every call must be
+// answered exactly once. With one client nothing else rings the bell, so a lost wakeup hangs the
+// run until the deadline.
 for (const clients of [1, 2, 8]) {
   const kernel = new KernelProcess({ spinBudget: 0 });
   const opened = await kernel.open(clients);
-  const channels: Channel[] = opened.map((channel) => attachChannel(channel.endpoint));
-  const bell = channels[0]?.bell;
-  assert.ok(bell);
-  const stuckSince = new Map<string, number>();
-  let lostWakeups = 0;
-  const watchdog = setInterval(() => {
-    const now = performance.now();
-    const parked = Atomics.load(bell, DOORBELL_WORD.parked) !== 0;
-    const seen = new Set<string>();
-    for (const channel of channels) {
-      if (!parked || Atomics.load(channel.words, channel.slots.sync.stateIndex) !== SLOT_STATE.request) continue;
-      const key = `${channel.task}:${channel.slots.sync.frame.view.getInt32(FRAME_FIELD.args, true)}`;
-      seen.add(key);
-      const since = stuckSince.get(key) ?? now;
-      stuckSince.set(key, since);
-      if (now - since >= LOST_WAKEUP_MS) {
-        lostWakeups += 1;
-        stuckSince.delete(key);
-        Atomics.or(bell, channel.pendingWord, channel.pendingMask);
-        Atomics.add(bell, DOORBELL_WORD.bell, 1);
-        Atomics.notify(bell, DOORBELL_WORD.bell);
-      }
-    }
-    for (const key of stuckSince.keys()) if (!seen.has(key)) stuckSince.delete(key);
-  }, 5);
   const workers = opened.map((channel, index) => new ClientProcess("hammer", channel.endpoint, {
     calls: STRESS_CALLS,
     maxPayload: 64,
@@ -190,13 +158,12 @@ for (const clients of [1, 2, 8]) {
     gapMax: 0.05,
     spinBudget: index % 2 === 0 ? 0 : 2000
   }));
-  const finished = await withTimeout(Promise.all(workers.map((worker) => worker.result())), DEADLINE_MS, "doorbell stress");
-  clearInterval(watchdog);
+  const finished = await withTimeout(Promise.all(workers.map((worker) => worker.result())), DEADLINE_MS, `doorbell stress with ${clients} clients`);
   const stats = await kernel.stop();
   assert.equal(finished.reduce((sum, result) => sum + num(result, "mismatches"), 0), 0);
-  assert.equal(lostWakeups, 0, `${clients} clients: ${lostWakeups} requests sat behind a parked kernel`);
+  assert.equal(num(stats, "calls"), clients * STRESS_CALLS, `${clients} clients: kernel answered every call exactly once`);
   assert.ok(num(stats, "parks") >= STRESS_CALLS / 2, `kernel parked often (${num(stats, "parks")} parks)`);
-  console.log(`  doorbell stress: ${clients} clients x ${STRESS_CALLS} calls, ${num(stats, "parks")} kernel parks, 0 lost wakeups`);
+  console.log(`  doorbell stress: ${clients} clients x ${STRESS_CALLS} calls, ${num(stats, "parks")} kernel parks, every call answered once`);
 }
 
 console.log("kernel-channel workers test ok");
