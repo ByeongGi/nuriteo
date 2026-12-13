@@ -438,7 +438,7 @@ function KernelPreviewPlaceholder({ className, pane }: { readonly className: str
     case "failed":
       return <div className={className} role="alert"><strong>미리보기를 열지 못했습니다</strong><p>포트 {pane.port}의 미리보기 주소를 만들지 못했습니다. 개발 서버를 다시 실행하면 다시 시도합니다.</p></div>;
     default:
-      return <div className={className} role="status"><strong>실행 중인 개발 서버가 없습니다</strong><p>터미널에서 개발 서버를 실행하면(예: npm run dev) 여기에 미리보기가 나옵니다.</p></div>;
+      return <div className={className} role="status"><strong>실행 중인 개발 서버가 없습니다</strong><p>위의 실행 버튼을 누르거나 터미널에서 의존성을 설치하고 개발 서버를 실행하면(예: npm install 뒤 npm run dev) 여기에 미리보기가 나옵니다.</p></div>;
   }
 }
 

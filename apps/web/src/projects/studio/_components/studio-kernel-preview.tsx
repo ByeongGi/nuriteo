@@ -107,7 +107,8 @@ export function useKernelPreview(session: StudioShellSession): void {
     current.setIsTerminalOpen(true);
     try {
       await kernel.flushWorkspace();
-      (await kernel.terminal(current.terminal.activeSessionId, { cols: 80, rows: 24 })).input("npm run dev\r");
+      // A project opened for the first time in this browser has no node_modules yet, and `npm run dev` alone ends in "not found".
+      (await kernel.terminal(current.terminal.activeSessionId, { cols: 80, rows: 24 })).input("[ -d node_modules ] || npm install && npm run dev\r");
     } catch {
       current.setError("터미널이 준비되지 않아 개발 서버를 실행하지 못했습니다. 터미널이 열린 뒤 다시 시도하세요.");
     }
