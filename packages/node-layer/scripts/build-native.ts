@@ -246,8 +246,6 @@ async function main(): Promise<void> {
         path.join(nativeDir, "http_parser.c"),
         ...sources.map((file) => path.join(source, file)),
         "-cflags",
-        // Node builds OpenSSL from out/, so its error records say ../deps/openssl/...; the same here.
-        `-ffile-prefix-map=${source}=..`,
         `-ffile-prefix-map=${work}=.`,
         `-ffile-prefix-map=${nativeDir}=native`,
         "-w",
@@ -257,6 +255,8 @@ async function main(): Promise<void> {
         ...nghttp2.map((file) => path.join(source, file)),
         path.join(nativeDir, "http2.c"),
         "-cflags",
+        // Node builds OpenSSL from out/, so its error records say ../deps/openssl/...; the same here.
+        `-ffile-prefix-map=${source}=..`,
         `-ffile-prefix-map=${work}=.`,
         "-w",
         ...OPENSSL_DEFINES.map((define) => `-D${define}`),

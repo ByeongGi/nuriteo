@@ -2,8 +2,8 @@
 
 Built by `node packages/node-layer/scripts/build-native.ts`; `--check` rebuilds it and fails if the bytes differ.
 
-- sha256: 0764245f5a6e06ee619b53f206be06742ea312844e2ec61a77693dad2b7f502b
-- Size: 4520046 bytes
+- sha256: 6e3986a1c0beb317ec87305b8e5cb3865594736c90bcdb8d30a76ce0db101a93
+- Size: 4514350 bytes
 - Toolchain: Zig 0.16.0 (`zig build-exe -target wasm32-wasi -O ReleaseFast -fstrip`, wasi-libc as Zig bundles it)
 - C sources: 76 files from https://nodejs.org/dist/v24.17.0/node-v24.17.0.tar.gz (sha256 66a10e05fa7875ff1d7d669de405ea6ce8725f2352bd07550f520dea2f880825), unmodified:
   deps/zlib (Chromium's zlib 1.3.1 fork, the CPU_NO_SIMD file set of zlib.gyp), deps/brotli (the brotli_sources of brotli.gyp),
