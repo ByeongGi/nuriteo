@@ -193,22 +193,19 @@ function pipeRead(): Message {
   const chunk = num(params, "chunk");
   let total = 0;
   let checksum = 0x811c9dc5;
-  let firstAt = 0;
   for (let part = sys.read(readEnd, chunk); part.byteLength > 0; part = sys.read(readEnd, chunk)) {
-    if (firstAt === 0) firstAt = performance.timeOrigin + performance.now();
     total += part.byteLength;
     checksum = fnv1a(part, checksum);
   }
-  return { total, checksum, firstAt };
+  return { total, checksum };
 }
 
 function pipeWrite(): Message {
   const fd = num(params, "fd");
   const bytes = fill(new Uint8Array(num(params, "size")), random(num(params, "seed")));
-  const startedAt = performance.timeOrigin + performance.now();
   const written = sys.write(fd, bytes);
   sys.close(fd);
-  return { written, checksum: fnv1a(bytes), startedAt };
+  return { written, checksum: fnv1a(bytes) };
 }
 
 async function epollPark(): Promise<Message> {

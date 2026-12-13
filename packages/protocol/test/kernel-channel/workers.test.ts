@@ -9,7 +9,20 @@ const STRESS = process.env["KERNEL_CHANNEL_STRESS"] === "1";
 const HAMMER_CALLS = STRESS ? 50_000 : 2_000;
 const STRESS_CALLS = STRESS ? 100_000 : 10_000;
 const DEADLINE_MS = STRESS ? 600_000 : 20_000;
-const DEATH_BOUND_MS = 1_000;
+/** A hang detector for waits the design guarantees will end: generous, since only a hang should trip it. */
+const HANG_MS = 30_000;
+
+/** Resolves once every counter at `indices` is past `floor(index)`: progress, observed without timing it. */
+async function progressPast(progress: Int32Array, indices: readonly number[], floor: (index: number) => number, label: string): Promise<number[]> {
+  return withTimeout(
+    (async () => {
+      while (!indices.every((index) => Atomics.load(progress, index) > floor(index))) await new Promise((resolve) => setTimeout(resolve, 1));
+      return indices.map((index) => Atomics.load(progress, index));
+    })(),
+    HANG_MS,
+    label
+  );
+}
 
 async function waitForBlocked(kernel: KernelProcess, count: number): Promise<Message[]> {
   const blocked: Message[] = [];
@@ -90,15 +103,15 @@ for (const clients of [1, 2, 8, 16]) {
   const workers = [hammer(0, doomedA), hammer(1, doomedB), hammer(2, survivorA), hammer(3, survivorB)];
   const reader = new ClientProcess("pipeRead", doomedReader.endpoint, { count: 4 });
   await waitForBlocked(kernel, 1);
-  await new Promise((resolve) => setTimeout(resolve, 50));
+  // Every hammer is under way (the doomed ones die mid-run, likely mid-call) before any dies.
+  await progressPast(progress, [0, 1, 2, 3], () => 10, "every hammer making calls");
   const [first, second] = workers;
   assert.ok(first && second);
   await Promise.all([first.terminate(), second.terminate(), reader.terminate()]);
   for (const dead of [doomedA, doomedB, doomedReader]) assert.equal(await kernel.close(dead.task), true, "registry drops a dead client's channel");
   const before = [Atomics.load(progress, 2), Atomics.load(progress, 3)];
-  await new Promise((resolve) => setTimeout(resolve, 100));
-  const after = [Atomics.load(progress, 2), Atomics.load(progress, 3)];
-  assert.ok(after.every((count, index) => count > (before[index] ?? 0) + 100), `survivors keep running: ${before} -> ${after}`);
+  // Survivors keep going: each makes more than 100 further calls, however long a starved machine takes.
+  const after = await progressPast(progress, [2, 3], (index) => (before[index - 2] ?? 0) + 100, `survivors making 100 calls after ${before}`);
 
   const main = new AsyncClient(attachChannel(mainChannel.endpoint));
   await withTimeout(main.call(NR.write, [0, input(new TextEncoder().encode("left")), 4]), 5_000, "write after the reader died");
@@ -108,7 +121,7 @@ for (const clients of [1, 2, 8, 16]) {
   assert.equal(str(await withTimeout(lateReader.result(), 5_000, "a new reader gets the data"), "text"), "left");
   await Promise.all(workers.slice(2).map((worker) => worker.terminate()));
   await kernel.stop();
-  console.log(`  client death: survivors progressed ${before} -> ${after} in 100 ms after 3 clients died mid-call`);
+  console.log(`  client death: survivors progressed ${before} -> ${after} after 3 clients died mid-call`);
 }
 
 for (const death of ["trap", "terminated"] as const) {
@@ -131,14 +144,12 @@ for (const death of ["trap", "terminated"] as const) {
   }
   const outcomes: Message[] = [];
   for (const worker of workers) {
-    const result = await withTimeout(worker.result(), 5_000, `client after kernel ${death}`);
+    // The design guarantees every waiter wakes, not how soon: the bound only catches a hang.
+    const result = await withTimeout(worker.result(), HANG_MS, `client after kernel ${death}`);
     outcomes.push(message(result["sync"]), message(result["park"]));
   }
-  outcomes.push(...(await withTimeout(Promise.all(mainWaits), 5_000, "main thread after kernel death")));
-  for (const outcome of outcomes) {
-    assert.equal(outcome["name"], "KernelDiedError", `every waiter fails with EIO after kernel ${death}`);
-    assert.ok(num(outcome, "at") - diedAt < DEATH_BOUND_MS, `woke within ${DEATH_BOUND_MS} ms of kernel ${death}`);
-  }
+  outcomes.push(...(await withTimeout(Promise.all(mainWaits), HANG_MS, "main thread after kernel death")));
+  for (const outcome of outcomes) assert.equal(outcome["name"], "KernelDiedError", `every waiter fails with EIO after kernel ${death}`);
   const slowest = Math.max(...outcomes.map((outcome) => num(outcome, "at") - diedAt));
   if (death === "trap") await kernel.inbox.worker.terminate();
   console.log(`  kernel ${death}: ${outcomes.length} waiters threw KernelDiedError, slowest after ${slowest.toFixed(1)} ms`);

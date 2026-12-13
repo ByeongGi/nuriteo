@@ -2,11 +2,14 @@
 // three-process pipeline, until SOAK_PROCESSES ran (default 3,000). After every few cycles the
 // host must hold what an idle machine holds and the kernel heap must stay within a bound.
 import assert from "node:assert/strict";
+import { isDeepStrictEqual } from "node:util";
 
 import { bootMachine, drain, shutdown, sleep, spawn, wait } from "./harness.ts";
 
 const TARGET = Number(process.env["SOAK_PROCESSES"] ?? "3000");
 const KERNEL_HEAP_GROWTH = 256 * 1024;
+/** A hang detector for the workers' exits to be counted, which the host guarantees but does not time. */
+const EXITS_MS = 60_000;
 const CYCLE: readonly { readonly argv: readonly string[]; readonly stdout: string; readonly count: number; readonly processes: number }[] = [
   { argv: ["true"], stdout: "", count: 20, processes: 1 },
   { argv: ["sh", "-c", "true"], stdout: "", count: 10, processes: 1 },
@@ -29,19 +32,19 @@ try {
       ran += workload.count * workload.processes;
     }
     if (cycle % 5 !== 0 && ran < TARGET) continue;
-    // A Node worker reports its exit asynchronously after the host terminates it.
-    let snapshot = await machine.client.processes();
-    for (let waited = 0; snapshot.runners > 0 && waited < 2_000; waited += 10) {
-      await sleep(10);
-      snapshot = await machine.client.processes();
-    }
+    // A Node worker reports its exit asynchronously after the host terminates it, however long a
+    // busy machine takes: wait until every exit has been counted. A leak never gets there, and the
+    // bound, which only a hang reaches, fails it with what the host still holds.
+    const expected = { processes: idle.processes.length, channels: idle.channels, runners: 0, threads: 0 };
+    const held = async () => {
+      const snapshot = await machine.client.processes();
+      return { processes: snapshot.processes.length, channels: snapshot.channels, runners: snapshot.runners, threads: snapshot.threads };
+    };
+    let holding = await held();
+    for (const deadline = Date.now() + EXITS_MS; !isDeepStrictEqual(holding, expected) && Date.now() < deadline; holding = await held()) await sleep(10);
     const { heapBytes } = await machine.client.storageStats();
     warm ??= heapBytes;
-    assert.deepEqual(
-      { processes: snapshot.processes.length, channels: snapshot.channels, runners: snapshot.runners, threads: snapshot.threads },
-      { processes: idle.processes.length, channels: idle.channels, runners: 0, threads: 0 },
-      `after ${ran} processes the host holds no process, channel, runner or thread more than an idle machine`
-    );
+    assert.deepEqual(holding, expected, `after ${ran} processes the host holds no process, channel, runner or thread more than an idle machine`);
     assert.ok(heapBytes - warm <= KERNEL_HEAP_GROWTH, `after ${ran} processes the kernel heap grew ${heapBytes - warm} bytes since the first checkpoint`);
   }
   const { heapBytes } = await machine.client.storageStats();

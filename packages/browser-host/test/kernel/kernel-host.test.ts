@@ -10,6 +10,8 @@ const { open: O, at: AT, dirent: DT } = SYSCALL_FLAGS;
 const S_IFMT = 0o170_000;
 const MiB = 1 << 20;
 const STRESS = process.env["KERNEL_HOST_STRESS"] === "1";
+/** A hang detector for waits the design guarantees will end: generous, since only a hang should trip it. */
+const HANG_MS = 30_000;
 let checks = 0;
 
 function check(label: string): void {
@@ -19,6 +21,34 @@ function check(label: string): void {
 
 function field(record: Message, key: string): Message {
   return message(record[key]);
+}
+
+type Sys = ReturnType<typeof asyncSys>;
+const decoder = new TextDecoder();
+
+/** Waits until `/proc/<pid>/stat` shows the process's main thread asleep in a syscall (`S`, as Linux shows it). */
+async function sleeping(sys: Sys, pid: number): Promise<void> {
+  let stat = "";
+  await withTimeout(
+    (async () => {
+      for (;;) {
+        stat = decoder.decode((await sys.nuriteo_readfile(AT.AT_FDCWD, `/proc/${pid}/stat`, 0, 4096)).buf);
+        if (stat.slice(stat.lastIndexOf(") ") + 2).startsWith("S")) return;
+        await sleep(1);
+      }
+    })(),
+    HANG_MS,
+    `pid ${pid} asleep in a syscall`
+  ).catch((error: unknown) => {
+    throw new Error(`${String(error)}; its stat reads ${JSON.stringify(stat)}`);
+  });
+}
+
+/** Threads asleep in a syscall, from `/proc/loadavg`'s runnable/total field: what shows a thread that is not a process's main one. */
+async function sleepingThreads(sys: Sys): Promise<number> {
+  const [running, total] = (decoder.decode((await sys.nuriteo_readfile(AT.AT_FDCWD, "/proc/loadavg", 0, 256)).buf).split(" ")[3] ?? "").split("/").map(Number);
+  assert.ok(running !== undefined && total !== undefined && Number.isInteger(running) && Number.isInteger(total), "loadavg lists runnable/total threads");
+  return total - running;
 }
 
 {
@@ -125,23 +155,24 @@ function field(record: Message, key: string): Message {
 
 {
   const kernel = await bootKernel();
+  const observer = asyncSys(new AsyncClient(attachChannel((await kernel.client.spawn()).endpoint)));
   const readerChannel = await kernel.client.spawn();
   const reader = new Guest("pipeRead", readerChannel, { chunk: 64 * 1024 });
   const pipe = await reader.next("pipe");
-  await sleep(100);
+  // Asleep in read before the writer exists: whatever it reads, the writer wrote after it blocked.
+  await sleeping(observer, readerChannel.task);
   assert.equal(reader.inbox.failure, undefined);
   const writer = new Guest("pipeWrite", await kernel.client.thread(readerChannel.task), { fd: pipe["writeEnd"], size: MiB, seed: 7 });
   const [read, wrote] = await Promise.all([reader.result(), writer.result()]);
   assert.equal(wrote["written"], MiB, "a 1 MiB write through a 64 KiB pipe returns the full count");
   assert.equal(read["total"], MiB, "reader drained every byte, then saw EOF when the writer closed");
   assert.equal(read["checksum"], wrote["checksum"], "bytes arrived intact and in order");
-  assert.ok(Number(read["firstAt"]) >= Number(wrote["startedAt"]), "reader stayed blocked in read until the writer wrote");
   check("two workers on a pipe: blocking read, EOF on close, 1 MiB write through a 64 KiB pipe");
 
   const parkedReaderChannel = await kernel.client.spawn();
   const parkedReader = new Guest("pipeRead", parkedReaderChannel, { chunk: 128 * 1024 });
   const parkedPipe = await parkedReader.next("pipe");
-  await sleep(100);
+  await sleeping(observer, parkedReaderChannel.task);
   const overfill = 64 * 1024 + 1_277;
   const filler = new Guest("pipeWrite", await kernel.client.thread(parkedReaderChannel.task), { fd: parkedPipe["writeEnd"], size: overfill, seed: 9 });
   const [drained, filled] = await Promise.all([parkedReader.result(), filler.result()]);
@@ -162,9 +193,10 @@ function field(record: Message, key: string): Message {
   check("epoll_pwait parked on the park slot during sync calls; woken by an eventfd write from another worker");
 
   const timed = new Guest("timeouts", await kernel.client.spawn(), { sleepMs: 50, epollMs: 30 });
-  const timing = await timed.result();
-  assert.ok(Number(timing["nanosleepMs"]) >= 50 && Number(timing["nanosleepMs"]) < 250, `nanosleep(50 ms) took ${Number(timing["nanosleepMs"]).toFixed(1)} ms`);
-  assert.ok(Number(timing["epollMs"]) >= 30 && Number(timing["epollMs"]) < 230, `epoll_pwait(30 ms) took ${Number(timing["epollMs"]).toFixed(1)} ms`);
+  const timing = await timed.result(HANG_MS);
+  // A timer must not fire early; how late it fires depends on the machine, so only a hang fails here.
+  assert.ok(Number(timing["nanosleepMs"]) >= 50, `nanosleep(50 ms) returned early, after ${Number(timing["nanosleepMs"]).toFixed(1)} ms`);
+  assert.ok(Number(timing["epollMs"]) >= 30, `epoll_pwait(30 ms) returned early, after ${Number(timing["epollMs"]).toFixed(1)} ms`);
   assert.equal(timing["epollCount"], 0);
   check(`timeouts from real wake_at timers: nanosleep 50 ms took ${Number(timing["nanosleepMs"]).toFixed(1)} ms, epoll_pwait 30 ms took ${Number(timing["epollMs"]).toFixed(1)} ms`);
   await Promise.all([reader, writer, parked, poker, timed].map((done) => done.terminate()));
@@ -176,10 +208,18 @@ function field(record: Message, key: string): Message {
   const owner = await kernel.client.spawn();
   const main = asyncSys(new AsyncClient(attachChannel(owner.endpoint)));
   const [readEnd, writeEnd] = await main.pipe2(0);
+  const asleep = await sleepingThreads(main);
   const victimChannel = await kernel.client.thread(owner.task);
   const victim = new Guest("blockedRead", victimChannel, { fd: readEnd });
   await victim.next("blocking");
-  await sleep(50);
+  // The victim is a thread, which /proc/<pid>/stat does not show; loadavg counts it once it sleeps in read.
+  await withTimeout(
+    (async () => {
+      while ((await sleepingThreads(main)) <= asleep) await sleep(1);
+    })(),
+    HANG_MS,
+    "the victim thread asleep in read"
+  );
   await victim.terminate();
   assert.equal(await kernel.client.release(victimChannel.task), true, "kernel host closed the dead client's channel");
   assert.equal(await kernel.client.release(victimChannel.task), false, "release is idempotent");
@@ -206,10 +246,14 @@ function field(record: Message, key: string): Message {
   const mainEpoll = await main.epoll_create1(0);
   const mainRead = main.read(readEnd, 1).then(() => "resolved", (error: unknown) => (error instanceof KernelDiedError ? error.name : String(error)));
   const mainPark = parkSys(new ParkClient(mainChannel)).epoll_pwait(mainEpoll, 1, -1, null).then(() => "resolved", (error: unknown) => (error instanceof Error ? error.name : String(error)));
-  await sleep(50);
+  // Each waiter's sync read is asleep in the kernel when it dies. (The main thread's waits are on its
+  // async and park slots, which /proc does not show; they fail the same whether or not they arrived.
+  // `main`'s async slot is taken by its read, so another client reads /proc.)
+  const observer = asyncSys(new AsyncClient(attachChannel((await kernel.client.spawn()).endpoint)));
+  for (const waiter of waiters) await sleeping(observer, waiter.task);
   const started = performance.now();
   kernel.client.injectPanic();
-  const panic = await withTimeout(kernel.client.died, 5_000, "kernel death report");
+  const panic = await withTimeout(kernel.client.died, HANG_MS, "kernel death report");
   const results = await Promise.all(waiters.map((waiter) => waiter.result()));
   const deathMs = performance.now() - started;
   assert.match(panic, /kernel_inject_panic called/, "the panic message reaches the parent");
