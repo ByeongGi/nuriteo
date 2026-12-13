@@ -56,7 +56,7 @@ const PLAIN_SCAN_LIMIT = 10_000;
 const nodeError = (Base: ErrorConstructor, code: string, message: string): Error => Object.assign(new Base(message), { code });
 
 /**
- * Node's MessagePort, MessageChannel and BroadcastChannel over the engine's (design 7.1): each
+ * Node's MessagePort, MessageChannel and BroadcastChannel over the engine's (design 8.7): each
  * Node port is an engine port with Node's prototype, so the engine clones and transfers it, and
  * SharedArrayBuffers, WebAssembly memories and modules cross threads as they do in Node.
  */

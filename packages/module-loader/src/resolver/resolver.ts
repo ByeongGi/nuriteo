@@ -36,7 +36,7 @@ export type ResolveOutcome = { readonly ok: true; readonly resolution: Resolutio
 /**
  * A filesystem change the resolver must hear about. `content` is a write to an existing file;
  * `entries` is anything that changes which paths exist or where they point (create, unlink,
- * rename, symlink, mkdir, rmdir). The kernel has no inotify yet, so writers call this directly.
+ * rename, symlink, mkdir, rmdir). The resolver does not watch the filesystem, so writers call this directly.
  */
 export type FsChange = { readonly kind: "content" | "entries"; readonly path: string };
 

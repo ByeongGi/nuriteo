@@ -61,7 +61,7 @@ A file's format follows Node 24: `.mjs`, `.cjs`, `.json`, `.wasm` by extension; 
 | `cwd` | `/` |
 | `globalPaths` | none (`NODE_PATH`, `~/.node_modules`) |
 
-Results are cached until `invalidate(change)`. A `content` change to a file other than `package.json` changes no resolution and bumps nothing. Any `entries` change (create, unlink, rename, symlink) or a `package.json` write clears the caches and bumps `generation`. The kernel has no inotify yet, so whoever writes calls `invalidate`.
+Results are cached until `invalidate(change)`. A `content` change to a file other than `package.json` changes no resolution and bumps nothing. Any `entries` change (create, unlink, rename, symlink) or a `package.json` write clears the caches and bumps `generation`. The resolver does not watch the filesystem itself, so whoever writes calls `invalidate`. The Studio (`apps/web/src/runtime/kernel/studio-kernel.ts`) calls `Workbench.invalidateModules` for each file it writes to the kernel and when its inotify watch on `node_modules` reports a change.
 
 ## Substitution table
 
@@ -92,7 +92,7 @@ The replacement has to be on disk. An environment has three ways to put it there
 
 - An `import` of a CommonJS or JSON file calls `CommonJsLoader.requireFile(filename)`, which must use `Module._cache`.
 - A `require` of an ES module goes through Node's own `loadESMFromCJS`, which gets the namespace from `EsmLoader.requireNamespace`; Node's `__esModule` interop object comes from `EsmLoader.requireModule`.
-- Only a module evaluated before the requiring code ran can be returned. The helper preloads every ES module a served module reaches through literal `require("...")` calls, directly, through an alias (`__require`, `module.require`) or through the CommonJS files it requires: a prelink module imports them before the importer runs. Side effects therefore run earlier than in Node, and a require that never runs still loads its module.
+- `EsmLoader` returns only a module evaluated before the requiring code ran. For any other module, a `node` process falls back to the Node layer, which evaluates the module itself (`packages/node-layer/src/require-esm.ts`). The helper preloads every ES module a served module reaches through literal `require("...")` calls, directly, through an alias (`__require`, `module.require`) or through the CommonJS files it requires: a prelink module imports them before the importer runs. Side effects therefore run earlier than in Node, and a require that never runs still loads its module.
 - `import()` inside CommonJS code calls `EsmLoader.importModule(specifier, parent)`.
 - `Module._resolveFilename` calls `EsmLoader.resolve({ mode: "require" })`, so both loaders resolve, and substitute, the same way.
 
@@ -100,9 +100,9 @@ The replacement has to be on disk. An environment has three ways to put it there
 
 | Behavior | Node 24 | Here | Why |
 |---|---|---|---|
-| `require()` of an ES module no literal `require` named and nothing imported first | loads it synchronously | throws `ERR_VK_REQUIRE_ESM_NOT_LOADED`, naming `--import <file>` as the fix | the browser links modules asynchronously; a worker cannot wait for its own module loader |
-| `require()` of an ES module during its own evaluation | `ERR_REQUIRE_CYCLE_MODULE` | `ERR_VK_REQUIRE_ESM_NOT_LOADED` | a namespace is registered when its module finishes evaluating |
-| `require()` of an ES module with top-level await | `ERR_REQUIRE_ASYNC_MODULE` | returns the namespace once evaluated | the lexer does not report top-level await |
+| `require()` of an ES module no literal `require` named and nothing imported first | loads it synchronously | in a `node` process, the Node layer parses the module and evaluates it itself (`packages/node-layer/src/require-esm.ts`); a static `import` the browser links later gets a second instance. `EsmRuntime` without that layer throws `ERR_VK_REQUIRE_ESM_NOT_LOADED` | the browser links modules asynchronously; a worker cannot wait for its own module loader |
+| `require()` of an ES module during its own evaluation | `ERR_REQUIRE_CYCLE_MODULE` | a module the Node layer is evaluating returns its partly filled namespace; a module the browser is evaluating is evaluated a second time by the Node layer | the Node layer registers a namespace before the body runs; the browser's is registered when its module finishes evaluating |
+| `require()` of an ES module with top-level await | `ERR_REQUIRE_ASYNC_MODULE` | the same error when the Node layer evaluates the module; a module already evaluated through `import` returns its namespace | the lexer does not report top-level await, so only the Node layer's parse finds it |
 | link error for a missing named export | names the specifier as written (`'./a.js'`) | names the virtual URL (`'/__vfs/…/a.js'`) | the browser reports the rewritten specifier |
 | `.ts`, `.mts`, `.cts` | type stripping | `ERR_UNKNOWN_FILE_EXTENSION` | no type stripper in this package |
 | typeless `.js` with only top-level `await` as module syntax | detected as ESM | served as CommonJS | `es-module-lexer` does not count top-level `await` |

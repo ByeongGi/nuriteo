@@ -2,9 +2,10 @@
  * `tar`: create, extract and list archives as GNU tar 1.34 does, with `-z` through this
  * system's gzip code. It writes POSIX ustar headers, with pax extended headers for what ustar
  * cannot hold (long names and link targets, large sizes and ids); it reads ustar, pax (`x` and
- * `g`), GNU (`L` and `K` long names, the old `ustar  ` magic) and v7 headers. On extract it
- * refuses member names with `..` and strips leading `/` as GNU tar does by default, and defers
- * symlinks that point up or out until the end, so no member can be written through one.
+ * `g`), GNU (`L` and `K` long names, the old `ustar  ` magic) and v7 headers. As GNU tar does by
+ * default, it removes the prefix through the last `..` and any leading `/` from a member name and
+ * from a hard link target, and on extract it refuses a member whose name contains `..`. It
+ * defers symlinks that point up or out until the end, so no member can be written through one.
  */
 import { ERRNO, SYSCALL_FLAGS } from "../../../protocol/src/syscall-abi.ts";
 import type { Stat, Sys } from "../../../protocol/src/sys/index.ts";

@@ -583,7 +583,7 @@ Rolldown의 wasm 바인딩이 Chrome에서 로드되고, `vite build`가 호스�
 
 동작의 기준은 GNU coreutils와 Debian bookworm이다. `packages/process-runtime/test/conformance/generate.ts`가 `debian:bookworm-slim` 컨테이너에서 기대값을 기록하고, 시험이 커널 위의 결과와 대조한다(13.1절). 오류 메시지는 GNU처럼 `argv[0]`으로 자기 이름을 댄다.
 
-**`gzip`, `gunzip`, `zcat`, `tar`.** 풀기는 직접 쓴 스트리밍 inflate(`coreutils/lib/gzip-format.ts`)로 하여 멤버 끝, CRC, 길이를 GNU gzip처럼 검사한다. 압축은 이미 의존성인 fflate의 DEFLATE를 쓴다. `tar`는 ustar 헤더와 긴 이름용 pax 헤더로 쓰고, ustar, pax, GNU 긴 이름, old GNU, v7 헤더를 읽는다. 풀 때는 GNU tar의 기본값처럼 앞의 `/`와 마지막 `..`까지를 떼고, 위나 밖을 가리키는 심볼릭 링크는 끝에 만든다. 그래서 뒤의 멤버가 그 링크를 통해 밖에 쓰지 못한다. `-j`, `-J`, `--zstd`는 해당 압축 프로그램이 없는 Debian과 같은 오류로 끝난다. 장치 파일과 FIFO는 커널에 `mknodat`이 없어 `Operation not permitted`로 건너뛴다. `--append`, `--update`, `--delete`, `--concatenate`는 구현하지 않았다고 말한다. 기대값은 GNU tar 1.34에서 기록한다(`packages/process-runtime/test/conformance/cases/u-tar.ts`, `u-gzip.ts`).
+**`gzip`, `gunzip`, `zcat`, `tar`.** 풀기는 직접 쓴 스트리밍 inflate(`coreutils/lib/gzip-format.ts`)로 하여 멤버 끝, CRC, 길이를 GNU gzip처럼 검사한다. 압축은 이미 의존성인 fflate의 DEFLATE를 쓴다. `tar`는 ustar 헤더와 긴 이름용 pax 헤더로 쓰고, ustar, pax, GNU 긴 이름, old GNU, v7 헤더를 읽는다. GNU tar의 기본값처럼, 멤버 이름과 하드 링크 대상에서 마지막 `..`까지와 앞의 `/`를 뗀다. 풀 때는 이름에 `..`가 든 멤버를 거부하고, 위나 밖을 가리키는 심볼릭 링크는 끝에 만든다. 그래서 뒤의 멤버가 그 링크를 통해 밖에 쓰지 못한다. `-j`, `-J`, `--zstd`는 해당 압축 프로그램이 없는 Debian과 같은 오류로 끝난다. 장치 파일과 FIFO는 커널에 `mknodat`이 없어 `Operation not permitted`로 건너뛴다. `--append`, `--update`, `--delete`, `--concatenate`는 구현하지 않았다고 말한다. 기대값은 GNU tar 1.34에서 기록한다(`packages/process-runtime/test/conformance/cases/u-tar.ts`, `u-gzip.ts`).
 
 ## 9. 네트워크와 미리보기
 
