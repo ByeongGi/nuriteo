@@ -6,11 +6,14 @@ const mem = new WebAssembly.Memory({ initial: 1, maximum: 2, shared: true });
 const mod = new WebAssembly.Module(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]));
 const w = new Worker(new URL("./transfer-child.mjs", import.meta.url), { workerData: { port: port2, ab, sab, mem, mod }, transferList: [port2, ab] });
 console.log("ab detached", ab.byteLength);
-port1.on("message", (m) => {
-  console.log("via port", JSON.stringify(m), new Int32Array(sab)[0], new Int32Array(mem.buffer)[0]);
+// The port's message and the worker's 'exit' come on different ports, in either order: print the
+// message first, once both are in.
+const viaPort = new Promise((resolve) => port1.on("message", (m) => {
+  resolve(`via port ${JSON.stringify(m)} ${new Int32Array(sab)[0]} ${new Int32Array(mem.buffer)[0]}`);
   port1.close();
-});
-w.on("exit", (c) => {
+}));
+w.on("exit", async (c) => {
+  console.log(await viaPort);
   console.log("exit", c);
   const { port1: a, port2: b } = new MessageChannel();
   a.postMessage({ hello: 1 });
