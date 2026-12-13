@@ -159,10 +159,28 @@ fn call(nr: u32, args: &[Value]) -> (i64, Vec<u8>) {
         regs[index] = address(inputs.last().expect("just pushed"));
     }
     let r = regs;
+    if nr == crate::script::READ_DRAINED {
+        return (read_drained(r[0], r[1], r[2]), outputs.concat());
+    }
     // SAFETY: every pointer register points into `inputs` or `outputs`, whose heap buffers
     // stay alive and unmoved until the call returns.
     let ret = unsafe { libc::syscall(i64::from(nr), r[0], r[1], r[2], r[3], r[4], r[5]) };
     (errno_ret(ret), outputs.concat())
+}
+
+/// `read`s into the `len` bytes at `buf` until one returns nothing or fails; the total, or the
+/// first call's `-errno` when it read nothing.
+fn read_drained(fd: i64, buf: i64, len: i64) -> i64 {
+    let mut total = 0;
+    while total < len {
+        // SAFETY: `buf` points at `len` writable bytes of an output buffer that outlives the call.
+        let ret = errno_ret(unsafe { libc::syscall(libc::SYS_read, fd, buf + total, len - total) });
+        if ret <= 0 {
+            return if total == 0 { ret } else { total };
+        }
+        total += ret;
+    }
+    total
 }
 
 /// A raw `syscall` result as `-errno` on failure.

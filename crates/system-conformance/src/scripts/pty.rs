@@ -57,6 +57,9 @@ fn out4(fd: Arg, request: u32) -> Call {
 
 /// Lets Linux finish moving pty data into `fd`'s line discipline before an observation.
 ///
+/// Only when `fd` has nothing readable yet: `n_tty_poll` (and `n_tty_read`) flush pending work
+/// only when no input is available, so a script drains an end before more arrives for it.
+///
 /// A pty `write` queues its bytes on the other end's flip buffer, and a kernel worker moves them
 /// into that end's line discipline after `write` returns; echo and output processing then write
 /// to the first end the same way. A read flushes its own end's pending work, but FIONREAD and a
@@ -130,16 +133,16 @@ pub(super) fn pty_line_discipline(s: &mut Script) {
     on(s, L0, out4(sl.clone(), ioctl::TIOCGPGRP));
     on(s, L0, out4(m.clone(), ioctl::TIOCGPGRP));
     on(s, L0, out4(m.clone(), ioctl::TIOCGSID));
-    on(s, L0, sys::read(m.clone(), 64));
+    on(s, L0, sys::read_drained(m.clone(), 64));
     on(s, L0, sys::write(m.clone(), b"hello\r"));
     settle(s, L0, &sl);
-    on(s, L0, sys::read(m.clone(), 64));
+    on(s, L0, sys::read_drained(m.clone(), 64));
     on(s, L0, out4(sl.clone(), ioctl::FIONREAD));
     on(s, L0, sys::read(sl.clone(), 3));
     on(s, L0, sys::read(sl.clone(), 64));
     on(s, L0, sys::write(m.clone(), b"ab\x7fc\x15xyz\x17w\x12q\n"));
     settle(s, L0, &sl);
-    on(s, L0, sys::read(m.clone(), 256));
+    on(s, L0, sys::read_drained(m.clone(), 256));
     on(s, L0, sys::read(sl.clone(), 64));
     on(
         s,
@@ -147,19 +150,19 @@ pub(super) fn pty_line_discipline(s: &mut Script) {
         sys::write(m.clone(), b"one two\x17\x7f\x7f\x7f\x7f\x7f\n"),
     );
     settle(s, L0, &sl);
-    on(s, L0, sys::read(m.clone(), 256));
+    on(s, L0, sys::read_drained(m.clone(), 256));
     on(s, L0, sys::read(sl.clone(), 64));
     on(s, L0, sys::write(m.clone(), b"\x16\x03z\x16\x7f\n"));
     settle(s, L0, &sl);
-    on(s, L0, sys::read(m.clone(), 256));
+    on(s, L0, sys::read_drained(m.clone(), 256));
     on(s, L0, sys::read(sl.clone(), 64));
     on(s, L0, sys::write(m.clone(), b"\x04"));
     on(s, L0, sys::read(sl.clone(), 64));
     on(s, L0, sys::write(m.clone(), b"par\x04"));
     on(s, L0, sys::read(sl.clone(), 64));
-    on(s, L0, sys::read(m.clone(), 64));
+    on(s, L0, sys::read_drained(m.clone(), 64));
     on(s, L0, sys::write(sl.clone(), b"out\n\ttab\r"));
-    on(s, L0, sys::read(m.clone(), 64));
+    on(s, L0, sys::read_drained(m.clone(), 64));
     on(s, L0, sys::write(m.clone(), b"partial"));
     settle(s, L0, &sl);
     on(s, L0, out4(sl.clone(), ioctl::FIONREAD));
@@ -173,7 +176,7 @@ pub(super) fn pty_line_discipline(s: &mut Script) {
     on(s, L0, set(sl.clone(), termios(t::ISIG, 1, 0)));
     on(s, L0, out4(sl.clone(), ioctl::FIONREAD));
     on(s, L0, sys::read(sl.clone(), 64));
-    on(s, L0, sys::read(m.clone(), 64));
+    on(s, L0, sys::read_drained(m.clone(), 64));
     on(s, L0, set(sl.clone(), termios(t::ISIG, 3, 0)));
     blocked(s, reader, sys::read(sl.clone(), 64), 1);
     on(s, L0, sys::write(m.clone(), b"ab"));
@@ -192,10 +195,15 @@ pub(super) fn pty_line_discipline(s: &mut Script) {
     on(s, L0, set(sl.clone(), termios(t::ISIG | t::ECHO, 1, 0)));
     on(s, L0, sys::write(m.clone(), b"e\rf"));
     settle(s, L0, &sl);
-    on(s, L0, sys::read(m.clone(), 64));
+    on(s, L0, sys::read_drained(m.clone(), 64));
     on(s, L0, sys::read(sl.clone(), 64));
     on(s, L0, sys::write(m.clone(), b"junk"));
     settle(s, L0, &sl);
+    // The echo of "junk" is still on its way to the master: take it now, while the master holds
+    // nothing, so that the observations of "left" below see the master's whole input. A poll
+    // flushes an end's pending input only when nothing is readable there yet.
+    settle(s, L0, &m);
+    on(s, L0, sys::read_drained(m.clone(), 64));
     on(
         s,
         L0,
@@ -223,15 +231,15 @@ pub(super) fn pty_line_discipline(s: &mut Script) {
     on(s, L0, sys::ppoll(&[(m.clone(), 1 | 4)], Some(0)));
     on(s, L0, sys::ppoll(&[(sl.clone(), 1 | 4)], Some(0)));
     on(s, L0, sys::close(sl));
-    on(s, L0, sys::read(m.clone(), 64));
-    on(s, L0, sys::read(m.clone(), 64));
+    on(s, L0, sys::read_drained(m.clone(), 64));
+    on(s, L0, sys::read_drained(m.clone(), 64));
     on(s, L0, sys::ppoll(&[(m.clone(), 1)], Some(0)));
     on(
         s,
         L0,
         sys::openat(cwd(), p(SLAVE), open::O_RDWR | open::O_NOCTTY, 0),
     );
-    on(s, L0, sys::read(m.clone(), 64));
+    on(s, L0, sys::read_drained(m.clone(), 64));
     on(s, L0, sys::close(m));
     on(
         s,
@@ -278,11 +286,9 @@ pub(super) fn pty_job_control(s: &mut Script) {
         sys::ioctl(tty.clone(), ioctl::TIOCSCTTY, Arg::Int(0)),
     );
     blocked(s, L2, sys::read(tty.clone(), 16), 3);
-    on(
-        s,
-        L1,
-        sys::wait4(Arg::Pid(L2), wait::WUNTRACED | wait::WNOHANG),
-    );
+    // A stop by SIGTTIN or SIGTTOU takes effect when Linux next runs the stopped task, so the
+    // waits for these stops block until it happened rather than look with WNOHANG.
+    on(s, L1, sys::wait4(Arg::Pid(L2), wait::WUNTRACED));
     on(
         s,
         L1,
@@ -296,9 +302,9 @@ pub(super) fn pty_job_control(s: &mut Script) {
         L1,
         sys::wait4(Arg::Pid(L2), wait::WCONTINUED | wait::WNOHANG),
     );
-    on(s, L0, sys::read(m.clone(), 256));
+    on(s, L0, sys::read_drained(m.clone(), 256));
     on(s, L1, sys::write(tty.clone(), b"bg\n"));
-    on(s, L0, sys::read(m.clone(), 256));
+    on(s, L0, sys::read_drained(m.clone(), 256));
     on(
         s,
         L2,
@@ -319,7 +325,7 @@ pub(super) fn pty_job_control(s: &mut Script) {
         sys::sigaction(sig::SIGTTOU, Some(Action::IGNORE), false),
     );
     on(s, L1, sys::write(tty.clone(), b"y\n"));
-    on(s, L0, sys::read(m.clone(), 256));
+    on(s, L0, sys::read_drained(m.clone(), 256));
     on(
         s,
         L1,
@@ -347,11 +353,7 @@ pub(super) fn pty_job_control(s: &mut Script) {
         sys::sigaction(sig::SIGTTOU, Some(Action::DEFAULT), false),
     );
     blocked(s, L6, sys::write(tty.clone(), b"r\n"), 1);
-    on(
-        s,
-        L1,
-        sys::wait4(Arg::Pid(L6), wait::WUNTRACED | wait::WNOHANG),
-    );
+    on(s, L1, sys::wait4(Arg::Pid(L6), wait::WUNTRACED));
     on(s, L1, sys::kill(Arg::Pid(L6), sig::SIGKILL));
     on(s, L6, sys::getpid());
     on(s, L1, sys::wait4(Arg::Pid(L6), 0));
@@ -364,11 +366,7 @@ pub(super) fn pty_job_control(s: &mut Script) {
         sys::sigaction(sig::SIGTTOU, Some(Action::DEFAULT), false),
     );
     blocked(s, L7, set(tty.clone(), termios(CANONICAL, 1, 0)), 1);
-    on(
-        s,
-        L1,
-        sys::wait4(Arg::Pid(L7), wait::WUNTRACED | wait::WNOHANG),
-    );
+    on(s, L1, sys::wait4(Arg::Pid(L7), wait::WUNTRACED));
     on(s, L1, sys::kill(Arg::Pid(L7), sig::SIGKILL));
     on(s, L1, sys::wait4(Arg::Pid(L7), 0));
     for (signal, byte) in [
@@ -384,9 +382,13 @@ pub(super) fn pty_job_control(s: &mut Script) {
         on(s, L0, sys::write(m.clone(), byte));
         settle(s, L1, &tty);
         on(s, L2, sys::deliveries());
-        on(s, L0, sys::read(m.clone(), 256));
+        on(s, L0, sys::read_drained(m.clone(), 256));
     }
     on(s, L0, sys::write(m.clone(), b"keep"));
+    // Take the echo of "keep" before ^C: SIGINT flushes the master's pending input (pty
+    // flush_buffer), so an echo still on its way would be dropped or not by timing alone.
+    settle(s, L1, &tty);
+    on(s, L0, sys::read_drained(m.clone(), 256));
     on(
         s,
         L2,
@@ -395,7 +397,7 @@ pub(super) fn pty_job_control(s: &mut Script) {
     on(s, L0, sys::write(m.clone(), b"\x03"));
     on(s, L1, sys::wait4(Arg::Pid(L2), 0));
     settle(s, L1, &tty);
-    on(s, L0, sys::read(m.clone(), 256));
+    on(s, L0, sys::read_drained(m.clone(), 256));
     on(
         s,
         L1,
@@ -441,7 +443,7 @@ pub(super) fn pty_job_control(s: &mut Script) {
     on(s, L4, sys::read(tty.clone(), 8));
     on(s, L4, sys::write(tty.clone(), b"o\n"));
     on(s, L4, sys::exit_group(0));
-    on(s, L0, sys::read(m.clone(), 256));
+    on(s, L0, sys::read_drained(m.clone(), 256));
     on(
         s,
         L1,

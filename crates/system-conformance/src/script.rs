@@ -11,6 +11,14 @@ use crate::outcome::{Ids, Outcome};
 /// recorded; each runner answers it without a syscall.
 pub const DELIVERIES: u32 = 0x8f00;
 
+/// Pseudo-syscall number of a `read` that reads on until the descriptor has nothing more
+/// (`EAGAIN`, end of file, or a full buffer) and returns all it read. A pty end takes what the
+/// other end wrote a byte or a chunk at a time, and Linux moves each chunk into the line
+/// discipline from a kernel worker: one read can see part of it. A read that finds nothing runs
+/// the pending work first, so reading until nothing is left sees all of it. The virtual kernel
+/// delivers at once and runs it as one `read`.
+pub const READ_DRAINED: u32 = 0x8f01;
+
 /// Handler address the virtual runner registers for [`Disposition::Record`].
 pub const HANDLER_TOKEN: u64 = 0x5157_0000;
 
@@ -702,6 +710,11 @@ pub mod sys {
     #[must_use]
     pub fn read(fd: Arg, len: usize) -> Call {
         call(nr::READ, [fd, Arg::Out(len), len_arg(len)])
+    }
+    /// A non-blocking `read` repeated until nothing is left; see [`READ_DRAINED`].
+    #[must_use]
+    pub fn read_drained(fd: Arg, len: usize) -> Call {
+        call(READ_DRAINED, [fd, Arg::Out(len), len_arg(len)])
     }
     /// `write`.
     #[must_use]

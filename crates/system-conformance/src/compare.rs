@@ -8,7 +8,7 @@ use system_core::abi::{
 };
 
 use crate::outcome::{Outcome, Run, Timing};
-use crate::script::{Arg, DELIVERIES, Detail, Normalizer, Script, Step};
+use crate::script::{Arg, DELIVERIES, Detail, Normalizer, READ_DRAINED, Script, Step};
 
 /// One step whose normalized results differ.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -92,6 +92,9 @@ pub fn trace(script: &Script, linux: &Run, virt: &Run, last: usize, context: usi
 pub fn describe(step: &Step) -> String {
     if step.call.nr == DELIVERIES {
         return format!("deliveries@{:?}", step.task);
+    }
+    if step.call.nr == READ_DRAINED {
+        return format!("read_drained@{:?}{:?}", step.task, step.call.args);
     }
     let name = syscall_info(step.call.nr).map_or_else(
         || format!("syscall_{}", step.call.nr),
@@ -266,7 +269,13 @@ fn render_returned(step: &Step, outcome: &Outcome, run: &Run, normalizer: Normal
             outcome.ret > 0,
             render_dirents(&outcome.out[..len])
         ),
-        nr::GETCWD | nr::READ | nr::PREAD64 | nr::READLINKAT | nr::READV | nr::PREADV => {
+        nr::GETCWD
+        | READ_DRAINED
+        | nr::READ
+        | nr::PREAD64
+        | nr::READLINKAT
+        | nr::READV
+        | nr::PREADV => {
             let text = unpipe(&unroot(&outcome.out[..len], &run.root));
             render_text(&text)
         }

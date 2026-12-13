@@ -23,8 +23,8 @@ use system_core::{Kernel, Pid, ProcessImage, TaskId};
 
 use crate::outcome::{Ids, Outcome, Run, Timing};
 use crate::script::{
-    Arg, Call, DELIVERIES, Expect, FileAction, HANDLER_TOKEN, Resolver, Script, Spawn, Step,
-    TaskLabel,
+    Arg, Call, DELIVERIES, Expect, FileAction, HANDLER_TOKEN, READ_DRAINED, Resolver, Script,
+    Spawn, Step, TaskLabel,
 };
 
 /// Scratch directory every virtual run works in.
@@ -655,7 +655,12 @@ fn spawn_block(spawn: &Spawn, resolver: &Resolver<'_>) -> SpawnBlock {
 }
 
 fn build(task: TaskId, call: &Call, resolver: &Resolver<'_>) -> Vec<u8> {
-    let mut builder = FrameBuilder::new(call.nr, task.as_u32());
+    let nr = if call.nr == READ_DRAINED {
+        nr::READ
+    } else {
+        call.nr
+    };
+    let mut builder = FrameBuilder::new(nr, task.as_u32());
     for (index, arg) in call.args.iter().enumerate() {
         match arg {
             Arg::Int(_)
