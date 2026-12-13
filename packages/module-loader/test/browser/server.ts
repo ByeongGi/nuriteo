@@ -82,8 +82,13 @@ self.addEventListener("message", (event) => {
 const PREVIEW_HOST = /^p\d+\.preview\.localhost(?::\d+)?$/;
 const PREVIEW_ASSETS = "/__vk_preview";
 const PREVIEW_CLIENT = `${PREVIEW_ASSETS}/packages/browser-host/src/preview/client.ts`;
+/** The OpenSSL module the worker speaks TLS with to a guest's HTTPS server, as the product serves it. */
+const PREVIEW_NATIVE = `${PREVIEW_ASSETS}/node-native.wasm`;
 const PREVIEW_WORKER = `import { servePreview } from "${PREVIEW_ASSETS}/packages/browser-host/src/preview/service-worker.ts";
-self.__vkPreviewStats = servePreview(self, { clientScript: "${PREVIEW_CLIENT}" });
+self.__vkPreviewStats = servePreview(self, {
+  clientScript: "${PREVIEW_CLIENT}",
+  tlsModule: async () => WebAssembly.compile(await (await fetch("${PREVIEW_NATIVE}")).arrayBuffer())
+});
 `;
 const PREVIEW_BOOTSTRAP = `<!doctype html><meta charset="utf-8"><title>preview</title><script type="module" src="${PREVIEW_CLIENT}" data-vk-preview="bootstrap" data-sw="${PREVIEW_ASSETS}/sw.js"></script><p id="vk-preview-status">Starting the preview</p>`;
 const PREVIEW_HEADERS = { "Cross-Origin-Resource-Policy": "cross-origin" };
@@ -123,7 +128,13 @@ function transpile(file: string): string {
   }).outputText;
 }
 
-export type TestServer = { readonly url: string; readonly moduleRequests: () => number; close(): Promise<void> };
+export type TestServer = {
+  readonly url: string;
+  readonly moduleRequests: () => number;
+  /** The preview hosts that fetched the preview worker's TLS module, one entry per request. */
+  readonly previewNativeRequests: () => readonly string[];
+  close(): Promise<void>;
+};
 
 /**
  * `no-store` (the default) refetches every runtime asset; `immutable` serves the node layer's
@@ -139,6 +150,7 @@ const IMMUTABLE = { "Cache-Control": "public, max-age=31536000, immutable" };
 export async function startServer(options: ServerOptions = {}): Promise<TestServer> {
   buildNodeLayer();
   let moduleRequests = 0;
+  const previewNativeRequests: string[] = [];
   const server = http.createServer((request, response) => {
     const url = new URL(request.url ?? "/", "http://127.0.0.1");
     const send = (status: number, type: string, body: string | Buffer, extra: Record<string, string> = {}) => {
@@ -147,6 +159,10 @@ export async function startServer(options: ServerOptions = {}): Promise<TestServ
     };
     if (PREVIEW_HOST.test(request.headers.host ?? "")) {
       if (url.pathname === `${PREVIEW_ASSETS}/sw.js`) return send(200, JS, PREVIEW_WORKER, { ...PREVIEW_HEADERS, "Service-Worker-Allowed": "/" });
+      if (url.pathname === PREVIEW_NATIVE) {
+        previewNativeRequests.push(request.headers.host ?? "");
+        return send(200, "application/wasm", fs.readFileSync(path.join(repoRoot, "packages/node-layer/native/node-native.wasm")), PREVIEW_HEADERS);
+      }
       if (!url.pathname.startsWith(`${PREVIEW_ASSETS}/packages/`)) return send(200, "text/html; charset=utf-8", PREVIEW_BOOTSTRAP, PREVIEW_HEADERS);
       const file = path.join(repoRoot, decodeURIComponent(url.pathname.slice(PREVIEW_ASSETS.length)));
       if (!file.startsWith(`${repoRoot}/packages/`) || !file.endsWith(".ts") || !fs.existsSync(file)) return send(404, "text/plain", "not found", PREVIEW_HEADERS);
@@ -175,6 +191,7 @@ export async function startServer(options: ServerOptions = {}): Promise<TestServ
   return {
     url: `http://127.0.0.1:${address.port}`,
     moduleRequests: () => moduleRequests,
+    previewNativeRequests: () => [...previewNativeRequests],
     close: () =>
       new Promise((resolve) => {
         server.close(() => resolve());

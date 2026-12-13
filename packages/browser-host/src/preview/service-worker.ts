@@ -48,6 +48,8 @@ export type PreviewWorkerOptions = {
 export type PreviewMessages = {
   readonly connecting: string;
   readonly notListening: (port: number) => string;
+  /** A navigation whose connection to the server failed some other way (a malformed or cut-off response); the page retries. */
+  readonly lost: (port: number) => string;
   /** Shown by `client.ts` once a server starts on the waited-for port. */
   readonly started: (port: number) => string;
 };
@@ -55,6 +57,7 @@ export type PreviewMessages = {
 const ENGLISH: PreviewMessages = {
   connecting: "Connecting the preview to the project…",
   notListening: (port) => `Nothing is listening on port ${port}. The preview reloads when a server starts there.`,
+  lost: (port) => `The preview lost its connection to port ${port}. It tries again shortly, and at once when a server starts there.`,
   started: (port) => `A server started on port ${port}; loading it…`
 };
 
@@ -298,6 +301,8 @@ export function servePreview(scope: PreviewWorkerScope, options: PreviewWorkerOp
       if (notServing) {
         return navigation ? page(502, `Port ${port}`, messages.notListening(port), "wait-port") : new Response(String(error), { status: 502, headers: isolation });
       }
+      // A navigation gets a page that retries (client.ts, `wait-port`): text would leave the frame on it for good.
+      if (navigation) return page(502, `Port ${port}`, messages.lost(port), "wait-port");
       return new Response(`the preview lost its connection to port ${port}: ${String(error)}`, { status: 502, headers: isolation });
     } finally {
       Object.assign(stats, http?.stats);

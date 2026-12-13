@@ -2,9 +2,12 @@
  * The preview in Chrome against a guest `http.createServer`: an iframe on the port's preview
  * origin renders the guest's page, and fetches from inside it reach the guest through the
  * preview service worker and the kernel. Results are compared with a guest Node client asking
- * the same server directly.
+ * the same server directly. Then a server that answers with something other than HTTP, whose
+ * page must recover once a real server replaces it, and a guest `https.createServer`, which the
+ * worker reaches over TLS with node-native.wasm, fetched for that port and no other.
  */
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import type { Frame } from "@playwright/test";
 
 import { stopServiceWorkers } from "../../../module-loader/test/browser/harness.ts";
@@ -13,6 +16,8 @@ import { openPreviewSession } from "./harness.ts";
 
 const PORT = 3000;
 const LATE = 3999;
+const BROKEN = 3998;
+const SECURE = 3443;
 const TEN_MB = 10 * 1024 * 1024;
 
 const SERVER = `
@@ -94,6 +99,34 @@ const get = (path) => new Promise((resolve, reject) => http.get({ host: '127.0.0
 }).on('error', reject));
 Promise.all(${JSON.stringify(["/", "/big?n=1048577&length", "/big?n=300000", "/nope"])}.map(get)).then((all) => console.log(JSON.stringify(all)));
 `;
+
+/** Answers every request with bytes that are not HTTP, so the worker's read of the response head fails. */
+const NOT_HTTP = `
+require('node:net').createServer((socket) => {
+  socket.on('error', () => {});
+  socket.once('data', () => socket.end('this is not http\\r\\n\\r\\n'));
+}).listen(Number(process.argv[2]));
+`;
+
+/** The guest's HTTPS server, with the certificate and key of Node's own TLS tests (no API in Node makes a certificate). */
+const HTTPS_SERVER = `
+const https = require('node:https');
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const port = Number(process.argv[2]);
+https.createServer({ key: fs.readFileSync('/workspace/https-key.pem'), cert: fs.readFileSync('/workspace/https-cert.pem') }, (req, res) => {
+  if (req.url === '/echo') {
+    const hash = crypto.createHash('sha256');
+    let length = 0;
+    req.on('data', (d) => { length += d.length; hash.update(d); });
+    req.on('end', () => { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ method: req.method, length, sha256: hash.digest('hex'), proto: req.socket.getProtocol(), host: req.headers.host })); });
+    return;
+  }
+  res.setHeader('content-type', 'text/html');
+  res.end('<!doctype html><html><head><title>secure</title></head><body><h1 id="t">secure hello from port ' + port + '</h1></body></html>');
+}).listen(port);
+`;
+const keys = new URL("../../../node-layer/third_party/node/test/fixtures/keys/", import.meta.url);
 
 type Digest = { path: string; status: number; type: string | null; guest: string | null; length: number; sha256: string };
 
@@ -298,9 +331,59 @@ try {
   );
   assert.ok(restarted.portRequests >= 1 && restarted.grants >= 1, `the restarted worker asked its documents for a port: ${JSON.stringify(restarted)}`);
   check(`after the service worker is stopped, a reload of the preview loads again (the new worker asked for a port ${restarted.portRequests} time(s))`);
+
+  // A listener that answers with something other than HTTP: the navigation's error page retries.
+  await page.evaluate(([file, text]) => window.vk.write(file, text), ["/workspace/not-http.js", NOT_HTTP] as const);
+  const notHttp = await page.evaluate((p) => window.vk.spawnNode(["/workspace/not-http.js", String(p)], { log: `/tmp/http-${p}.log` }), BROKEN);
+  await page.evaluate((port) => window.preview.open(port), BROKEN);
+  const broken = await session.frame(BROKEN);
+  await broken.waitForSelector(`text=The preview lost its connection to port ${BROKEN}`, { timeout: 30_000 });
+  // The page reloads itself while the listener keeps failing, each time a little later.
+  for (let attempt = -1, deadline = Date.now() + 60_000; attempt < 3; ) {
+    assert.ok(Date.now() < deadline, `the error page stopped retrying at attempt ${attempt}`);
+    // Each retry is a new document, so read the count from whichever one is there.
+    attempt = await broken.evaluate(() => (JSON.parse(sessionStorage.getItem("vk-preview-retries") ?? "null") as { attempt: number } | null)?.attempt ?? -1).catch(() => attempt);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  await page.evaluate((pid) => window.vk.kill(pid), notHttp);
+  await start(BROKEN);
+  await broken.waitForSelector("#t", { timeout: 60_000 });
+  assert.equal(await broken.textContent("#t"), `hello from port ${BROKEN}`);
+  assert.equal(await broken.evaluate(() => sessionStorage.getItem("vk-preview-retries")), null, "a guest page clears the retry count");
+  check("a navigation whose response breaks gets a page that retries with a growing delay, and the frame shows the server that replaces the broken one without a manual reload");
+
+  assert.deepEqual(session.server.previewNativeRequests(), [], "plaintext previews never fetch the TLS module");
+  check("previews of plaintext servers (and of a broken one) never fetched node-native.wasm");
+
+  // A guest HTTPS server: the worker finds the port closes a plaintext request, and speaks TLS to it.
+  await page.evaluate(
+    (files) => Promise.all(files.map(([file, text]) => window.vk.write(file, text))),
+    [
+      ["/workspace/https-server.js", HTTPS_SERVER],
+      ["/workspace/https-key.pem", fs.readFileSync(new URL("agent1-key.pem", keys), "utf8")],
+      ["/workspace/https-cert.pem", fs.readFileSync(new URL("agent1-cert.pem", keys), "utf8")]
+    ] as [string, string][]
+  );
+  await page.evaluate((p) => window.vk.spawnNode(["/workspace/https-server.js", String(p)], { log: `/tmp/http-${p}.log` }), SECURE);
+  await page.evaluate((port) => window.preview.open(port), SECURE);
+  const secure = await session.frame(SECURE);
+  await secure.waitForSelector("#t", { timeout: 60_000 });
+  assert.equal(await secure.textContent("#t"), `secure hello from port ${SECURE}`);
+  const posted = await secure.evaluate(async () => {
+    const bytes = new Uint8Array(300_000).map((_value, index) => (index * 13) % 256);
+    const expected = [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+    const seen = (await (await fetch("/echo", { method: "POST", body: bytes })).json()) as Record<string, unknown>;
+    return { expected, seen };
+  });
+  assert.deepEqual(posted.seen, { method: "POST", length: 300_000, sha256: posted.expected, proto: "TLSv1.3", host: `localhost:${SECURE}` }, "a POST reaches the HTTPS server whole, over TLS 1.3");
+  const fetchedBy = session.server.previewNativeRequests();
+  assert.ok(fetchedBy.length >= 1 && fetchedBy.every((host) => host.startsWith(`p${SECURE}.`)), `only the HTTPS port's worker fetched node-native.wasm: ${JSON.stringify(fetchedBy)}`);
+  assert.equal(await frame.evaluate(async () => (await fetch("/echo")).status), 200);
+  assert.equal(await frame.textContent("#t"), `hello from port ${PORT}`);
+  check(`a guest https.createServer renders in the preview and a 300 kB POST round-trips over TLS 1.3; node-native.wasm was fetched ${fetchedBy.length} time(s), by that port's worker only, and the plaintext preview beside it still answers`);
 } catch (error) {
   console.log(session.console.join("\n"));
-  for (const port of [PORT, LATE]) console.log(await page.evaluate((p) => window.vk.readText(`/tmp/http-${p}.log`), port).catch(() => ""));
+  for (const port of [PORT, LATE, BROKEN, SECURE]) console.log(await page.evaluate((p) => window.vk.readText(`/tmp/http-${p}.log`), port).catch(() => ""));
   throw error;
 } finally {
   await session.close();

@@ -43,6 +43,9 @@ const URL_5173 = "https://r-a-p5173.preview.example/";
   const app = "http://127.0.0.1:3000";
   const worker = kernelPreviewResponse("/__vk_preview/sw.js", "serviceworker", app);
   assert.ok(worker.kind === "file" && worker.headers["Service-Worker-Allowed"] === "/", "the worker may control the whole preview origin");
+  assert.match(worker.headers["Content-Security-Policy"] ?? "", /script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'$/u, "the worker may compile the TLS module and fetch only from its origin");
+  const native = kernelPreviewResponse("/__vk_preview/node-native.wasm", "empty", app);
+  assert.ok(native.kind === "file" && native.headers["Content-Type"] === "application/wasm", "the worker's TLS module is served beside it");
   assert.equal(kernelPreviewResponse("/__vk_preview/other.js", "script", app).kind, "not-found");
   assert.equal(kernelPreviewResponse("/src/main.jsx", "script", app).kind, "not-found", "only a navigation gets the bootstrap page");
   const page = kernelPreviewResponse("/some/route", "iframe", app);
@@ -51,7 +54,7 @@ const URL_5173 = "https://r-a-p5173.preview.example/";
   assert.match(page.body, /src="\/__vk_preview\/client\.js\?app=http%3A%2F%2F127\.0\.0\.1%3A3000"/u);
   assert.match(page.headers["Content-Security-Policy"] ?? "", /frame-ancestors http:\/\/127\.0\.0\.1:3000;/u);
   assert.match(page.body, /미리보기를 준비하는 중/u);
-  console.log("  ok a preview origin serves its worker and client, and a bootstrap page to navigations only");
+  console.log("  ok a preview origin serves its worker, client and TLS module, and a bootstrap page to navigations only");
 }
 
 console.log("kernel preview state ok");

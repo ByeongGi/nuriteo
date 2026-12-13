@@ -2,8 +2,9 @@
 // manifest and the kernel frame's document, from source every time: the kernel wasm (cargo),
 // Node's lib table and the bundled process worker (packages/node-layer/scripts), and the kernel
 // frame, kernel, module helper and module service workers (esbuild). A runtime origin serves them
-// (src/runtime/kernel/runtime-origin.ts). The preview's service worker and client go to
-// public/__vk_preview/, which preview origins serve (src/runtime/kernel/kernel-preview-origin.ts).
+// (src/runtime/kernel/runtime-origin.ts). The preview's service worker and client, and the
+// node-native.wasm it speaks TLS with, go to public/__vk_preview/, which preview origins serve
+// (src/runtime/kernel/kernel-preview-origin.ts).
 // Nothing here is checked in.
 //
 //   NURITEO_VIRTUAL_KERNEL=1 node tooling/build-kernel-runtime-assets.ts   build (without the flag: remove)
@@ -85,7 +86,8 @@ const assets = new Map<string, Uint8Array>([
 ]);
 const previewAssets = new Map<string, Uint8Array>([
   [KERNEL_PREVIEW_FILES.serviceWorker, await bundle("apps/web/src/runtime/kernel/preview-worker-main.ts")],
-  [KERNEL_PREVIEW_FILES.client, await bundle("apps/web/src/runtime/kernel/preview-client-main.ts")]
+  [KERNEL_PREVIEW_FILES.client, await bundle("apps/web/src/runtime/kernel/preview-client-main.ts")],
+  [KERNEL_PREVIEW_FILES.nodeNative, read("packages/node-layer/native/node-native.wasm")]
 ]);
 // The paths only: a stand-in for Node, since the list is all the page needs.
 const programs = [...systemPrograms(new Map([[NODE_PATH, () => 0]])).keys()].sort();

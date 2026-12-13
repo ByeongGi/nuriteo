@@ -1,6 +1,8 @@
 /**
  * The service worker on a kernel preview origin: every request becomes HTTP to the guest port the
- * origin names, through a kernel net port bound to that port. Bundled to public/__vk_preview/sw.js.
+ * origin names, through a kernel net port bound to that port, and HTTPS when the guest's server
+ * speaks only that (the worker then loads node-native.wasm from beside it). Bundled to
+ * public/__vk_preview/sw.js.
  */
 import { servePreview } from "@nuriteo/browser-host/preview/service-worker";
 import type { PreviewWorkerScope } from "@nuriteo/browser-host/preview/service-worker";
@@ -16,6 +18,12 @@ servePreview(scope, {
   messages: {
     connecting: "미리보기를 프로젝트에 연결하는 중…",
     notListening: (port) => `포트 ${port}에서 실행 중인 서버가 없습니다. 서버가 시작되면 미리보기가 다시 열립니다.`,
+    lost: (port) => `포트 ${port}의 서버와 연결이 끊겼습니다. 잠시 후 다시 시도하고, 서버가 다시 시작되면 바로 불러옵니다.`,
     started: (port) => `포트 ${port}에서 서버가 시작되었습니다. 불러오는 중…`
+  },
+  tlsModule: async () => {
+    const response = await fetch(`${KERNEL_PREVIEW_ROOT}/${KERNEL_PREVIEW_FILES.nodeNative}`);
+    if (!response.ok) throw new Error(`${KERNEL_PREVIEW_FILES.nodeNative}: ${response.status}`);
+    return WebAssembly.compile(await response.arrayBuffer());
   }
 });

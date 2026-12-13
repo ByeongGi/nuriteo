@@ -12,7 +12,7 @@ export const NET_GRANT = "vk-preview-net";
 /**
  * What the preview client does in a page the worker or the lab server made rather than the guest:
  * `bootstrap` registers the worker, `connect` hands it a port and reloads, `wait-port` reloads
- * once a server listens on the page's port.
+ * once a server listens on the page's port, or with a backoff when one listens but failed.
  */
 export type PageMode = "bootstrap" | "connect" | "wait-port";
 

@@ -9,7 +9,8 @@ import { isRequest, NET_GRANT, NET_REQUEST, previewPortOf } from "./protocol.ts"
  *
  * Its `<script data-vk-preview>` tag picks a mode: none for a guest's own page; `bootstrap`
  * registers the service worker on a fresh preview origin; `connect` hands the worker a port and
- * reloads; `wait-port` reloads once a server listens on `data-port`.
+ * reloads; `wait-port` reloads once a server listens on `data-port`, or after a backoff when one
+ * already listens there but the last attempt failed.
  */
 
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
@@ -65,6 +66,31 @@ navigator.serviceWorker?.addEventListener("message", (event) => {
 
 const tag = document.querySelector<HTMLScriptElement>("script[data-vk-preview]");
 const mode = tag?.dataset["vkPreview"];
+
+/**
+ * Successive reloads of one address from `wait-port` pages, kept in the frame's sessionStorage
+ * across them: the delay doubles from 250 ms to at most 8 s. A guest's own page, or another
+ * address, starts the count again; leaving the page ends the retries with it.
+ */
+const RETRIES = "vk-preview-retries";
+function retryDelay(): number {
+  let attempt = 0;
+  try {
+    const last = JSON.parse(sessionStorage.getItem(RETRIES) ?? "null") as { href?: unknown; attempt?: unknown } | null;
+    if (last?.href === location.href && typeof last.attempt === "number") attempt = last.attempt + 1;
+    sessionStorage.setItem(RETRIES, JSON.stringify({ href: location.href, attempt }));
+  } catch {
+    // No sessionStorage: every retry waits the shortest delay.
+  }
+  return Math.min(250 * 2 ** attempt, 8_000);
+}
+if (mode === undefined) {
+  try {
+    sessionStorage.removeItem(RETRIES);
+  } catch {
+    // Nothing was counted.
+  }
+}
 const status = (text: string): void => {
   const element = document.getElementById("vk-preview-status");
   if (element !== null) element.textContent = text;
@@ -81,8 +107,9 @@ if (mode === "bootstrap") {
   const port = Number(tag?.dataset["port"]);
   const client = await kernelNet();
   const listening = (await client.listeners()).some((event) => event.addr.family !== "unix" && event.addr.port === port);
-  // Already listening means the last attempt met a listener that closed before answering; retry shortly.
-  if (listening) setTimeout(() => location.reload(), 250);
+  // Already listening means the last attempt met a listener that closed before answering or broke
+  // off its answer: retry, backing off while the same address keeps failing.
+  if (listening) setTimeout(() => location.reload(), retryDelay());
   client.onPortEvent((event) => {
     if (event.listening && event.addr.family !== "unix" && event.addr.port === port) {
       status(tag?.dataset["started"] ?? `A server started on port ${port}; loading it…`);
