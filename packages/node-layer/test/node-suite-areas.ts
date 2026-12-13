@@ -39,9 +39,7 @@ const mod = (names: string): RegExp => new RegExp(`require\\(['"](node:)?(${name
  */
 const PREFILTER: readonly { readonly reason: string; readonly pattern: RegExp; readonly except?: readonly Area[]; readonly only?: readonly Area[] }[] = [
   { reason: "needs CLI flags or env (// Flags: / // Env: header)", pattern: /^\/\/ (Flags|Env):/m },
-  { reason: "needs TLS or HTTPS", pattern: /require\(['"](node:)?(https|tls)['"]\)|common\/tls/, except: ["tls", "https"] },
-  // TLS between two guest endpoints needs a TLS stack in tls_wrap; the layer's tls_wrap only bridges a client to the browser.
-  { reason: "needs TLS (a secure HTTP/2 server or client)", pattern: /createSecureServer|secureConnect|fixtures\.readKey\(/, only: ["http2"] },
+  { reason: "needs TLS or HTTPS", pattern: /require\(['"](node:)?(https|tls)['"]\)|common\/tls/, except: ["tls", "https", "http2"] },
   { reason: "needs HTTP/2", pattern: /require\(['"](node:)?http2['"]\)|common\/http2/, except: ["http2"] },
   { reason: "needs sockets/net/http/dns", pattern: /require\(['"](node:)?(net|http|dgram|dns)['"]\)|common\/(net|dns|udp)/, except: ["net", "http", "http2", "dgram", "dns", "async_local_storage", "async_hooks", "tls", "https"] },
   { reason: "needs crypto", pattern: /require\(['"](node:)?crypto['"]\)|common\/crypto|\bcrypto\.\w|globalThis\.crypto|webcrypto/, except: ["crypto", "zlib", "webcrypto", "http2", "tls", "https"] },

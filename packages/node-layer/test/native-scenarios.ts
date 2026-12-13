@@ -22,5 +22,5 @@ export const NATIVE_SCENARIOS: readonly Scenario[] = [
   // Every X509Certificate accessor and check over every fixture certificate; TLS servers and clients
   // inside the kernel (loopback, a second process, a Unix socket), with ALPN, SNI, sessions,
   // client certificates, and verification failures.
-  ...["crypto-x509", "tls-loopback", "tls-https-alpn-sni", "tls-secure-context"].map((name) => ({ name, main: "main.js", files: { ...program(name), ...keys() } }))
+  ...["crypto-x509", "tls-loopback", "tls-https-alpn-sni", "tls-secure-context", "tls-http2"].map((name) => ({ name, main: "main.js", files: { ...program(name), ...keys() } }))
 ];
