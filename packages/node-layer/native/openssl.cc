@@ -669,7 +669,7 @@ EXPORT(oc_key_export_public) int oc_key_export_public(const KeyData* key, int fo
       const EC_KEY* ec_key = pkey;
       return ECPointToOut(ECKeyPointer::GetGroup(ec_key), ECKeyPointer::GetPublicKey(ec_key), static_cast<point_conversion_form_t>(ec_point_form)) ? 1 : 0;
     }
-    if (!IsRawKeyId(pkey.id())) {
+    if (!IsRawKeyId(pkey.id()) && !IsPqcId(pkey.id())) {
       ThrowNode("ERR_CRYPTO_INCOMPATIBLE_KEY_OPTIONS");
       return 0;
     }
@@ -709,7 +709,7 @@ int oc_key_export_private(const KeyData* key, int format, int type, const char* 
       SetOut(std::move(buf));
       return 1;
     }
-    if (!IsRawKeyId(pkey.id())) {
+    if (!IsRawKeyId(pkey.id()) && !IsSlhDsaId(pkey.id())) {
       ThrowNode("ERR_CRYPTO_INCOMPATIBLE_KEY_OPTIONS");
       return 0;
     }
@@ -721,10 +721,7 @@ int oc_key_export_private(const KeyData* key, int format, int type, const char* 
     SetOut(std::move(raw));
     return 1;
   }
-  if (fmt == PKFormat::RAW_SEED) {
-    ThrowNode("ERR_CRYPTO_INCOMPATIBLE_KEY_OPTIONS");
-    return 0;
-  }
+  if (fmt == PKFormat::RAW_SEED) return RawSeedToOut(key) ? 1 : 0;
   auto config = PrivateConfig(format, type, pass, pass_len);
   if (cipher != nullptr) {
     config.cipher = ncrypto::getCipherByName(cipher);
@@ -817,6 +814,12 @@ EXPORT(oc_key_export_jwk) int oc_key_export_jwk(const KeyData* key, int handle_r
       props.emit();
       return 1;
     }
+    case EVP_PKEY_ML_DSA_44:
+    case EVP_PKEY_ML_DSA_65:
+    case EVP_PKEY_ML_DSA_87:
+      if (!ExportJwkMlDsa(key, props)) return 0;
+      props.emit();
+      return 1;
   }
   ThrowNode("ERR_CRYPTO_JWK_UNSUPPORTED_KEY_TYPE");
   return 0;
@@ -933,10 +936,10 @@ EXPORT(oc_key_equals) int oc_key_equals(const KeyData* a, const KeyData* b) {
   return ok == 1 ? 1 : 0;
 }
 
-/** RawPublicKey/RawPrivateKey for Ed/X keys: 1 with oc_out; 0 after recording the error. */
+/** RawPublicKey/RawPrivateKey for Ed/X and post-quantum keys: 1 with oc_out; 0 after recording the error. */
 EXPORT(oc_key_raw) int oc_key_raw(const KeyData* key, int private_part) {
   const auto& pkey = key->pkey;
-  if (!IsRawKeyId(pkey.id())) {
+  if (!IsRawKeyId(pkey.id()) && !(private_part ? IsSlhDsaId(pkey.id()) : IsPqcId(pkey.id()))) {
     ThrowNode("ERR_CRYPTO_INCOMPATIBLE_KEY_OPTIONS");
     return 0;
   }
@@ -1245,7 +1248,9 @@ DataPointer ConvertSignatureToDER(const EVPKeyPointer& pkey, const unsigned char
   return DataPointer(buf.data, buf.len);
 }
 
-bool SupportsContextString(const EVPKeyPointer& key) { return key.id() == EVP_PKEY_ED25519 || key.id() == EVP_PKEY_ED448; }
+bool SupportsContextString(const EVPKeyPointer& key) {
+  return key.id() == EVP_PKEY_ED25519 || key.id() == EVP_PKEY_ED448 || IsMlDsaId(key.id()) || IsSlhDsaId(key.id());
+}
 
 /** SignBase: the digest context Sign and Verify feed. */
 struct SignBase {

@@ -127,4 +127,14 @@ class Record {
   std::string text_;
 };
 
+/** pqc.cc: which post-quantum family a key id (EVPKeyPointer::id) is. */
+bool IsMlDsaId(int id);
+bool IsMlKemId(int id);
+bool IsSlhDsaId(int id);
+bool IsPqcId(int id);
+/** pqc.cc: RawSeed into oc_out; false after recording the error. */
+bool RawSeedToOut(const KeyData* key);
+/** pqc.cc: ExportJwkMlDsaKey into `props`; false after recording the error. */
+bool ExportJwkMlDsa(const KeyData* key, Props& props);
+
 }  // namespace glue

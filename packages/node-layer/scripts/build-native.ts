@@ -68,7 +68,7 @@ const OPENSSL_THREAD_POOL = ["crypto/thread/internal.c", "crypto/thread/arch.c",
   (file) => `deps/openssl/openssl/${file}`
 );
 /** The glue over OpenSSL and ncrypto, each file the part of Node's src/crypto it names (glue.h is what they share). */
-const GLUE_CXX = ["openssl.cc", "x509.cc", "tls.cc"];
+const GLUE_CXX = ["openssl.cc", "x509.cc", "tls.cc", "pqc.cc"];
 
 /** The C++ the binding glue builds on: Node's ncrypto, from deps/ncrypto. */
 const CXX_FLAGS = ["-std=c++20", "-fno-exceptions", "-fno-rtti"];
