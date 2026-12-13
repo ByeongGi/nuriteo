@@ -379,13 +379,3 @@ EXPORT(oc_x509_ref) X509* oc_x509_ref(X509* cert) {
   X509_up_ref(cert);
   return cert;
 }
-
-/** The certificates of the root store Node bundles (src/node_root_certs.h), as PEM. */
-namespace {
-const char* const kRootCerts[] = {
-#include "node_root_certs.h"
-};
-}  // namespace
-
-EXPORT(oc_root_cert_count) size_t oc_root_cert_count() { return sizeof(kRootCerts) / sizeof(kRootCerts[0]); }
-EXPORT(oc_root_cert) const char* oc_root_cert(size_t i) { return kRootCerts[i]; }

@@ -2,8 +2,8 @@
 
 Built by `node packages/node-layer/scripts/build-native.ts`; `--check` rebuilds it and fails if the bytes differ.
 
-- sha256: 590baadd4b39727eaa3dda13aa094831dac6d04e469857ddec969ef1e28d8f87
-- Size: 3768629 bytes
+- sha256: 44d1ae68938d15187f011d68db37c22d962bbb6082df3f8beb5d41316f3d9ae2
+- Size: 4530878 bytes
 - Toolchain: Zig 0.16.0 (`zig build-exe -target wasm32-wasi -O ReleaseFast -fstrip`, wasi-libc as Zig bundles it)
 - C sources: 76 files from https://nodejs.org/dist/v24.17.0/node-v24.17.0.tar.gz (sha256 66a10e05fa7875ff1d7d669de405ea6ce8725f2352bd07550f520dea2f880825), unmodified:
   deps/zlib (Chromium's zlib 1.3.1 fork, the CPU_NO_SIMD file set of zlib.gyp), deps/brotli (the brotli_sources of brotli.gyp),
@@ -20,9 +20,10 @@ Built by `node packages/node-layer/scripts/build-native.ts`; `--check` rebuilds 
   src/node_root_certs.h (Node's bundled root store, Mozilla's list) is compiled in from the same tarball, unmodified.
 - Glue: `compression.c` (the compression contexts of Node's src/node_zlib.cc in C), `http_parser.c` (the parser state of
   src/node_http_parser.cc in C), `http2.c` (the nghttp2 callbacks and submissions of src/node_http2.cc in C),
-  `crypto.zig` (hashes from the Zig standard library), and `openssl.cc`, `x509.cc`
+  `crypto.zig` (hashes from the Zig standard library), and `openssl.cc`, `x509.cc`, `tls.cc`
   (the parts of Node's src/crypto/*.cc below V8, over ncrypto and OpenSSL; `glue.h` is what they share).
-- Build paths are mapped to `.` (`-ffile-prefix-map`), so OpenSSL's error records name files relative to the tarball.
+- Build paths are mapped (`-ffile-prefix-map`): OpenSSL's sources to `..`, so its error records name `../deps/openssl/...` as
+  Node's own build (from out/) does; everything else to `.`. The artifact holds no host path.
 
 Licenses: zlib (zlib license), brotli (MIT), zstd (BSD-3-Clause), llhttp (MIT, deps/llhttp/LICENSE-MIT), nghttp2 (MIT,
 deps/nghttp2/COPYING), OpenSSL (Apache-2.0, deps/openssl/openssl/LICENSE.txt), Node.js and ncrypto (MIT), the Zig standard

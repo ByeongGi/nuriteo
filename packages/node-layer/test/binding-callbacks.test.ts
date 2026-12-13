@@ -16,7 +16,6 @@ const WINDOW = 6;
 const ALLOWED: readonly (readonly [string, string, string])[] = [
   ["crypto-keys.ts", "Reflect.apply(callback, undefined, [NativeKeyObject])", "runs synchronously while lib/ builds its KeyObject classes"],
   ["stream-handle.ts", "Reflect.apply(onconnection, this, [status, client])", "#connection runs only inside loop.callback"],
-  ["tls-wrap.ts", "Reflect.apply(onerror, this, [error])", "#fail runs only inside later(this, ...)"],
   ["zlib.ts", "Reflect.apply(onerror, this, [error.message, error.err, error.code])", "emitError runs inside #afterWork's loop.callback, or synchronously in the guest's own write"]
 ];
 

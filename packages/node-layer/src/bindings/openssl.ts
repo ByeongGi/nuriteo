@@ -73,15 +73,38 @@ export function nodeError(code: string, message = ""): Error {
 }
 
 /** Glue calls that read or leave the error queue as it is. */
-const KEEPS_ERRORS: ReadonlySet<string> = new Set(["oc_job_failed", "oc_out_release", "oc_free", "oc_malloc"]);
+const KEEPS_ERRORS: ReadonlySet<string> = new Set(["oc_job_failed", "oc_out_release", "oc_free", "oc_malloc", "oc_err_set_mark", "oc_err_pop_to_mark"]);
+
+/** How deep the instance is in OpenSSL callbacks (TLS), shared by every OpenSSL over it. */
+const nesting = new WeakMap<Native, { depth: number }>();
 
 export class OpenSSL {
   readonly native: Native;
   readonly wasm: OpenSSLExports;
 
+  readonly #nesting: { depth: number };
+
   constructor(native: Native) {
     this.native = native;
     this.wasm = native.exports as unknown as OpenSSLExports;
+    let level = nesting.get(native);
+    if (level === undefined) nesting.set(native, (level = { depth: 0 }));
+    this.#nesting = level;
+  }
+
+  /**
+   * Runs `fn`, which OpenSSL called back in the middle of an operation, leaving the error queue as
+   * it was (MarkPopErrorOnReturn): calls inside it do not clear the queue the outer call reads.
+   */
+  nested<T>(fn: () => T): T {
+    this.call("oc_err_set_mark");
+    this.#nesting.depth += 1;
+    try {
+      return fn();
+    } finally {
+      this.#nesting.depth -= 1;
+      this.call("oc_err_pop_to_mark");
+    }
   }
 
   /**
@@ -92,7 +115,7 @@ export class OpenSSL {
   call(name: `oc_${string}`, ...args: number[]): number {
     const fn = (this.native.exports as unknown as Record<string, ((...values: number[]) => number) | undefined>)[name];
     if (fn === undefined) throw new Error(`node-native.wasm has no ${name}`);
-    if (!KEEPS_ERRORS.has(name)) this.wasm.oc_clear_errors();
+    if (!KEEPS_ERRORS.has(name) && this.#nesting.depth === 0) this.wasm.oc_clear_errors();
     return fn(...args);
   }
 

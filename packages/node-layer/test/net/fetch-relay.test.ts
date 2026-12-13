@@ -424,12 +424,17 @@ const server = net.createServer((s) => s.end()).listen(4443, '127.0.0.1', () => 
   socket.on('error', (error) => {
     server.close();
     let created;
-    try { https.createServer({ key: 'k', cert: 'c' }); created = 'yes'; } catch (e) { created = e.code; }
-    console.log(JSON.stringify({ loopback: error.code, server: created }));
+    try { https.createServer({ key: 'k', cert: 'c' }); created = 'yes'; } catch (e) { created = e.code + ' ' + e.message; }
+    console.log(JSON.stringify({ loopback: error.code, message: error.message, server: created }));
   });
 });`);
-  assert.deepEqual(refused, { loopback: "ERR_NODE_LAYER_TLS_NOT_BRIDGED", server: "ERR_NODE_LAYER_TLS_NOT_BRIDGED" });
-  ok("TLS to a guest on loopback and TLS servers fail with ERR_NODE_LAYER_TLS_NOT_BRIDGED");
+  // Loopback is inside the kernel, so TLS there is real (OpenSSL in node-native.wasm), never the relay: a peer that is no TLS server fails as in Node.
+  assert.deepEqual(refused, {
+    loopback: "ECONNRESET",
+    message: "Client network socket disconnected before secure TLS connection was established",
+    server: "ERR_OSSL_PEM_NO_START_LINE error:0480006C:PEM routines::no start line"
+  });
+  ok("TLS to a guest on loopback is real TLS and never reaches the relay; a bad server key fails as in Node");
 
   await withTimeout(
     (async () => {

@@ -1,8 +1,8 @@
 // internalBinding('crypto'): digests, HMAC, CSPRNG, and timingSafeEqual, as
 // src/crypto/crypto_{hash,hmac,random,timing,util}.cc expose them, and secret keys (webcrypto.ts).
 // Digests run synchronously in node-native.wasm (native/crypto.zig); random bytes come from the
-// kernel's getrandom. TLS contexts are the fetch bridge's (tls-wrap.ts). Ciphers, signatures, KDFs,
-// and asymmetric keys are members this object leaves out, so they stay typed stubs.
+// kernel's getrandom. Ciphers, keys, signatures, KDFs, X.509, and TLS contexts are OpenSSL's,
+// in the crypto-*.ts, tls-context.ts, and webcrypto.ts members.
 import { ENCODINGS } from "../generated/node-data.ts";
 import { NativeBuffer } from "../native.ts";
 import type { Native } from "../native.ts";
@@ -16,7 +16,9 @@ import { keyMembers } from "./crypto-keys.ts";
 import { signMembers } from "./crypto-sign.ts";
 import { codedError } from "./errors.ts";
 import { OpenSSL } from "./openssl.ts";
-import { tlsCryptoMembers } from "./tls-wrap.ts";
+import { tlsContextMembers } from "./tls-context.ts";
+import { tlsShared } from "./tls-native.ts";
+import { provideTlsX509 } from "./tls-wrap.ts";
 import { x509Members } from "./crypto-x509.ts";
 import { secretKeyMembers } from "./webcrypto.ts";
 import { resourceFor } from "./async-wrap.ts";
@@ -351,6 +353,8 @@ export function cryptoBinding(rt: Runtime, native: Native): BindingObject {
   });
   const signs = signMembers(rt, openssl, keys, { bufferBytes, inputBytes, toBuffer });
   const x509 = x509Members(openssl, keys, { bufferBytes, toBuffer });
+  const tls = tlsShared(rt, native);
+  provideTlsX509(tls, { legacyOf: x509.legacyOf, certificate: (pointer, issuer) => new x509.X509Certificate(pointer, issuer as InstanceType<typeof x509.X509Certificate> | undefined) });
   /** crypto_spkac.cc: an empty input gives "", as does a challenge or key that cannot be read. */
   const spkacMembers = (): Record<string, unknown> => {
     const spkac = (which: number, input: unknown): Uint8Array | number | undefined => {
@@ -380,7 +384,7 @@ export function cryptoBinding(rt: Runtime, native: Native): BindingObject {
     ...CRYPTO_BINDING_CONSTANTS,
     ...ciphers,
     ...kdfs,
-    ...tlsCryptoMembers(),
+    ...tlsContextMembers(rt, tls, { bufferBytes, toBuffer }),
     ...keys.members,
     ...secretKeys,
     ...signs,

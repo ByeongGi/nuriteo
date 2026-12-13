@@ -68,7 +68,7 @@ const OPENSSL_THREAD_POOL = ["crypto/thread/internal.c", "crypto/thread/arch.c",
   (file) => `deps/openssl/openssl/${file}`
 );
 /** The glue over OpenSSL and ncrypto, each file the part of Node's src/crypto it names (glue.h is what they share). */
-const GLUE_CXX = ["openssl.cc", "x509.cc"];
+const GLUE_CXX = ["openssl.cc", "x509.cc", "tls.cc"];
 
 /** The C++ the binding glue builds on: Node's ncrypto, from deps/ncrypto. */
 const CXX_FLAGS = ["-std=c++20", "-fno-exceptions", "-fno-rtti"];
@@ -119,7 +119,7 @@ function opensslOverlay(source: string, overlay: string): void {
   if (!dsoConf.includes(dlfcn)) throw new Error("dso_conf.h changed shape");
   fs.mkdirSync(path.join(overlay, "crypto"), { recursive: true });
   fs.writeFileSync(path.join(overlay, "crypto/dso_conf.h"), dsoConf.replace(dlfcn, "# define DSO_NONE\n"));
-  // The root store Node bundles (Mozilla's list), which x509.cc compiles in as crypto_context.cc does.
+  // The root store Node bundles (Mozilla's list), which tls.cc compiles in as crypto_context.cc does.
   fs.copyFileSync(path.join(source, "src/node_root_certs.h"), path.join(overlay, "node_root_certs.h"));
 }
 
@@ -183,7 +183,8 @@ function provenance(
     "  src/node_http_parser.cc in C), `http2.c` (the nghttp2 callbacks and submissions of src/node_http2.cc in C),",
     "  `crypto.zig` (hashes from the Zig standard library), and " + GLUE_CXX.map((file) => `\`${file}\``).join(", "),
     "  (the parts of Node's src/crypto/*.cc below V8, over ncrypto and OpenSSL; `glue.h` is what they share).",
-    "- Build paths are mapped to `.` (`-ffile-prefix-map`), so OpenSSL's error records name files relative to the tarball.",
+    "- Build paths are mapped (`-ffile-prefix-map`): OpenSSL's sources to `..`, so its error records name `../deps/openssl/...` as",
+    "  Node's own build (from out/) does; everything else to `.`. The artifact holds no host path.",
     "",
     "Licenses: zlib (zlib license), brotli (MIT), zstd (BSD-3-Clause), llhttp (MIT, deps/llhttp/LICENSE-MIT), nghttp2 (MIT,",
     "deps/nghttp2/COPYING), OpenSSL (Apache-2.0, deps/openssl/openssl/LICENSE.txt), Node.js and ncrypto (MIT), the Zig standard",
@@ -245,6 +246,8 @@ async function main(): Promise<void> {
         path.join(nativeDir, "http_parser.c"),
         ...sources.map((file) => path.join(source, file)),
         "-cflags",
+        // Node builds OpenSSL from out/, so its error records say ../deps/openssl/...; the same here.
+        `-ffile-prefix-map=${source}=..`,
         `-ffile-prefix-map=${work}=.`,
         `-ffile-prefix-map=${nativeDir}=native`,
         "-w",

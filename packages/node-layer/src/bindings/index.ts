@@ -62,7 +62,7 @@ export type BindingHooks = {
 const LATER = {
   net: "the net unit gives Node TCP, Unix sockets, UDP, HTTP/1, and offline DNS; this binding is not part of it yet",
   quic: "QUIC needs UDP sockets with TLS 1.3 in the layer; HTTP/2 is internalBinding('http2')",
-  crypto: "post-quantum keys (ML-DSA, ML-KEM, SLH-DSA), X.509, TLS contexts, and engines are not in the layer's OpenSSL binding (design 8.5)",
+  crypto: "post-quantum keys (ML-DSA, ML-KEM, SLH-DSA) and engines are not in the layer's OpenSSL binding (design 8.5)",
   worker: "worker_threads needs a kernel task and channel per thread (design 7.1)",
   engine: "this needs V8 APIs that a worker cannot reach",
   esm: "the ES module loader is another unit (design 8.5)",
@@ -143,7 +143,7 @@ export function bindingSpecs(rt: Runtime, hooks: BindingHooks): ReadonlyMap<stri
     ["js_udp_wrap", stub(LATER.net)],
     ["stream_pipe", implemented(() => streamPipeBinding(rt))],
     ["block_list", stub(LATER.net, () => ({ AF_INET: 2, AF_INET6: 10 }))],
-    ["tls_wrap", implemented(() => tlsWrapBinding(rt))],
+    ["tls_wrap", implemented(() => tlsWrapBinding(rt, native))],
     ["crypto", { kind: "implemented", create: () => cryptoBinding(rt, native()), gaps: LATER.crypto }],
     ["zlib", implemented(() => zlibBinding(rt, native()))],
     // undici, which npm bundles, loads node:http2 whether or not it speaks HTTP/2: the binding makes node-native.wasm only for a session.
