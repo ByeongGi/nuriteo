@@ -1,10 +1,10 @@
 // internalBinding('crypto'), key objects: KeyObjectHandle, createNativeKeyObjectClass, and the key
-// pair generation jobs, as src/crypto/crypto_{keys,keygen,rsa,ec,dh,dsa}.cc expose them. Secret keys
-// are their bytes here; public and private keys are OpenSSL EVP_PKEYs in node-native.wasm
-// (native/openssl.cc's KeyData), freed when their handle is collected.
+// pair generation jobs, as src/crypto/crypto_{keys,keygen,rsa,ec,dh,dsa,ml_dsa}.cc expose them. Secret
+// keys are their bytes here; public and private keys are OpenSSL EVP_PKEYs in node-native.wasm
+// (native/openssl.cc's KeyData), freed when their handle is collected. Post-quantum keys (ML-DSA,
+// ML-KEM, SLH-DSA) are native/pqc.cc's, which also owns their ids.
 import type { Runtime } from "../runtime.ts";
 import { JOB, runJob, ThrowFromRun } from "./crypto-job.ts";
-import { codedError } from "./errors.ts";
 import { nodeError } from "./openssl.ts";
 import type { Allocator, OpenSSL } from "./openssl.ts";
 
@@ -12,7 +12,7 @@ export const KEY_TYPE = { secret: 0, public: 1, private: 2 } as const;
 const KEY_FORMAT = { der: 0, pem: 1, jwk: 2, rawPublic: 3, rawPrivate: 4, rawSeed: 5 } as const;
 const EVP_PKEY = { RSA: 6, RSA2: 19, RSA_PSS: 912, DSA: 116, DH: 28, EC: 408, ED25519: 1087, ED448: 1088, X25519: 1034, X448: 1035 } as const;
 
-/** GetAsymmetricKeyType's names. Post-quantum keys are not claimed by this layer. */
+/** GetAsymmetricKeyType's names; post-quantum ones come from native/pqc.cc. */
 const KEY_TYPE_NAMES: ReadonlyMap<number, string> = new Map([
   [EVP_PKEY.RSA, "rsa"], [EVP_PKEY.RSA_PSS, "rsa-pss"], [EVP_PKEY.DSA, "dsa"], [EVP_PKEY.DH, "dh"], [EVP_PKEY.EC, "ec"],
   [EVP_PKEY.ED25519, "ed25519"], [EVP_PKEY.ED448, "ed448"], [EVP_PKEY.X25519, "x25519"], [EVP_PKEY.X448, "x448"]
@@ -22,8 +22,6 @@ const KEY_TYPE_NAMES: ReadonlyMap<number, string> = new Map([
 const RAW_KEY_IDS: ReadonlyMap<string, number> = new Map([
   ["ed25519", EVP_PKEY.ED25519], ["ed448", EVP_PKEY.ED448], ["x25519", EVP_PKEY.X25519], ["x448", EVP_PKEY.X448]
 ]);
-
-export const notImplemented = (what: string): Error => codedError(Error, "ERR_NODE_LAYER_BINDING_NOT_IMPLEMENTED", `${what} is not implemented by the node layer`);
 
 function check(condition: boolean, what: string): asserts condition {
   if (!condition) throw new Error(`crypto binding: ${what}`);
@@ -256,8 +254,13 @@ export function keyMembers(rt: Runtime, openssl: OpenSSL, deps: KeyDeps) {
       return true;
     }
 
-    initPqcRaw(): boolean {
-      throw notImplemented("post-quantum keys (ML-DSA, ML-KEM, SLH-DSA)");
+    initPqcRaw(name: unknown, data: unknown, type: unknown): boolean {
+      check(typeof name === "string", "initPqcRaw takes a key name");
+      const bytes = deps.bufferBytes(data);
+      const key = openssl.scoped((a) => openssl.call("oc_key_init_pqc_raw", a.string(name), a.bytes(bytes), bytes.byteLength, Number(type)));
+      if (key === 0) return false;
+      this.#adopt(key);
+      return true;
     }
 
     getSymmetricKeySize(): number {
@@ -265,7 +268,8 @@ export function keyMembers(rt: Runtime, openssl: OpenSSL, deps: KeyDeps) {
     }
 
     getAsymmetricKeyType(): string | undefined {
-      return KEY_TYPE_NAMES.get(openssl.call("oc_key_id", this.key));
+      const id = openssl.call("oc_key_id", this.key);
+      return KEY_TYPE_NAMES.get(id) ?? pqcTypeName(id);
     }
 
     checkEcKeyData(): boolean {
@@ -336,10 +340,18 @@ export function keyMembers(rt: Runtime, openssl: OpenSSL, deps: KeyDeps) {
       return deps.toBuffer(take());
     }
 
-    rawSeed(): never {
-      throw nodeError("ERR_CRYPTO_INCOMPATIBLE_KEY_OPTIONS");
+    rawSeed(): Uint8Array {
+      check(this.#type === KEY_TYPE.private, "rawSeed takes a private key");
+      ok(openssl.call("oc_key_raw_seed", this.key));
+      return deps.toBuffer(take());
     }
   }
+
+  /** native/pqc.cc's GetAsymmetricKeyType names, for post-quantum key ids only. */
+  const pqcTypeName = (id: number): string | undefined => {
+    const name = openssl.call("oc_pqc_type_name", id);
+    return name === 0 ? undefined : openssl.cString(name);
+  };
 
   const shareAndFree = (key: number, type: number): number => {
     const shared = openssl.call("oc_key_share", key, type);
@@ -469,14 +481,13 @@ export function keyMembers(rt: Runtime, openssl: OpenSSL, deps: KeyDeps) {
   const encodePrivate = (handle: KeyObjectHandle, encoding: Encoding): unknown => {
     if (encoding.keyObject) return handle.withType(KEY_TYPE.private);
     if (encoding.format === KEY_FORMAT.jwk) return handle.exportJwk({}, false);
-    if (encoding.format === KEY_FORMAT.rawSeed) throw nodeError("ERR_CRYPTO_INCOMPATIBLE_KEY_OPTIONS");
     ok(
       openssl.scoped((a) =>
         openssl.call("oc_key_export_private", handle.key, encoding.format, encoding.type, encoding.cipher === undefined ? 0 : a.string(encoding.cipher), ...passArgs(a, encoding.passphrase))
       )
     );
     const bytes = take();
-    return encoding.format === KEY_FORMAT.rawPrivate ? deps.toBuffer(bytes) : encodeKeyBytes(bytes, encoding.format);
+    return encoding.format === KEY_FORMAT.rawPrivate || encoding.format === KEY_FORMAT.rawSeed ? deps.toBuffer(bytes) : encodeKeyBytes(bytes, encoding.format);
   };
 
   /** A key pair job's encodings: public format and type, then private format, type, cipher, passphrase. */
@@ -563,7 +574,7 @@ export function keyMembers(rt: Runtime, openssl: OpenSSL, deps: KeyDeps) {
     constructor(mode: number, ...args: unknown[]) {
       const [id] = args;
       check(typeof id === "number", "NidKeyPairGenJob arguments");
-      if (![EVP_PKEY.ED25519, EVP_PKEY.ED448, EVP_PKEY.X25519, EVP_PKEY.X448].includes(id as 1087)) throw notImplemented("post-quantum key generation");
+      // As in Node, the id goes to EVPKeyCtxPointer::NewFromID unchecked: an id OpenSSL cannot generate fails the job.
       const encodings = pairEncodings(args, 1);
       this.#run = () => keyPairJob(this, mode, () => openssl.call("oc_keygen_nid", id), encodings);
     }

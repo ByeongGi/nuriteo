@@ -1,7 +1,8 @@
 // internalBinding('crypto'), operations on asymmetric keys: Sign, Verify, SignJob, the RSA
-// publicEncrypt family, ECDH, DiffieHellman, the key agreement jobs, and WebCrypto's RSA and EC key
-// export and RSA-OAEP jobs, as src/crypto/crypto_{sig,cipher,ec,dh,rsa,keys}.cc expose them. OpenSSL
-// does the work in node-native.wasm (native/openssl.cc); async jobs run on a later loop turn.
+// publicEncrypt family, ECDH, DiffieHellman, the key agreement jobs, the KEM jobs, and WebCrypto's RSA
+// and EC key export and RSA-OAEP jobs, as src/crypto/crypto_{sig,cipher,ec,dh,rsa,keys,kem}.cc expose
+// them. OpenSSL does the work in node-native.wasm (native/openssl.cc, native/pqc.cc); async jobs run
+// on a later loop turn.
 import type { Runtime } from "../runtime.ts";
 import { runJob, ThrowFromRun } from "./crypto-job.ts";
 import { KEY_TYPE } from "./crypto-keys.ts";
@@ -409,6 +410,58 @@ export function signMembers(rt: Runtime, openssl: OpenSSL, keys: Keys, deps: Sig
     }
   }
 
+  /**
+   * KEMEncapsulateJob (mode, key, format, type, passphrase) and KEMDecapsulateJob (the same, then the
+   * ciphertext): DeriveBitsJob<KEM{En,De}capsulateTraits>.
+   */
+  const kemJob = (decapsulate: boolean) =>
+    class {
+      ondone: unknown = undefined;
+      readonly #run: () => unknown;
+      constructor(jobMode: number, ...args: unknown[]) {
+        const key = decapsulate ? keys.parsePrivate(args, 0, true) : keys.parsePublicOrPrivate(args, 0);
+        let keep: object | undefined = key.handle;
+        const release = (): void => {
+          if (key.owned) openssl.call("oc_key_free", key.key);
+          keep = undefined;
+        };
+        try {
+          let ciphertext = new Uint8Array(0);
+          if (decapsulate) {
+            ciphertext = deps.bufferBytes(args[4]).slice();
+            if (ciphertext.byteLength > INT_MAX) throw nodeError("ERR_OUT_OF_RANGE", "ciphertext is too big");
+          }
+          this.#run = () =>
+            runJob(rt, this, jobMode, () => {
+              try {
+                void keep;
+                const result = openssl.scoped((a) => openssl.call("oc_kem", key.key, decapsulate ? 1 : 0, a.bytes(ciphertext), ciphertext.byteLength, jobMode === 1 ? 1 : 0));
+                if (result === 0) {
+                  const thrown = openssl.takeError();
+                  if (thrown !== undefined) throw new ThrowFromRun(thrown);
+                  openssl.call("oc_job_failed", 0);
+                  openssl.fail();
+                }
+                const out = take();
+                if (decapsulate) return deps.toBuffer(out);
+                const view = new DataView(out.buffer, out.byteOffset, out.byteLength);
+                const [ciphertextLength, sharedKeyLength] = [view.getUint32(0, true), view.getUint32(4, true)];
+                const sharedKey = out.slice(8 + ciphertextLength, 8 + ciphertextLength + sharedKeyLength);
+                return [deps.toBuffer(sharedKey), deps.toBuffer(out.slice(8, 8 + ciphertextLength))];
+              } finally {
+                release();
+              }
+            });
+        } catch (error) {
+          release();
+          throw error;
+        }
+      }
+      run(): unknown {
+        return this.#run();
+      }
+    };
+
   return {
     Sign,
     Verify,
@@ -431,6 +484,8 @@ export function signMembers(rt: Runtime, openssl: OpenSSL, keys: Keys, deps: Sig
     DHBitsJob: bitsJob(false),
     RSAKeyExportJob: exportJob(true),
     ECKeyExportJob: exportJob(false),
-    RSACipherJob
+    RSACipherJob,
+    KEMEncapsulateJob: kemJob(false),
+    KEMDecapsulateJob: kemJob(true)
   };
 }
