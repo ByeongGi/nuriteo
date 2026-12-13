@@ -47,9 +47,6 @@
 
 답이 오면 관련 우회 코드를 걷어낼 수 있는지 다시 본다.
 
-## 4. 작은 정리
+## 4. 남은 측정
 
-- `packages/module-loader/README.md`의 낡은 설명.
-- 설계 문서의 절 번호를 잘못 가리키는 코드 주석 두 곳.
-- `packages/process-runtime/src/coreutils/tar.ts`의 머리 주석.
-- 설계 문서 12절의 Next 성능 표 재측정.
+설계 문서 12.2절 표에서 `pollIntervalMs: 100` 열과 메모리, 워커 수 행은 부하가 높던 때(`9243b459`)의 값이다. 이 값을 재는 도구는 `main`에 없다. `pnpm test:next-chrome`과 `pnpm test:next-turbopack-chrome`은 시간만 출력한다. 다시 재려면 폴링 간격을 바꾼 픽스처와 렌더러의 `phys_footprint`, 워커 수를 읽는 도구가 필요하다.
