@@ -1,5 +1,7 @@
 import { ConnectionRefused, ConnectionReset, KernelNetClient } from "../net/connection.ts";
 import { GuestHttp } from "../net/guest-http.ts";
+import { tlsClients } from "../net/tls-client.ts";
+import type { TlsConnect } from "../net/tls-client.ts";
 import { HOP_BY_HOP, NoResponse } from "../net/http1.ts";
 import type { HeaderList } from "../net/http1.ts";
 import { CookieJar, indexedDbCookies } from "./cookie-jar.ts";
@@ -34,6 +36,12 @@ export type PreviewWorkerOptions = {
   readonly messages?: PreviewMessages;
   /** Where the preview's cookies are kept; the origin's IndexedDB by default (cookie-jar.ts). */
   readonly cookieStorage?: CookieStorage;
+  /**
+   * node-native.wasm, for a guest server that speaks only HTTPS (net/tls-client.ts, which says why
+   * its certificate is not verified). Loaded the first time a port turns out to need it; without
+   * it such a port answers like one with no server.
+   */
+  readonly tlsModule?: () => Promise<WebAssembly.Module>;
 };
 
 /** What the worker's own pages say while the preview connects or waits for a server. */
@@ -142,13 +150,18 @@ export function servePreview(scope: PreviewWorkerScope, options: PreviewWorkerOp
   const localOrigin = `http://localhost:${port}`;
   const jar = new CookieJar(options.cookieStorage ?? (typeof indexedDB === "undefined" ? undefined : indexedDbCookies(indexedDB)));
 
+  let connector: Promise<TlsConnect> | undefined;
+  const loadTls = options.tlsModule;
+  const tls: TlsConnect | undefined =
+    loadTls === undefined ? undefined : async (connection, servername) => (await (connector ??= loadTls().then((module) => tlsClients(module))))(connection, servername);
+
   // One GuestHttp for the worker's life: a fetch holds it across awaits (the cookie jar, a body),
   // so a grant that lands meanwhile must change where it connects, not strand it on a closed client.
   const take = (granted: MessagePort): void => {
     stats.grants += 1;
     net?.close();
     net = new KernelNetClient(granted);
-    if (http === undefined) http = new GuestHttp(net);
+    if (http === undefined) http = new GuestHttp(net, tls === undefined ? {} : { tls });
     else {
       http.forget();
       http.use(net);

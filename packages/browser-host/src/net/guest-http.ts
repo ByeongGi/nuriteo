@@ -1,6 +1,8 @@
+import { ConnectionReset } from "./connection.ts";
 import type { KernelConnection, KernelNetClient } from "./connection.ts";
 import { bodyStream, ByteReader, chunkFrame, framingOf, LAST_CHUNK, NoResponse, parseHead, serializeHead } from "./http1.ts";
 import type { HeaderList, ResponseHead } from "./http1.ts";
+import type { TlsConnect } from "./tls-client.ts";
 
 export type GuestRequest = {
   readonly method: string;
@@ -31,6 +33,14 @@ export function guestHost(port: number): string {
   return `localhost:${port}`;
 }
 
+export type GuestHttpOptions = {
+  /**
+   * TLS to a guest's HTTPS server (tls-client.ts). A port whose first plaintext request gets no
+   * response is tried once over TLS; a port that answered plaintext is never tried.
+   */
+  readonly tls?: TlsConnect;
+};
+
 /**
  * HTTP/1.1 to guest listeners, with a keep-alive pool per port. A request that finds its
  * reused connection already closed by the guest is sent again once on a new one, when its body
@@ -40,9 +50,13 @@ export class GuestHttp {
   readonly stats: GuestHttpStats = { connects: 0, reuses: 0, retries: 0 };
   #net: KernelNetClient;
   readonly #idle = new Map<number, Wire[]>();
+  readonly #tls: TlsConnect | undefined;
+  /** What each port's listener was found to speak. */
+  readonly #speaks = new Map<number, "http" | "https">();
 
-  constructor(net: KernelNetClient) {
+  constructor(net: KernelNetClient, options: GuestHttpOptions = {}) {
     this.#net = net;
+    this.#tls = options.tls;
   }
 
   async request(port: number, request: GuestRequest): Promise<GuestResponse> {
@@ -56,9 +70,27 @@ export class GuestHttp {
         this.stats.retries += 1;
       }
     }
+    const tls = this.#tls;
+    if (this.#speaks.get(port) === "https" && tls !== undefined) return this.#exchange(port, await this.#connectTls(port, tls), request, false);
     const connection = await this.#net.connect(port);
     this.stats.connects += 1;
-    return this.#exchange(port, { connection, reader: new ByteReader(connection.readable) }, request, false);
+    try {
+      const response = await this.#exchange(port, { connection, reader: new ByteReader(connection.readable) }, request, false);
+      this.#speaks.set(port, "http");
+      return response;
+    } catch (error) {
+      // A TLS server closes on a plaintext request without a byte of response.
+      const silent = error instanceof NoResponse || error instanceof ConnectionReset;
+      if (!silent || tls === undefined || !replayable || this.#speaks.has(port)) throw error;
+      let wire: Wire;
+      try {
+        wire = await this.#connectTls(port, tls);
+      } catch {
+        throw error;
+      }
+      this.#speaks.set(port, "https");
+      return this.#exchange(port, wire, request, false);
+    }
   }
 
   /**
@@ -69,13 +101,27 @@ export class GuestHttp {
     this.#net = net;
   }
 
-  /** Drops every kept-alive connection, for a listener that went away. */
+  async #connectTls(port: number, tls: TlsConnect): Promise<Wire> {
+    const raw = await this.#net.connect(port);
+    this.stats.connects += 1;
+    try {
+      const connection = await tls(raw, "localhost");
+      return { connection, reader: new ByteReader(connection.readable) };
+    } catch (error) {
+      raw.reset();
+      throw error;
+    }
+  }
+
+  /** Drops every kept-alive connection, for a listener that went away; a new one may speak otherwise. */
   forget(port?: number): void {
     for (const [key, wires] of this.#idle) {
       if (port !== undefined && key !== port) continue;
       for (const wire of wires) wire.connection.reset();
       this.#idle.delete(key);
     }
+    if (port === undefined) this.#speaks.clear();
+    else this.#speaks.delete(port);
   }
 
   #takeIdle(port: number): Wire | undefined {
