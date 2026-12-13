@@ -630,7 +630,7 @@ Google Fonts는 create-next-app 템플릿의 `next/font/google`이 개발 서버
 - **게스트의 HTTPS 서버.** 평문을 말한 적이 없는 포트가 평문 요청에 아무 응답 없이 닫거나 리셋하고 본문을 다시 보낼 수 있으면, 한 번 TLS로 다시 시도하고 그 뒤로 그 포트에는 TLS로 말한다(`net/guest-http.ts`, `net/tls-client.ts`). TLS는 게스트와 같은 OpenSSL이고 ALPN은 `http/1.1`이다. 이 연결은 인증서를 검증하지 않는다. 연결이 탭 안(서비스 워커, 커널 워커, 게스트 소켓)에서만 오가서 그 사이에 설 네트워크가 없고, 게스트 자신의 인증서를 보증할 수 있는 것은 게스트 밖에 없기 때문이다. 이 코드베이스에서 인증서 검증을 끄는 곳은 여기뿐이다. 서비스 워커가 이 일을 하려면 `tlsModule`로 `node-native.wasm`을 받아야 한다(10.4절).
 - **WebSocket.** 서비스 워커는 WebSocket을 가로챌 수 없고, Vite의 HMR은 WebSocket을 쓴다. 미리보기 문서에 넣는 `preview/client.ts`가 `WebSocket`을 바꾼다. 미리보기 출처나 `localhost:<포트>`를 향한 소켓만 커널로 보내고 나머지는 원래 `WebSocket`이 연다(`net/guest-websocket.ts`). `pagehide`에서 브라우저처럼 1001로 닫는다. 닫지 않으면 다시 연 페이지의 오류를 Vite가 죽은 클라이언트로 보낸다. 미리보기가 만든 워커 안의 소켓은 덮지 못한다.
 - **출처.** 포트마다 출처가 따로 있다. 실험 하네스는 `p<포트>.preview.localhost`, 제품은 `r-<서명>-p<포트>`를 쓰고, 둘 다 `previewPortOf`가 읽는다.
-- **수명.** 리스너가 없거나 답하기 전에 닫히면(Vite는 시작할 때 포트를 열었다 닫는다) 내비게이션은 "port N에서 듣는 서버가 없다" 페이지가 된다. 그 페이지는 포트 사건이 오면 다시 읽는다. 서비스 워커가 다시 시작되면 문서에 넷 포트를 다시 청한다. 문서가 없으면 연결 페이지가 넷 포트를 건넨 뒤 다시 읽는다. 넷 포트를 청하는 중에 새 포트가 도착하면 가장 새 포트로 연결한다.
+- **수명.** 리스너가 없거나 답하기 전에 닫히면(Vite는 시작할 때 포트를 열었다 닫는다) 내비게이션은 "port N에서 듣는 서버가 없다" 페이지가 된다. 그 페이지는 포트 사건이 오면 다시 읽는다. 리스너가 이미 있는데 지난 시도가 실패했으면 같은 주소에 한해 250 ms에서 8초까지 간격을 두 배씩 늘려 다시 읽는다(`preview/client.ts`). 게스트의 페이지가 한 번 뜨거나 주소가 바뀌면 간격은 처음으로 돌아간다. 서비스 워커가 다시 시작되면 문서에 넷 포트를 다시 청한다. 문서가 없으면 연결 페이지가 넷 포트를 건넨 뒤 다시 읽는다. 넷 포트를 청하는 중에 새 포트가 도착하면 가장 새 포트로 연결한다.
 
 ### 9.3 미리보기의 쿠키
 
@@ -723,11 +723,11 @@ Node 계층은 샌드박스가 아니다. 게스트 워커가 앱과 같은 출�
 
 ### 10.4 Studio의 미리보기
 
-- **미리보기 출처.** 서명된 `r-<id>-p<포트>`이고, 바인딩은 `POST /api/runtime-preview/bindings`가 만든다(`apps/web/src/runtime/preview-origin-contract.ts`). 스위치가 켜지면 미들웨어가 미리보기 호스트에서 `/__vk_preview/sw.js`와 `client.js`를 주고, 서비스 워커가 아직 없는 내비게이션에는 부트스트랩 문서를 준다. 서비스 워커는 `servePreview`다(`preview-worker-main.ts`).
+- **미리보기 출처.** 서명된 `r-<id>-p<포트>`이고, 바인딩은 `POST /api/runtime-preview/bindings`가 만든다(`apps/web/src/runtime/preview-origin-contract.ts`). 스위치가 켜지면 미들웨어가 미리보기 호스트에서 `/__vk_preview/sw.js`, `client.js`, `node-native.wasm`을 주고, 서비스 워커가 아직 없는 내비게이션에는 부트스트랩 문서를 준다. 서비스 워커는 `servePreview`다(`preview-worker-main.ts`).
 - **넷 포트 하나.** 미리보기 문서가 앱에 넷 포트를 청하면, 앱(`studio-kernel-preview.tsx`의 `useKernelPreview`)은 자기가 만든 미리보기 출처인지, 또는 자기가 연 미리보기 팝업 창인지 표에서 찾고, 그 출처의 포트로 런타임 프레임에 `net`을 보낸다. 그래서 한 미리보기가 같은 프로젝트의 다른 리스너(데이터베이스, 다른 개발 서버)에 닿지 못한다.
 - **HMR.** Vite 자신의 클라이언트가 주입된 WebSocket 덮개를 거쳐 커널 안의 Vite에 붙는다. 편집기의 변경은 `StudioKernel`의 동기화로 커널 파일이 되고 Vite의 감시가 받는다. 이전 런타임의 HMR 다리는 쓰지 않는다.
 - **창.** 포트 사건이 창을 움직인다(`kernel-preview-state.ts`). 리스너가 생기면 그 포트를 보이고, 닫히면 잠시 기다렸다가(다시 시작할 수 있으므로) 비운다. 같은 페이지 안에서는 포트마다 미리보기 출처를 다시 쓴다. 서비스 워커가 이미 등록되어 있으므로 만료된 바인딩도 내비게이션은 서비스 워커가 받는다.
-- **게스트의 HTTPS 서버.** Studio의 미리보기 서비스 워커는 `tlsModule`을 받지 않는다. 그래서 9.2절의 TLS 재시도가 제품에서는 동작하지 않는다(14절).
+- **게스트의 HTTPS 서버.** Studio의 미리보기 서비스 워커는 `tlsModule`로 자기 출처의 `/__vk_preview/node-native.wasm`을 받는다(`preview-worker-main.ts`). 그래서 9.2절의 TLS 재시도가 제품에서도 동작한다. 파일은 포트가 TLS만 말한다는 것이 드러난 첫 번째에만 받고, 평문 미리보기는 받지 않는다. 서비스 워커 스크립트의 응답에는 자기 CSP(`default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'`)가 붙는다(`kernel-preview-origin.ts`). 브라우저 시험은 `apps/web/test/runtime/kernel-preview-https-browser.test.ts`다.
 
 ### 10.5 운영자 설정
 
@@ -745,7 +745,8 @@ Node 계층은 샌드박스가 아니다. 게스트 워커가 앱과 같은 출�
 - **검사가 보지 못하는 것.** 검사는 `NURITEO_EXTERNAL_URL`의 호스트만 본다. 운영자가 같은 앱을 다른 이름(별칭 도메인)으로도 내거나, 런타임 도메인의 등록 가능 도메인에서 다른 서비스를 돌려 그 도메인 전체에 쿠키를 심으면 검사는 모른다. 런타임 도메인은 이 용도에만 쓴다.
 - **키 교체.** 미리보기 서명처럼 이전 키 목록이 없다. `id`가 키에서 나오므로 키를 바꾸면 모든 런타임 출처가 바뀐다. 열린 런타임 프레임은 다음 요청부터 404라 다시 불러야 하고, 옛 출처의 OPFS(커널에만 있는 `node_modules`, `.git`, 작업 공간이 담지 못하는 파일)는 새 출처에서 보이지 않는다. 작업 공간 파일은 서버에서 다시 동기화된다. 그래서 키는 유출이 의심될 때만 바꾼다.
 - **운영자의 몫.** 런타임 도메인의 와일드카드 DNS와 TLS 인증서, 앱과 다른 사이트인 도메인 선택, 서명 키 보관, CSP와 COEP를 지우지 않는 프록시다. 절차는 `deploy/compose/README.md`의 "Virtual kernel runtime origin"에 있다.
-- **아직 넘기지 않는 것.** Helm 차트, compose 파일, 웹 이미지 빌드는 스위치와 런타임 도메인을 넘기지 않는다. Core 서버의 설정 검사는 미리보기 도메인이 앱 호스트와 같은지만 본다(`crates/nuriteo-server/src/config/load.rs`). 스위치를 켠 배포의 미리보기 도메인 사이트 검사는 Next가 대신한다. 이름을 만드는 데 Rust 서버의 변경은 필요 없다. 서명은 Next가 하고, 접근 확인은 이미 하는 `getProject` 호출이다.
+- **배포 파일.** 셋 다 기본은 꺼져 있고, 끄면 이전과 같은 결과를 낸다. Compose는 `deploy/compose/compose.virtual-kernel.yaml`을 덧붙일 때만 켜진다. 이 파일이 웹 이미지의 빌드 인자와 실행 환경에 스위치를 주고, 런타임 도메인과 서명 키 비밀을 넘긴다. Helm 차트는 `virtualKernel.enabled`가 켜질 때만 같은 변수와 키를 Web에 렌더링한다(`deploy/charts/nuriteo/values.yaml`). 웹 이미지는 빌드 인자 `NURITEO_VIRTUAL_KERNEL=1`로 지어야 런타임 자산이 든다(`deploy/docker/web.Dockerfile`). 검사기는 `deploy/compose/check-compose.mjs`, `deploy/charts/nuriteo/tests/check-chart.sh`, `deploy/docker/check-web-image.mjs`다.
+- **Core 서버.** Core 서버의 설정 검사는 미리보기 도메인이 앱 호스트와 같은지만 본다(`crates/nuriteo-server/src/config/load.rs`). 스위치를 켠 배포의 미리보기 도메인 사이트 검사는 Next가 대신한다. 이름을 만드는 데 Rust 서버의 변경은 필요 없다. 서명은 Next가 하고, 접근 확인은 이미 하는 `getProject` 호출이다.
 
 ## 11. 보안
 
@@ -898,6 +899,8 @@ Chrome, 6라운드 교대, 중앙값과 범위. 커밋 `c0de19ca` 시점의 측�
 
 - **사건을 기다린다.** 다른 프로세스나 워커의 진행은 정해진 시간 대신 그 결과를 기다린다. 예: 고아가 된 좀비를 거두는 것, 멈춤과 재개, 죽인 자식, Linux가 PTY 데이터를 다 옮기는 것을 기다린 뒤에 관찰한다.
 - **보장된 순서만 고정한다.** 단언하는 순서는 Node나 Linux가 보장하는 것뿐이다. 예: 타이머 순서 시험은 Node가 보장하는 순서만, 바인딩 콜백의 컨텍스트 프레임 비교는 Node가 보장하는 것만, fork IPC의 연결 끊김 줄은 집합으로 비교한다.
+- **잠든 상태는 커널에 묻는다.** 다른 프로세스가 시스템 콜 안에서 잠들었는지는 정해진 시간을 자는 대신 `/proc/<pid>/stat`의 상태와 `/proc/loadavg`의 스레드 수로 확인한다(`packages/browser-host/test/kernel/kernel-host.test.ts`).
+- **남은 시간 한도는 멈춤 감지기다.** 시험에 남은 시간 값은 통과 조건이 아니다. 끝나지 않는 실행을 실패로 바꾸는 상한일 뿐이고, 정상 실행보다 훨씬 길게 잡는다.
 - **끼어들기는 시계가 아니라 열거로 확인한다.** 초인종의 깨움 규칙은 클라이언트의 요청 게시와 커널 루프의 모든 끼어들기를 결정적으로 훑어 확인한다(`packages/protocol/test/kernel-channel/doorbell-interleaving.test.ts`).
 
 ### 13.5 심은 버그
@@ -920,7 +923,6 @@ Chrome, 6라운드 교대, 중앙값과 범위. 커밋 `c0de19ca` 시점의 측�
 - 요청 본문은 32 MiB까지 모아 보낸다. 스트리밍 업로드는 없다.
 - `content-encoding`을 붙여 압축 파일을 보내는 서버의 내려받기는 무결성이 깨진다.
 - 미리보기가 만든 워커 안의 WebSocket은 커널로 가지 않는다.
-- Studio의 미리보기는 게스트의 HTTPS 서버에 닿지 않는다. 제품의 미리보기 서비스 워커가 `tlsModule`을 받지 않는다(`apps/web/src/runtime/kernel/preview-worker-main.ts`). 실험 하네스의 미리보기는 닿는다.
 - QUIC은 없다.
 
 **Next.js와 묶음기**
