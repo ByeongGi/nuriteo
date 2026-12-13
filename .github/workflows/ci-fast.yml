@@ -42,6 +42,8 @@ jobs:
       - run: pnpm check:node-layer-native
       - run: pnpm test:node-runtime
       - run: pnpm test:preview
+      - run: pnpm test:workspace-runtime
+      - run: pnpm test:web
       - run: pnpm exec playwright install --with-deps chromium
       # The harness defaults to the macOS Chrome path; point it at the Chromium Playwright installed.
       - name: Export CHROME_PATH
