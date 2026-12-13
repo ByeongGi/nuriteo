@@ -10,7 +10,7 @@ import type { PortEvent, TerminalSize, WaitStatus, WorkbenchFailure } from "@nur
 import type { RuntimeTerminalFileChange, RuntimeWorkspacePort } from "#src/runtime/runtime-adapter.ts";
 import { FramedWorkbench } from "#src/runtime/kernel/kernel-frame.ts";
 import type { FramedTerminal } from "#src/runtime/kernel/kernel-frame.ts";
-import { asText, decodeBaseline, digest, encodeBaseline, isSyncedPath, reconcile } from "#src/runtime/kernel/workspace-sync.ts";
+import { asText, decodeBaseline, digest, encodeBaseline, isSyncedPath, reconcile, SeenRevision } from "#src/runtime/kernel/workspace-sync.ts";
 
 export const KERNEL_WORKSPACE = "/workspace";
 const BASELINE_PATH = "/home/user/.local/state/nuriteo/studio-baseline.json";
@@ -123,7 +123,7 @@ export class StudioKernel {
   #kernelOnly = new Set<string>();
   /** Every sync step runs here, one at a time: the one writer between workspace and kernel. */
   #queue: Promise<void> = Promise.resolve();
-  #revision = -1;
+  readonly #revision = new SeenRevision();
   #pending = new Set<string>();
   #settle: ReturnType<typeof setTimeout> | undefined;
   #watchingPackages = false;
@@ -249,7 +249,7 @@ export class StudioKernel {
     await workbench?.close();
     this.#agreed = new Map();
     this.#kernelOnly = new Set();
-    this.#revision = -1;
+    this.#revision.reset();
     this.#watchingPackages = false;
     this.#listening.clear();
     this.#setPorts();
@@ -294,7 +294,7 @@ export class StudioKernel {
   async #reconcileOnOpen(workbench: FramedWorkbench): Promise<StudioKernelNotice[]> {
     const workspace = this.#options.workspace();
     if (workspace === undefined) return [];
-    this.#revision = workspace.currentRevision();
+    this.#revision.take(workspace.currentRevision());
     const workspaceBytes = new Map(workspace.exportBundleFiles().filter((file) => isSyncedPath(file.path)).map((file) => [file.path, file.bytes]));
     const workspaceDigests = new Map<string, string>();
     for (const [path, bytes] of workspaceBytes) workspaceDigests.set(path, await digest(bytes));
@@ -323,7 +323,7 @@ export class StudioKernel {
           await workbench.remove(target);
           break;
         case "to-workspace": {
-          const change = this.#toWorkspace(workspace, action.path, kernelBytes.get(action.path) ?? new Uint8Array());
+          const change = this.#own(workspace, () => this.#toWorkspace(workspace, action.path, kernelBytes.get(action.path) ?? new Uint8Array()));
           if (change === null) notSynced.push(action.path);
           else {
             changes.push(change);
@@ -332,18 +332,22 @@ export class StudioKernel {
           break;
         }
         case "delete-in-workspace":
-          changes.push(...this.#deleteInWorkspace(workspace, action.path));
+          changes.push(...this.#own(workspace, () => this.#deleteInWorkspace(workspace, action.path)));
           break;
       }
     }
     await workbench.writeFile(BASELINE_PATH, encodeBaseline(workspaceDigests));
-    this.#revision = workspace.currentRevision();
     if (changes.length > 0) this.#options.onWorkspaceChanged(changes);
     const conflicts = actions.filter((action) => action.conflict).map((action) => action.path);
     return [
       ...(conflicts.length > 0 ? [{ kind: "conflict" as const, paths: conflicts }] : []),
       ...(notSynced.length > 0 ? [{ kind: "not-synced" as const, paths: notSynced }] : [])
     ];
+  }
+
+  /** Runs one synchronous workspace write that copies kernel content, which needs no push back. */
+  #own<T>(workspace: WorkspacePort, write: () => T): T {
+    return this.#revision.own(() => workspace.currentRevision(), write);
   }
 
   /** Writes kernel bytes into the workspace; null when the workspace cannot hold them. */
@@ -394,8 +398,7 @@ export class StudioKernel {
   #workspaceMaybeChanged(): void {
     const workspace = this.#options.workspace();
     const workbench = this.#workbench;
-    if (workspace === undefined || workbench === undefined || workspace.currentRevision() === this.#revision) return;
-    this.#revision = workspace.currentRevision();
+    if (workspace === undefined || workbench === undefined || !this.#revision.take(workspace.currentRevision())) return;
     void this.#enqueue(async () => {
       const present = new Set<string>();
       for (const file of workspace.exportBundleFiles()) {
@@ -443,13 +446,13 @@ export class StudioKernel {
       const bytes = await workbench.readFile(absolute);
       if (bytes === null) {
         const inside = await workbench.listTree(absolute).catch(() => null);
-        if (inside === null) changes.push(...this.#deleteInWorkspace(workspace, path));
+        if (inside === null) changes.push(...this.#own(workspace, () => this.#deleteInWorkspace(workspace, path)));
         else for (const entry of inside) if (entry.kind === "file") await visit(`${path}/${entry.path}`);
         return;
       }
       const sum = await digest(bytes);
       if (this.#agreed.get(path) === sum || this.#kernelOnly.has(path)) return;
-      const change = this.#toWorkspace(workspace, path, bytes);
+      const change = this.#own(workspace, () => this.#toWorkspace(workspace, path, bytes));
       if (change === null) notSynced.push(path);
       else {
         this.#agreed.set(path, sum);
@@ -457,7 +460,6 @@ export class StudioKernel {
       }
     };
     for (const path of paths) await visit(path);
-    this.#revision = workspace.currentRevision();
     if (changes.length > 0) this.#options.onWorkspaceChanged(changes);
     if (notSynced.length > 0) this.#notify({ kind: "not-synced", paths: notSynced });
   }

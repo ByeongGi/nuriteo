@@ -78,3 +78,31 @@ export function decodeBaseline(bytes: Uint8Array | null): Map<string, string> {
     return new Map();
   }
 }
+
+/** The workspace revision whose content the kernel already has, or is queued to get. */
+export class SeenRevision {
+  #seen = -1;
+
+  reset(): void {
+    this.#seen = -1;
+  }
+
+  /** Marks `revision` seen; false when it already was, so there is nothing to push. */
+  take(revision: number): boolean {
+    if (revision === this.#seen) return false;
+    this.#seen = revision;
+    return true;
+  }
+
+  /**
+   * Runs one synchronous workspace write that copies kernel content. The revision it makes counts as
+   * seen, unless an edit is already waiting for a push: then the revision stays unseen and the next
+   * poll pushes that edit.
+   */
+  own<T>(revision: () => number, write: () => T): T {
+    const waiting = revision() !== this.#seen;
+    const result = write();
+    if (!waiting) this.#seen = revision();
+    return result;
+  }
+}

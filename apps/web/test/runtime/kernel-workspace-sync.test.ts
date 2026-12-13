@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 
 import { kernelRuntimeHeaders, parseKernelRuntimeManifest, PROCESS_WORKER_CSP } from "../../src/runtime/kernel/kernel-runtime-assets.ts";
-import { asText, decodeBaseline, encodeBaseline, isSyncedPath, reconcile } from "../../src/runtime/kernel/workspace-sync.ts";
+import { asText, decodeBaseline, encodeBaseline, isSyncedPath, reconcile, SeenRevision } from "../../src/runtime/kernel/workspace-sync.ts";
 
 const map = (entries: Record<string, string>) => new Map(Object.entries(entries));
 
@@ -27,6 +27,21 @@ const map = (entries: Record<string, string>) => new Map(Object.entries(entries)
   const fresh = reconcile(new Map(), map({ "src/main.js": "m", "package.json": "p" }), new Map());
   assert.deepEqual(fresh.map((action) => action.kind), ["to-kernel", "to-kernel"], "an empty kernel takes every workspace file");
   assert.deepEqual(reconcile(map({ "a": "1" }), map({ "a": "1" }), map({ "a": "1" })), [], "agreement needs no action");
+}
+
+{
+  let revision = 0;
+  const seen = new SeenRevision();
+  assert.equal(seen.take(revision), true, "the first look at the workspace is a change");
+  assert.equal(seen.take(revision), false, "nothing changed since");
+  seen.own(() => revision, () => (revision += 1));
+  assert.equal(seen.take(revision), false, "a write that copies kernel content needs no push");
+  revision += 1;
+  seen.own(() => revision, () => (revision += 1));
+  assert.equal(seen.take(revision), true, "an edit made while kernel content was being copied is still pushed");
+  assert.equal(seen.take(revision), false);
+  seen.reset();
+  assert.equal(seen.take(revision), true, "a restarted kernel takes the workspace again");
 }
 
 assert.equal(isSyncedPath("src/main.js"), true);
