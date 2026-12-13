@@ -8,6 +8,7 @@ import { planProjectContentReplace } from "@/projects/studio/_utils/content-repl
 import { closeEditorFile, closeSavedEditorTabs, createEditorTabs, forgetEditorDraft, forgetEditorDraftPrefix, noteEditorDraft, openEditorFile, relocateEditorDraft, relocateEditorPath, renameEditorDraft, renameEditorPath, settleEditorDraft } from "@/projects/studio/_utils/editor-tabs.ts";
 import type { EditorOpenMode } from "@/projects/studio/_utils/editor-tabs.ts";
 import { visibleStudioExplorerFiles } from "@/projects/studio/_utils/explorer-files.ts";
+import { savedDraftStatus } from "@/projects/studio/_utils/studio-shell-labels.ts";
 import { PREVIEW_APPLY_DELAY_MS, type FileOperation, type StudioShellSession } from "@/projects/studio/_utils/studio-shell-session.ts";
 import type { RuntimeAdapter } from "#src/runtime/runtime-adapter.ts";
 import { previewModuleRefreshPath } from "#src/runtime/preview-import-version.ts";
@@ -312,7 +313,7 @@ export function useStudioEditorActions(session: StudioShellSession): void {
       const wroteActive = path === selectedPathRef.current && editorContentRef.current === content;
       if (path !== "package.json") {
         session.hotUpdatePreviews(path);
-        if (wroteActive) setEditorStatus(next.hmrState === "connected" ? "로컬 초안 저장됨 · HMR 적용됨" : "로컬 초안 저장됨 · 재시작 필요할 수 있음");
+        if (wroteActive) setEditorStatus(savedDraftStatus({ hmrState: next.hmrState, onKernel: session.virtualKernel !== undefined }));
         setError(undefined);
         return;
       }
@@ -326,7 +327,7 @@ export function useStudioEditorActions(session: StudioShellSession): void {
         if (stillActive) setEditorStatus("패키지 설치됨 · 미리보기에 반영됨");
       } else {
         session.hotUpdatePreviews(path);
-        if (stillActive) setEditorStatus(next.hmrState === "connected" ? "로컬 초안 저장됨 · HMR 적용됨" : "로컬 초안 저장됨 · 재시작 필요할 수 있음");
+        if (stillActive) setEditorStatus(savedDraftStatus({ hmrState: next.hmrState, onKernel: session.virtualKernel !== undefined }));
       }
       setError(undefined);
     } catch {
@@ -601,7 +602,7 @@ export function useStudioEditorActions(session: StudioShellSession): void {
       session.hotUpdatePreviews(selectedPath);
       editorDraftsRef.current = settleEditorDraft(editorDraftsRef.current, selectedPath, editorContent);
       setEditorDrafts(editorDraftsRef.current);
-      setEditorStatus(next.hmrState === "connected" ? "로컬 초안 저장됨 · HMR 적용됨" : "로컬 초안 저장됨 · 재시작 필요할 수 있음");
+      setEditorStatus(savedDraftStatus({ hmrState: next.hmrState, onKernel: session.virtualKernel !== undefined }));
     } catch {
       setError("텍스트 변경사항을 안전하게 저장하지 못했습니다.");
     } finally {

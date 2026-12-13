@@ -1,7 +1,7 @@
 import type { Project } from "@nuriteo/api-client";
 
 import type { StudioConsoleEntry } from "@/projects/studio/_utils/preview-console.ts";
-import type { RuntimeRecoveryActionKind } from "#src/runtime/runtime-adapter.ts";
+import type { RuntimeRecoveryActionKind, RuntimeViewState } from "#src/runtime/runtime-adapter.ts";
 
 export function workbenchLayoutClass({ focusMode, previewOpen, sidebarOpen }: Readonly<{
   focusMode: boolean;
@@ -114,6 +114,15 @@ export function serverSaveFailureMessage(failure: "retry" | "stale"): string {
   return failure === "stale"
     ? "다른 곳에서 이 프로젝트가 바뀌어 저장하지 않았습니다. 편집 중인 내용은 이 탭에 그대로 있습니다. 어느 쪽을 남길지 선택하세요."
     : "서버 저장을 완료하지 못했습니다. 로컬 초안은 보존되므로 서비스가 준비되면 다시 시도하세요.";
+}
+
+/**
+ * On the virtual kernel the shipped runtime's HMR never connects: the kernel's own dev server
+ * picks up the synced file, so there is nothing to restart.
+ */
+export function savedDraftStatus({ hmrState, onKernel }: Readonly<{ hmrState: RuntimeViewState["hmrState"]; onKernel: boolean }>): string {
+  if (hmrState === "connected") return "로컬 초안 저장됨 · HMR 적용됨";
+  return onKernel ? "로컬 초안 저장됨" : "로컬 초안 저장됨 · 재시작 필요할 수 있음";
 }
 
 export function recoveryActionLabel(kind: RuntimeRecoveryActionKind): string {

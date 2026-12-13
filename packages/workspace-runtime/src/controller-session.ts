@@ -150,6 +150,7 @@ export function bindPreviewControllerSession(scope: PreviewControllerScope): voi
     const applyDevServerChange = createProjectWorkspaceDevServerChangeBridge(workflow, {
       root: workflow.projectRoot,
       onDiagnostic(diagnostic) {
+        if (scope.options.devServerChangeDiagnostics === false) return;
         const action: PreviewRecoveryAction = {
           kind: "restart-dev-server",
           label: "Restart dev server"

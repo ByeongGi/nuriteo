@@ -143,6 +143,7 @@ export function bindStudioWorkspace(session: StudioShellSession): void {
           relayTimeoutMs: RUNTIME_RELAY_TIMEOUT_MS,
           memoryLimitBytes: RUNTIME_MEMORY_LIMIT_BYTES
         },
+        devServerChangeDiagnostics: session.virtualKernel === undefined,
         reportDiagnostic(diagnostic) {
           if (diagnostic.severity === "error") setError(diagnostic.message);
         }

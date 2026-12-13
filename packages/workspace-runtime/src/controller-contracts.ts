@@ -201,4 +201,9 @@ export interface PreviewWorkflowControllerOptions {
   relayTimeoutMs?: number;
   previewPort?: number;
   terminalProcessTable?: HostProcessTable;
+  /**
+   * False when something else serves the preview (the virtual kernel): this controller's dev
+   * server never runs, so a deleted or renamed source must not ask to restart it.
+   */
+  devServerChangeDiagnostics?: boolean;
 }

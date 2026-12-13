@@ -103,6 +103,8 @@ export interface RuntimeMountInput {
     relayTimeoutMs: number;
     memoryLimitBytes: number;
   };
+  /** False when the virtual kernel serves the preview; see PreviewWorkflowControllerOptions. */
+  devServerChangeDiagnostics?: boolean;
   reportDiagnostic(diagnostic: RuntimeDiagnostic): void;
 }
 
@@ -476,7 +478,8 @@ export function createRuntimeAdapter(dependencies: RuntimeAdapterDependencies = 
         previewServiceWorkerUrl: assets.previewServiceWorkerUrl,
         workspaceProjectId: localDraftNamespace(project),
         workspaceRoot: projectRoot(project.id),
-        relayTimeoutMs: input.policy.relayTimeoutMs
+        relayTimeoutMs: input.policy.relayTimeoutMs,
+        ...(input.devServerChangeDiagnostics === undefined ? {} : { devServerChangeDiagnostics: input.devServerChangeDiagnostics })
       });
       constructingController = controller;
       const abortController = new AbortController();
