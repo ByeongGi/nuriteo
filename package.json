@@ -19,7 +19,7 @@
     "build:wasm": "node tooling/generators/build-system-wasm.ts",
     "build:kernel-wasm": "cargo build -p kernel-wasm --release --target wasm32-unknown-unknown",
     "build:storage-wasm": "cargo build -p system-storage-wasm --release --target wasm32-unknown-unknown",
-    "check:workspace": "node tooling/checks/check-workspace.ts",
+    "check:workspace": "node tooling/checks/check-workspace.ts && node tooling/checks/check-host-paths.ts",
     "check:self-hosted-baseline": "node tooling/checks/check-self-hosted-baseline.ts",
     "check:self-hosted-task-graph": "node tooling/checks/check-self-hosted-task-graph.ts",
     "check:self-hosted-v1-task-graph": "node tooling/checks/check-self-hosted-v1-task-graph.ts",

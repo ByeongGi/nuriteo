@@ -19,8 +19,8 @@ import type { NodeRun, TreeEntry } from "./page.ts";
 import { scratchDir } from "./test-inputs.ts";
 
 const SCRATCH = process.env["SCRATCH"] ?? scratchDir("npm-compare");
-const HOST_NODE = "/Users/byeonggi/.local/share/mise/installs/node/24.17.0/bin/node";
-const HOST_NPM = "/Users/byeonggi/.local/share/mise/installs/node/24.17.0/lib/node_modules/npm/bin/npm-cli.js";
+const HOST_NODE = process.execPath;
+const HOST_NPM = path.resolve(path.dirname(HOST_NODE), "../lib/node_modules/npm/bin/npm-cli.js");
 const REGISTRY = "https://registry.npmjs.org/";
 const SETS: Record<string, Record<string, unknown>> = {
   ms: { name: "set-ms", version: "1.0.0", private: true, dependencies: { ms: "2.1.3" } },

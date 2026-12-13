@@ -36,7 +36,6 @@ for (const [name, [type, text]] of Object.entries(shapes)) {
 console.log(JSON.stringify(results));
 `;
 
-const hostNode = "/Users/byeonggi/.local/share/mise/installs/node/24.17.0/bin/node";
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bench-http-parser-"));
 const file = path.join(dir, "bench.js");
 fs.writeFileSync(file, SCRIPT);
@@ -48,7 +47,7 @@ const record = (side: string, line: string): void => {
 try {
   await session.plumber.writeFiles({ "/workspace/bench-http-parser.js": SCRIPT });
   for (let round = 0; round < ROUNDS; round += 1) {
-    const host = spawnSync(fs.existsSync(hostNode) ? hostNode : process.execPath, [file], { encoding: "utf8" });
+    const host = spawnSync(process.execPath, [file], { encoding: "utf8" });
     if (host.status !== 0) throw new Error(`host: ${host.stderr}`);
     record("host", host.stdout.trim());
     const layer = await session.run({ argv: ["/workspace/bench-http-parser.js"], cwd: "/workspace", timeoutMs: 120_000 });
