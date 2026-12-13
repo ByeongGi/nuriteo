@@ -20,20 +20,40 @@ export type SyncAction = {
   readonly conflict: boolean;
 };
 
-/** Directories that stay in the kernel only: installed packages and version control. */
-const KERNEL_ONLY = new Set(["node_modules", ".git"]);
+/** Directories that stay in the kernel only: installed packages, version control and Next's build output. */
+const KERNEL_ONLY = new Set(["node_modules", ".git", ".next"]);
 
 export function isKernelOnlyName(name: string): boolean {
   return KERNEL_ONLY.has(name);
 }
 
-export function isSyncedPath(path: string): boolean {
-  return path !== "" && !path.split("/").some((segment) => KERNEL_ONLY.has(segment));
+/** The kernel-only directory `path` lies in, such as `.next` for `.next/server/app.js`, or null. */
+function kernelOnlyRoot(path: string): string | null {
+  const segments = path.split("/");
+  const index = segments.findIndex((segment) => KERNEL_ONLY.has(segment));
+  return index === -1 ? null : segments.slice(0, index + 1).join("/");
 }
 
+export function isSyncedPath(path: string): boolean {
+  return path !== "" && kernelOnlyRoot(path) === null;
+}
+
+/**
+ * The workspace may still hold kernel-only paths an earlier sync copied there, such as `.next` before it
+ * was kernel-only. They no longer follow the kernel, so each such directory is removed from the workspace.
+ */
 export function reconcile(baseline: Digests, workspace: Digests, kernel: Digests): SyncAction[] {
   const actions: SyncAction[] = [];
+  const removed = new Set<string>();
   for (const path of [...new Set([...workspace.keys(), ...kernel.keys()])].sort()) {
+    const root = kernelOnlyRoot(path);
+    if (root !== null) {
+      if (workspace.has(path) && !removed.has(root)) {
+        removed.add(root);
+        actions.push({ kind: "delete-in-workspace", path: root, conflict: false });
+      }
+      continue;
+    }
     const inWorkspace = workspace.get(path);
     const inKernel = kernel.get(path);
     const base = baseline.get(path);

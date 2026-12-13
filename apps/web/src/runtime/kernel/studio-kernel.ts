@@ -295,7 +295,7 @@ export class StudioKernel {
     const workspace = this.#options.workspace();
     if (workspace === undefined) return [];
     this.#revision.take(workspace.currentRevision());
-    const workspaceBytes = new Map(workspace.exportBundleFiles().filter((file) => isSyncedPath(file.path)).map((file) => [file.path, file.bytes]));
+    const workspaceBytes = new Map(workspace.exportBundleFiles().map((file) => [file.path, file.bytes]));
     const workspaceDigests = new Map<string, string>();
     for (const [path, bytes] of workspaceBytes) workspaceDigests.set(path, await digest(bytes));
     const kernelDigests = new Map<string, string>();
@@ -336,7 +336,7 @@ export class StudioKernel {
           break;
       }
     }
-    await workbench.writeFile(BASELINE_PATH, encodeBaseline(workspaceDigests));
+    await workbench.writeFile(BASELINE_PATH, encodeBaseline(new Map([...workspaceDigests].filter(([path]) => isSyncedPath(path)))));
     if (changes.length > 0) this.#options.onWorkspaceChanged(changes);
     const conflicts = actions.filter((action) => action.conflict).map((action) => action.path);
     return [

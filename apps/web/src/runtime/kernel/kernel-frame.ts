@@ -246,7 +246,7 @@ export class FramedWorkbench {
     return this.call({ op: "symlink", target, path }, replies.none);
   }
 
-  /** Every file and directory under `root`, relative to it, without `node_modules` and `.git`. */
+  /** Every file and directory under `root`, relative to it, without the kernel-only directories (workspace-sync.ts). */
   listTree(root: string): Promise<TreeEntry[]> {
     return this.call({ op: "list", root }, replies.tree);
   }

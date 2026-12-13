@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 
 import { kernelRuntimeHeaders, parseKernelRuntimeManifest, PROCESS_WORKER_CSP } from "../../src/runtime/kernel/kernel-runtime-assets.ts";
-import { asText, decodeBaseline, encodeBaseline, isSyncedPath, reconcile, SeenRevision } from "../../src/runtime/kernel/workspace-sync.ts";
+import { asText, decodeBaseline, encodeBaseline, isKernelOnlyName, isSyncedPath, reconcile, SeenRevision } from "../../src/runtime/kernel/workspace-sync.ts";
 
 const map = (entries: Record<string, string>) => new Map(Object.entries(entries));
 
@@ -30,6 +30,24 @@ const map = (entries: Record<string, string>) => new Map(Object.entries(entries)
 }
 
 {
+  const actions = reconcile(
+    map({ ".next/dev/server/app.js": "s", "src/page.tsx": "p" }),
+    map({ ".next/dev/server/app.js": "s", ".next/static/chunks/main.js": "c", "apps/site/.next/trace": "t", "src/page.tsx": "p", "src/new.tsx": "n" }),
+    map({ ".next/build-manifest.json": "k", "node_modules/next/package.json": "k", "src/page.tsx": "p" })
+  );
+  assert.deepEqual(actions, [
+    { kind: "delete-in-workspace", path: ".next", conflict: false },
+    { kind: "delete-in-workspace", path: "apps/site/.next", conflict: false },
+    { kind: "to-kernel", path: "src/new.tsx", conflict: false }
+  ], "build output an earlier sync copied into the workspace is removed there, once per directory, and never copied either way");
+  assert.deepEqual(
+    reconcile(new Map(), new Map(), map({ ".next/server/app.js": "k", ".git/HEAD": "k", "src/page.tsx": "p" })),
+    [{ kind: "to-workspace", path: "src/page.tsx", conflict: false }],
+    "kernel-only paths never reach the workspace"
+  );
+}
+
+{
   let revision = 0;
   const seen = new SeenRevision();
   assert.equal(seen.take(revision), true, "the first look at the workspace is a change");
@@ -48,6 +66,10 @@ assert.equal(isSyncedPath("src/main.js"), true);
 assert.equal(isSyncedPath("node_modules/vite/package.json"), false);
 assert.equal(isSyncedPath("packages/a/node_modules/x.js"), false);
 assert.equal(isSyncedPath(".git/HEAD"), false);
+assert.equal(isSyncedPath(".next/dev/cache/webpack/client-development/1.pack.gz"), false);
+assert.equal(isSyncedPath("apps/site/.next/trace"), false);
+assert.equal(isSyncedPath("src/next.config.ts"), true);
+assert.equal(isKernelOnlyName(".next"), true, "the kernel's tree walk skips .next");
 assert.equal(asText(new TextEncoder().encode("한글 text")), "한글 text");
 assert.equal(asText(new Uint8Array([0xff, 0xfe, 0x00])), null);
 assert.deepEqual(decodeBaseline(encodeBaseline(map({ "b": "2", "a": "1" }))), map({ "a": "1", "b": "2" }));

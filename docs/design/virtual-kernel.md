@@ -647,7 +647,7 @@ Google Fonts는 create-next-app 템플릿의 `next/font/google`이 개발 서버
 
 - **스위치.** `NURITEO_VIRTUAL_KERNEL=1`을 빌드와 실행에 함께 준다. 기본은 꺼짐이다. 빌드는 `public/kernel-runtime/<revision>/`과 `public/__vk_preview/`를 만들고(`apps/web/tooling/build-kernel-runtime-assets.ts`), Studio 페이지가 같은 값을 읽어 터미널과 미리보기를 커널로 바꾼다. 꺼져 있으면 빌드가 두 디렉터리를 지우고 Studio는 이전 런타임(`packages/workers`, `packages/node-runtime`, `packages/workspace-runtime`, `crates/system-wasm`)을 쓴다. 이 문서의 커널은 스위치가 켜졌을 때만 쓰인다.
 - **조각.** `KernelWorkbench`(`packages/browser-host/src/kernel/workbench.ts`)가 커널 워커, OPFS 저장소, 모듈 서비스, 중계, 페이지 프로세스, 터미널을 묶는다. 부팅 때 npm 이미지를 설치한다. 편집기나 React는 모른다. `StudioKernel`(`apps/web/src/runtime/kernel/studio-kernel.ts`)이 Studio 작업 공간과 커널의 `/workspace`를 맞춘다. 앱 쪽에서는 `FramedWorkbench`(`kernel-frame.ts`)가 런타임 프레임에 프로토콜로 말한다.
-- **작업 공간 동기화.** 서로 다른 두 저장소를 맞추는 쪽은 `StudioKernel` 하나다. 열 때 마지막 서버 기준(`/home/user/.local/state/nuriteo/studio-baseline.json`)으로 세 방향 비교를 하고, 양쪽 다 바뀐 경로는 커널 쪽을 남기고 알린다. 이후 편집기 쪽은 작업 공간 판 번호를 250 ms마다 보고 커널에 쓰고, 터미널의 Enter 직전에도 비운다. 커널 쪽 변경은 inotify로 받아 120 ms 모은 뒤 작업 공간에 쓴다. `node_modules`와 `.git`은 커널에만 있다. 작업 공간이 담지 못하는 파일(UTF-8이 아닌 파일, 1 MiB 초과, 파일 256개 또는 8 MiB 초과)은 커널에만 남고 알린다.
+- **작업 공간 동기화.** 서로 다른 두 저장소를 맞추는 쪽은 `StudioKernel` 하나다. 열 때 마지막 서버 기준(`/home/user/.local/state/nuriteo/studio-baseline.json`)으로 세 방향 비교를 하고, 양쪽 다 바뀐 경로는 커널 쪽을 남기고 알린다. 이후 편집기 쪽은 작업 공간 판 번호를 250 ms마다 보고 커널에 쓰고, 터미널의 Enter 직전에도 비운다. 커널 쪽 변경은 inotify로 받아 120 ms 모은 뒤 작업 공간에 쓴다. `node_modules`, `.git`, `.next`는 커널에만 있다. `.next`가 커널 전용이 되기 전에 작업 공간에 복사된 `.next`는 열 때 작업 공간에서 지운다. 커널의 `.next`는 그대로 둔다. Next 시작 프로젝트에서 `npm run dev` 뒤 페이지를 한 번 열면 파일 트리가 8개에서 61개로 늘었고, 늘어난 파일은 `.next` 아래에 있었다. 이 관찰 뒤에 `.next`를 뺐다. 동기화 양을 바이트나 시간으로 재지는 않았다. 작업 공간이 담지 못하는 파일(UTF-8이 아닌 파일, 1 MiB 초과, 파일 256개 또는 8 MiB 초과)은 커널에만 남고 알린다.
 - **모듈 서비스 워커의 범위.** 모듈 서비스 워커는 프로세스 워커 URL(`...process-worker.js?project=<id>`)을 범위로 등록한다. 그래서 미리보기 서비스 워커를 바꾸지 않고, 프로젝트마다 범위가 달라 다른 프로젝트의 게스트에게 파일을 주지 않는다.
 - **실행 버튼.** 스위치가 켜지면 작업 공간을 열 때 미리보기를 스스로 시작하지 않는다. 실행 버튼은 작업 공간을 비운 뒤 활성 터미널에 `npm run dev`를 입력한다. 포트를 멈추는 버튼은 런타임 프레임의 `signal` 요청으로 그 포트 리스너의 프로세스에 `SIGINT`를 보낸다.
 
@@ -705,7 +705,7 @@ Node 계층은 샌드박스가 아니다. 게스트 워커가 앱과 같은 출�
 | `write` | `path`, 바이트, `mode?` | 없음 |
 | `mkdir`, `remove` | `path` | 없음 |
 | `symlink` | `target`, `path` | 없음 |
-| `list` | `root` | `{path, kind}[]`. `node_modules`와 `.git`은 건너뛴다 |
+| `list` | `root` | `{path, kind}[]`. `node_modules`, `.git`, `.next`는 건너뛴다 |
 | `watch-tree`, `watch-entries` | `root` 또는 `path` | 감시 번호 |
 | `unwatch` | 감시 번호 | 없음 |
 | `invalidate` | `FsChange` | 답 없음 |
