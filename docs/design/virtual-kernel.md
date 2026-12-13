@@ -543,7 +543,7 @@ JS는 실행 중에 끊을 수 없다. 그래서 시그널은 두 지점에서 �
 - **Node v24.17.0의 `lib/`가 수정 없이 Chrome 워커에서 떴다.** 직접 쓴 바인딩 약 940줄 위에서 Node의 모듈 170개, 약 8만 줄이 돌았다(P3, 에이전트 실행). 부트스트랩, `stream`, `fs`, `net`, 실제 `http` 서버와 클라이언트, CommonJS 로더가 동작했고 `child_process.spawn`과 `fork`가 바인딩까지 도달했다.
 - **일의 모양이 바뀐다.** Node API를 흉내 내는 대신 `internalBinding`을 시스템 콜 위에 구현한다. npm과 Vite가 필요로 하는 바인딩은 54개, 멤버는 약 850~900개다. 약 600개는 시스템 콜이나 웹 API를 얇게 감싸고, 약 270개는 wasm 라이브러리가 필요하다(에이전트의 추정).
 - **wasm 라이브러리.** HTTP 해석은 Node가 이미 갖고 있는 llhttp wasm(52.7 KB)으로 동작했다. 압축과 암호는 같은 Node 타르볼의 C 소스를 `node-native.wasm` 하나로 묶는다. 브라우저의 암호와 압축 API는 비동기뿐이라 Node의 동기 API를 채울 수 없다. TLS는 9.1절의 다리가 대신한다.
-- **암호는 Node가 쓰는 OpenSSL 그 자체다.** OpenSSL 3.5.7(`deps/openssl`, 어셈블리 없는 linux-elf 구성, `no-threads`)과 Node의 `ncrypto`를 Zig로 wasm에 넣었다. 그 위의 `native/openssl.cc`가 `src/crypto/*.cc`에서 V8을 뺀 부분이다. 그래서 결과와 오류 문자열이 호스트 Node와 바이트 단위로 같았다(확인, 차등 스크립트). 크기는 1,374,073에서 3,516,464바이트로 늘었다. AES는 `OPENSSL_AES_CONST_TIME`의 상수 시간 구현이고, 그 대신 AES-GCM이 약 16 MB/s다(확인). 무작위 값은 커널의 `getrandom`이 OpenSSL의 DRBG를 채운다. 빌드는 macOS와 Linux 컨테이너에서 같은 해시를 낸다(확인).
+- **암호는 Node가 쓰는 OpenSSL 그 자체다.** OpenSSL 3.5.7(`deps/openssl`, 어셈블리 없는 linux-elf 구성, `no-threads`)과 Node의 `ncrypto`를 Zig로 wasm에 넣었다. 그 위의 `native/openssl.cc`가 `src/crypto/*.cc`에서 V8을 뺀 부분이다. 그래서 결과와 오류 문자열이 호스트 Node와 바이트 단위로 같았다(확인, 차등 스크립트). 크기는 1,374,073에서 3,516,464바이트로 늘었다. nghttp2를 더해 3,629,826바이트다. AES는 `OPENSSL_AES_CONST_TIME`의 상수 시간 구현이고, 그 대신 AES-GCM이 약 16 MB/s다(확인). 무작위 값은 커널의 `getrandom`이 OpenSSL의 DRBG를 채운다. 빌드는 macOS와 Linux 컨테이너에서 같은 해시를 낸다(확인).
 
 `internalBinding('crypto')`의 구현 상태.
 
@@ -557,6 +557,28 @@ JS는 실행 중에 끊을 수 없다. 그래서 시그널은 두 지점에서 �
 | `AESCipherJob`, `ChaCha20Poly1305CipherJob`, `RSACipherJob`, `KmacJob`, `RSAKeyExportJob`, `ECKeyExportJob` | OpenSSL. 예전에는 AES를 브라우저의 SubtleCrypto로 했다 | Node의 `test-webcrypto-*` |
 | `certVerifySpkac` 등 SPKAC, `setFipsCrypto` | OpenSSL | Node 테스트 |
 | ML-DSA, ML-KEM, SLH-DSA(`KEMEncapsulateJob` 등), `parseX509`, `SecureContext` | 없다. 접근하면 `ERR_NODE_LAYER_BINDING_NOT_IMPLEMENTED` | |
+
+- **HTTP/2는 Node가 쓰는 nghttp2 그 자체다.** nghttp2 1.69.0(`deps/nghttp2`, `nghttp2.gyp`의 파일 26개)과 `native/http2.c`를 `node-native.wasm`에 넣었다. `http2.c`는 `src/node_http2.cc`의 nghttp2 쪽이다. Node가 거는 콜백마다 `http2.*` 가져오기를 부르고, 프레임 필드를 표로 펼치고, Node의 묶은 헤더 문자열로 제출하고, 세션별 할당량을 센다. 그 위의 `bindings/http2.ts`가 `node_http2.cc`의 나머지를 메서드 단위로 같은 순서로 옮긴 것이다. 그래서 바이트가 호스트 Node와 같다. 손으로 쓴 HTTP/2 상대(원시 프레임, 리터럴 HPACK)가 받은 프레임이 양쪽에서 같았다(확인, `test/net/http2.test.ts`의 `http2-wire-*`).
+- **세션은 아무 스트림 핸들이나 소비한다.** `onread`와 `writev`만 있으면 된다. Node의 `Http2Session`이 `StreamBase`에 리스너를 얹는 자리다. 데이터는 nghttp2로, 오류와 EOF는 소켓 자신의 JS로 간다. 쓰기는 한 번의 `writev`다. 지금은 TCP와 `js_stream`이고, `tls_wrap`이 TLS를 하게 되면 그 위에서도 고치지 않고 돈다(추론).
+- **콜백은 `MakeCallback`의 규칙을 따른다.** 콜백 범위 밖이면 `Loop.callback`으로 부르고 매번 틱을 비운다. 바인딩 메서드 안이나 쓰기 즉시 작업의 범위 안이면 자원의 프레임에서 부르고, 예외는 바깥 호출이 돌아갈 때 던진다. 상태 버퍼는 보통 타입 배열이다(Chrome의 웹 API는 `SharedArrayBuffer` 위의 뷰를 거부한다).
+- **처음 쓸 때만 싣는다.** `node:http2`를 불러오기만 하면(undici가 그렇다) `node-native.wasm`을 만들지 않는다. 세션을 처음 만들 때 공유 인스턴스를 만든다. `node -e 0` 스폰 비용은 변하지 않았다.
+
+`internalBinding('http2')`와 이웃 바인딩의 구현 상태.
+
+| 기능 | 구현 | 검증 |
+|---|---|---|
+| h2c 클라이언트와 서버, 요청과 응답 헤더, 트레일러, 103 | nghttp2 | 호스트 Node와 차등(별도 프로세스 둘), Node 테스트 |
+| 흐름 제어와 역압 | JS가 읽은 만큼만 `WINDOW_UPDATE`. 쓰기 중에는 수신을 멈춘다 | 5 MiB 양방향, 멈춘 읽기, 차등 |
+| `RST_STREAM`, `GOAWAY`, `PING`, `SETTINGS`(확인 콜백, 사용자 설정), `PRIORITY`, `ALTSVC`, `ORIGIN` | 구현 | 차등, Node 테스트 |
+| 서버 푸시, 호환 API(`Http2ServerRequest`, `Http2ServerResponse`) | 구현 | 차등, Node 테스트 |
+| `respondWithFile`, `respondWithFD` | `stream_pipe`와 읽을 수 있는 `FileHandle`(64 KiB씩 `pread64`) | Node 테스트 |
+| 일반 Duplex 위의 세션(`createConnection`, HTTP/2 안의 HTTP/2) | `js_stream`의 `JSStream` | Node 테스트 |
+| `PerformanceObserver`의 `http2` 항목 | 구현 | Node 테스트 |
+| `AsyncLocalStorage` | 자원은 `Http2Session`, `Http2Stream`, `Http2Ping`, `Http2Settings` | `async-context-scenarios/als-http2.cjs` |
+| TLS 위의 HTTP/2(`createSecureServer`, `connect('https://…')`, `allowHTTP1`) | 없다. `tls_wrap`이 TLS를 하지 않는다(9.1절) | |
+| `async_hooks`의 자원 이벤트, `NODE_DEBUG_NATIVE`, 힙 스냅샷 | 없다. 계층 전체의 한계다 | |
+
+Node의 `test-http2-*` 270개 중 실행한 208개에서 205개가 통과한다. 실행 전에 거른 60개는 플래그가 필요한 33개, TLS가 필요한 26개, `worker_threads` 1개다. 2개는 `mkfifo`가 없어 스스로 건너뛴다. 실패 셋은 `async_hooks` 이벤트 둘과 힙 스냅샷 하나다(확인, `pnpm test:node-layer-suite`). 이 테스트가 커널의 차이 하나를 드러냈다. FIN 뒤에 RST가 오면 Linux의 읽기는 파일 끝을 돌려주는데(`SOCK_DONE`) 커널은 `EPIPE`를 돌려줬다. 고쳤고 차등 스크립트가 Linux와 같다(확인). `@grpc/grpc-js` 1.14.7 서버와 클라이언트(단항, 세 가지 스트리밍, 상태와 메타데이터), `undici` 8.14.1의 h2c(`h2Options.useH2c`)가 호스트 Node와 같은 출력을 냈다(확인, `test:node-layer-net-packages`).
 - **상수는 표에서 생성한다.** 실험에서 호스트(macOS)의 값이 섞여 `O_CREAT`가 깨졌다. 5.2절의 표가 유일한 출처다.
 - **라이선스.** Node는 MIT이고 저작권 고지를 함께 배포한다. 함께 넣는 의존성도 각자의 고지를 따른다.
 
@@ -625,6 +647,7 @@ Rolldown의 wasm 바인딩이 Chrome에서 로드되고 `vite build`가 호스�
   - **Node의 내장 `fetch`도 같은 `tls.connect`를 거친다.** 다리 하나가 둘을 덮는다.
 - **중계가 필요한 것.** `npm audit`, 로그인과 배포, 사설 레지스트리, git 의존성과 GitHub 타르볼, `node-gyp`의 헤더 내려받기다. 선택 기능으로 둔다.
 - **구현(게스트 안의 실제 npm).** Chrome에서 Node v24.17.0 배포판의 npm 11.13.0이 수정 없이 `registry.npmjs.org`에서 설치한다. 다음 항목은 모두 구현에서 확인했다(`test:npm-chrome`, `test:node-layer-net`, `npm-compare.ts`).
+  - **HTTP/2는 다리를 건너지 못한다.** 다리는 ALPN을 협상하지 않고 중계는 HTTP/1.1만 읽는다. 브라우저의 `fetch`가 바깥에서 HTTP/2를 쓰더라도 그것은 브라우저의 일이고 게스트에게는 HTTP/1.1 바이트만 보인다. 그래서 바깥 호스트로의 `http2.connect('https://…')`는 되지 않는다(추론). TLS 위의 HTTP/2에는 실제 `tls_wrap`이 필요하다. libssl이 든 `node-native.wasm`, 인증서와 `setALPNProtocols`와 서버의 ALPN 선택을 하는 `SecureContext`, 평문을 `onread`로 내고 `writev`로 받는 `TLSWrap`이다. `http2` 바인딩은 그 핸들을 지금처럼 소비한다(추론).
   - **`tls_wrap`은 TLS를 하지 않는다.** 클라이언트 `TLSWrap`이 TCP 핸들 위로 평문을 보내고, 맨 앞에 서버 이름을 담은 한 줄(`\0TLS <이름>\n`)을 붙인다. 핸드셰이크는 곧바로 끝나고 `authorized`는 참이다. 피어 인증서는 서버 이름만 담고 발급자에 "인증서가 아니며 브라우저가 서버를 검증했다"고 적는다. 실제 CA를 사칭하지 않는다. `getProtocol()`은 `TLSv1.3`, 암호군은 `BROWSER_FETCH_BRIDGE`, ALPN은 요청에 `http/1.1`이 있을 때만 `http/1.1`이다. 서버 TLS, 클라이언트 인증서, 루프백으로의 TLS는 `ERR_NODE_LAYER_TLS_NOT_BRIDGED`로 실패한다. 게스트의 `ca` 옵션과 루트 인증서는 쓰이지 않는다. 신뢰는 브라우저의 것이다.
   - **DNS는 합성 주소다.** 실행기 공유 데이터에 `network: "bridge"`가 있으면 DNS가 필요한 이름이 `198.18.0.0/15`와 `fd6e:7572:6974:6f00::/64`의 주소를 받는다(이름의 FNV-1a 해시). 중계는 주소가 아니라 TLS 서버 이름이나 `Host` 헤더로 길을 찾으므로 표가 필요 없다. 역조회는 프로세스마다 최근 4096개를 기억한다. 공유 데이터가 없으면 지금처럼 오프라인으로 답한다.
   - **중계는 커널 워커의 `FetchRelay`다.** llhttp(`node-native.wasm`)로 요청을 읽고, CORS 안전 목록의 헤더(`accept`, `accept-language`, `content-language`, 단순 `content-type`, `range`)만 보낸다. `user-agent`, `npm-*`, `pacote-*`, `if-none-match`는 사전 요청을 부르므로, `authorization`과 쿠키는 자격 증명이므로 뗀다. `credentials: "omit"`, `referrerPolicy: "no-referrer"`, `cache: "no-store"`, 리디렉션은 브라우저가 따라간다. 최종 URL이 정책에 맞지 않으면 응답을 넘기지 않고 403으로 답한다. 리디렉션된 요청 자체는 이미 나간 뒤다. 응답은 청크로 다시 묶고 `content-encoding`, `content-length`를 뗀다. 레지스트리의 타르볼은 `content-encoding` 없이 오므로 무결성 검사는 그대로 맞는다. 인코딩을 붙여 보내는 서버의 압축 파일은 풀린 채 도착해 무결성이 깨진다. 요청 본문은 32 MiB까지 모아 보낸다. Chrome은 HTTP/1.1 서버로의 스트리밍 업로드를 하지 못한다.
