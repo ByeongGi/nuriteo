@@ -7,16 +7,20 @@ import assert from "node:assert/strict";
 import { SyscallError } from "../../protocol/src/kernel-channel/index.ts";
 import { SYSCALL_FLAGS } from "../../protocol/src/syscall-abi.ts";
 import { waitStatus } from "../../protocol/src/sys/index.ts";
-import { BIN, bootMachine, shutdown, sleep } from "./harness.ts";
+import { BIN, bootMachine, procPids, shutdown, sleep } from "./harness.ts";
 
 const { at: AT, open: O, signal: SIG } = SYSCALL_FLAGS;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
-/** Catches the signal ($3, default INT), writes LATE-<tag> 0.3 s later and exits with $2. */
+/**
+ * Catches the signal ($3, default INT), writes LATE-<tag> 0.3 s later and exits with $2. It waits
+ * in one `sleep`, so a signal sent once that sleep runs reaches a child at its default action
+ * (whose death the shell may report, as "Quit"), whatever the load.
+ */
 const CHILD = `trap 'sleep 0.3; echo "LATE-$1"; exit \${2:-0}' \${3:-INT}
 echo "ready-$1"
-n=0; while [ $n -lt 60 ]; do sleep 0.05; n=$((n+1)); done
+sleep 3
 echo "TIMEOUT-$1"
 `;
 
@@ -61,9 +65,9 @@ const CASES: readonly Case[] = [
   {
     name: "a loop of builtins with no child ends on SIGINT, or runs the trap",
     signal: SIG.SIGINT,
-    script: "trap 'echo TRAP; exit 7' INT; while :; do :; done; echo after $?",
-    sh: "TRAP | <<exit 7>>",
-    bash: "TRAP | <<exit 7>>"
+    script: "trap 'echo TRAP; exit 7' INT; echo ready; while :; do :; done; echo after $?",
+    sh: "ready | TRAP | <<exit 7>>",
+    bash: "ready | TRAP | <<exit 7>>"
   },
   {
     name: "a signal ignored on entry stays ignored: the child's trap is listed but never runs",
@@ -89,7 +93,26 @@ try {
   await shell.write(fd, encoder.encode(`#!/bin/sh\n${CHILD}`));
   await shell.close(fd);
 
-  /** Runs `script` in its own process group, sends `signal` to the group after 0.5 s, and records the screen and the end. */
+  /** Whether a `sleep` runs in process group `pgid`, from each process's stat line. */
+  const sleeping = async (pgid: number): Promise<boolean> => {
+    for (const pid of await procPids(machine)) {
+      try {
+        const stat = decoder.decode((await shell.nuriteo_readfile(AT.AT_FDCWD, `/proc/${pid}/stat`, 0, 4096)).buf);
+        const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+        if (stat.includes("(sleep)") && Number(fields[2]) === pgid && fields[0] !== "Z") return true;
+      } catch (error) {
+        if (!(error instanceof SyscallError)) throw error;
+      }
+    }
+    return false;
+  };
+
+  /**
+   * Runs `script` in its own process group and sends `signal` to the group once the script is
+   * where the case is about: its first line printed and, when it has a child, that child's
+   * `sleep` running. A fixed delay raced the child under load (the signal could land between
+   * the child's steps). Records the screen and the end.
+   */
   const run = async (sh: string, script: string, signal: number): Promise<string> => {
     const [read, write] = await shell.pipe2(O.O_CLOEXEC);
     const pid = await shell.nuriteo_spawn(AT.AT_FDCWD, `${BIN}/${sh}`, {
@@ -107,7 +130,10 @@ try {
     const pump = (async () => {
       for (let chunk = await reader.read(read, 4096); chunk.byteLength > 0; chunk = await reader.read(read, 4096)) text += decoder.decode(chunk);
     })();
-    await sleep(500);
+    for (let waited = 0; text === "" || (script.includes("/tmp/c") && !(await sleeping(pid))); waited += 10) {
+      assert.ok(waited < 10_000, `${sh} -c ${JSON.stringify(script)} got ready: ${JSON.stringify(text)}`);
+      await sleep(10);
+    }
     await shell.kill(-pid, signal);
     for (let waited = 0; ; waited += 10) {
       assert.ok(waited < 5_000, `${sh} -c ${JSON.stringify(script)} ended`);
