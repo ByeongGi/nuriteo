@@ -50,3 +50,7 @@
 ## 4. 남은 측정
 
 설계 문서 12.2절 표에서 `pollIntervalMs: 100` 열과 메모리, 워커 수 행은 부하가 높던 때(`9243b459`)의 값이다. 이 값을 재는 도구는 `main`에 없다. `pnpm test:next-chrome`과 `pnpm test:next-turbopack-chrome`은 시간만 출력한다. 다시 재려면 폴링 간격을 바꾼 픽스처와 렌더러의 `phys_footprint`, 워커 수를 읽는 도구가 필요하다.
+
+## 5. 타이머에 기대는 시험
+
+`apps/web/test/preview/preview-service-worker.test.ts`는 `MessagePort`로 메시지를 보낸 뒤 `setTimeout(resolve, 0)` 한 번을 기다리고 도착을 단언한다. 이 대기가 다섯 곳에 있다. 포트 메시지가 타이머보다 먼저 도착한다는 보장이 없어서, `bcb9b44b`의 CI Fast에서 76행의 단언이 `0 !== 1`로 한 번 실패했다. 그 커밋은 문서만 바꿨다. 가상 커널과 무관한 Preview 서비스 워커의 시험이다. 고칠 때는 타이머 대신 기대한 메시지가 도착할 때까지 기다리게 한다.
