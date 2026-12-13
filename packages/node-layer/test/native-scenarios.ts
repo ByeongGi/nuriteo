@@ -1,4 +1,5 @@
-// Scenarios for the bindings backed by node-native.wasm (zlib, digests, HMAC, random, X.509, TLS).
+// Scenarios for the bindings backed by node-native.wasm (zlib, digests, HMAC, random, X.509, TLS), and
+// WebCrypto's AES on both sides of the size from which it runs in the engine's SubtleCrypto.
 // Each program lives in native-scenarios/ as plain JavaScript and is compared with host Node like
 // the rest. The X.509 and TLS programs read Node's own test certificates from keys/.
 import fs from "node:fs";
@@ -18,7 +19,7 @@ const keys = (): Readonly<Record<string, string>> =>
   );
 
 export const NATIVE_SCENARIOS: readonly Scenario[] = [
-  ...["zlib-formats", "zlib-streams", "zlib-errors", "crypto-hash", "crypto-random", "large-inputs", "crypto-openssl-options"].map((name) => ({ name, main: "main.js", files: program(name) })),
+  ...["zlib-formats", "zlib-streams", "zlib-errors", "crypto-hash", "crypto-random", "large-inputs", "crypto-openssl-options", "crypto-webcrypto-aes"].map((name) => ({ name, main: "main.js", files: program(name) })),
   // Every X509Certificate accessor and check over every fixture certificate; TLS servers and clients
   // inside the kernel (loopback, a second process, a Unix socket), with ALPN, SNI, sessions,
   // client certificates, and verification failures.

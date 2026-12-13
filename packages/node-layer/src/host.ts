@@ -44,12 +44,21 @@ export type Host = {
   readonly URL: typeof URL;
   readonly atob: (data: string) => string;
   readonly btoa: (data: string) => string;
+  /**
+   * The engine's own SubtleCrypto (a browser worker's or a Node worker's), which Node's bootstrap
+   * replaces on the global with its lib/ one; undefined where the engine has none (an insecure context).
+   */
+  readonly subtle: HostSubtle | undefined;
 };
+
+/** The SubtleCrypto calls the layer makes in the engine, with their `this` bound. */
+export type HostSubtle = Pick<SubtleCrypto, "importKey" | "encrypt" | "decrypt">;
 
 /** Captures the web APIs both kinds of worker share; call before the guest bootstrap runs. */
 export function captureHost(): Host {
   const { performance, setTimeout, clearTimeout, MessageChannel, TextEncoder, URL, atob, btoa, queueMicrotask, structuredClone } = globalThis;
   const clock: HostClock = { now: () => performance.now(), timeOrigin: performance.timeOrigin };
+  const engineSubtle = (globalThis as { crypto?: { subtle?: SubtleCrypto } }).crypto?.subtle;
   const channel = new MessageChannel();
   const pending: (() => void)[] = [];
   channel.port1.onmessage = () => {
@@ -72,7 +81,15 @@ export function captureHost(): Host {
     encoder: new TextEncoder(),
     URL,
     atob: (data) => atob(data),
-    btoa: (data) => btoa(data)
+    btoa: (data) => btoa(data),
+    subtle:
+      engineSubtle === undefined
+        ? undefined
+        : {
+            importKey: engineSubtle.importKey.bind(engineSubtle) as SubtleCrypto["importKey"],
+            encrypt: engineSubtle.encrypt.bind(engineSubtle),
+            decrypt: engineSubtle.decrypt.bind(engineSubtle)
+          }
   };
 }
 

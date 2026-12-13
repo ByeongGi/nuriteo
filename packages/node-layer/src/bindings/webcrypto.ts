@@ -1,15 +1,73 @@
 // internalBinding('crypto'), WebCrypto's secret-key jobs: HashJob, HmacJob, AESCipherJob, and
 // ChaCha20Poly1305CipherJob, as src/crypto/crypto_{hash,hmac,aes,chacha20_poly1305}.cc expose them to
 // lib/internal/crypto. Digests and HMAC run as crypto.ts runs them, the ciphers in OpenSSL (native/openssl.cc),
-// synchronously for kCryptoJobSync and on a later loop turn for kCryptoJobAsync.
+// synchronously for kCryptoJobSync and on a later loop turn for kCryptoJobAsync. An async AES-CTR,
+// AES-CBC, or AES-GCM job over a large input runs in the engine's own SubtleCrypto instead (engineAes).
 import type { Runtime } from "../runtime.ts";
-import { runJob } from "./crypto-job.ts";
+import type { HostSubtle } from "../host.ts";
+import { JOB, runJob } from "./crypto-job.ts";
 import type { KeyObjectHandleLike } from "./crypto-keys.ts";
 import { nodeError } from "./openssl.ts";
 import type { OpenSSL } from "./openssl.ts";
 
 const CIPHER_ENCRYPT = 0;
 const INT_MAX = 0x7fffffff;
+
+/**
+ * The input size from which an async AES job runs in the engine's SubtleCrypto. OpenSSL in wasm runs
+ * AES at about 16 MB/s with almost no fixed cost; the engine costs an importKey and a promise round
+ * trip (about 15 us in a Chrome worker, 25 to 300 us in a Node worker, whose SubtleCrypto waits for
+ * the libuv pool), then runs at 0.9 GB/s (CBC) to several GB/s. At 4 KiB the engine took at most half
+ * of OpenSSL's time in every run of test/bench-aes.ts and its Chrome counterpart; at 1 to 2 KiB a busy
+ * Node worker sometimes lost.
+ */
+export const ENGINE_AES_MIN_BYTES = 4096;
+
+/** AESKeyVariant: CTR, CBC, GCM, KW, OCB, each 128/192/256. */
+const AES_MODE = ["AES-CTR", "AES-CBC", "AES-GCM", "AES-KW", "AES-OCB"] as const;
+/** The GCM tag lengths WebCrypto accepts, in bytes. */
+const GCM_TAG_BYTES: ReadonlySet<number> = new Set([4, 8, 12, 13, 14, 15, 16]);
+
+/** Bytes the job owns: never a view of a SharedArrayBuffer, which SubtleCrypto refuses. */
+type Owned = Uint8Array<ArrayBuffer>;
+type AesJob = { readonly variant: number; readonly encrypt: boolean; readonly key: Owned; readonly iv: Owned | undefined; readonly bits: number; readonly aad: Owned; readonly input: Owned };
+
+/**
+ * The engine's SubtleCrypto parameters for a job whose result is the same as AES_Cipher's and
+ * AES_CTR_Cipher's, or undefined to keep it in OpenSSL: CTR, CBC, and GCM with 128- or 256-bit keys
+ * as long as the variant says (browsers lack AES-192), a GCM tag length WebCrypto has, and a CTR
+ * counter that does not wrap (Node restarts it from zero; WebCrypto leaves that to the implementation).
+ */
+function engineAesParams(job: AesJob): AesCtrParams | AesCbcParams | AesGcmParams | undefined {
+  const mode = AES_MODE[Math.floor(job.variant / 3)];
+  if (job.variant % 3 === 1 || job.key.byteLength !== 16 + 8 * (job.variant % 3) || job.iv === undefined || job.input.byteLength < ENGINE_AES_MIN_BYTES) return undefined;
+  const iv = job.iv;
+  switch (mode) {
+    case "AES-CBC":
+      return iv.byteLength === 16 ? { name: mode, iv } : undefined;
+    case "AES-CTR": {
+      if (iv.byteLength !== 16 || job.bits < 1 || job.bits > 128) return undefined;
+      let counter = 0n;
+      for (const byte of iv) counter = (counter << 8n) | BigInt(byte);
+      const room = (1n << BigInt(job.bits)) - (counter & ((1n << BigInt(job.bits)) - 1n));
+      return BigInt(Math.ceil(job.input.byteLength / 16)) <= room ? { name: mode, counter: iv, length: job.bits } : undefined;
+    }
+    case "AES-GCM":
+      if (!GCM_TAG_BYTES.has(job.bits) || iv.byteLength === 0 || (!job.encrypt && job.input.byteLength < job.bits)) return undefined;
+      return { name: mode, iv, additionalData: job.aad, tagLength: job.bits * 8 };
+    default:
+      return undefined;
+  }
+}
+
+/** The job in the engine's SubtleCrypto, or undefined when it does not qualify. */
+function engineAes(subtle: HostSubtle | undefined, job: AesJob): Promise<ArrayBuffer> | undefined {
+  const params = subtle === undefined ? undefined : engineAesParams(job);
+  if (subtle === undefined || params === undefined) return undefined;
+  return subtle
+    .importKey("raw", job.key, params.name, false, [job.encrypt ? "encrypt" : "decrypt"])
+    .then((key) => (job.encrypt ? subtle.encrypt(params, key, job.input) : subtle.decrypt(params, key, job.input)));
+}
 
 export type SecretKeyDeps = {
   /** HashTraits::AdditionalConfig for a hash name and output length in bits (throwing its errors), then DeriveBits. */
@@ -44,7 +102,8 @@ export function secretKeyMembers(rt: Runtime, openssl: OpenSSL, deps: SecretKeyD
     }
     return openssl.takeOut().buffer as ArrayBuffer;
   };
-  const sized = (value: unknown, what: string): Uint8Array => {
+  /** A copy of a view's bytes, refused past INT_MAX as ArrayBufferOrViewContents::CheckSizeInt32 does. */
+  const sized = (value: unknown, what: string): Owned => {
     const bytes = deps.bytes(value);
     if (bytes.byteLength > INT_MAX) throw nodeError("ERR_OUT_OF_RANGE", what);
     return bytes.slice();
@@ -104,9 +163,9 @@ export function secretKeyMembers(rt: Runtime, openssl: OpenSSL, deps: SecretKeyD
       const wrap = variant >= 9 && variant <= 11;
       const ctr = variant <= 2;
       const aead = variant >= 6 && variant <= 8 ? true : variant >= 12;
-      let ivBytes: Uint8Array | undefined;
+      let ivBytes: Owned | undefined;
       let bits = 0;
-      let aad: Uint8Array = new Uint8Array(0);
+      let aad: Owned = new Uint8Array(0);
       if (!wrap) {
         ivBytes = sized(iv, "iv is too big");
         if (ctr) {
@@ -119,28 +178,30 @@ export function secretKeyMembers(rt: Runtime, openssl: OpenSSL, deps: SecretKeyD
         }
       }
       if (openssl.call("oc_aes_check", variant, ivBytes === undefined ? -1 : ivBytes.byteLength, bits) !== 0) openssl.fail();
-      const encrypt = cipherMode === CIPHER_ENCRYPT ? 1 : 0;
-      this.#run = () =>
-        runJob(rt, this, mode, () =>
-          cipherResult(
-            openssl.scoped((a) =>
-              openssl.call(
-                "oc_aes_cipher",
-                variant,
-                encrypt,
-                a.bytes(key),
-                key.byteLength,
-                ivBytes === undefined ? 0 : a.bytes(ivBytes),
-                ivBytes === undefined ? -1 : ivBytes.byteLength,
-                bits,
-                a.bytes(aad),
-                aad.byteLength,
-                a.bytes(input),
-                input.byteLength
-              )
+      const encrypt = cipherMode === CIPHER_ENCRYPT;
+      const inOpenSSL = (): ArrayBuffer =>
+        cipherResult(
+          openssl.scoped((a) =>
+            openssl.call(
+              "oc_aes_cipher",
+              variant,
+              encrypt ? 1 : 0,
+              a.bytes(key),
+              key.byteLength,
+              ivBytes === undefined ? 0 : a.bytes(ivBytes),
+              ivBytes === undefined ? -1 : ivBytes.byteLength,
+              bits,
+              a.bytes(aad),
+              aad.byteLength,
+              a.bytes(input),
+              input.byteLength
             )
           )
         );
+      const job: AesJob = { variant, encrypt, key, iv: ivBytes, bits, aad, input };
+      // A failure in the engine (a bad tag or padding, a parameter it refuses) runs the job again in
+      // OpenSSL, which fails or succeeds as Node does and gives the error Node gives.
+      this.#run = () => runJob(rt, this, mode, () => (mode === JOB.async ? engineAes(rt.host.subtle, job)?.catch(inOpenSSL) : undefined) ?? inOpenSSL());
     }
     run(): unknown {
       return this.#run();
