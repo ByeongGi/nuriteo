@@ -16,6 +16,13 @@ const serverCommand = ["run", "--locked", "--package", "nuriteo-server", "--bin"
 const requestedModes = new Set(process.argv.slice(2));
 const backendOnly = requestedModes.has("--backend-only");
 const webOnly = requestedModes.has("--web-only");
+// Web reads these; Core rejects NURITEO_* variables it does not know (crates/nuriteo-server/src/config/load.rs).
+const webOnlyVariables = [
+  "NURITEO_VIRTUAL_KERNEL",
+  "NURITEO_RUNTIME_BASE_DOMAIN",
+  "NURITEO_RUNTIME_SIGNING_KEY_FILE",
+  "NURITEO_RUNTIME_WILDCARD_READY",
+];
 const processes = new Set();
 let stopping = false;
 
@@ -48,6 +55,7 @@ function localEnvironment() {
     "NURITEO_PREVIEW_SIGNING_KEY",
     "NURITEO_SAVE_IDEMPOTENCY_SECRET",
     "NURITEO_MASTER_KEY",
+    ...webOnlyVariables,
   ]) {
     delete environment[name];
   }
@@ -190,6 +198,9 @@ async function prepareBackend() {
 
 async function startWeb() {
   await run("pnpm", ["--filter", "@nuriteo/web", "runtime:assets"], "Preparing browser runtime assets");
+  if (process.env.NURITEO_VIRTUAL_KERNEL === "1") {
+    await run("pnpm", ["--filter", "@nuriteo/web", "runtime:kernel-assets"], "Preparing virtual kernel assets");
+  }
   console.log(`[live] Web listening on http://127.0.0.1:${webPort} (Next.js HMR enabled)`);
   const web = spawnProcess(
     "pnpm",
