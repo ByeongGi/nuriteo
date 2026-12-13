@@ -61,6 +61,7 @@ await import("./runtime/kernel-workspace-sync.test.ts");
 await import("./runtime/kernel-frame-protocol.test.ts");
 await import("./runtime/runtime-origin-config.test.ts");
 await import("./runtime/kernel-preview-state.test.ts");
+await import("./runtime/kernel-starter.test.ts");
 await import("./client/server-client.test.ts");
 
 console.log("web tests ok");

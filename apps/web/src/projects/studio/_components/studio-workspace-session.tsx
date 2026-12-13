@@ -148,7 +148,10 @@ export function bindStudioWorkspace(session: StudioShellSession): void {
         }
       });
       let materialized: RuntimeWorkspaceState;
-      if (source === "template") {
+      if (source === "template" && session.virtualKernel !== undefined) {
+        const { kernelStarterFiles } = await import("#src/runtime/kernel/kernel-starter.ts");
+        materialized = await adapter.workspace.materializeBundle(kernelStarterFiles(project.templateId));
+      } else if (source === "template") {
         materialized = await adapter.workspace.materializeTemplate(project.templateId);
       } else {
         if (savedContent === undefined) throw new Error("Saved project content is unavailable.");

@@ -12,7 +12,8 @@
     "./preview/service-worker": "./src/preview/service-worker.ts",
     "./process": "./src/process/index.ts",
     "./redaction": "./src/observability/support-bundle.ts",
-    "./supervisor": "./src/supervisor.ts"
+    "./supervisor": "./src/supervisor.ts",
+    "./templates": "./src/onboarding/templates.ts"
   },
   "dependencies": {
     "@nuriteo/protocol": "workspace:*"
