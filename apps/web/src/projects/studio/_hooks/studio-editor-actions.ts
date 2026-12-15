@@ -311,7 +311,9 @@ export function useStudioEditorActions(session: StudioShellSession): void {
       editorDraftsRef.current = settleEditorDraft(editorDraftsRef.current, path, content);
       setEditorDrafts(editorDraftsRef.current);
       const wroteActive = path === selectedPathRef.current && editorContentRef.current === content;
-      if (path !== "package.json") {
+      // On the virtual kernel npm installs packages: the shipped runtime's own install would write a
+      // package-lock.json of "product-fixture" stand-ins, which syncs to the kernel and npm then refuses.
+      if (path !== "package.json" || session.virtualKernel !== undefined) {
         session.hotUpdatePreviews(path);
         if (wroteActive) setEditorStatus(savedDraftStatus({ hmrState: next.hmrState, onKernel: session.virtualKernel !== undefined }));
         setError(undefined);
