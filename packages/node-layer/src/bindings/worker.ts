@@ -163,6 +163,8 @@ export function workerBinding(rt: Runtime): BindingObject {
         rt.loop.callback(this, () => {
           rt.loop.unref(this);
           this.onexit?.(code, customErr, reason);
+          // A stopped thread's engine worker can still run, and post, until the browser ends it; lib/internal/worker.js expects nothing after 'exit'.
+          ports!.close(this.messagePort, false);
         })
       );
     }

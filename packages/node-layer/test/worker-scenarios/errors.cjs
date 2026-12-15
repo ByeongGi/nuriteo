@@ -16,5 +16,10 @@ const run = (code, opts = {}) => new Promise((resolve) => {
   console.log(await run(`Promise.reject(new Error("rejected"))`));
   console.log(await run(`require("node:worker_threads").parentPort.postMessage("spin"); for (;;) {}`, { terminateOnMessage: true }));
   console.log(await run(`setInterval(() => {}, 1000)`, { terminateAfter: 50 }));
+  // Terminates land at different points of a worker's start, where it may be inside a system call;
+  // Node itself exits 0 or 1 depending on how far the start got, so only the events are compared.
+  let onlyExit = 0;
+  for (let after = 0; after <= 30; after += 3) onlyExit += /^exit:\d+$/.test(await run(`setInterval(() => {}, 1000)`, { terminateAfter: after })) ? 1 : 0;
+  console.log(`terminated while starting: ${onlyExit} of 11 heard only 'exit'`);
   console.log(await run(`process.on("exit", (c) => require("node:worker_threads").parentPort.postMessage("exit handler " + c)); process.exitCode = 5`));
 })();
