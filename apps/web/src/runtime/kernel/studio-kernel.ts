@@ -26,6 +26,13 @@ const SIGINT = 2;
 const MAX_SYNCED_BYTES = 1024 * 1024;
 /** A package manager writes its lockfile once it has finished changing node_modules. */
 const LOCKFILES = new Set(["package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock"]);
+/**
+ * node_modules' declarations are read again once its entries, the folder itself and the lockfiles
+ * have been still this long, so an install's burst of entries costs one read, not one per entry.
+ */
+const PACKAGES_SETTLE_MS = 400;
+/** What npm, pnpm and Yarn write into node_modules once an install has finished. */
+const INSTALL_RECORDS = ["node_modules/.package-lock.json", "node_modules/.modules.yaml", "node_modules/.yarn-state.yml", "node_modules/.yarn-integrity"];
 
 export type StudioKernelFailure = WorkbenchFailure | { readonly kind: "unavailable" };
 
@@ -132,7 +139,9 @@ export class StudioKernel {
   readonly #revision = new SeenRevision();
   #pending = new Set<string>();
   #settle: ReturnType<typeof setTimeout> | undefined;
-  #watchingPackages = false;
+  /** The watch on node_modules' entries; a node_modules removed and made again needs a new one. */
+  #packagesWatch: Promise<(() => Promise<void>) | undefined> = Promise.resolve(undefined);
+  #packagesSettle: ReturnType<typeof setTimeout> | undefined;
   /** Whether an acquisition is running, and whether node_modules changed again since it began. */
   #acquiring = false;
   #acquireAgain = false;
@@ -193,6 +202,7 @@ export class StudioKernel {
       await this.#workbench.makeDirectory(KERNEL_WORKSPACE);
       const notices = await this.#reconcileOnOpen(workbench);
       this.#stops.push(await workbench.watchTree(KERNEL_WORKSPACE, (path) => this.#kernelChanged(path)));
+      this.#stops.push(async () => (await this.#packagesWatch)?.());
       await this.#watchPackages(workbench);
       const poll = setInterval(() => this.#workspaceMaybeChanged(), WORKSPACE_POLL_MS);
       this.#stops.push(() => clearInterval(poll));
@@ -257,6 +267,7 @@ export class StudioKernel {
 
   async #teardown(): Promise<void> {
     clearTimeout(this.#settle);
+    clearTimeout(this.#packagesSettle);
     for (const stop of this.#stops.splice(0)) await stop();
     const terminals = [...this.#terminals.values()];
     this.#terminals.clear();
@@ -268,7 +279,7 @@ export class StudioKernel {
     this.#agreed = new Map();
     this.#kernelOnly = new Set();
     this.#revision.reset();
-    this.#watchingPackages = false;
+    this.#packagesWatch = Promise.resolve(undefined);
     this.#packageTypes = undefined;
     this.#listening.clear();
     this.#setPorts();
@@ -441,7 +452,7 @@ export class StudioKernel {
 
   #kernelChanged(path: string): void {
     if (path === "node_modules") void this.#watchPackages(this.#workbench);
-    if (LOCKFILES.has(path)) this.#acquirePackageTypes();
+    if (path === "node_modules" || LOCKFILES.has(path)) this.#packagesChanged();
     this.#pending.add(path);
     clearTimeout(this.#settle);
     // A build writes many files in a burst; take them in one pass once it pauses.
@@ -484,6 +495,12 @@ export class StudioKernel {
     if (notSynced.length > 0) this.#notify({ kind: "not-synced", paths: notSynced });
   }
 
+  /** node_modules changed or may have; its declarations are read once the changes pause. */
+  #packagesChanged(): void {
+    clearTimeout(this.#packagesSettle);
+    this.#packagesSettle = setTimeout(() => this.#acquirePackageTypes(), PACKAGES_SETTLE_MS);
+  }
+
   /** Reads the declarations node_modules holds; a change while it reads starts one more pass after it. */
   #acquirePackageTypes(): void {
     const workbench = this.#workbench;
@@ -498,8 +515,11 @@ export class StudioKernel {
     this.#acquiring = true;
     void (async () => {
       const manifest = await workbench.readFile(`${KERNEL_WORKSPACE}/package.json`);
-      const types = await acquirePackageTypes(manifest === null ? undefined : (asText(manifest) ?? undefined), read);
+      const [types, records] = await Promise.all([acquirePackageTypes(manifest === null ? undefined : (asText(manifest) ?? undefined), read), read(INSTALL_RECORDS)]);
       if (generation !== this.#generation || this.#workbench !== workbench) return;
+      // npm makes every package's folder before it unpacks any; until it records the install as
+      // finished, what is there is half written, and the record's arrival starts the next pass.
+      if (types.files.size > 0 && records.every((record) => record === null)) return;
       this.#packageTypes = types.files.size === 0 ? undefined : types;
       deliver(this.#packageTypes);
     })()
@@ -512,14 +532,23 @@ export class StudioKernel {
       });
   }
 
-  /** Installs change node_modules' entries, which the module service's resolver caches; watched once it exists. */
+  /**
+   * Installs change node_modules' entries, which the module service's resolver caches and the
+   * editor's declarations come from; watched from whenever it is made, since a removed one takes
+   * its watch with it.
+   */
   async #watchPackages(workbench: FramedWorkbench | undefined): Promise<void> {
-    if (workbench === undefined || this.#watchingPackages) return;
+    if (workbench === undefined) return;
     const modules = `${KERNEL_WORKSPACE}/node_modules`;
-    this.#watchingPackages = true;
-    const stop = await workbench.watchEntries(modules, () => workbench.invalidateModules({ kind: "entries", path: modules })).catch(() => undefined);
-    if (stop === undefined) this.#watchingPackages = false;
-    else this.#stops.push(stop);
+    const changed = (): void => {
+      workbench.invalidateModules({ kind: "entries", path: modules });
+      this.#packagesChanged();
+    };
+    this.#packagesWatch = this.#packagesWatch.then(async (stop) => {
+      await stop?.();
+      return workbench.watchEntries(modules, changed).catch(() => undefined);
+    });
+    await this.#packagesWatch;
     workbench.invalidateModules({ kind: "entries", path: modules });
   }
 }

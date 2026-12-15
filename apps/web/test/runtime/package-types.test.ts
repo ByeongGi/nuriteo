@@ -53,21 +53,22 @@ import { tool } from "exports-only";
 const result: string = typed(1);
 const total: string = count;
 connect(1);
-untyped.anything(ambientFlag, tool.whatever);
+untyped.anything(ambientFlag, tool.toFixed(), tool.whatever);
 const flag: number = clientFlag;
 export const view = <div id="app" nope={1} />;
 `;
 
-/** Diagnostic messages for SOURCE when the editor holds `types` the way Monaco's language service does. */
-function diagnostics(types: PackageTypes | undefined): string[] {
+/** Diagnostic messages for `source` when the editor holds `types` the way Monaco's language service does. */
+function diagnostics(types: PackageTypes | undefined, { manifest = MANIFEST, source = SOURCE } = {}): string[] {
   const files = new Map<string, string>([
-    ["/project/src/app.tsx", SOURCE],
+    ["/project/src/app.tsx", source],
     ["/project/src/env.d.ts", '/// <reference types="exports-only/client" />\n'],
-    ["/project/__nuriteo__/workspace-modules.d.ts", workspaceDeclarations(MANIFEST, types?.typed ?? new Set())],
+    ["/project/__nuriteo__/workspace-modules.d.ts", workspaceDeclarations(manifest, types?.typed ?? new Set())],
     ...[...(types?.files ?? [])].map(([path, text]): [string, string] => [`/project/${path}`, text])
   ]);
   const options: ts.CompilerOptions = {
-    // Monaco's language service takes every extra lib, package.json included, as a root file.
+    // Monaco's language service takes every extra lib, package.json included, as a root file. It
+    // resolves with node10, which reads no `exports`.
     allowNonTsExtensions: true,
     traceResolution: process.env["TRACE"] === "1",
     jsx: ts.JsxEmit.Preserve,
@@ -98,7 +99,7 @@ function diagnostics(types: PackageTypes | undefined): string[] {
 
 {
   const types = await acquirePackageTypes(MANIFEST, readTree);
-  assert.deepEqual([...types.typed].sort(), ["needs-types", "react", "typed-pkg"], "packages with their own or @types declarations are typed; one with neither, or with an entry only `exports` names, is not");
+  assert.deepEqual([...types.typed].sort(), ["exports-only", "needs-types", "react", "typed-pkg"], "packages with their own, @types or `exports` declarations are typed; one with none is not");
   assert.deepEqual([...types.files.keys()].sort(), [
     "node_modules/@types/ambient-globals/index.d.ts",
     "node_modules/@types/needs-types/client.d.ts",
@@ -109,6 +110,8 @@ function diagnostics(types: PackageTypes | undefined): string[] {
     "node_modules/brand-types/brand.d.ts",
     "node_modules/brand-types/package.json",
     "node_modules/exports-only/client.d.ts",
+    "node_modules/exports-only/dist/index.d.ts",
+    "node_modules/exports-only/package.json",
     "node_modules/typed-pkg/lib/index.d.ts",
     "node_modules/typed-pkg/lib/result.d.ts",
     "node_modules/typed-pkg/package.json"
@@ -122,7 +125,8 @@ function diagnostics(types: PackageTypes | undefined): string[] {
   assert.ok(typedErrors.some((message) => message.includes("Argument of type 'number' is not assignable to parameter of type 'string'")), typedErrors.join("\n"));
   assert.ok(typedErrors.some((message) => message.includes("Property 'nope' does not exist")), `React's JSX types check props: ${typedErrors.join("\n")}`);
   assert.ok(typedErrors.some((message) => message.includes("Type 'string' is not assignable to type 'number'")), `a typed subpath of an otherwise untyped package is checked: ${typedErrors.join("\n")}`);
-  assert.equal(typedErrors.length, 5, `the untyped package and the referenced globals raise nothing: ${typedErrors.join("\n")}`);
+  assert.ok(typedErrors.some((message) => message.includes("Property 'whatever' does not exist on type 'number'")), `an entry only \`exports\` names is checked: ${typedErrors.join("\n")}`);
+  assert.equal(typedErrors.length, 6, `the untyped package and the referenced globals raise nothing: ${typedErrors.join("\n")}`);
   console.log("  ok with the acquired declarations, typed packages are checked, JSX props are checked, and an untyped package stays any");
 
   assert.deepEqual(diagnostics(undefined), ["Cannot find name 'ambientFlag'.", "Cannot find name 'clientFlag'."], "without declarations every dependency and element is any, as before; only the globals a type package brings are missing");
@@ -135,4 +139,74 @@ function diagnostics(types: PackageTypes | undefined): string[] {
   const capped = await acquirePackageTypes(MANIFEST, readTree, { maxFiles: 3, maxLength: Number.MAX_SAFE_INTEGER });
   assert.equal(capped.files.size, 3, "acquisition stops at its file bound");
   console.log("  ok an empty node_modules yields nothing, and the bounds hold");
+}
+
+/** Packages whose declarations only `exports` leads to, in each shape `exports` takes. */
+const EXPORTS_MANIFEST = JSON.stringify({ dependencies: { "string-entry": "1.0.0", conditions: "1.0.0", "subpath-only": "1.0.0", wildcard: "1.0.0", "@scope/fallbacks": "1.0.0" } });
+const EXPORTS_TREE = new Map<string, string>([
+  ["package.json", EXPORTS_MANIFEST],
+  ["node_modules/string-entry/package.json", JSON.stringify({ name: "string-entry", exports: "./lib/main.js" })],
+  ["node_modules/string-entry/lib/main.d.ts", "export declare function hello(name: string): string;\n"],
+  [
+    "node_modules/conditions/package.json",
+    JSON.stringify({
+      name: "conditions",
+      types: "./cjs/index.d.ts",
+      exports: { ".": { require: { types: "./cjs/index.d.ts", default: "./cjs/index.js" }, import: { types: "./esm/index.d.mts", default: "./esm/index.mjs" } }, "./package.json": "./package.json" }
+    })
+  ],
+  ["node_modules/conditions/cjs/index.d.ts", 'export declare const flavor: "cjs";\n'],
+  ["node_modules/conditions/esm/index.d.mts", 'export declare const flavor: "esm";\n'],
+  ["node_modules/subpath-only/package.json", JSON.stringify({ name: "subpath-only", exports: { "./client": { types: "./types/client.d.ts", default: "./client.js" }, "./hidden": null } })],
+  ["node_modules/subpath-only/types/client.d.ts", "export declare function connect(port: number): void;\n"],
+  ["node_modules/wildcard/package.json", JSON.stringify({ name: "wildcard", exports: { ".": { types: "./index.d.ts" }, "./parts/*": { types: "./dist/parts/*.d.ts" } } })],
+  ["node_modules/wildcard/index.d.ts", 'export { part } from "wildcard/parts/alpha";\n'],
+  ["node_modules/wildcard/dist/parts/alpha.d.ts", "export declare const part: { readonly id: number };\n"],
+  ["node_modules/@scope/fallbacks/package.json", JSON.stringify({ name: "@scope/fallbacks", exports: { ".": [{ types: "./missing.d.ts" }, "./fallback.js"] } })],
+  ["node_modules/@scope/fallbacks/fallback.d.ts", "export declare const fallback: boolean;\n"]
+]);
+const EXPORTS_SOURCE = `import { hello } from "string-entry";
+import { flavor } from "conditions";
+import { connect } from "subpath-only/client";
+import hidden from "subpath-only/hidden";
+import { part } from "wildcard";
+import beta from "wildcard/parts/beta";
+import { fallback } from "@scope/fallbacks";
+hello(1);
+const cjs: "cjs" = flavor;
+connect("port");
+const id: string = part.id;
+const yes: string = fallback;
+export const rest = [hidden.anything, beta.anything, cjs, id, yes];
+`;
+const EXPORTS_ERRORS = [
+  "Argument of type 'number' is not assignable to parameter of type 'string'.",
+  "Type '\"esm\"' is not assignable to type '\"cjs\"'.",
+  "Argument of type 'string' is not assignable to parameter of type 'number'.",
+  "Type 'number' is not assignable to type 'string'.",
+  "Type 'boolean' is not assignable to type 'string'."
+];
+const readFrom = (tree: ReadonlyMap<string, string>): ReadFiles => async (paths) => paths.map((path) => tree.get(path) ?? null);
+const exportsDiagnostics = (types: PackageTypes | undefined): string[] => diagnostics(types, { manifest: EXPORTS_MANIFEST, source: EXPORTS_SOURCE });
+
+{
+  const types = await acquirePackageTypes(EXPORTS_MANIFEST, readFrom(EXPORTS_TREE));
+  assert.deepEqual([...types.typed].sort(), ["@scope/fallbacks", "conditions", "string-entry", "wildcard"], "an entry `exports` names is typed whatever shape names it; a package that exports only subpaths is not");
+  assert.equal(types.files.get("node_modules/conditions/package.json"), JSON.stringify({ name: "conditions", types: "./esm/index.d.mts" }), "the `import` condition wins over the `types` field node10 would read");
+  assert.equal(types.files.get("node_modules/subpath-only/client/package.json"), JSON.stringify({ types: "../types/client.d.ts" }), "a subpath node10 would miss is sent to its `exports` file");
+  assert.equal(types.files.get("node_modules/wildcard/parts/alpha/package.json"), JSON.stringify({ types: "../../dist/parts/alpha.d.ts" }), "a wildcard subpath a declaration imports is sent to the file its pattern names");
+  assert.ok(!types.files.has("node_modules/conditions/cjs/index.d.ts"), "the declarations `exports` passes over stay out");
+  assert.deepEqual(exportsDiagnostics(types).sort(), [...EXPORTS_ERRORS].sort(), "node10 resolution reaches every `exports` entry; a `null` and an unmatched wildcard subpath stay untyped without errors");
+  assert.deepEqual(exportsDiagnostics(undefined), [], "before an install every one of them is untyped and quiet");
+  console.log("  ok `exports` strings, conditions, nested conditions, subpaths, wildcards and fallback arrays reach the editor through node10 resolution");
+}
+
+{
+  const withoutWildcard = new Map([...EXPORTS_TREE].filter(([path]) => !path.startsWith("node_modules/wildcard/")));
+  const removed = await acquirePackageTypes(EXPORTS_MANIFEST, readFrom(withoutWildcard));
+  assert.ok(!removed.typed.has("wildcard") && ![...removed.files.keys()].some((path) => path.startsWith("node_modules/wildcard/")), "a package removed from node_modules takes its declarations and redirects with it");
+  assert.deepEqual(exportsDiagnostics(removed).sort(), EXPORTS_ERRORS.filter((message) => message !== "Type 'number' is not assignable to type 'string'.").sort(), "its imports are untyped again while the rest stay checked");
+  const gone = await acquirePackageTypes(EXPORTS_MANIFEST, readFrom(new Map([["package.json", EXPORTS_MANIFEST]])));
+  assert.deepEqual([gone.files.size, gone.typed.size], [0, 0], "with node_modules gone nothing is typed");
+  console.log("  ok declarations follow node_modules: a removed package, or all of node_modules, leaves the editor untyped again");
 }

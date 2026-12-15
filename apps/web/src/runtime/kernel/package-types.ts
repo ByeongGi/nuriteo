@@ -1,8 +1,11 @@
 /**
  * Declaration files for the editor, taken from the kernel's node_modules: the ones TypeScript
- * reaches when it resolves the project's dependencies the way Monaco's language service resolves
- * them (moduleResolution node10, types only). Paths are relative to the project root, so the editor
- * can place them where its own resolution looks: `node_modules/<package>/...`.
+ * reaches when it resolves the project's dependencies, through package.json `exports` (conditions
+ * `types`, `import`, `default`) where a package has them and node10 rules otherwise. Monaco's
+ * language service resolves with node10, which ignores `exports`, so an entry only `exports` names
+ * comes with a generated package.json whose `types` points at it, where node10 looks. Paths are
+ * relative to the project root, so the editor can place them where its own resolution looks:
+ * `node_modules/<package>/...`.
  */
 import { packageNamesFromManifest } from "#src/projects/_utils/project-typescript-options.ts";
 
@@ -40,8 +43,18 @@ const REFERENCE_TYPES = /^\s*\/\/\/\s*<reference\s+types\s*=\s*["']([^"']+)["']/
 /** A reference from one declaration file to a module or a type package. */
 type Reference = { readonly kind: "module" | "types"; readonly specifier: string };
 
-/** A resolved declaration file, with the package.json resolution read to find it, if any. */
-type Resolved = { readonly file: string; readonly manifest: string | null };
+/** A file the editor needs at `path` that node_modules does not hold there. */
+type Generated = { readonly path: string; readonly text: string };
+
+/**
+ * A resolved declaration file, with the package.json node10 reads on the way to it: the package's
+ * own, or one generated because only `exports` leads there.
+ */
+type Resolved =
+  | { readonly kind: "node10"; readonly file: string; readonly manifest: string | null }
+  | { readonly kind: "exports"; readonly file: string; readonly redirect: Generated };
+
+const EXPORT_CONDITIONS = new Set(["types", "import", "default"]);
 
 /** The importer the project's own imports resolve from. */
 const PROJECT_ROOT_FILE = "package.json";
@@ -113,6 +126,46 @@ function nodeModulesFrom(file: string): string[] {
     if (!directory.endsWith("node_modules")) directories.push(directory === "" ? "node_modules" : `${directory}/node_modules`);
     if (directory === "") return directories;
   }
+}
+
+/** `to` relative to directory `from`, both project-relative: `./dist/index.d.ts`, `../types/x.d.ts`. */
+function relative(from: string, to: string): string {
+  const base = from.split("/");
+  const target = to.split("/");
+  let shared = 0;
+  while (shared < base.length && shared < target.length - 1 && base[shared] === target[shared]) shared += 1;
+  const up = base.length - shared;
+  return `${up === 0 ? "./" : "../".repeat(up)}${target.slice(shared).join("/")}`;
+}
+
+/**
+ * The `exports` value for `subpath` ("" for the package itself) and what a `*` in its key matched.
+ * A pattern key with the longest prefix before its `*` wins, as in Node.
+ */
+function exportsEntry(exports: unknown, subpath: string): { readonly target: unknown; readonly star: string } | null {
+  if (exports === undefined) return null;
+  const isSubpathMap = typeof exports === "object" && exports !== null && !Array.isArray(exports) && Object.keys(exports).some((key) => key.startsWith("."));
+  const entries: [string, unknown][] = isSubpathMap ? Object.entries(exports) : [[".", exports]];
+  const wanted = subpath === "" ? "." : `./${subpath}`;
+  let best: { readonly prefix: number; readonly target: unknown; readonly star: string } | null = null;
+  for (const [key, target] of entries) {
+    if (key === wanted) return { target, star: "" };
+    const star = key.indexOf("*");
+    if (star === -1 || key.includes("*", star + 1)) continue;
+    const prefix = key.slice(0, star);
+    const suffix = key.slice(star + 1);
+    if (wanted.length < key.length || !wanted.startsWith(prefix) || !wanted.endsWith(suffix)) continue;
+    if (best === null || prefix.length > best.prefix) best = { prefix: prefix.length, target, star: wanted.slice(prefix.length, wanted.length - suffix.length) };
+  }
+  return best;
+}
+
+/** The package-relative paths an `exports` value offers under EXPORT_CONDITIONS, in the order to try them; none for `null`. */
+function exportTargets(target: unknown, star: string): string[] {
+  if (typeof target === "string") return target.startsWith("./") ? [target.replaceAll("*", star)] : [];
+  if (Array.isArray(target)) return target.flatMap((item: unknown) => exportTargets(item, star));
+  if (typeof target !== "object" || target === null) return [];
+  return Object.entries(target).flatMap(([condition, value]: [string, unknown]) => (EXPORT_CONDITIONS.has(condition) ? exportTargets(value, star) : []));
 }
 
 function stringField(manifest: unknown, key: string): string | undefined {
@@ -187,14 +240,35 @@ class Resolver {
     candidates.push(`${directory}/index.d.ts`);
     const file = await this.#first(candidates);
     if (file === null) return null;
-    return { file, manifest: manifest === undefined ? null : manifestPath };
+    return { kind: "node10", file, manifest: manifest === undefined ? null : manifestPath };
   }
 
   /** A file or folder path: the file itself first, then the folder. */
   async #asPath(base: string): Promise<Resolved | null> {
     const [file, directory] = await Promise.all([this.#first(this.#asFile(base)), this.#asDirectory(base)]);
-    if (file !== null) return { file, manifest: null };
+    if (file !== null) return { kind: "node10", file, manifest: null };
     return directory;
+  }
+
+  /**
+   * `subpath` of the package at `root`: where its `exports` lead, if they lead to declarations,
+   * else where node10 lands. When node10 alone would land elsewhere, a package.json at the path
+   * node10 tries as a folder sends it to the `exports` file.
+   */
+  async #inPackage(root: string, subpath: string): Promise<Resolved | null> {
+    const path = subpath === "" ? root : `${root}/${subpath}`;
+    const [manifest, node10] = await Promise.all([this.#read(`${root}/package.json`).then(parseManifest), this.#asPath(path)]);
+    const exports = typeof manifest === "object" && manifest !== null ? Reflect.get(manifest, "exports") : undefined;
+    const entry = exportsEntry(exports, subpath);
+    const candidates = (entry === null ? [] : exportTargets(entry.target, entry.star)).flatMap((target) => {
+      const base = join(root, target);
+      return base === null || !base.startsWith(`${root}/`) ? [] : this.#asFile(base);
+    });
+    const file = await this.#first(candidates);
+    if (file === null || file === node10?.file) return node10;
+    const types = relative(path, file);
+    const text = JSON.stringify(subpath === "" ? { name: stringField(manifest, "name"), version: stringField(manifest, "version"), types } : { types });
+    return { kind: "exports", file, redirect: { path: `${path}/package.json`, text } };
   }
 
   /** Resolves `specifier` imported from `importer`; the package.json resolution read comes along. */
@@ -213,7 +287,7 @@ class Resolver {
       // A type reference looks in @types first; a module import in the package itself first.
       order.push(...(reference.kind === "types" ? [types, own] : [own, types]));
     }
-    const results = await Promise.all(order.map((root) => this.#asPath(subpath === "" ? root : `${root}/${subpath}`)));
+    const results = await Promise.all(order.map((root) => this.#inPackage(root, subpath)));
     return results.find((result) => result !== null) ?? null;
   }
 }
@@ -250,9 +324,29 @@ export async function acquirePackageTypes(manifestText: string | undefined, read
     await Promise.all(declarationReferences(text).map((reference) => follow(path, reference)));
   };
 
+  /** A generated file replaces what node_modules holds at its path, which node10 would read instead. */
+  const put = ({ path, text }: Generated): void => {
+    const previous = files.get(path);
+    const grown = text.length - (previous?.length ?? 0);
+    if ((previous === undefined && files.size >= limits.maxFiles) || length + grown > limits.maxLength) return;
+    files.set(path, text);
+    length += grown;
+  };
+
   const include = async (resolved: Resolved | null): Promise<void> => {
     if (resolved === null) return;
-    if (resolved.manifest !== null) await keep(resolved.manifest);
+    switch (resolved.kind) {
+      case "node10":
+        if (resolved.manifest !== null) await keep(resolved.manifest);
+        break;
+      case "exports":
+        put(resolved.redirect);
+        break;
+      default: {
+        const _exhaustive: never = resolved;
+        return _exhaustive;
+      }
+    }
     await visit(resolved.file);
   };
 
@@ -261,7 +355,7 @@ export async function acquirePackageTypes(manifestText: string | undefined, read
   await Promise.all(
     packageNamesFromManifest(manifestText).map(async (name) => {
       const entry = await resolver.resolve(PROJECT_ROOT_FILE, { kind: "module", specifier: name });
-      // A package node10 cannot resolve may still offer typed subpaths, as Vite 8 does with `vite/client`.
+      // A package whose entry has no declarations may still offer typed subpaths, as `react` does through @types.
       if (entry !== null) typed.add(name);
       const manifests = await Promise.all([`node_modules/${name}/package.json`, `node_modules/@types/${typesName(name)}/package.json`].map(read));
       const subpaths = new Set(manifests.flatMap((text) => publicSubpaths(parseManifest(text))));
