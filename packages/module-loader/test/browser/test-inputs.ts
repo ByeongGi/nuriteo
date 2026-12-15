@@ -364,7 +364,7 @@ if (import.meta.main) {
   if (mode === "--update") {
     const fromLockAt = rest.indexOf("--from-lock");
     const fromLock = fromLockAt === -1 ? undefined : rest[fromLockAt + 1];
-    const only = rest.find((arg, index) => !arg.startsWith("--") && index !== fromLockAt + 1);
+    const only = rest.find((arg, index) => !arg.startsWith("--") && (fromLockAt === -1 || index !== fromLockAt + 1));
     if (fromLock !== undefined && only === undefined) throw new Error("--from-lock re-pins one fixture: name it");
     if (only !== undefined && !FIXTURES.some((fixture) => fixture.name === only)) throw new Error(`no pinned fixture ${only}; the fixtures are ${FIXTURES.map((fixture) => fixture.name).join(", ")}`);
     // `--update next-default-app` re-pins one fixture; `--update` alone re-pins them all.
