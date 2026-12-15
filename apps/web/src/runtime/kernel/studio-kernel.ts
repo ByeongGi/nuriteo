@@ -10,6 +10,8 @@ import type { PortEvent, TerminalSize, WaitStatus, WorkbenchFailure } from "@nur
 import type { RuntimeTerminalFileChange, RuntimeWorkspacePort } from "#src/runtime/runtime-adapter.ts";
 import { FramedWorkbench } from "#src/runtime/kernel/kernel-frame.ts";
 import type { FramedTerminal } from "#src/runtime/kernel/kernel-frame.ts";
+import { acquirePackageTypes } from "#src/runtime/kernel/package-types.ts";
+import type { PackageTypes } from "#src/runtime/kernel/package-types.ts";
 import { asText, decodeBaseline, digest, encodeBaseline, isSyncedPath, reconcile, SeenRevision } from "#src/runtime/kernel/workspace-sync.ts";
 
 export const KERNEL_WORKSPACE = "/workspace";
@@ -22,6 +24,8 @@ const KERNEL_SETTLE_MS = 120;
 const SIGINT = 2;
 /** The workspace keeps files up to 1 MiB (runtime-workspace.ts). */
 const MAX_SYNCED_BYTES = 1024 * 1024;
+/** A package manager writes its lockfile once it has finished changing node_modules. */
+const LOCKFILES = new Set(["package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock"]);
 
 export type StudioKernelFailure = WorkbenchFailure | { readonly kind: "unavailable" };
 
@@ -46,6 +50,8 @@ export type StudioKernelOptions = {
   readonly workspace: () => WorkspacePort | undefined;
   /** Files a terminal process changed, already applied to the workspace. */
   readonly onWorkspaceChanged: (changes: readonly RuntimeTerminalFileChange[]) => void;
+  /** The declarations node_modules holds for the project's dependencies; undefined while it holds none. */
+  readonly onPackageTypes?: (types: PackageTypes | undefined) => void;
 };
 
 /** One terminal tab's shell, kept running while the tab is hidden. */
@@ -127,6 +133,10 @@ export class StudioKernel {
   #pending = new Set<string>();
   #settle: ReturnType<typeof setTimeout> | undefined;
   #watchingPackages = false;
+  /** Whether an acquisition is running, and whether node_modules changed again since it began. */
+  #acquiring = false;
+  #acquireAgain = false;
+  #packageTypes: PackageTypes | undefined;
 
   constructor(options: StudioKernelOptions) {
     this.#options = options;
@@ -145,6 +155,11 @@ export class StudioKernel {
   }
 
   readonly getPorts = (): readonly number[] => this.#ports;
+
+  /** What the last acquisition from node_modules found, for measurements and test fixtures. */
+  get packageTypes(): PackageTypes | undefined {
+    return this.#packageTypes;
+  }
 
   /** Stops the server listening on `port` as Ctrl-C in its terminal would. */
   async stopPort(port: number): Promise<void> {
@@ -181,7 +196,10 @@ export class StudioKernel {
       await this.#watchPackages(workbench);
       const poll = setInterval(() => this.#workspaceMaybeChanged(), WORKSPACE_POLL_MS);
       this.#stops.push(() => clearInterval(poll));
-      if (generation === this.#generation) this.#set({ status: "ready", notices });
+      if (generation === this.#generation) {
+        this.#set({ status: "ready", notices });
+        this.#acquirePackageTypes();
+      }
     } catch (error) {
       if (generation !== this.#generation) return;
       this.#fail(asFailure(error));
@@ -251,6 +269,7 @@ export class StudioKernel {
     this.#kernelOnly = new Set();
     this.#revision.reset();
     this.#watchingPackages = false;
+    this.#packageTypes = undefined;
     this.#listening.clear();
     this.#setPorts();
   }
@@ -422,6 +441,7 @@ export class StudioKernel {
 
   #kernelChanged(path: string): void {
     if (path === "node_modules") void this.#watchPackages(this.#workbench);
+    if (LOCKFILES.has(path)) this.#acquirePackageTypes();
     this.#pending.add(path);
     clearTimeout(this.#settle);
     // A build writes many files in a burst; take them in one pass once it pauses.
@@ -462,6 +482,34 @@ export class StudioKernel {
     for (const path of paths) await visit(path);
     if (changes.length > 0) this.#options.onWorkspaceChanged(changes);
     if (notSynced.length > 0) this.#notify({ kind: "not-synced", paths: notSynced });
+  }
+
+  /** Reads the declarations node_modules holds; a change while it reads starts one more pass after it. */
+  #acquirePackageTypes(): void {
+    const workbench = this.#workbench;
+    const deliver = this.#options.onPackageTypes;
+    if (workbench === undefined || deliver === undefined) return;
+    if (this.#acquiring) {
+      this.#acquireAgain = true;
+      return;
+    }
+    const generation = this.#generation;
+    const read = (paths: readonly string[]) => workbench.readTexts(paths.map((path) => `${KERNEL_WORKSPACE}/${path}`));
+    this.#acquiring = true;
+    void (async () => {
+      const manifest = await workbench.readFile(`${KERNEL_WORKSPACE}/package.json`);
+      const types = await acquirePackageTypes(manifest === null ? undefined : (asText(manifest) ?? undefined), read);
+      if (generation !== this.#generation || this.#workbench !== workbench) return;
+      this.#packageTypes = types.files.size === 0 ? undefined : types;
+      deliver(this.#packageTypes);
+    })()
+      .catch(() => undefined)
+      .finally(() => {
+        this.#acquiring = false;
+        if (!this.#acquireAgain) return;
+        this.#acquireAgain = false;
+        this.#acquirePackageTypes();
+      });
   }
 
   /** Installs change node_modules' entries, which the module service's resolver caches; watched once it exists. */

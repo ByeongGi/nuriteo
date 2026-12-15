@@ -36,7 +36,9 @@ const KERNEL_STARTERS: Record<RuntimeStarterTemplate, StarterChanges> = {
           react: "18.3.1",
           "react-dom": "18.3.1",
           "lightningcss-wasm": "1.33.0",
-          "@vitejs/plugin-react": "6.3.1"
+          "@vitejs/plugin-react": "6.3.1",
+          "@types/react": "18.3.32",
+          "@types/react-dom": "18.3.7"
         }
       }
     }

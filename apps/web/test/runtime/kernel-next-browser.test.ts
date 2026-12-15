@@ -95,6 +95,12 @@ try {
   assert.doesNotMatch(installed, /npm error/u, installed);
   check(`npm install in the Studio terminal: ${/added \d+ packages[^\r\n]*/u.exec(installed)?.[0]}`);
 
+  const typed = await page.waitForFunction(() => {
+    const types = window.__kernelJourney.kernel?.packageTypes;
+    return types !== undefined && ["next", "react", "react-dom"].every((name) => types.typed.has(name)) && types.files.has("node_modules/next/link.d.ts") ? types.files.size : false;
+  }, undefined, { polling: 250, timeout: 60_000 });
+  check(`the install's lockfile brings the editor ${await typed.jsonValue()} declaration files, next/link's among them, with next, react and react-dom typed`);
+
   const starting = await type(page, "npm run dev");
   for (const started = Date.now(); !/Ready in/u.test(plain((await screen(page)).slice(starting))); await delay(250)) {
     if (Date.now() - started > 600_000) throw new Error(`next dev never printed Ready: ${plain((await screen(page)).slice(starting)).slice(-1500)}`);

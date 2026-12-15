@@ -1,6 +1,6 @@
 {
   "name": "vite-react-fixture",
-  "description": "tests/fixtures/vite-react as a user installs it on NURITEO: its dependencies, lightningcss-wasm, which the kernel loads for lightningcss, and @vitejs/plugin-react with the vite.config.ts that loads it, as the kernel starter ships them. The tree takes vite-react's other files.",
+  "description": "tests/fixtures/vite-react as a user installs it on NURITEO: its dependencies, lightningcss-wasm, which the kernel loads for lightningcss, @vitejs/plugin-react with the vite.config.ts that loads it, and @types/react and @types/react-dom, which give the Studio editor React's types, as the kernel starter ships them. The tree takes vite-react's other files.",
   "version": "1.0.0",
   "private": true,
   "type": "module",
@@ -15,7 +15,9 @@
     "react": "18.3.1",
     "react-dom": "18.3.1",
     "lightningcss-wasm": "1.33.0",
-    "@vitejs/plugin-react": "6.3.1"
+    "@vitejs/plugin-react": "6.3.1",
+    "@types/react": "18.3.32",
+    "@types/react-dom": "18.3.7"
   },
   "devDependencies": {}
 }

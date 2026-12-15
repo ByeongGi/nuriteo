@@ -228,6 +228,20 @@ export class FramedWorkbench {
     return this.call({ op: "read", path }, replies.bytesOrNull);
   }
 
+  /** Each file's UTF-8 text, or null when it is not a regular file or not text. */
+  async readTexts(paths: readonly string[]): Promise<(string | null)[]> {
+    const decoder = new TextDecoder("utf-8", { fatal: true });
+    const all = await Promise.all(paths.map((path) => this.readFile(path).catch(() => null)));
+    return all.map((bytes) => {
+      if (bytes === null) return null;
+      try {
+        return decoder.decode(bytes);
+      } catch {
+        return null;
+      }
+    });
+  }
+
   /** Writes the whole file, creating missing parent directories; `mode` applies to a new file. */
   writeFile(path: string, bytes: Uint8Array, mode?: number): Promise<void> {
     // Copied, never transferred: the bytes may be the workspace's own.

@@ -3,7 +3,9 @@ import * as monaco from "monaco-editor";
 import { editorLanguageForPath } from "@/projects/_utils/project-editor-language.ts";
 import { selectTypeScriptModelPaths } from "@/projects/_utils/project-typescript-models.ts";
 import { packageNamesFromManifest, projectTypeScriptOptionsFromWorkspace } from "@/projects/_utils/project-typescript-options.ts";
+import { workspaceDeclarations } from "@/projects/_utils/project-workspace-declarations.ts";
 import type { ProjectTypeScriptOptions } from "@/projects/_utils/project-typescript-options.ts";
+import type { PackageTypes } from "#src/runtime/kernel/package-types.ts";
 
 interface ProjectTextFile {
   readonly kind: "text" | "binary";
@@ -20,6 +22,8 @@ interface SyncProjectWorkspaceInput {
 const MANIFEST_PATH = "package.json";
 const WORKSPACE_DECLARATIONS_PATH = "__nuriteo__/workspace-modules.d.ts";
 const managedModelsByProject = new Map<string, Set<string>>();
+const manifestByProject = new Map<string, string | undefined>();
+const packageTypesByProject = new Map<string, PackageTypes>();
 let typescriptDefaultsConfigured = false;
 
 export function configureMonacoTypeScript(): void {
@@ -60,15 +64,8 @@ export function syncProjectMonacoWorkspace(input: SyncProjectWorkspaceInput): vo
     }
   }
 
-  const declarationUri = monacoModelUri(input.projectKey, WORKSPACE_DECLARATIONS_PATH);
-  const declarationValue = workspaceDeclarations(readManifest(input));
-  nextManagedUris.add(declarationUri.toString());
-  const declarationModel = monaco.editor.getModel(declarationUri);
-  if (declarationModel === null) {
-    monaco.editor.createModel(declarationValue, "typescript", declarationUri);
-  } else if (declarationModel.getValue() !== declarationValue) {
-    declarationModel.setValue(declarationValue);
-  }
+  manifestByProject.set(input.projectKey, readManifest(input));
+  nextManagedUris.add(syncWorkspaceDeclarations(input.projectKey).toString());
 
   for (const uri of managedUris) {
     if (nextManagedUris.has(uri)) continue;
@@ -82,7 +79,51 @@ export function disposeProjectMonacoWorkspace(projectKey: string): void {
   const managedUris = managedModelsByProject.get(projectKey);
   if (managedUris === undefined) return;
   managedModelsByProject.delete(projectKey);
+  manifestByProject.delete(projectKey);
   for (const uri of managedUris) monaco.editor.getModel(monaco.Uri.parse(uri))?.dispose();
+}
+
+/**
+ * Gives the language service the declarations the kernel's node_modules holds for the project, at
+ * the paths its node_modules resolution looks for them; the packages they type lose the untyped
+ * shorthand. Without them (no kernel, or nothing installed yet) every dependency stays untyped.
+ */
+export function setProjectPackageTypes(projectKey: string, types: PackageTypes | undefined): void {
+  const current = packageTypesByProject.get(projectKey);
+  if (current === types || (current !== undefined && types !== undefined && samePackageTypes(current, types))) return;
+  if (types === undefined) packageTypesByProject.delete(projectKey);
+  else packageTypesByProject.set(projectKey, types);
+  syncPackageTypeLibs();
+  if (manifestByProject.has(projectKey)) syncWorkspaceDeclarations(projectKey);
+}
+
+function samePackageTypes(left: PackageTypes, right: PackageTypes): boolean {
+  if (left.files.size !== right.files.size || left.typed.size !== right.typed.size) return false;
+  for (const name of left.typed) if (!right.typed.has(name)) return false;
+  for (const [path, text] of left.files) if (right.files.get(path) !== text) return false;
+  return true;
+}
+
+function syncPackageTypeLibs(): void {
+  // The root spelled as in the models' names, the rest unencoded (`@types`), as the language service
+  // spells the node_modules paths it derives from a model's name.
+  const libs = [...packageTypesByProject].flatMap(([projectKey, types]) => {
+    const root = monacoModelUri(projectKey, "").toString();
+    return [...types.files].map(([path, content]) => ({ content, filePath: `${root}${path}` }));
+  });
+  for (const defaults of [monaco.typescript.typescriptDefaults, monaco.typescript.javascriptDefaults]) defaults.setExtraLibs(libs);
+}
+
+function syncWorkspaceDeclarations(projectKey: string): monaco.Uri {
+  const declarationUri = monacoModelUri(projectKey, WORKSPACE_DECLARATIONS_PATH);
+  const declarationValue = workspaceDeclarations(manifestByProject.get(projectKey), packageTypesByProject.get(projectKey)?.typed ?? new Set());
+  const declarationModel = monaco.editor.getModel(declarationUri);
+  if (declarationModel === null) {
+    monaco.editor.createModel(declarationValue, "typescript", declarationUri);
+  } else if (declarationModel.getValue() !== declarationValue) {
+    declarationModel.setValue(declarationValue);
+  }
+  return declarationUri;
 }
 
 function selectWorkspaceFiles(input: SyncProjectWorkspaceInput): readonly ProjectTextFile[] {
@@ -197,21 +238,6 @@ function readManifest(input: SyncProjectWorkspaceInput): string | undefined {
   } catch {
     return undefined;
   }
-}
-
-function workspaceDeclarations(manifestText: string | undefined): string {
-  const moduleNames = packageNamesFromManifest(manifestText);
-  const declarations = [
-    "declare namespace JSX {",
-    "  interface IntrinsicElements { [elementName: string]: any; }",
-    "}",
-    ...["css", "less", "scss", "sass", "svg", "png", "jpg", "jpeg", "gif", "webp"].map((extension) => `declare module \"*.${extension}\";`)
-  ];
-  for (const moduleName of moduleNames) {
-    declarations.push(`declare module ${JSON.stringify(moduleName)};`);
-    declarations.push(`declare module ${JSON.stringify(`${moduleName}/*`)};`);
-  }
-  return `${declarations.join("\n")}\n`;
 }
 
 function monacoModelUri(projectKey: string, path: string): monaco.Uri {

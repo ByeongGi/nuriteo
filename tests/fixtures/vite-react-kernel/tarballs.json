@@ -262,6 +262,24 @@
       "installed": true
     },
     {
+      "name": "@types/prop-types",
+      "version": "15.7.15",
+      "integrity": "sha512-F6bEyamV9jKGAFBEmlQnesRPGOQqS2+Uwi0Em15xenOxHaf2hv6L8YCVn3rPdPJOiJfPiCnLIRyvwVaqMY3MIw==",
+      "installed": true
+    },
+    {
+      "name": "@types/react",
+      "version": "18.3.32",
+      "integrity": "sha512-hKTeN+STHjfr2eS1uLImPsGpmIQD5SD8DUTQ+14zSne5CTwRpYh25ggOKG/pFIs2r0JmNYrSv4ZqIL07ipSvOA==",
+      "installed": true
+    },
+    {
+      "name": "@types/react-dom",
+      "version": "18.3.7",
+      "integrity": "sha512-MEe3UeoENYVFXzoXEWsvcpg6ZvlrFNlOQ7EOsvhI3CfAXwzPfO8Qwuxd40nepsYKqyyVQnTdEfv68q91yLcKrQ==",
+      "installed": true
+    },
+    {
       "name": "@vitejs/devtools",
       "version": "0.4.12",
       "integrity": "sha512-hOorgEEvqtkeHDk7RhDOGnOQLGFTov18KKFl+KoI/6c3tbEkcmTMY6CoccCQSI0w9tJSKrNqpTSph+fjHTvYhg==",
@@ -277,6 +295,12 @@
       "name": "babel-plugin-react-compiler",
       "version": "1.0.0",
       "integrity": "sha512-Ixm8tFfoKKIPYdCCKYTsqv+Fd4IJ0DQqMyEimo+pxUOMUR9cVPlwTrFt9Avu+3cb6Zp3mAzl+t1MrG2fxxKsxw==",
+      "installed": true
+    },
+    {
+      "name": "csstype",
+      "version": "3.2.4",
+      "integrity": "sha512-PoKaoPzQapnEoqUSnHx1u6W6ku8CVEgKsnpmmzU3m1nwkidpPBQ8V/Zq2+bWNrsOKoKLwTGdbx6xF7BXP1zLVQ==",
       "installed": true
     },
     {

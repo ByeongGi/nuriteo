@@ -35,6 +35,7 @@ export function useStudioKernel(session: StudioShellSession): StudioKernel | und
   const enabled = session.virtualKernel !== undefined;
   const { hasWorkspace } = session;
   const projectKey = session.project.id;
+  const editorKey = `${session.workspaceScope}:${projectKey}`;
   useEffect(() => {
     if (!enabled || !hasWorkspace) return;
     let created: StudioKernel | undefined;
@@ -52,6 +53,11 @@ export function useStudioKernel(session: StudioShellSession): StudioKernel | und
           if (adapter === undefined) return;
           hotUpdateChangedFiles(current, changes);
           applyRuntimeFileChanges(current, adapter, changes);
+        },
+        onPackageTypes: (types) => {
+          void import("@/projects/_utils/project-monaco-workspace.ts").then(({ setProjectPackageTypes }) => {
+            if (!cancelled) setProjectPackageTypes(editorKey, types);
+          });
         }
       });
       latest.current.kernelRef.current = created;
@@ -62,11 +68,12 @@ export function useStudioKernel(session: StudioShellSession): StudioKernel | und
     return () => {
       cancelled = true;
       if (created === undefined) return;
+      void import("@/projects/_utils/project-monaco-workspace.ts").then(({ setProjectPackageTypes }) => setProjectPackageTypes(editorKey, undefined));
       if (latest.current.kernelRef.current === created) latest.current.kernelRef.current = undefined;
       setKernel(undefined);
       void created.dispose();
     };
-  }, [enabled, hasWorkspace, projectKey]);
+  }, [editorKey, enabled, hasWorkspace, projectKey]);
   return kernel;
 }
 
