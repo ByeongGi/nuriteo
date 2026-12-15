@@ -125,6 +125,8 @@ jobs:
           targets: wasm32-unknown-unknown
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright install --with-deps chromium
+      - name: Export CHROME_PATH
+        run: node -e 'import("@playwright/test").then(({ chromium }) => console.log(`CHROME_PATH=${chromium.executablePath()}`))' >> "$GITHUB_ENV"
       - run: pnpm build:wasm
       - run: pnpm test:non-js-tooling
       - run: pnpm test:workflow-soak
