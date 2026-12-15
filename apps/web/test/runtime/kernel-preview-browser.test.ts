@@ -1,9 +1,11 @@
 /**
  * The Studio's preview pane on the virtual kernel, driven as a person drives it, in a Chrome
  * profile on disk: run the React fixture's Vite dev server in the terminal, see the app in the
- * pane, edit a component in the editor and see HMR update it without a reload, break and fix it
+ * pane, edit a module in the editor and see HMR update it without a reload, click a React component's
+ * state up and edit the component to see Fast Refresh keep that state, break and fix it
  * (Vite's overlay comes and goes), stop and restart the server, reload the Studio and find the
- * files and the preview back. The preview's kernel port reaches its own guest port and no other.
+ * files and the preview back, then build the app with `npm run build`. The preview's kernel port
+ * reaches its own guest port and no other.
  *
  * The fixture is tests/fixtures/vite-react-kernel (vite-react's sources), installed on the host
  * from its pinned tarballs by `pnpm fetch:test-inputs` and copied into the kernel; without it the
@@ -13,7 +15,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
-import { buildFixture, followTerminal, kernelScreen, openInStudio, openTerminal, paneFrame, profileContext, SCRATCH, screen, seed, STANDINS, STANDINS_PATH, startServer, studioReady, waitForPrompt, workspaceText } from "./kernel-terminal-harness.ts";
+import { buildFixture, followTerminal, kernelScreen, openInStudio, openTerminal, paneFrame, profileContext, SCRATCH, screen, seed, STANDINS, STANDINS_PATH, startServer, studioReady, type, until, waitForPrompt, workspaceText } from "./kernel-terminal-harness.ts";
 import { appText, entry, entrySource, label, messagePath, PORT, PROJECT, REACT, startDevServer, writeSources } from "./kernel-preview-harness.ts";
 
 let checks = 0;
@@ -22,6 +24,7 @@ const check = (name: string): void => {
   console.log(`  ok ${name}`);
 };
 const delay = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+const COUNTER = "src/counter.jsx";
 
 const fixtureRoot = await buildFixture();
 const server = await startServer(fixtureRoot);
@@ -142,6 +145,34 @@ try {
   await frame.waitForFunction(() => document.querySelector("vite-error-overlay") === null && /^beta:\d+$/u.test(document.querySelector("#app")?.textContent ?? ""), undefined, { polling: 100, timeout: 60_000 });
   check(`a syntax error typed into ${entry} shows Vite's overlay in the pane, and fixing it renders the app again`);
 
+  await page.locator('input[aria-label="미리보기 주소"]').fill("/counter.html");
+  await page.locator('input[aria-label="미리보기 주소"]').press("Enter");
+  await frame.waitForSelector("#counter", { timeout: 60_000 }).catch(async (error: unknown) => {
+    throw new Error(`the pane never showed /counter.html's counter: ${frame.url()} ${await frame.evaluate(() => document.documentElement.outerHTML.slice(0, 1500)).catch(String)}\n${(await screen(page)).slice(-800)}`, { cause: error });
+  });
+  for (let click = 0; click < 3; click += 1) await frame.click("#counter");
+  await frame.waitForFunction(() => document.querySelector("#counter")?.textContent === "count:3", undefined, { timeout: 10_000 });
+  await frame.evaluate(() => Reflect.set(globalThis, "__noReload", true));
+  const counterSource = fs.readFileSync(path.join(REACT, COUNTER), "utf8");
+  const counterLine = counterSource.split("\n").findIndex((line) => line.trim() === "count:{count}");
+  assert.ok(counterLine >= 0, `${COUNTER} renders count:{count}`);
+  const refreshed = frame.waitForFunction(() => document.querySelector("#counter")?.textContent === "clicks:3", undefined, { polling: 100, timeout: 60_000 });
+  refreshed.catch(() => undefined);
+  await openInStudio(page, COUNTER);
+  await page.keyboard.press("ControlOrMeta+Home");
+  for (let line = 0; line < counterLine; line += 1) await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Home");
+  for (let key = 0; key < "count".length; key += 1) await page.keyboard.press("Delete");
+  await page.keyboard.type("clicks");
+  await workspaceText(page, COUNTER, (text) => text === counterSource.replace("count:{count}", "clicks:{count}"));
+  await refreshed.catch(async (error: unknown) => {
+    throw new Error(`Fast Refresh never showed clicks:3: ${await frame.textContent("#counter").catch(String)}\n${(await screen(page)).slice(-600)}`, { cause: error });
+  });
+  assert.equal(await frame.evaluate(() => Reflect.get(globalThis, "__noReload")), true, "Fast Refresh, not a reload");
+  await page.getByRole("button", { name: "미리보기 뒤로" }).click();
+  await frame.waitForFunction(() => location.pathname === "/", undefined, { timeout: 30_000 });
+  check(`clicking the counter on /counter.html to 3, then editing ${COUNTER} in the Studio editor, Fast Refreshes it to "clicks:3": state kept, no reload`);
+
 
   let mark = (await screen(page)).length;
   await page.locator('[data-terminal-backend="kernel"] .xterm-helper-textarea').focus();
@@ -176,6 +207,10 @@ try {
   await page.getByText("개발 서버가 중지되었습니다", { exact: true }).waitFor({ timeout: 15_000 });
   await page.getByText("열린 개발 서버 포트가 없습니다.", { exact: true }).waitFor({ timeout: 10_000 });
   check("the ports list shows the kernel's listening port, and its stop button stops the server and clears the pane");
+
+  await page.getByRole("toolbar", { name: "하단 패널" }).getByRole("button").first().click();
+  const built = await until(page, await type(page, "npm run build"), /dist\/index\.html[\s\S]*built in [^\r\n]*/u, 120_000);
+  check(`npm run build in the terminal builds the app into dist: ${/built in [^\r\n]*/u.exec(built)?.[0]}`);
 
   assert.deepEqual(pageErrors, []);
 } finally {

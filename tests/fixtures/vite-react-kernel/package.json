@@ -1,6 +1,6 @@
 {
   "name": "vite-react-fixture",
-  "description": "tests/fixtures/vite-react as a user installs it on NURITEO: its dependencies, lightningcss-wasm, which the kernel loads for lightningcss, @vitejs/plugin-react with the vite.config.ts that loads it, and @types/react and @types/react-dom, which give the Studio editor React's types, as the kernel starter ships them. The tree takes vite-react's other files.",
+  "description": "tests/fixtures/vite-react as a user installs it on NURITEO: its dependencies, lightningcss-wasm, which the kernel loads for lightningcss, @vitejs/plugin-react with the vite.config.ts that loads it, and @types/react and @types/react-dom, which give the Studio editor React's types, as the kernel starter ships them. The tree takes vite-react's other files, and adds counter.html, whose Counter component (src/counter.jsx) is a React Fast Refresh boundary that vite-react's main.jsx has none of.",
   "version": "1.0.0",
   "private": true,
   "type": "module",
