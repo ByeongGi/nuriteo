@@ -145,11 +145,14 @@ try {
   await frame.waitForFunction(() => document.querySelector("vite-error-overlay") === null && /^beta:\d+$/u.test(document.querySelector("#app")?.textContent ?? ""), undefined, { polling: 100, timeout: 60_000 });
   check(`a syntax error typed into ${entry} shows Vite's overlay in the pane, and fixing it renders the app again`);
 
-  await page.locator('input[aria-label="미리보기 주소"]').fill("/counter.html");
-  await page.locator('input[aria-label="미리보기 주소"]').press("Enter");
-  await frame.waitForSelector("#counter", { timeout: 60_000 }).catch(async (error: unknown) => {
-    throw new Error(`the pane never showed /counter.html's counter: ${frame.url()} ${await frame.evaluate(() => document.documentElement.outerHTML.slice(0, 1500)).catch(String)}\n${(await screen(page)).slice(-800)}`, { cause: error });
-  });
+  // The undo keystrokes above can leave one more Vite reload on its way; a reload that lands after the
+  // address is submitted reloads the old page and drops the navigation, so the address is submitted again.
+  for (const started = Date.now(); ; ) {
+    await page.locator('input[aria-label="미리보기 주소"]').fill("/counter.html");
+    await page.locator('input[aria-label="미리보기 주소"]').press("Enter");
+    if (await frame.waitForSelector("#counter", { timeout: 5_000 }).then(() => true, () => false)) break;
+    if (Date.now() - started > 60_000) throw new Error(`the pane never showed /counter.html's counter: ${frame.url()} ${await frame.evaluate(() => document.documentElement.outerHTML.slice(0, 1500)).catch(String)}\n${(await screen(page)).slice(-800)}`);
+  }
   for (let click = 0; click < 3; click += 1) await frame.click("#counter");
   await frame.waitForFunction(() => document.querySelector("#counter")?.textContent === "count:3", undefined, { timeout: 10_000 });
   await frame.evaluate(() => Reflect.set(globalThis, "__noReload", true));
