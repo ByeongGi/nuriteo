@@ -54,7 +54,7 @@ export function readLockedDependencyVersions(workflow: ProductWorkflow): Map<str
       for (const [path, entry] of Object.entries(parsed.packages ?? {})) {
         const marker = "node_modules/";
         const index = path.lastIndexOf(marker);
-        if (index < 0 || !entry.version) continue;
+        if (index < 0 || !entry.version || !/^\d/u.test(entry.version)) continue;
         const name = path.slice(index + marker.length);
         if (!name || name.includes("/node_modules/")) continue;
         versions.set(name, entry.version);

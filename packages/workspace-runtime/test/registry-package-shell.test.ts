@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 
+import { getProjectTemplate } from "../../browser-host/src/onboarding/templates.ts";
 import { integritySha512 } from "../../node-runtime/src/network/crypto.ts";
 import { createPreviewWorkflowController } from "../src/controller.ts";
 
@@ -173,6 +174,22 @@ assert.equal(
 const devServed = dateWorkflow.preview("/src/App.tsx");
 assert.match(String(devServed.body), /from "\.\.\/node_modules\/date-fns\/index\.js"/u);
 dateController.dispose();
+
+const npmController = createPreviewWorkflowController({ packageFetch: dateFetch });
+const npmFiles = getProjectTemplate("minimal-npm").files.map((file) => ({ path: file.path, content: file.data }));
+const npmManifest = npmFiles.find((file) => file.path === "package.json")!;
+npmManifest.content = JSON.stringify({
+  ...JSON.parse(npmManifest.content),
+  dependencies: { vite: "^6.2.0", "date-fns": "4.4.0" }
+});
+npmController.importProjectFiles(npmFiles, "npm project");
+const npmInstall = await npmController.runShellCommand("npm install", "npm-lockfile-terminal");
+assert.equal(npmInstall.exitCode, 0, npmInstall.stderr);
+assert.equal(
+  JSON.parse(npmController.getSnapshot().workflow!.workspace.readText("/workspace/app/node_modules/date-fns/package.json")).version,
+  "4.4.0"
+);
+npmController.dispose();
 
 console.log("workspace registry package shell journey ok");
 
