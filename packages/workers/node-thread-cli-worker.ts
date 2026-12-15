@@ -1,6 +1,7 @@
 import { Worker } from "node:worker_threads";
 
 export class NodeThreadCliEvaluationWorker {
+  readonly workspaceSnapshotEncoding = "bytes";
   #listeners = {
     error: new Set(),
     message: new Set()
@@ -9,6 +10,7 @@ export class NodeThreadCliEvaluationWorker {
     import { parentPort } from "node:worker_threads";
     import { Worker as NestedWorker } from "node:worker_threads";
     import { createCliEvaluationHttpBridge, evaluateCliModuleWorkerMessage } from ${JSON.stringify(new URL("../node-runtime/src/package-managers/cli-evaluator.ts", import.meta.url).href)};
+    import { workspaceSnapshotTransferList } from ${JSON.stringify(new URL("../node-runtime/src/package-managers/workspace.ts", import.meta.url).href)};
     const httpBridges = new Map();
     const webSockets = new Map();
     const nestedWorkers = new Set();
@@ -109,7 +111,7 @@ export class NodeThreadCliEvaluationWorker {
           nestedWorkerFactory: createNestedWorker
         });
         if (bridge && response.result?.bridgedServerPorts?.length) httpBridges.set(message.id, bridge);
-        parentPort.postMessage(response);
+        parentPort.postMessage(response, response.result ? workspaceSnapshotTransferList(response.result.workspaceSnapshot) : []);
       } catch (error) {
         parentPort.postMessage({
           error: error instanceof Error ? error.stack || error.message : String(error),
@@ -137,8 +139,8 @@ export class NodeThreadCliEvaluationWorker {
     this.#listeners[type]?.delete(listener);
   }
 
-  postMessage(message) {
-    this.#worker.postMessage(message);
+  postMessage(message, transfer = []) {
+    this.#worker.postMessage(message, transfer);
   }
 
   terminate() {

@@ -9,7 +9,7 @@ import { createWorkspaceModuleRuntime, type WorkspaceModuleReader } from "../mod
 import type { ModuleRuntime } from "../modules/runtime.ts";
 import type { RuntimeFsBinding, RuntimeNamespace, RuntimeValue } from "../types.ts";
 import { createWorkspaceFsFacade } from "./cli-fs.ts";
-import { MemoryPackageManagerWorkspace, type PackageManagerWorkspaceSnapshot, type PackageManagerWorkspaceWriter } from "./workspace.ts";
+import { MemoryPackageManagerWorkspace, type PackageManagerWorkspaceByteSnapshot, type PackageManagerWorkspaceWriter } from "./workspace.ts";
 import { createCliModuleBuiltin, createCliPathBuiltin } from "./cli-evaluator-run.ts";
 import type { AsyncCliModuleEvaluatorOptions, CliModuleEvaluatorOptions, CliNestedWorkerFactory, CliNestedWorkerPort, CliNestedWorkerRequest } from "./cli-evaluator.ts";
 
@@ -47,8 +47,8 @@ export function createCliWorkerThreadsBuiltin(options: {
         queueMicrotask(() => this.#fail(new Error("eval workers are not supported by CLI module evaluator")));
         return;
       }
-      const snapshotReader = options.reader as WorkspaceModuleReader & { snapshot?: () => PackageManagerWorkspaceSnapshot };
-      if (!snapshotReader.snapshot) {
+      const snapshotReader = options.reader as WorkspaceModuleReader & { byteSnapshot?: () => PackageManagerWorkspaceByteSnapshot };
+      if (!snapshotReader.byteSnapshot) {
         queueMicrotask(() => this.#fail(new Error("Nested CLI worker requires a snapshot-backed workspace")));
         return;
       }
@@ -59,7 +59,7 @@ export function createCliWorkerThreadsBuiltin(options: {
           cwd: options.parentProcess.cwd(),
           env: { ...options.parentProcess.env },
           root: options.root,
-          workspaceSnapshot: snapshotReader.snapshot()
+          workspaceSnapshot: snapshotReader.byteSnapshot()
         });
         this.#port.onMessage((value) => {
           if (this.#terminated) return;

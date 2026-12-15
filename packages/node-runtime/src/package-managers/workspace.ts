@@ -30,10 +30,27 @@ export interface PackageManagerWorkspaceMount {
 }
 
 export interface PackageManagerWorkspaceSnapshot {
+  encoding?: never;
   directories: string[];
   files: PackageManagerWorkspaceMount[];
   links: PackageManagerWorkspaceLinkSnapshot[];
 }
+
+// Crosses to Node worker threads: file bytes live outside the receiving V8 heap,
+// where base64 strings would cost 4/3 of the workspace against the worker's heap limit.
+export interface PackageManagerWorkspaceByteSnapshot {
+  encoding: "bytes";
+  directories: string[];
+  files: PackageManagerWorkspaceFileBytes[];
+  links: PackageManagerWorkspaceLinkSnapshot[];
+}
+
+export interface PackageManagerWorkspaceFileBytes {
+  path: string;
+  data: Uint8Array<ArrayBuffer>;
+}
+
+export type AnyPackageManagerWorkspaceSnapshot = PackageManagerWorkspaceSnapshot | PackageManagerWorkspaceByteSnapshot;
 
 export interface PackageManagerWorkspaceLinkSnapshot {
   path: string;
@@ -226,14 +243,18 @@ export class MemoryPackageManagerWorkspace implements PackageManagerWorkspace {
   }
 
   snapshot(): PackageManagerWorkspaceSnapshot {
+    return this.#snapshotOf((path, data) => ({ path, data: encodeBase64(data), encoding: "base64" }));
+  }
+
+  byteSnapshot(): PackageManagerWorkspaceByteSnapshot {
+    return { encoding: "bytes", ...this.#snapshotOf((path, data) => ({ path, data: new Uint8Array(data) })) };
+  }
+
+  #snapshotOf<File extends { path: string }>(file: (path: string, data: Uint8Array) => File): { directories: string[]; files: File[]; links: PackageManagerWorkspaceLinkSnapshot[] } {
     return {
       directories: [...this.directories].sort(),
       files: [...this.files.entries()]
-        .map(([path, data]) => ({
-          path,
-          data: encodeBase64(data),
-          encoding: "base64" as const
-        }))
+        .map(([path, data]) => file(path, data))
         .sort((left, right) => left.path.localeCompare(right.path)),
       links: [...this.links.entries()]
         .map(([path, target]) => ({ path, target }))
@@ -245,8 +266,9 @@ export class MemoryPackageManagerWorkspace implements PackageManagerWorkspace {
     return this.#usedBytes;
   }
 
-  static fromSnapshot(snapshot: PackageManagerWorkspaceSnapshot, memoryLimitBytes = DEFAULT_WORKSPACE_MEMORY_LIMIT_BYTES): MemoryPackageManagerWorkspace {
-    const workspace = new MemoryPackageManagerWorkspace(snapshot.files, memoryLimitBytes);
+  static fromSnapshot(snapshot: AnyPackageManagerWorkspaceSnapshot, memoryLimitBytes = DEFAULT_WORKSPACE_MEMORY_LIMIT_BYTES): MemoryPackageManagerWorkspace {
+    const workspace = new MemoryPackageManagerWorkspace(snapshot.encoding === "bytes" ? [] : snapshot.files, memoryLimitBytes);
+    if (snapshot.encoding === "bytes") for (const file of snapshot.files) workspace.writeBytes(file.path, file.data);
     workspace.directories.clear();
     for (const directory of snapshot.directories) workspace.directories.add(normalizePath(directory));
     workspace.directories.add("/");
@@ -301,6 +323,20 @@ export class MemoryPackageManagerWorkspace implements PackageManagerWorkspace {
     }
     throw createWorkspaceError("ELOOP", `Too many symbolic links: ${path}`);
   }
+}
+
+export function toBase64WorkspaceSnapshot(snapshot: AnyPackageManagerWorkspaceSnapshot): PackageManagerWorkspaceSnapshot {
+  if (snapshot.encoding !== "bytes") return snapshot;
+  return {
+    directories: snapshot.directories,
+    files: snapshot.files.map((file) => ({ path: file.path, data: encodeBase64(file.data), encoding: "base64" })),
+    links: snapshot.links
+  };
+}
+
+export function workspaceSnapshotTransferList(snapshot: AnyPackageManagerWorkspaceSnapshot): ArrayBuffer[] {
+  if (snapshot.encoding !== "bytes") return [];
+  return snapshot.files.map((file) => file.data.buffer);
 }
 
 function ensureDirectory(directories: Set<string>, path: string, onCreate?: (path: string) => void): void {

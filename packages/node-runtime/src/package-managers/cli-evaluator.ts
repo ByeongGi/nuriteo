@@ -9,7 +9,7 @@ import { createLoopbackNetwork, type LoopbackNetwork, type RuntimeHttpRequest, t
 import type { CjsContext, CliEntry, CliRunResult, EsmContext, RuntimeEnv, RuntimeFsBinding, RuntimeValue } from "../types.ts";
 import { inspectCliEntryReadiness } from "./cli-entry-readiness.ts";
 import { createWorkspaceFsFacade, getCliFsWatchSummary } from "./cli-fs.ts";
-import { MemoryPackageManagerWorkspace, type PackageManagerWorkspaceSnapshot, type PackageManagerWorkspaceWriter } from "./workspace.ts";
+import { MemoryPackageManagerWorkspace, toBase64WorkspaceSnapshot, workspaceSnapshotTransferList, type AnyPackageManagerWorkspaceSnapshot, type PackageManagerWorkspaceSnapshot, type PackageManagerWorkspaceWriter } from "./workspace.ts";
 import { appendCliOutput, captureHostAsyncErrors, createCliConsole, createCliDynamicImport, createCliTimerScope, createCliWorkerThreadsBuiltin, errorMessage, parseProcessExit, settleCliEvaluation, waitForCliEvaluationExit, waitForCliEvaluationReady } from "./cli-evaluator-process.ts";
 import { createCliChildProcessBuiltin, createCliModuleBuiltin, createCliPathBuiltin, createCliWorkspaceFetch, createGeneratedCjsModuleBridge, parseWebpackMagicComment } from "./cli-evaluator-run.ts";
 export { createCliNestedWorkerRuntime } from "./cli-evaluator-process.ts";
@@ -36,7 +36,7 @@ export interface CliNestedWorkerRequest {
   cwd: string;
   env: Record<string, string>;
   root: string;
-  workspaceSnapshot: PackageManagerWorkspaceSnapshot;
+  workspaceSnapshot: AnyPackageManagerWorkspaceSnapshot;
 }
 
 
@@ -105,8 +105,11 @@ export type CliEvaluationWorkerFactory = () => CliEvaluationWorkerPort;
 export interface CliEvaluationWorkerPort {
   addEventListener(type: "message" | "error", listener: (event: MessageEvent | ErrorEvent) => void): void;
   removeEventListener(type: "message" | "error", listener: (event: MessageEvent | ErrorEvent) => void): void;
-  postMessage(message: unknown): void;
+  postMessage(message: unknown, transfer?: Transferable[]): void;
   terminate(): void;
+  // Workers that run evaluateCliModuleWorkerMessage directly take byte snapshots;
+  // the browser process worker hands the base64 form to pinned vendor code, so it stays the default.
+  readonly workspaceSnapshotEncoding?: "base64" | "bytes";
 }
 
 
@@ -137,16 +140,21 @@ export interface CliEvaluationWorkerEvaluateMessage {
   traceFs?: boolean;
   type: "cli:evaluate";
   waitForExit?: boolean;
-  workspaceSnapshot: PackageManagerWorkspaceSnapshot;
+  workspaceSnapshot: AnyPackageManagerWorkspaceSnapshot;
 }
 
 
 export interface CliEvaluationWorkerResultMessage {
   error?: string;
   id: number;
-  result?: IsolatedCliRunResult;
+  result?: CliEvaluationWorkerResult;
   type: "cli:result";
 }
+
+
+export type CliEvaluationWorkerResult = Omit<IsolatedCliRunResult, "workspaceSnapshot"> & {
+  workspaceSnapshot: AnyPackageManagerWorkspaceSnapshot;
+};
 
 
 export interface CliEvaluationWorkerHttpRequestMessage {
@@ -425,10 +433,11 @@ export function createWorkerBackedAsyncCliModuleEvaluator(
           reject(new Error("CLI evaluation worker returned no result"));
           return;
         }
-        const bridgedPorts = options.loopbackNetwork ? data.result.bridgedServerPorts || [] : [];
+        const result: IsolatedCliRunResult = { ...data.result, workspaceSnapshot: toBase64WorkspaceSnapshot(data.result.workspaceSnapshot) };
+        const bridgedPorts = options.loopbackNetwork ? result.bridgedServerPorts || [] : [];
         if (bridgedPorts.length === 0) {
           cleanup();
-          resolve(data.result);
+          resolve(result);
           return;
         }
         if (timeout) clearTimeout(timeout);
@@ -487,7 +496,7 @@ export function createWorkerBackedAsyncCliModuleEvaluator(
           }));
         }
         resolve({
-          ...data.result,
+          ...result,
           closeBridgedServers,
           writeBridgedFile
         });
@@ -505,6 +514,7 @@ export function createWorkerBackedAsyncCliModuleEvaluator(
           reject(error);
         }, options.workerTimeoutMs);
       }
+      const workspaceSnapshot = worker.workspaceSnapshotEncoding === "bytes" ? options.workspace.byteSnapshot() : options.workspace.snapshot();
       worker.postMessage({
         id,
         request,
@@ -519,8 +529,8 @@ export function createWorkerBackedAsyncCliModuleEvaluator(
         ...(options.precompiledCjsFactoryRegistry ? { requiredPrecompiledCjsFactoryPaths: options.precompiledCjsFactoryRegistry.paths() } : {}),
         ...(options.waitForExit ? { waitForExit: true } : {}),
         type: "cli:evaluate",
-        workspaceSnapshot: options.workspace.snapshot()
-      } satisfies CliEvaluationWorkerEvaluateMessage);
+        workspaceSnapshot
+      } satisfies CliEvaluationWorkerEvaluateMessage, workspaceSnapshotTransferList(workspaceSnapshot));
     });
   };
 }
@@ -581,7 +591,7 @@ export async function evaluateCliModuleWorkerMessage(
         ...(options.httpBridge ? { bridgedServerPorts: options.httpBridge.ports() } : {}),
         ...(message.captureGlobalCalls ? { capturedGlobalCalls } : {}),
         ...(message.traceFs ? { fsTrace } : {}),
-        workspaceSnapshot: workspace.snapshot()
+        workspaceSnapshot: message.workspaceSnapshot.encoding === "bytes" ? workspace.byteSnapshot() : workspace.snapshot()
       },
       type: "cli:result"
     };
