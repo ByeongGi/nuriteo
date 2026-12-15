@@ -36,3 +36,6 @@ The cache is `tests/fixtures/.inputs/tarballs/`, shared by every pinned fixture,
 `NURITEO_TEST_INPUTS` when it is set.
 `tarballs.json` lists every package npm asks the registry about when it installs on the guest
 (Linux, wasm32). Platform packages npm skips there are listed without a tarball.
+It also pins `ms@2.1.3`, which is not in `package.json`: `apps/web/test/runtime/kernel-next-browser.test.ts`
+adds it in the Studio editor before installing. `--update next-app` resolves from `package.json` and drops
+that pin, so add it back after a re-pin.

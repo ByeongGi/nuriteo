@@ -1,5 +1,6 @@
 /**
- * A Next.js 16 app in the Studio on the virtual kernel, as a person meets it: the preview pane's run
+ * A Next.js 16 app in the Studio on the virtual kernel, as a person meets it: a dependency (ms) added to
+ * package.json in the Studio editor, the preview pane's run
  * button, which runs `npm install` and `npm run dev` (a plain `next dev`, which runs on webpack) in the terminal, the app in the
  * preview pane, then an edit to a client component in the Studio editor that Fast Refresh applies
  * with the component's state kept. A Playwright route stands in for registry.npmjs.org, serving the pinned tarballs from the
@@ -90,15 +91,41 @@ try {
   }, fixtureFiles());
   await workspaceText(page, COUNTER, (text) => text.includes('const label = "count";'));
 
+  const manifestSource = fs.readFileSync(path.join(NEXT_FIXTURE, "package.json"), "utf8");
+  const manifest = JSON.parse(manifestSource) as { dependencies: Record<string, string> };
+  const withMs = JSON.stringify({ ...manifest, dependencies: { ...manifest.dependencies, ms: "2.1.3" } });
+  const lastDependency = manifestSource.split("\n").findIndex((line) => line.trim() === '"react-dom": "19.3.1"');
+  assert.ok(lastDependency >= 0, 'package.json ends its dependencies with "react-dom": "19.3.1"');
+  await openInStudio(page, "package.json");
+  await page.keyboard.press("ControlOrMeta+Home");
+  for (let line = 0; line < lastDependency; line += 1) await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("End");
+  await page.keyboard.type(',\n"ms": "2.1.3"');
+  const edited = await workspaceText(page, "package.json", (text) => {
+    try {
+      return JSON.stringify(JSON.parse(text)) === withMs;
+    } catch {
+      return false;
+    }
+  });
+  await page.waitForFunction(async (expected) => new TextDecoder().decode((await window.__kernelJourney.kernel?.workbench?.readFile("/workspace/package.json")) ?? new Uint8Array()) === expected, edited, { polling: 100, timeout: 30_000 });
+
   const starting = (await screen(page)).length;
   await page.getByRole("button", { name: "미리보기 실행" }).click();
   const output = async () => plain((await screen(page)).slice(starting));
-  for (const started = Date.now(); !/added \d+ packages/u.test(await output()); await delay(250)) {
+  for (const started = Date.now(); !/added \d+ packages|npm error/u.test(await output()); await delay(250)) {
     if (Date.now() - started > 900_000) throw new Error(`the run button's npm install never finished: ${(await output()).slice(-1500)}`);
   }
   const installed = await output();
   assert.doesNotMatch(installed, /npm error/u, installed);
   check(`the preview pane's run button, in a project without node_modules, installs in the Studio terminal: ${/added \d+ packages[^\r\n]*/u.exec(installed)?.[0]}`);
+
+  const kernelText = (file: string): Promise<string> => page.evaluate(async (at) => new TextDecoder().decode((await window.__kernelJourney.kernel?.workbench?.readFile(at)) ?? new Uint8Array()), file);
+  const lock = await kernelText("/workspace/package-lock.json");
+  assert.doesNotMatch(lock, /product-fixture/u, "the lockfile holds no stand-in versions");
+  assert.equal((JSON.parse(lock) as { packages: Record<string, { version?: string }> }).packages["node_modules/ms"]?.version, "2.1.3", "the lockfile records ms@2.1.3");
+  assert.equal((JSON.parse((await kernelText("/workspace/node_modules/ms/package.json")) || "{}") as { version?: string }).version, "2.1.3", "node_modules/ms is ms@2.1.3");
+  check("ms@2.1.3, added to package.json in the Studio editor, is in node_modules and the lockfile, which holds no product-fixture stand-ins");
 
   const typed = await page.waitForFunction(() => {
     const types = window.__kernelJourney.kernel?.packageTypes;
