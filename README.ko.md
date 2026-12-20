@@ -25,6 +25,8 @@ pnpm dev
 
 `pnpm dev`는 PostgreSQL과 RustFS는 컨테이너로 유지하고, Core는 Rust 소스 변경 시 자동 재빌드·재시작하며, Web은 Next.js HMR로 저장 즉시 갱신한다. 기본 접속 주소는 `http://127.0.0.1:3000`이다. 종료 후에도 데이터 컨테이너는 남아 다음 실행이 빠르며 `pnpm dev:stack:down`으로 정지할 수 있다.
 
+Studio는 추가 설정 없이 가상 커널(브라우저 안의 Node, 데스크톱 Chrome)에서 프로젝트를 돌린다. 런타임 출처는 `*.runtime.localhost`를 쓰고 서명 키는 `.local/nuriteo-compose`에 만든다. 이전 런타임을 쓰려면 `NURITEO_VIRTUAL_KERNEL=0`을 준다. `pnpm dev:stack`도 같다. 배포에서 커널을 켜는 방법은 `deploy/compose/README.md`의 "Virtual kernel runtime origin"에 있다.
+
 Backend와 Web을 독립적으로 재시작하려면 터미널을 나누어 실행한다. 첫 번째 터미널의 Backend는 PostgreSQL과 RustFS를 준비하고 Core를 실행하며, 두 번째 터미널의 Web만 자유롭게 종료하거나 다시 켤 수 있다.
 
 ```bash
