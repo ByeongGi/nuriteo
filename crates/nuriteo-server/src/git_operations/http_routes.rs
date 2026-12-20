@@ -19,14 +19,16 @@ use uuid::Uuid;
 use crate::{
     git_provider::{GitProviderInput, GitProviderKind, GitProviderUpdate},
     http::{FieldViolation, HttpError, RequestId},
-    identity::{BrowserMethod, BrowserRequestHeaders},
-    project::ProjectId,
+    identity::{BrowserMethod, BrowserRequestHeaders, UserId},
+    organization::OrganizationId,
+    project::{ProjectId, ProjectName, ProjectOwner, ProjectSlug},
 };
 
 use super::http_service::{
     GitConnectionView, GitHttpError, GitHttpService, GitOperationView, GitProviderAdminView,
-    GitProviderView, GitRemoteView,
+    GitProviderView, GitRemoteView, GitRepositoryOpenView,
 };
+use super::{GitRepositoryHost, GitRepositoryLocator};
 
 const PROVIDERS: &str = "/api/v1/me/git-providers";
 const CONNECTIONS: &str = "/api/v1/me/git-connections";
@@ -36,6 +38,7 @@ const REMOTE: &str = "/api/v1/projects/{project_id}/git";
 const IMPORT: &str = "/api/v1/projects/{project_id}/git/import";
 const PULL: &str = "/api/v1/projects/{project_id}/git/pull";
 const COMMIT_PUSH: &str = "/api/v1/projects/{project_id}/git/commit-push";
+const REPOSITORY_IMPORTS: &str = "/api/v1/git/repository-imports";
 const ADMIN_PROVIDERS: &str = "/api/v1/admin/git-providers";
 const ADMIN_PROVIDER: &str = "/api/v1/admin/git-providers/{provider_id}";
 const ADMIN_ACTIVATE: &str = "/api/v1/admin/git-providers/{provider_id}/activate";
@@ -54,6 +57,7 @@ pub(crate) fn openapi_router(document: utoipa::openapi::OpenApi) -> OpenApiRoute
         .routes(routes!(import))
         .routes(routes!(pull))
         .routes(routes!(commit_push))
+        .routes(routes!(open_repository))
         .routes(routes!(list_admin_providers, create_admin_provider))
         .routes(routes!(update_admin_provider, delete_admin_provider))
         .routes(routes!(activate_admin_provider))
@@ -79,6 +83,36 @@ struct RotateRequest {
 struct ImportRequest {
     repository_url: String,
     branch: String,
+}
+
+/// A hosted repository as named by `/github/<owner>/<repo>/tree/<treePath>`
+/// or `/gitlab/<group...>/<repo>/-/tree/<treePath>`.
+#[derive(Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct GitRepositorySourceRequest {
+    /// `github` (github.com) or `gitlab` (the configured GitLab provider, else gitlab.com).
+    host: String,
+    /// `owner/repo` for GitHub, `group[/subgroup...]/repo` for GitLab.
+    repository: String,
+    /// `<branch-or-tag>[/<directory>]`; the longest matching ref wins. Omit for the default branch.
+    tree_path: Option<String>,
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct GitImportDestinationOwner {
+    /// `user` or `organization`.
+    owner_type: String,
+    owner_id: String,
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct GitRepositoryImportRequest {
+    source: GitRepositorySourceRequest,
+    destination_owner: GitImportDestinationOwner,
+    slug: String,
+    name: String,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -455,6 +489,80 @@ async fn import(
     operation_response(StatusCode::CREATED, view, request_id, IMPORT)
 }
 
+#[utoipa::path(post, path = REPOSITORY_IMPORTS, tag = "git", security(("projectSessionCookie"=[])),
+    description = "Creates a Project from one ref of a hosted GitHub or GitLab repository. Public repositories are read anonymously; private ones use the caller's linked Git credential for that provider. A `treePath` directory becomes the Project root. The Project is bound to the remote for pull and push only for a whole branch of a registered provider.",
+    params(("Origin" = String, Header), ("X-CSRF-Token" = String, Header)),
+    request_body(content = GitRepositoryImportRequest, content_type = "application/json"),
+    responses(
+        (status = 201, body = GitRepositoryOpenView),
+        (status = 401, body = crate::openapi::ProblemDetails, content_type = "application/problem+json"),
+        (status = 403, body = crate::openapi::ProblemDetails, content_type = "application/problem+json"),
+        (status = 404, body = crate::openapi::ProblemDetails, content_type = "application/problem+json"),
+        (status = 409, body = crate::openapi::ProblemDetails, content_type = "application/problem+json"),
+        (status = 413, body = crate::openapi::ProblemDetails, content_type = "application/problem+json"),
+        (status = 415, body = crate::openapi::ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, body = crate::openapi::ProblemDetails, content_type = "application/problem+json"),
+        (status = 429, body = crate::openapi::ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, body = crate::openapi::ProblemDetails, content_type = "application/problem+json"),
+        (status = 504, body = crate::openapi::ProblemDetails, content_type = "application/problem+json")
+    ))]
+async fn open_repository(
+    State(service): State<GitHttpService>,
+    Extension(request_id): Extension<RequestId>,
+    request: Request,
+) -> Result<Response, HttpError> {
+    let path = REPOSITORY_IMPORTS;
+    let (parts, body) = request.into_parts();
+    let browser = BrowserHeaders::read(&parts.headers, &request_id, path)?;
+    let input: GitRepositoryImportRequest =
+        json_body(&parts.headers, body, &request_id, path).await?;
+    let locator = parse_repository_source(&input.source, &request_id, path)?;
+    let owner = parse_destination_owner(&input.destination_owner, &request_id, path)?;
+    let slug = ProjectSlug::new(input.slug).map_err(|_| validation(&request_id, path, "slug"))?;
+    let name = ProjectName::new(input.name).map_err(|_| validation(&request_id, path, "name"))?;
+    let view = service
+        .open_repository(
+            browser.request(BrowserMethod::Post),
+            &locator,
+            owner,
+            slug,
+            name,
+            request_id.as_str(),
+        )
+        .await
+        .map_err(|error| map_error(error, request_id.clone(), path))?;
+    Ok(private_no_store(
+        (StatusCode::CREATED, Json(view)).into_response(),
+    ))
+}
+
+fn parse_repository_source(
+    source: &GitRepositorySourceRequest,
+    request_id: &RequestId,
+    path: &str,
+) -> Result<GitRepositoryLocator, HttpError> {
+    let host = GitRepositoryHost::parse(&source.host)
+        .map_err(|_| validation(request_id, path, "source.host"))?;
+    GitRepositoryLocator::new(host, &source.repository, source.tree_path.as_deref())
+        .map_err(|_| validation(request_id, path, "source.repository"))
+}
+
+fn parse_destination_owner(
+    owner: &GitImportDestinationOwner,
+    request_id: &RequestId,
+    path: &str,
+) -> Result<ProjectOwner, HttpError> {
+    match owner.owner_type.as_str() {
+        "user" => UserId::from_str(&owner.owner_id)
+            .map(ProjectOwner::User)
+            .map_err(|_| validation(request_id, path, "destinationOwner.ownerId")),
+        "organization" => OrganizationId::from_str(&owner.owner_id)
+            .map(ProjectOwner::Organization)
+            .map_err(|_| validation(request_id, path, "destinationOwner.ownerId")),
+        _ => Err(validation(request_id, path, "destinationOwner.ownerType")),
+    }
+}
+
 #[utoipa::path(post, path = PULL, tag = "git", security(("projectSessionCookie"=[])),
     params(("project_id" = String, Path), ("If-Match" = String, Header), ("Origin" = String, Header), ("X-CSRF-Token" = String, Header)),
     responses(
@@ -779,6 +887,7 @@ fn map_error(error: GitHttpError, request_id: RequestId, path: &str) -> HttpErro
         | GitHttpError::CredentialUnavailable
         | GitHttpError::Unavailable => HttpError::service_unavailable(request_id, path),
         GitHttpError::TransferLimitExceeded => HttpError::payload_too_large(request_id, path),
+        GitHttpError::RateLimited => HttpError::rate_limited(request_id, path),
         GitHttpError::OperationTimeout => HttpError::operation_timeout(request_id, path),
         GitHttpError::CommitOutcomeUnknown => HttpError::commit_outcome_unknown(request_id, path),
         GitHttpError::Internal => HttpError::internal(request_id, path),
@@ -855,6 +964,80 @@ mod tests {
             HeaderValue::from_static("\"git-remote-89abcdef0123456789abcdef0123456789abcdef\""),
         );
         assert!(parse_remote_etag(&duplicate, &request_id, PULL).is_err());
+    }
+
+    #[test]
+    fn repository_import_sources_and_owners_are_validated_before_any_fetch() {
+        let request_id = RequestId::generate();
+        let source =
+            |host: &str, repository: &str, tree_path: Option<&str>| GitRepositorySourceRequest {
+                host: host.to_owned(),
+                repository: repository.to_owned(),
+                tree_path: tree_path.map(str::to_owned),
+            };
+        let locator = parse_repository_source(
+            &source("github", "octo/app", Some("feature/login/src")),
+            &request_id,
+            REPOSITORY_IMPORTS,
+        )
+        .unwrap();
+        assert_eq!(locator.repository(), "octo/app");
+        assert_eq!(locator.tree_path(), Some("feature/login/src"));
+        let gitlab = parse_repository_source(
+            &source("gitlab", "group/sub/app", None),
+            &request_id,
+            REPOSITORY_IMPORTS,
+        )
+        .unwrap();
+        assert_eq!(gitlab.host(), GitRepositoryHost::GitLab);
+        for invalid in [
+            source("bitbucket", "octo/app", None),
+            source("github", "octo", None),
+            source("github", "octo/app", Some("main/../secret")),
+        ] {
+            assert!(parse_repository_source(&invalid, &request_id, REPOSITORY_IMPORTS).is_err());
+        }
+        let user_id = UserId::new();
+        assert_eq!(
+            parse_destination_owner(
+                &GitImportDestinationOwner {
+                    owner_type: "user".to_owned(),
+                    owner_id: user_id.to_string(),
+                },
+                &request_id,
+                REPOSITORY_IMPORTS,
+            )
+            .unwrap(),
+            ProjectOwner::User(user_id)
+        );
+        assert!(
+            parse_destination_owner(
+                &GitImportDestinationOwner {
+                    owner_type: "team".to_owned(),
+                    owner_id: user_id.to_string(),
+                },
+                &request_id,
+                REPOSITORY_IMPORTS,
+            )
+            .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn repository_import_failures_have_distinct_statuses() {
+        for (error, status) in [
+            (GitHttpError::NotFound, StatusCode::NOT_FOUND),
+            (
+                GitHttpError::TransferLimitExceeded,
+                StatusCode::PAYLOAD_TOO_LARGE,
+            ),
+            (GitHttpError::RateLimited, StatusCode::TOO_MANY_REQUESTS),
+            (GitHttpError::Conflict, StatusCode::CONFLICT),
+        ] {
+            let response =
+                map_error(error, RequestId::generate(), REPOSITORY_IMPORTS).into_response();
+            assert_eq!(response.status(), status, "{error:?}");
+        }
     }
 
     #[tokio::test]

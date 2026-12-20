@@ -38,6 +38,7 @@ pub enum GitHttpError {
     ProviderUnavailable,
     CredentialUnavailable,
     TransferLimitExceeded,
+    RateLimited,
     OperationTimeout,
     CommitOutcomeUnknown,
     Unavailable,
@@ -58,6 +59,7 @@ impl fmt::Display for GitHttpError {
             Self::ProviderUnavailable => "Git provider is unavailable",
             Self::CredentialUnavailable => "Git credential is unavailable",
             Self::TransferLimitExceeded => "Git transfer limit was exceeded",
+            Self::RateLimited => "Git host rate limit was reached",
             Self::OperationTimeout => "Git operation timed out",
             Self::CommitOutcomeUnknown => "Git push outcome requires reconciliation",
             Self::Unavailable => "Git service is unavailable",
@@ -71,10 +73,12 @@ impl std::error::Error for GitHttpError {}
 mod connections;
 mod providers;
 mod remotes;
+mod repository_open;
 
 pub use connections::{GitConnectionView, GitProviderView};
 pub use providers::GitProviderAdminView;
 pub use remotes::{GitOperationView, GitRemoteView};
+pub use repository_open::GitRepositoryOpenView;
 
 #[derive(Clone)]
 pub struct GitHttpService {
@@ -194,6 +198,7 @@ const fn map_operation_error(error: GitOperationError) -> GitHttpError {
         GitOperationError::ProviderUnavailable => GitHttpError::ProviderUnavailable,
         GitOperationError::CredentialUnavailable => GitHttpError::CredentialUnavailable,
         GitOperationError::TransferLimitExceeded => GitHttpError::TransferLimitExceeded,
+        GitOperationError::RateLimited => GitHttpError::RateLimited,
         GitOperationError::OperationTimeout => GitHttpError::OperationTimeout,
         GitOperationError::CommitOutcomeUnknown => GitHttpError::CommitOutcomeUnknown,
         GitOperationError::Unavailable => GitHttpError::Unavailable,

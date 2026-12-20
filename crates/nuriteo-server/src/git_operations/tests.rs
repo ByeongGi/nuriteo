@@ -1,6 +1,7 @@
 use super::*;
 
 mod actual_https_fixture;
+mod repository_open_fixture;
 
 #[test]
 fn accepts_sha1_and_sha256_but_rejects_ambiguous_object_names() {

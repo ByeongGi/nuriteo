@@ -736,6 +736,7 @@ impl fmt::Display for GitOperationError {
             Self::ProviderUnavailable => "Git provider is unavailable",
             Self::CredentialUnavailable => "Git credential is unavailable",
             Self::TransferLimitExceeded => "Git transfer limit was exceeded",
+            Self::RateLimited => "Git host rate limit was reached",
             Self::OperationTimeout => "Git operation timed out",
             Self::CommitOutcomeUnknown => {
                 "remote Git push succeeded but local commit outcome is unknown"

@@ -340,6 +340,7 @@ pub(crate) async fn serves_the_versioned_document_from_the_application_router() 
             "/api/v1/auth/oidc/{providerId}/callback",
             "/api/v1/auth/session",
             "/api/v1/auth/sessions",
+            "/api/v1/git/repository-imports",
             "/api/v1/me",
             "/api/v1/me/git-connections",
             "/api/v1/me/git-connections/{connection_id}",
@@ -455,7 +456,12 @@ pub(crate) async fn serves_the_versioned_document_from_the_application_router() 
 pub(crate) fn git_api_exposes_only_metadata_and_requires_browser_mutation_guards() {
     let document = serde_json::to_value(openapi::document()).unwrap();
     let schemas = document["components"]["schemas"].as_object().unwrap();
-    for schema in ["GitConnectionView", "GitRemoteView", "GitOperationView"] {
+    for schema in [
+        "GitConnectionView",
+        "GitRemoteView",
+        "GitOperationView",
+        "GitRepositoryOpenView",
+    ] {
         let serialized = serde_json::to_string(&schemas[schema]).unwrap();
         assert!(!serialized.contains("token"));
         assert!(!serialized.contains("credentialPlaintext"));
@@ -466,6 +472,7 @@ pub(crate) fn git_api_exposes_only_metadata_and_requires_browser_mutation_guards
         "/api/v1/projects/{project_id}/git/import",
         "/api/v1/projects/{project_id}/git/pull",
         "/api/v1/projects/{project_id}/git/commit-push",
+        "/api/v1/git/repository-imports",
     ] {
         let operation = &document["paths"][path]["post"];
         let parameters = operation["parameters"].as_array().unwrap();

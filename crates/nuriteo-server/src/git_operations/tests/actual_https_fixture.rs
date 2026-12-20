@@ -325,7 +325,7 @@ fn remote_head(path: &Path) -> Oid {
         .unwrap()
 }
 
-async fn assert_head_is_verified_and_admitted(pool: &DatabasePool, project: ProjectId) {
+pub(super) async fn assert_head_is_verified_and_admitted(pool: &DatabasePool, project: ProjectId) {
     let row = sqlx::query("SELECT bundle.verification_state,COUNT(admission.bundle_id) AS admissions FROM projects project JOIN bundles bundle ON bundle.id=project.working_head_bundle_id LEFT JOIN project_bundle_admissions admission ON admission.project_id=project.id AND admission.bundle_id=bundle.id WHERE project.id=$1::uuid GROUP BY bundle.verification_state")
         .bind(project.to_string()).fetch_one(&mut *pool.acquire().await.unwrap()).await.unwrap();
     assert_eq!(row.get::<String, _>("verification_state"), "verified");
@@ -352,7 +352,7 @@ async fn remove_remote_finalize_failure(pool: &DatabasePool) {
         .execute(&mut *pool.acquire().await.unwrap()).await.unwrap();
 }
 
-async fn fixture_pool() -> DatabasePool {
+pub(super) async fn fixture_pool() -> DatabasePool {
     let tls = DatabaseTlsConfig::verify_full(
         None,
         Some(fs::read(required("NURITEO_TEST_DATABASE_CA")).unwrap()),
@@ -374,7 +374,7 @@ async fn fixture_pool() -> DatabasePool {
     .unwrap()
 }
 
-async fn reset_schema(pool: &DatabasePool) {
+pub(super) async fn reset_schema(pool: &DatabasePool) {
     sqlx::raw_sql("DROP SCHEMA public CASCADE; CREATE SCHEMA public;")
         .execute(&mut *pool.acquire().await.unwrap())
         .await
@@ -388,7 +388,7 @@ impl Environment for StorageEnvironment {
     }
 }
 
-async fn object_store(endpoint: &str, ca: &str) -> S3ObjectStore {
+pub(super) async fn object_store(endpoint: &str, ca: &str) -> S3ObjectStore {
     let values = [
         ("NURITEO_S3_ENDPOINT", endpoint),
         ("NURITEO_S3_REGION", "us-east-1"),
@@ -435,7 +435,7 @@ fn fixture_s3_client(endpoint: &str, ca: &[u8]) -> aws_sdk_s3::Client {
     aws_sdk_s3::Client::from_conf(config)
 }
 
-async fn create_bucket(endpoint: &str, ca: &[u8]) {
+pub(super) async fn create_bucket(endpoint: &str, ca: &[u8]) {
     fixture_s3_client(endpoint, ca)
         .create_bucket()
         .bucket(BUCKET)
@@ -444,7 +444,7 @@ async fn create_bucket(endpoint: &str, ca: &[u8]) {
         .unwrap();
 }
 
-fn fixture_keyring() -> MasterKeyring {
+pub(super) fn fixture_keyring() -> MasterKeyring {
     MasterKeyring::load(
         &StorageEnvironment(vec![
             (
@@ -463,6 +463,6 @@ impl FileReader for NoFiles {
         Err(std::io::ErrorKind::NotFound.into())
     }
 }
-fn required(name: &str) -> String {
+pub(super) fn required(name: &str) -> String {
     env::var(name).unwrap_or_else(|_| panic!("{name} missing; run git-https/run.sh"))
 }
