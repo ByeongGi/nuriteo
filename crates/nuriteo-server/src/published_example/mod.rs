@@ -70,8 +70,10 @@ impl std::error::Error for PublishedExampleError {}
 mod tests;
 pub(crate) use http_routes::openapi_router;
 pub use http_service::{
-    ForkedProjectView, PublicPreviewAdmissionKey, PublicPublishedExampleListView,
-    PublicPublishedExampleView, PublishedExampleCreateView, PublishedExampleForkView,
-    PublishedExampleHttpError, PublishedExampleHttpService, PublishedExampleVersionMutationView,
-    PublishedExampleVersionView, PublishedExampleView,
+    ForkedProjectView, ProjectDuplicateView, ProjectOriginSourceView, ProjectOriginView,
+    PublicPreviewAdmissionKey, PublicPublishedExampleListView, PublicPublishedExampleView,
+    PublishedExampleCreateView, PublishedExampleForkView, PublishedExampleHttpError,
+    PublishedExampleHttpService, PublishedExampleVersionMutationView, PublishedExampleVersionView,
+    PublishedExampleView, ShareLinkCreateView, ShareLinkListView, ShareLinkView, SharedProjectView,
+    SourceProjectView,
 };

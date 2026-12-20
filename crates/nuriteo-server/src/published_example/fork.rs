@@ -1,8 +1,6 @@
 use std::{fmt, time::Duration};
 
-use ::time::OffsetDateTime;
 use serde_json::json;
-use sha2::{Digest as _, Sha256};
 use sqlx::{Acquire, Postgres, Transaction};
 use tokio::time;
 use uuid::Uuid;
@@ -12,15 +10,18 @@ use crate::{
         ActorType, AuditActor, AuditEvent, AuditEventFields, AuditMetadata, AuditResult,
         AuditScope, AuditTarget, AuditWriter, ScopeType,
     },
-    database::{DatabaseError, DatabasePool},
+    database::DatabasePool,
     identity::{Timestamp, UserId},
     object_storage::S3ObjectStore,
-    policy::EffectivePolicyEngine,
     project::{
-        NewProject, Project, ProjectAuditContext, ProjectConflict, ProjectId, ProjectName,
-        ProjectOwner, ProjectRepository, ProjectRepositoryError, ProjectSlug, ProjectTemplate,
+        NewProject, Project, ProjectAuditContext, ProjectId, ProjectName, ProjectOwner,
+        ProjectRepository, ProjectSlug, ProjectTemplate,
     },
-    save::{CanonicalBundleMaterializer, CanonicalBundleRecord, MaterializationError},
+    project_sharing::copy::{
+        self, CopyError, CopyIdempotencyKey, authorize_destination, configure_transaction,
+        enforce_quota, lock_storage_scope, set_initial_working_head, transaction_now,
+    },
+    save::{CanonicalBundleMaterializer, CanonicalBundleRecord},
     workspace::StorageScopeId,
 };
 
@@ -29,8 +30,6 @@ use super::PublishedExamplePublicId;
 const MIN_TIMEOUT: Duration = Duration::from_millis(100);
 const MAX_TIMEOUT: Duration = Duration::from_secs(120);
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(120);
-const MIN_IDEMPOTENCY_KEY_BYTES: usize = 8;
-const MAX_IDEMPOTENCY_KEY_BYTES: usize = 128;
 
 type ExistingForkRow = (
     String,
@@ -42,7 +41,6 @@ type ExistingForkRow = (
     String,
     i64,
 );
-type UsageRow = (String, String, bool);
 #[derive(Debug, PartialEq, Eq)]
 struct SourceBundle {
     example_id: String,
@@ -68,27 +66,22 @@ struct NewForkRecord<'a> {
 }
 
 #[derive(Clone, PartialEq, Eq, Hash)]
-pub struct PublishedExampleForkKey(String);
+pub struct PublishedExampleForkKey(CopyIdempotencyKey);
 
 impl PublishedExampleForkKey {
     pub fn new(value: String) -> Result<Self, PublishedExampleForkError> {
-        if !(MIN_IDEMPOTENCY_KEY_BYTES..=MAX_IDEMPOTENCY_KEY_BYTES).contains(&value.len())
-            || !value.bytes().all(|byte| {
-                byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b':' | b'-')
-            })
-        {
-            return Err(PublishedExampleForkError::InvalidInput);
-        }
-        Ok(Self(value))
+        CopyIdempotencyKey::parse(value)
+            .map(Self)
+            .ok_or(PublishedExampleForkError::InvalidInput)
     }
 
     #[must_use]
     pub fn as_str(&self) -> &str {
-        &self.0
+        self.0.as_str()
     }
 
     fn digest(&self) -> [u8; 32] {
-        Sha256::digest(self.0.as_bytes()).into()
+        self.0.digest()
     }
 }
 
@@ -197,6 +190,21 @@ impl fmt::Display for PublishedExampleForkError {
 
 impl std::error::Error for PublishedExampleForkError {}
 
+impl From<CopyError> for PublishedExampleForkError {
+    fn from(error: CopyError) -> Self {
+        match error {
+            CopyError::ActorUnavailable => Self::ActorUnavailable,
+            CopyError::Forbidden => Self::Forbidden,
+            CopyError::SourceUnavailable => Self::SourceUnavailable,
+            CopyError::NamespaceUnavailable => Self::NamespaceUnavailable,
+            CopyError::QuotaExceeded => Self::QuotaExceeded,
+            CopyError::DatabaseUnavailable => Self::DatabaseUnavailable,
+            CopyError::OperationTimeout => Self::OperationTimeout,
+            CopyError::InvariantViolation => Self::InvariantViolation,
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct PublishedExampleForkService {
     pool: DatabasePool,
@@ -252,7 +260,10 @@ impl PublishedExampleForkService {
     ) -> Result<PublishedExampleForkResult, PublishedExampleForkError> {
         // Phase one only captures an authorized, immutable source descriptor.
         // Network and archive work must never run while database locks are held.
-        let mut connection = self.pool.acquire().await.map_err(map_database_error)?;
+        let mut connection =
+            self.pool.acquire().await.map_err(|error| {
+                PublishedExampleForkError::from(copy::map_database_error(error))
+            })?;
         let mut transaction = connection.begin().await.map_err(map_sql_error)?;
         configure_transaction(&mut transaction, self.policy.operation_timeout).await?;
         lock_idempotency_key(&mut transaction, &request).await?;
@@ -282,22 +293,27 @@ impl PublishedExampleForkService {
                 &source.sha256,
             )
             .await
-            .map_err(map_materialization_error)?;
+            .map_err(|error| {
+                PublishedExampleForkError::from(copy::map_materialization_error(error))
+            })?;
         let prepared = self
             .materializer
             .prepare(project_id, storage_scope_id, &snapshot)
             .await
-            .map_err(map_materialization_error)?;
-        let persisted = self
-            .materializer
-            .persist(prepared)
-            .await
-            .map_err(map_materialization_error)?;
+            .map_err(|error| {
+                PublishedExampleForkError::from(copy::map_materialization_error(error))
+            })?;
+        let persisted = self.materializer.persist(prepared).await.map_err(|error| {
+            PublishedExampleForkError::from(copy::map_materialization_error(error))
+        })?;
 
         // Phase two serializes the idempotency winner, re-authorizes the
         // destination and revalidates the exact publication snapshot before
         // atomically exposing the destination Bundle and Working Head.
-        let mut connection = self.pool.acquire().await.map_err(map_database_error)?;
+        let mut connection =
+            self.pool.acquire().await.map_err(|error| {
+                PublishedExampleForkError::from(copy::map_database_error(error))
+            })?;
         let mut transaction = connection.begin().await.map_err(map_sql_error)?;
         configure_transaction(&mut transaction, self.policy.operation_timeout).await?;
         lock_idempotency_key(&mut transaction, &request).await?;
@@ -327,7 +343,9 @@ impl PublishedExampleForkService {
             .materializer
             .ensure_verified_bundle(&mut transaction, &persisted)
             .await
-            .map_err(map_materialization_error)?;
+            .map_err(|error| {
+                PublishedExampleForkError::from(copy::map_materialization_error(error))
+            })?;
         let now = transaction_now(&mut transaction).await?;
         let result = complete_new_fork(
             &mut transaction,
@@ -345,7 +363,9 @@ impl PublishedExampleForkService {
         self.materializer
             .finalize_ledger(&mut transaction, &persisted)
             .await
-            .map_err(map_materialization_error)?;
+            .map_err(|error| {
+                PublishedExampleForkError::from(copy::map_materialization_error(error))
+            })?;
         transaction.commit().await.map_err(map_commit_error)?;
         Ok(result)
     }
@@ -386,7 +406,9 @@ async fn complete_new_fork(
     );
     ProjectRepository::create(transaction, &candidate)
         .await
-        .map_err(map_project_repository_error)?;
+        .map_err(|error| {
+            PublishedExampleForkError::from(copy::map_project_repository_error(error))
+        })?;
     insert_fork_operation(
         transaction,
         NewForkRecord {
@@ -411,7 +433,9 @@ async fn complete_new_fork(
     set_initial_working_head(transaction, project_id, &bundle.id).await?;
     let project = ProjectRepository::get_by_id(transaction, request.destination_owner, project_id)
         .await
-        .map_err(map_project_repository_error)?
+        .map_err(|error| {
+            PublishedExampleForkError::from(copy::map_project_repository_error(error))
+        })?
         .ok_or(PublishedExampleForkError::InvariantViolation)?;
     append_fork_audit(
         transaction,
@@ -498,93 +522,15 @@ async fn finish_existing_fork(
         .map_err(|_| PublishedExampleForkError::InvariantViolation)?;
     let project = ProjectRepository::get_by_id(transaction, request.destination_owner, project_id)
         .await
-        .map_err(map_project_repository_error)?
+        .map_err(|error| {
+            PublishedExampleForkError::from(copy::map_project_repository_error(error))
+        })?
         .ok_or(PublishedExampleForkError::ResultUnavailable)?;
     Ok(PublishedExampleForkResult {
         project,
         source_version_number: row.7,
         idempotent_retry: true,
     })
-}
-
-async fn authorize_destination(
-    transaction: &mut Transaction<'_, Postgres>,
-    actor_user_id: UserId,
-    owner: ProjectOwner,
-) -> Result<StorageScopeId, PublishedExampleForkError> {
-    let actor_status: Option<String> =
-        sqlx::query_scalar("SELECT status FROM users WHERE id=$1::uuid FOR SHARE")
-            .bind(actor_user_id.to_string())
-            .fetch_optional(&mut **transaction)
-            .await
-            .map_err(map_sql_error)?;
-    if actor_status.as_deref() != Some("active") {
-        return Err(PublishedExampleForkError::ActorUnavailable);
-    }
-    let scope: Option<String> = match owner {
-        ProjectOwner::User(owner_user_id) => {
-            if owner_user_id != actor_user_id {
-                return Err(PublishedExampleForkError::Forbidden);
-            }
-            sqlx::query_scalar(
-                "SELECT id::text FROM storage_scopes \
-                 WHERE owner_user_id=$1::uuid AND owner_organization_id IS NULL FOR SHARE",
-            )
-            .bind(owner_user_id.to_string())
-            .fetch_optional(&mut **transaction)
-            .await
-        }
-        ProjectOwner::Organization(organization_id) => {
-            let organization_status: Option<String> =
-                sqlx::query_scalar("SELECT status FROM organizations WHERE id=$1::uuid FOR SHARE")
-                    .bind(organization_id.to_string())
-                    .fetch_optional(&mut **transaction)
-                    .await
-                    .map_err(map_sql_error)?;
-            if organization_status.as_deref() != Some("active") {
-                return Err(PublishedExampleForkError::Forbidden);
-            }
-            let role: Option<String> = sqlx::query_scalar(
-                "SELECT role FROM organization_memberships \
-                 WHERE organization_id=$1::uuid AND user_id=$2::uuid FOR SHARE",
-            )
-            .bind(organization_id.to_string())
-            .bind(actor_user_id.to_string())
-            .fetch_optional(&mut **transaction)
-            .await
-            .map_err(map_sql_error)?;
-            if role.as_deref() != Some("owner") {
-                return Err(PublishedExampleForkError::Forbidden);
-            }
-            sqlx::query_scalar(
-                "SELECT id::text FROM storage_scopes \
-                 WHERE owner_organization_id=$1::uuid AND owner_user_id IS NULL FOR SHARE",
-            )
-            .bind(organization_id.to_string())
-            .fetch_optional(&mut **transaction)
-            .await
-        }
-    }
-    .map_err(map_sql_error)?;
-    scope
-        .ok_or(PublishedExampleForkError::InvariantViolation)?
-        .parse()
-        .map_err(|_| PublishedExampleForkError::InvariantViolation)
-}
-
-async fn lock_storage_scope(
-    transaction: &mut Transaction<'_, Postgres>,
-    storage_scope_id: StorageScopeId,
-) -> Result<(), PublishedExampleForkError> {
-    let found: Option<String> =
-        sqlx::query_scalar("SELECT id::text FROM storage_scopes WHERE id=$1::uuid FOR UPDATE")
-            .bind(storage_scope_id.to_string())
-            .fetch_optional(&mut **transaction)
-            .await
-            .map_err(map_sql_error)?;
-    found
-        .map(|_| ())
-        .ok_or(PublishedExampleForkError::InvariantViolation)
 }
 
 async fn resolve_source(
@@ -652,57 +598,6 @@ async fn resolve_source(
     })
 }
 
-async fn enforce_quota(
-    transaction: &mut Transaction<'_, Postgres>,
-    storage_scope_id: StorageScopeId,
-    organization: bool,
-    destination_physical_bytes: u64,
-) -> Result<(), PublishedExampleForkError> {
-    let quota = EffectivePolicyEngine::load_in_transaction(transaction)
-        .await
-        .map_err(|_| PublishedExampleForkError::InvariantViolation)?
-        .workspace_quota(organization)
-        .map_err(|_| PublishedExampleForkError::InvariantViolation)?;
-    let row: UsageRow = sqlx::query_as(
-        "WITH live_bundles AS ( \
-             SELECT working_head_bundle_id AS bundle_id FROM projects \
-             WHERE storage_scope_id=$1::uuid AND working_head_bundle_id IS NOT NULL \
-             UNION SELECT bundle_id FROM project_bundle_refs WHERE storage_scope_id=$1::uuid \
-         ), usage AS ( \
-             SELECT COALESCE(SUM(bundle.physical_bytes),0)::text AS bytes \
-             FROM live_bundles live JOIN bundles bundle ON bundle.id=live.bundle_id \
-         ), reserved AS ( \
-             SELECT COALESCE(SUM(reservation.reserved_bytes),0)::text AS bytes \
-             FROM storage_reservations reservation \
-             JOIN save_sessions session ON session.id=reservation.save_session_id \
-             WHERE reservation.storage_scope_id=$1::uuid \
-               AND reservation.expires_at>transaction_timestamp() \
-               AND session.state IN ('created','uploading','verifying') \
-         ) SELECT usage.bytes,reserved.bytes,FALSE \
-         FROM usage CROSS JOIN reserved",
-    )
-    .bind(storage_scope_id.to_string())
-    .fetch_one(&mut **transaction)
-    .await
-    .map_err(map_sql_error)?;
-    let used = parse_bytes(&row.0)?;
-    let reserved = parse_bytes(&row.1)?;
-    let projected = used
-        .checked_add(reserved)
-        .and_then(|value| value.checked_add(destination_physical_bytes))
-        .ok_or(PublishedExampleForkError::InvariantViolation)?;
-    if quota.limit_bytes().is_some_and(|limit| projected > limit) {
-        return Err(PublishedExampleForkError::QuotaExceeded);
-    }
-    Ok(())
-}
-
-fn parse_bytes(value: &str) -> Result<u64, PublishedExampleForkError> {
-    value
-        .parse()
-        .map_err(|_| PublishedExampleForkError::InvariantViolation)
-}
-
 async fn insert_fork_operation(
     transaction: &mut Transaction<'_, Postgres>,
     record: NewForkRecord<'_>,
@@ -767,27 +662,6 @@ async fn insert_destination_admission(
     Ok(())
 }
 
-async fn set_initial_working_head(
-    transaction: &mut Transaction<'_, Postgres>,
-    project_id: ProjectId,
-    bundle_id: &str,
-) -> Result<(), PublishedExampleForkError> {
-    let result = sqlx::query(
-        "UPDATE projects SET working_head_bundle_id=$2::uuid,lock_version=lock_version+1,\
-                updated_at=transaction_timestamp() \
-         WHERE id=$1::uuid AND working_head_bundle_id IS NULL AND lock_version=1 AND state='active'",
-    )
-    .bind(project_id.to_string())
-    .bind(bundle_id)
-    .execute(&mut **transaction)
-    .await
-    .map_err(map_sql_error)?;
-    if result.rows_affected() != 1 {
-        return Err(PublishedExampleForkError::InvariantViolation);
-    }
-    Ok(())
-}
-
 async fn append_fork_audit(
     transaction: &mut Transaction<'_, Postgres>,
     audit: &ProjectAuditContext,
@@ -837,67 +711,8 @@ async fn append_fork_audit(
         .map_err(|_| PublishedExampleForkError::AuditUnavailable)
 }
 
-async fn transaction_now(
-    transaction: &mut Transaction<'_, Postgres>,
-) -> Result<Timestamp, PublishedExampleForkError> {
-    let value: OffsetDateTime = sqlx::query_scalar("SELECT transaction_timestamp()")
-        .fetch_one(&mut **transaction)
-        .await
-        .map_err(map_sql_error)?;
-    Timestamp::from_datetime(value).map_err(|_| PublishedExampleForkError::InvariantViolation)
-}
-
-async fn configure_transaction(
-    transaction: &mut Transaction<'_, Postgres>,
-    timeout: Duration,
-) -> Result<(), PublishedExampleForkError> {
-    let millis = timeout.as_millis().max(1);
-    sqlx::query(
-        "SELECT set_config('statement_timeout',$1,true),set_config('lock_timeout',$1,true)",
-    )
-    .bind(format!("{millis}ms"))
-    .execute(&mut **transaction)
-    .await
-    .map_err(map_sql_error)?;
-    Ok(())
-}
-
-fn map_database_error(error: DatabaseError) -> PublishedExampleForkError {
-    match error {
-        DatabaseError::AcquireTimeout => PublishedExampleForkError::OperationTimeout,
-        _ => PublishedExampleForkError::DatabaseUnavailable,
-    }
-}
-
-fn map_project_repository_error(error: ProjectRepositoryError) -> PublishedExampleForkError {
-    match error {
-        ProjectRepositoryError::Conflict(ProjectConflict::IdentifierExists)
-        | ProjectRepositoryError::Conflict(ProjectConflict::NamespaceUnavailable) => {
-            PublishedExampleForkError::NamespaceUnavailable
-        }
-        ProjectRepositoryError::Conflict(ProjectConflict::OwnerScopeMismatch)
-        | ProjectRepositoryError::InvalidPersistedState => {
-            PublishedExampleForkError::InvariantViolation
-        }
-        ProjectRepositoryError::OperationTimeout => PublishedExampleForkError::OperationTimeout,
-        ProjectRepositoryError::PersistenceUnavailable
-        | ProjectRepositoryError::InvalidPageLimit => {
-            PublishedExampleForkError::DatabaseUnavailable
-        }
-    }
-}
-
 fn map_sql_error(error: sqlx::Error) -> PublishedExampleForkError {
-    match error
-        .as_database_error()
-        .and_then(|database| database.code())
-        .as_deref()
-    {
-        Some("57014" | "55P03") => PublishedExampleForkError::OperationTimeout,
-        Some("23505") => PublishedExampleForkError::NamespaceUnavailable,
-        Some("23503" | "23514") => PublishedExampleForkError::InvariantViolation,
-        _ => PublishedExampleForkError::DatabaseUnavailable,
-    }
+    copy::map_sql_error(error).into()
 }
 
 fn map_commit_error(error: sqlx::Error) -> PublishedExampleForkError {
@@ -905,14 +720,5 @@ fn map_commit_error(error: sqlx::Error) -> PublishedExampleForkError {
         map_sql_error(error)
     } else {
         PublishedExampleForkError::CommitOutcomeUnknown
-    }
-}
-
-fn map_materialization_error(error: MaterializationError) -> PublishedExampleForkError {
-    match error {
-        MaterializationError::InvalidBundle => PublishedExampleForkError::SourceUnavailable,
-        MaterializationError::Storage => PublishedExampleForkError::DatabaseUnavailable,
-        MaterializationError::Database => PublishedExampleForkError::DatabaseUnavailable,
-        MaterializationError::GcFenced => PublishedExampleForkError::InvariantViolation,
     }
 }

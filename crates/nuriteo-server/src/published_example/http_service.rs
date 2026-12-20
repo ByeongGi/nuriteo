@@ -17,6 +17,7 @@ use crate::{
     },
     object_storage::S3ObjectStore,
     project::{Project, ProjectAuditContext, ProjectId, ProjectName, ProjectOwner, ProjectSlug},
+    project_sharing::{ProjectDuplicateService, ProjectOriginService, ProjectShareLinkService},
     save::ProjectVersionId,
 };
 
@@ -34,6 +35,7 @@ const PUBLIC_PREVIEW_BINDINGS_PER_MINUTE: i32 = 120;
 
 mod management;
 mod public_access;
+mod sharing;
 
 pub use management::{
     PublishedExampleCreateView, PublishedExampleVersionMutationView, PublishedExampleVersionView,
@@ -42,6 +44,10 @@ pub use management::{
 pub use public_access::{
     ForkedProjectView, PublicPublishedExampleListView, PublicPublishedExampleView,
     PublishedExampleForkView,
+};
+pub use sharing::{
+    ProjectDuplicateView, ProjectOriginSourceView, ProjectOriginView, ShareLinkCreateView,
+    ShareLinkListView, ShareLinkView, SharedProjectView, SourceProjectView,
 };
 
 #[derive(Clone)]
@@ -116,6 +122,9 @@ struct Runtime {
     examples: PublishedExampleService,
     forks: PublishedExampleForkService,
     content: PublishedContentService,
+    duplicates: ProjectDuplicateService,
+    share_links: ProjectShareLinkService,
+    origins: ProjectOriginService,
     preview_admission_key: Option<PublicPreviewAdmissionKey>,
 }
 
@@ -149,9 +158,12 @@ impl PublishedExampleHttpService {
                 examples: PublishedExampleService::new(pool.clone(), service_policy),
                 forks: PublishedExampleForkService::new(
                     pool.clone(),
-                    store,
+                    store.clone(),
                     PublishedExampleForkPolicy::default(),
                 ),
+                duplicates: ProjectDuplicateService::new(pool.clone(), store),
+                share_links: ProjectShareLinkService::new(pool.clone()),
+                origins: ProjectOriginService::new(pool.clone()),
                 sessions: SessionService::new(pool.clone(), session_policy),
                 preview_admission_key,
                 pool,

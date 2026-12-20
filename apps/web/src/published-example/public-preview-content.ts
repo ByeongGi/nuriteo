@@ -2,6 +2,8 @@ import { IncrementalSha256 } from "#src/bundles/incremental-sha256.ts";
 import type { RuntimeBundleFile } from "#src/runtime/runtime-adapter.ts";
 
 const CONTENT_ETAG = /^"published-content-v([1-9]\d*)-([A-Za-z0-9_-]{43})"$/u;
+const SHARED_CONTENT_ETAG = /^"shared-content-v([1-9]\d*)-([A-Za-z0-9_-]{43})"$/u;
+const SHARE_TOKEN = /^nrt_share_[A-Za-z0-9_-]{43}$/u;
 const PUBLIC_ID = /^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/u;
 const TAR_BLOCK_BYTES = 512;
 const MAX_MANIFEST_BYTES = 64 * 1024;
@@ -9,6 +11,46 @@ export const MAX_PUBLIC_PREVIEW_FILE_BYTES = 1024 * 1024;
 export const MAX_PUBLIC_PREVIEW_LOGICAL_BYTES = 8 * 1024 * 1024;
 export const MAX_PUBLIC_PREVIEW_FILES = 256;
 export const MAX_PUBLIC_PREVIEW_PHYSICAL_BYTES = 16 * 1024 * 1024;
+
+/** Bounds applied while downloading and parsing one sanitized Project bundle. */
+export interface BundleContentLimits {
+  readonly fileBytes: number;
+  readonly files: number;
+  readonly logicalBytes: number;
+  readonly physicalBytes: number;
+}
+
+const PUBLIC_PREVIEW_LIMITS: BundleContentLimits = Object.freeze({
+  fileBytes: MAX_PUBLIC_PREVIEW_FILE_BYTES,
+  files: MAX_PUBLIC_PREVIEW_FILES,
+  logicalBytes: MAX_PUBLIC_PREVIEW_LOGICAL_BYTES,
+  physicalBytes: MAX_PUBLIC_PREVIEW_PHYSICAL_BYTES
+});
+
+/**
+ * A shared Project is read in a viewer before anything runs, so it accepts
+ * ordinary source trees; generated folders are never part of a saved bundle.
+ */
+export const SHARED_PROJECT_LIMITS: BundleContentLimits = Object.freeze({
+  fileBytes: 4 * 1024 * 1024,
+  files: 2_500,
+  logicalBytes: 64 * 1024 * 1024,
+  physicalBytes: 96 * 1024 * 1024
+});
+
+interface BundleContentSource {
+  readonly credentials: RequestCredentials;
+  readonly etagPattern: RegExp;
+  /** When set, the ETag version must equal it. */
+  readonly expectedVersion?: number;
+  readonly limits: BundleContentLimits;
+  readonly path: string;
+}
+
+interface ContentRequestOptions {
+  readonly fetch?: typeof globalThis.fetch;
+  readonly signal?: AbortSignal;
+}
 
 const decoder = new TextDecoder("utf-8", { fatal: true });
 const encoder = new TextEncoder();
@@ -42,16 +84,48 @@ export interface PublicPreviewContent {
 
 export async function loadPublicPreviewContent(
   identity: PublicPreviewContentIdentity,
-  options: { readonly fetch?: typeof globalThis.fetch; readonly signal?: AbortSignal } = {}
+  options: ContentRequestOptions = {}
 ): Promise<PublicPreviewContent> {
   validateIdentity(identity);
+  return loadBundleContent({
+    credentials: "omit",
+    etagPattern: CONTENT_ETAG,
+    expectedVersion: identity.versionNumber,
+    limits: PUBLIC_PREVIEW_LIMITS,
+    path: contentPath(identity)
+  }, options);
+}
+
+/**
+ * Loads the latest saved files behind a read-only share link. The session
+ * cookie travels with the same-origin request because organization-only links
+ * need it; the bundle format and integrity checks match Published Examples.
+ */
+export async function loadSharedProjectContent(
+  token: string,
+  options: ContentRequestOptions = {}
+): Promise<PublicPreviewContent> {
+  if (!SHARE_TOKEN.test(token)) integrityFailure();
+  return loadBundleContent({
+    credentials: "same-origin",
+    etagPattern: SHARED_CONTENT_ETAG,
+    limits: SHARED_PROJECT_LIMITS,
+    path: `/api/v1/project-share-links/${token}/content`
+  }, options);
+}
+
+async function loadBundleContent(
+  source: BundleContentSource,
+  options: ContentRequestOptions
+): Promise<PublicPreviewContent> {
   assertNotAborted(options.signal);
   const request = options.fetch ?? globalThis.fetch.bind(globalThis);
+  const { limits } = source;
   let response: Response;
   try {
-    response = await request(contentPath(identity), {
+    response = await request(source.path, {
       cache: "no-store",
-      credentials: "omit",
+      credentials: source.credentials,
       headers: { accept: "application/vnd.nuriteo.published-project-bundle" },
       method: "GET",
       redirect: "error",
@@ -74,13 +148,13 @@ export async function loadPublicPreviewContent(
 
   const physicalBytes = parseDecimalHeader(response.headers.get("content-length"));
   const etag = response.headers.get("etag");
-  const etagMatch = etag?.match(CONTENT_ETAG) ?? null;
+  const etagMatch = etag?.match(source.etagPattern) ?? null;
   if (
     physicalBytes === undefined
     || physicalBytes < 1
-    || physicalBytes > MAX_PUBLIC_PREVIEW_PHYSICAL_BYTES
+    || physicalBytes > limits.physicalBytes
     || etagMatch === null
-    || etagMatch[1] !== String(identity.versionNumber)
+    || (source.expectedVersion !== undefined && etagMatch[1] !== String(source.expectedVersion))
     || mediaType(response.headers.get("content-type")) !== "application/vnd.nuriteo.published-project-bundle"
     || response.headers.get("x-content-type-options")?.toLowerCase() !== "nosniff"
     || response.headers.get("cross-origin-resource-policy")?.toLowerCase() !== "same-origin"
@@ -89,10 +163,10 @@ export async function loadPublicPreviewContent(
   ) {
     cancel(response.body);
     throw failure(
-      physicalBytes !== undefined && physicalBytes > MAX_PUBLIC_PREVIEW_PHYSICAL_BYTES
+      physicalBytes !== undefined && physicalBytes > limits.physicalBytes
         ? "PUBLIC_PREVIEW_LIMIT_EXCEEDED"
         : "PUBLIC_PREVIEW_INTEGRITY_FAILED",
-      physicalBytes !== undefined && physicalBytes > MAX_PUBLIC_PREVIEW_PHYSICAL_BYTES
+      physicalBytes !== undefined && physicalBytes > limits.physicalBytes
         ? "This example is too large to run safely in the browser."
         : "Published Preview content did not pass integrity checks."
     );
@@ -108,7 +182,7 @@ export async function loadPublicPreviewContent(
     );
     const checksum = hexToBase64Url(digest.finishHex());
     if (bytes.byteLength !== physicalBytes || checksum !== etagMatch[2]) integrityFailure();
-    return Object.freeze({ etag: etag as string, files: parsePublicBundle(bytes) });
+    return Object.freeze({ etag: etag as string, files: parsePublicBundle(bytes, limits) });
   } finally {
     digest.dispose();
   }
@@ -122,7 +196,7 @@ interface ManifestFile {
   readonly sizeBytes: number;
 }
 
-function parsePublicBundle(bytes: Uint8Array): readonly RuntimeBundleFile[] {
+function parsePublicBundle(bytes: Uint8Array, limits: BundleContentLimits): readonly RuntimeBundleFile[] {
   const reader = new TarReader(bytes);
   const manifestEntry = reader.readEntry();
   if (
@@ -132,7 +206,7 @@ function parsePublicBundle(bytes: Uint8Array): readonly RuntimeBundleFile[] {
     || manifestEntry.mode !== 0o644
     || manifestEntry.bytes.byteLength > MAX_MANIFEST_BYTES
   ) integrityFailure();
-  const manifest = parseManifest(manifestEntry.bytes);
+  const manifest = parseManifest(manifestEntry.bytes, limits);
   const files: RuntimeBundleFile[] = [];
   for (const [index, manifestFile] of manifest.files.entries()) {
     const sequence = index.toString().padStart(8, "0");
@@ -174,7 +248,7 @@ function parsePublicBundle(bytes: Uint8Array): readonly RuntimeBundleFile[] {
   return Object.freeze(files);
 }
 
-function parseManifest(bytes: Uint8Array): { readonly files: readonly ManifestFile[] } {
+function parseManifest(bytes: Uint8Array, limits: BundleContentLimits): { readonly files: readonly ManifestFile[] } {
   let value: unknown;
   try {
     const text = decoder.decode(bytes);
@@ -189,12 +263,12 @@ function parseManifest(bytes: Uint8Array): { readonly files: readonly ManifestFi
     record.format !== "nuriteo-published-bundle-v1"
     || record.schemaVersion !== 1
     || !isNonNegativeSafeInteger(record.fileCount)
-    || record.fileCount > MAX_PUBLIC_PREVIEW_FILES
+    || record.fileCount > limits.files
     || !isNonNegativeSafeInteger(record.logicalBytes)
-    || record.logicalBytes > MAX_PUBLIC_PREVIEW_LOGICAL_BYTES
+    || record.logicalBytes > limits.logicalBytes
     || !Array.isArray(record.files)
     || record.files.length !== record.fileCount
-  ) limitOrIntegrityFailure(record);
+  ) limitOrIntegrityFailure(record, limits);
 
   const files: ManifestFile[] = [];
   let logicalBytes = 0;
@@ -207,18 +281,18 @@ function parseManifest(bytes: Uint8Array): { readonly files: readonly ManifestFi
       || (file.kind !== "text" && file.kind !== "binary")
       || (file.mode !== "0644" && file.mode !== "0755")
       || !isNonNegativeSafeInteger(file.sizeBytes)
-      || file.sizeBytes > MAX_PUBLIC_PREVIEW_FILE_BYTES
+      || file.sizeBytes > limits.fileBytes
       || typeof file.sha256 !== "string"
       || !/^[0-9a-f]{64}$/u.test(file.sha256)
       || (previousPath !== undefined && compareUtf8(previousPath, file.path) >= 0)
     ) {
-      if (typeof file.sizeBytes === "number" && file.sizeBytes > MAX_PUBLIC_PREVIEW_FILE_BYTES) {
+      if (typeof file.sizeBytes === "number" && file.sizeBytes > limits.fileBytes) {
         throw limitFailure();
       }
       integrityFailure();
     }
     logicalBytes = checkedAdd(logicalBytes, file.sizeBytes);
-    if (logicalBytes > MAX_PUBLIC_PREVIEW_LOGICAL_BYTES) throw limitFailure();
+    if (logicalBytes > limits.logicalBytes) throw limitFailure();
     previousPath = file.path;
     files.push(file as unknown as ManifestFile);
   }
@@ -226,10 +300,10 @@ function parseManifest(bytes: Uint8Array): { readonly files: readonly ManifestFi
   return { files };
 }
 
-function limitOrIntegrityFailure(record: Record<string, unknown>): never {
+function limitOrIntegrityFailure(record: Record<string, unknown>, limits: BundleContentLimits): never {
   if (
-    (typeof record.fileCount === "number" && record.fileCount > MAX_PUBLIC_PREVIEW_FILES)
-    || (typeof record.logicalBytes === "number" && record.logicalBytes > MAX_PUBLIC_PREVIEW_LOGICAL_BYTES)
+    (typeof record.fileCount === "number" && record.fileCount > limits.files)
+    || (typeof record.logicalBytes === "number" && record.logicalBytes > limits.logicalBytes)
   ) throw limitFailure();
   integrityFailure();
 }

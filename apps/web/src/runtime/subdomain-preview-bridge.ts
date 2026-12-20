@@ -73,6 +73,24 @@ export async function createPublishedExamplePreviewBridge(options: {
   return createPreviewBridge(options, (port) => issuePublishedExampleBinding(options, port));
 }
 
+/** A read-only share link: the token proves access, and the session cookie covers organization-only links. */
+export async function createShareLinkPreviewBridge(options: {
+  configuration: EnabledPreviewOriginConfiguration;
+  internalProjectIdentity: string;
+  internalPreviewUrl: string;
+  token: string;
+  onConnected?(): void;
+  onConsole?(entry: PreviewConsoleEntry): void;
+  onDiagnostic?(code: string): void;
+  onRecoveryRequired?(): void;
+}): Promise<SubdomainPreviewBridge> {
+  return createPreviewBridge(options, (port) => requestBinding(
+    new URL("/api/runtime-preview/share-bindings", options.configuration.applicationOrigin),
+    { port, token: options.token },
+    { credentials: "same-origin" }
+  ));
+}
+
 async function createPreviewBridge(
   options: {
     configuration: EnabledPreviewOriginConfiguration;

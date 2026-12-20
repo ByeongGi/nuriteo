@@ -37,6 +37,7 @@ pub mod openapi;
 pub mod organization;
 pub mod policy;
 pub mod project;
+pub mod project_sharing;
 pub mod published_example;
 pub mod quota;
 pub mod registry_gateway;

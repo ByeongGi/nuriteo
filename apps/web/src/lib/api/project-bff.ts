@@ -20,6 +20,7 @@ export interface ProjectForward {
   readonly withEtag?: boolean;
   readonly withIdempotencyKey?: boolean;
   readonly locationPrefix?: string;
+  readonly safeLocation?: (value: string) => boolean;
 }
 
 export function projectOwnerPath(
@@ -126,6 +127,7 @@ export function forwardProjectRequest(request: Request, spec: ProjectForward): P
     withBody: spec.withBody ?? false,
     ...(spec.withEtag ? { withEtag: true, etagKind: "project" as const } : {}),
     ...(spec.withIdempotencyKey ? { withIdempotencyKey: true } : {}),
+    ...(spec.safeLocation === undefined ? {} : { safeLocation: spec.safeLocation }),
     ...(spec.locationPrefix === undefined ? {} : {
       safeLocation: (value: string) => {
         const suffix = value.slice(spec.locationPrefix!.length);

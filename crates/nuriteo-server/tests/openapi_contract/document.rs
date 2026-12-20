@@ -372,6 +372,9 @@ pub(crate) async fn serves_the_versioned_document_from_the_application_router() 
             "/api/v1/organizations/{organization_id}/teams/{team_id}/members/{user_id}",
             "/api/v1/organizations/{organization_id}/teams/{team_id}/project-roles",
             "/api/v1/organizations/{organization_id}/teams/{team_id}/project-roles/{project_id}",
+            "/api/v1/project-share-links/{token}",
+            "/api/v1/project-share-links/{token}/content",
+            "/api/v1/project-share-links/{token}/duplicates",
             "/api/v1/projects/{projectId}/access-tokens",
             "/api/v1/projects/{projectId}/access-tokens/{tokenId}",
             "/api/v1/projects/{projectId}/access-tokens/{tokenId}/rotate",
@@ -393,7 +396,9 @@ pub(crate) async fn serves_the_versioned_document_from_the_application_router() 
             "/api/v1/workspaces/{owner_type}/{owner_id}/projects/{project_id}/archive",
             "/api/v1/workspaces/{owner_type}/{owner_id}/projects/{project_id}/content",
             "/api/v1/workspaces/{owner_type}/{owner_id}/projects/{project_id}/content/{bundle_id}",
+            "/api/v1/workspaces/{owner_type}/{owner_id}/projects/{project_id}/duplicates",
             "/api/v1/workspaces/{owner_type}/{owner_id}/projects/{project_id}/history/restore",
+            "/api/v1/workspaces/{owner_type}/{owner_id}/projects/{project_id}/origin",
             "/api/v1/workspaces/{owner_type}/{owner_id}/projects/{project_id}/published-examples",
             "/api/v1/workspaces/{owner_type}/{owner_id}/projects/{project_id}/published-examples/{example_id}",
             "/api/v1/workspaces/{owner_type}/{owner_id}/projects/{project_id}/published-examples/{example_id}/active-version",
@@ -412,7 +417,9 @@ pub(crate) async fn serves_the_versioned_document_from_the_application_router() 
             "/api/v1/workspaces/{owner_type}/{owner_id}/projects/{project_id}/save-sessions/{session_id}/reconcile",
             "/api/v1/workspaces/{owner_type}/{owner_id}/projects/{project_id}/save-sessions/{session_id}/upload",
             "/api/v1/workspaces/{owner_type}/{owner_id}/projects/{project_id}/save-sessions/{session_id}/upload/parts/{part_number}",
-            "/api/v1/workspaces/{owner_type}/{owner_id}/projects/{project_id}/versions"
+            "/api/v1/workspaces/{owner_type}/{owner_id}/projects/{project_id}/share-links",
+            "/api/v1/workspaces/{owner_type}/{owner_id}/projects/{project_id}/share-links/{link_id}",
+            "/api/v1/workspaces/{owner_type}/{owner_id}/projects/{project_id}/versions",
         ]
     );
     assert_eq!(

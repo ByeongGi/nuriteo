@@ -3,11 +3,14 @@
 import type { Project } from "@nuriteo/api-client";
 import dynamic from "next/dynamic";
 import Link from "next/link";
-import { useContext, type ReactNode } from "react";
+import { useContext, useState, type ReactNode } from "react";
 
 import { buttonVariants } from "#src/components/ui/button.styles.ts";
-import { MenuLinkItem } from "#src/components/ui/menu.tsx";
+import { MenuItem, MenuLinkItem } from "#src/components/ui/menu.tsx";
 import { useProjectStudioScreen } from "@/app/(studio)/projects/[projectId]/studio/_hooks/use-project-studio-screen.ts";
+import { DuplicateProjectDialog } from "@/projects/_components/duplicate-project-dialog.tsx";
+import { ProjectOriginLabel } from "@/projects/_components/project-origin-label.tsx";
+import { useProjectOrigin } from "@/projects/_hooks/use-project-origin.ts";
 import { StudioBootPanel } from "@/projects/studio/_components/studio-boot-panel.tsx";
 import { StudioIcon } from "@/projects/studio/_components/studio-icon.tsx";
 import { studioBarStyles } from "@/projects/studio/_components/studio-ide-styles.ts";
@@ -76,6 +79,9 @@ export function ProjectStudioFrame({ children, project, workspaceLabel, workspac
   const projectBaseHref = `${workspaceHref}/projects`;
   const settingsHref = `${projectBaseHref}/${encodeURIComponent(project.id)}/settings`;
   const historyHref = `${projectBaseHref}/${encodeURIComponent(project.id)}/history`;
+  const owner = { ownerType: project.ownerType, ownerId: project.ownerId } as const;
+  const origin = useProjectOrigin(owner, project.id);
+  const [isDuplicating, setIsDuplicating] = useState(false);
 
   const navigation = {
     back: <Link href={workspaceHref} className={barStyles.back()} aria-label={`${workspaceLabel} 프로젝트 목록으로 돌아가기`} title={`${workspaceLabel} 프로젝트 목록`}><StudioIcon name="back" /></Link>,
@@ -83,8 +89,14 @@ export function ProjectStudioFrame({ children, project, workspaceLabel, workspac
       <>
         <MenuLinkItem className={menuLinkClass} render={<Link href={historyHref}>버전과 복구</Link>} />
         <MenuLinkItem className={menuLinkClass} render={<Link href={settingsHref}>프로젝트 관리</Link>} />
+        <MenuLinkItem className={menuLinkClass} render={<Link href={`${projectBaseHref}/${encodeURIComponent(project.id)}/settings/share`}>공유 링크</Link>} />
+        <MenuItem onClick={() => setIsDuplicating(true)}>
+          <StudioIcon name="copy" />
+          <span>프로젝트 복제</span>
+        </MenuItem>
       </>
     ),
+    ...(origin === undefined ? {} : { origin: <ProjectOriginLabel className="min-w-0 truncate text-xs max-[48rem]:hidden" summary={origin} /> }),
     projectName: project.name,
     restoreLink: <Link className={buttonVariants({ className: "mt-3 justify-self-center no-underline", variant: "primary" })} href={settingsHref}>프로젝트 관리로 이동</Link>
   };
@@ -92,6 +104,14 @@ export function ProjectStudioFrame({ children, project, workspaceLabel, workspac
   return (
     <main id="main-content" className="h-dvh min-w-0 overflow-hidden bg-background text-foreground" tabIndex={-1}>
       <StudioNavigationContext value={navigation}>{children}</StudioNavigationContext>
+      <DuplicateProjectDialog
+        onOpenChange={setIsDuplicating}
+        open={isDuplicating}
+        returnTo={`${projectBaseHref}/${encodeURIComponent(project.id)}/studio`}
+        source={{ kind: "project", owner, projectId: project.id }}
+        sourceName={project.name}
+        sourceSlug={project.slug}
+      />
     </main>
   );
 }
