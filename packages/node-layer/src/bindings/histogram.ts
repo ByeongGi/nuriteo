@@ -1,5 +1,6 @@
 // internalBinding('performance').Histogram and SlidingWindowHistogram: src/histogram.cc and histogram-inl.h
-// over deps/histogram's hdr_histogram.c, as Node v26.15.1 is built for darwin-arm64.
+// over deps/histogram's hdr_histogram.c, as Node v26.15.1 is built for darwin-arm64 (and, for the
+// contraction below, for x86-64 Linux).
 // Values live in the int64 domain as bigint; bucket and index arithmetic is int32 as number.
 // Floating point follows that build: clang contracts `a * b + c` within one C/C++ expression into a
 // fused multiply-add (fma below, wherever the C++ contracts), and darwin's libm exp/log/log1p/log2 round
@@ -114,7 +115,7 @@ function productError(a: number, b: number, p: number): number {
  * Boldo and Melquiond's emulation: the exact product, an exact sum with c, and the low parts
  * added with rounding to odd so the last rounding is the only one.
  */
-function fma(a: number, b: number, c: number): number {
+function fusedMultiplyAdd(a: number, b: number, c: number): number {
   const p = a * b;
   const ap = Math.abs(p);
   if (!(ap < 2 ** 1000 && ap > 2 ** -900) || !Number.isFinite(c) || Math.abs(a) > 2 ** 995 || Math.abs(b) > 2 ** 995) return p + c;
@@ -131,6 +132,19 @@ function fma(a: number, b: number, c: number): number {
   }
   return th + v;
 }
+
+/**
+ * Whether the Node this layer stands in for contracts `a * b + c`: its arm64 builds do (clang's and
+ * gcc's default where fmadd exists); its x86-64 builds, for the baseline ISA without FMA, round the
+ * product and the sum apart. Under a host Node the layer follows that host; in a browser, which has
+ * none, it follows the x86-64 Linux build.
+ */
+const CONTRACTS = (() => {
+  const host = (globalThis as { process?: { release?: { name?: unknown }; arch?: unknown } }).process;
+  return host?.release?.name === "node" && host.arch === "arm64";
+})();
+/** `a * b + c` as the C++ evaluates it: one fma where it contracts, else two roundings. */
+const fma: (a: number, b: number, c: number) => number = CONTRACTS ? fusedMultiplyAdd : (a, b, c) => a * b + c;
 
 // Double-double arithmetic for libm's functions: [hi, lo] with |lo| <= ulp(hi) / 2.
 type DD = readonly [number, number];
