@@ -26,8 +26,21 @@ using ncrypto::KeyAlgorithm;
 #define EVP_PKEY_ML_KEM_1024 NID_ML_KEM_1024
 #endif
 
-/** The key's EVP_PKEY_get_id (NID_undef for none), the key ids the binding works with. */
-inline int KeyId(const EVPKeyPointer& pkey) { return pkey ? EVP_PKEY_get_id(pkey.get()) : NID_undef; }
+/**
+ * The key's EVP_PKEY_get_id (NID_undef for none), the key ids the binding works with. A
+ * provider-only key (an imported ML-DSA, ML-KEM, or SLH-DSA one) has id -1; its type name's NID
+ * (short name, then long name) stands in.
+ */
+inline int KeyId(const EVPKeyPointer& pkey) {
+  if (!pkey) return NID_undef;
+  const int id = EVP_PKEY_get_id(pkey.get());
+  if (id != -1) return id;
+  const char* name = EVP_PKEY_get0_type_name(pkey.get());
+  if (name == nullptr) return id;
+  int nid = OBJ_sn2nid(name);
+  if (nid == NID_undef) nid = OBJ_ln2nid(name);
+  return nid == NID_undef ? id : nid;
+}
 
 /** The ncrypto KeyAlgorithm for a key id, by its long name and then its short name; null if none. */
 inline const KeyAlgorithm* AlgorithmFromId(int id) {

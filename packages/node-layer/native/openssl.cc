@@ -165,13 +165,23 @@ struct CipherBase {
   }
 
   bool CommonInit(const char* cipher_type, const Cipher& cipher, const unsigned char* key, int key_len, const unsigned char* iv, int iv_len,
-                  unsigned auth_tag_len) {
+                  unsigned auth_tag_len, const char* cts_mode, const char* xts_standard) {
     ncrypto::MarkPopErrorOnReturn mark_pop_error_on_return;
     ctx_ = CipherCtxPointer::New();
     if (cipher.isWrapMode()) ctx_.setAllowWrap();
     const bool encrypt = (kind_ == kCipher);
     if (!ctx_.init(cipher, encrypt)) {
       ThrowCrypto(mark_pop_error_on_return.peekError(), "Failed to initialize cipher");
+      return false;
+    }
+    if (cts_mode != nullptr && !ctx_.setCtsMode(cts_mode)) {
+      ctx_.reset();
+      ThrowNode("ERR_CRYPTO_UNSUPPORTED_OPERATION", std::string(cipher_type) + " does not support the ctsMode option");
+      return false;
+    }
+    if (xts_standard != nullptr && !ctx_.setXtsStandard(xts_standard)) {
+      ctx_.reset();
+      ThrowNode("ERR_CRYPTO_UNSUPPORTED_OPERATION", std::string(cipher_type) + " does not support the xtsStandard option");
       return false;
     }
     if (cipher.isSupportedAuthenticatedMode()) {
@@ -189,7 +199,8 @@ struct CipherBase {
     return true;
   }
 
-  bool InitIv(const char* cipher_type, const unsigned char* key, int key_len, const unsigned char* iv, int iv_size, unsigned auth_tag_len) {
+  bool InitIv(const char* cipher_type, const unsigned char* key, int key_len, const unsigned char* iv, int iv_size, unsigned auth_tag_len,
+              const char* cts_mode, const char* xts_standard) {
     ncrypto::MarkPopErrorOnReturn mark_pop_error_on_return;
     auto cipher = Cipher::FromName(cipher_type);
     if (!cipher) {
@@ -210,7 +221,11 @@ struct CipherBase {
       ThrowNode("ERR_CRYPTO_INVALID_IV");
       return false;
     }
-    return CommonInit(cipher_type, cipher, key, key_len, iv, iv_size, auth_tag_len);
+    if ((cipher.isSivMode() && has_iv) || (cipher.isGcmSivMode() && (!has_iv || iv_size != expected_iv_len))) {
+      ThrowNode("ERR_CRYPTO_INVALID_IV");
+      return false;
+    }
+    return CommonInit(cipher_type, cipher, key, key_len, iv, iv_size, auth_tag_len, cts_mode, xts_standard);
   }
 
   bool CheckCCMMessageLength(int message_len) {
@@ -264,12 +279,15 @@ struct CipherBase {
 
 }  // namespace
 
-/** CipherBase::New with InitIv: `iv_size` -1 for a null IV, `auth_tag_len` kNoAuthTagLength for none. */
+/**
+ * CipherBase::New with InitIv: `iv_size` -1 for a null IV, `auth_tag_len` kNoAuthTagLength for none,
+ * `cts_mode` and `xts_standard` null when not given.
+ */
 EXPORT(oc_cipher_new)
 CipherBase* oc_cipher_new(int encrypt, const char* cipher_type, const unsigned char* key, int key_len, const unsigned char* iv, int iv_size,
-                          unsigned auth_tag_len) {
+                          unsigned auth_tag_len, const char* cts_mode, const char* xts_standard) {
   auto* cipher = new CipherBase(encrypt ? CipherBase::kCipher : CipherBase::kDecipher);
-  if (!cipher->InitIv(cipher_type, key, key_len, iv, iv_size < 0 ? 0 : iv_size, auth_tag_len)) {
+  if (!cipher->InitIv(cipher_type, key, key_len, iv, iv_size < 0 ? 0 : iv_size, auth_tag_len, cts_mode, xts_standard)) {
     delete cipher;
     return nullptr;
   }
@@ -1446,11 +1464,12 @@ int oc_sign_job(const KeyData* key, int mode, const unsigned char* data, size_t 
 
 /**
  * PublicKeyCipher::Cipher: `op` 0 publicEncrypt, 1 privateDecrypt, 2 privateEncrypt, 3 publicDecrypt.
- * `md` null for none; `label_len` -1 for none. 1 with oc_out; 0 after recording the error.
+ * `oaep_hash` and `mgf1_hash` null for none; `label_len` -1 for none. 1 with oc_out; 0 after
+ * recording the error.
  */
 EXPORT(oc_pkey_cipher)
 int oc_pkey_cipher(int op, const KeyData* key, const unsigned char* data, size_t len, uint32_t padding, const char* oaep_hash, const unsigned char* label,
-                   int label_len) {
+                   int label_len, const char* mgf1_hash) {
   ncrypto::MarkPopErrorOnReturn mark_pop_error_on_return;
   const auto& pkey = key->pkey;
   if (len > INT_MAX) {
@@ -1480,9 +1499,18 @@ int oc_pkey_cipher(int op, const KeyData* key, const unsigned char* data, size_t
     ThrowNode("ERR_OUT_OF_RANGE", "oaepLabel is too big");
     return 0;
   }
+  ncrypto::Digest mgf1_digest;
+  if (mgf1_hash != nullptr) {
+    mgf1_digest = ncrypto::Digest::FromName(mgf1_hash);
+    if (!mgf1_digest) {
+      ThrowNode("ERR_OSSL_EVP_INVALID_DIGEST");
+      return 0;
+    }
+  }
   const Cipher::CipherParams params{
       .padding = static_cast<int>(padding),
       .digest = digest,
+      .mgf1_digest = mgf1_digest,
       .label = {label, static_cast<size_t>(label_len < 0 ? 0 : label_len)},
   };
   ncrypto::Buffer<const void> in{data, len};
@@ -1992,7 +2020,8 @@ EXPORT(oc_aes_check) int oc_aes_check(int variant, int iv_len, uint32_t length) 
       }
     }
   }
-  if (cipher.isOcbMode() ? (iv_size == 0 || iv_size > 15) : iv_size < static_cast<size_t>(cipher.getIvLength())) {
+  // GCM takes any non-empty IV, OCB 1 to 15 bytes, the rest at least the cipher's IV length.
+  if (cipher.isGcmMode() ? iv_size == 0 : cipher.isOcbMode() ? (iv_size == 0 || iv_size > 15) : iv_size < static_cast<size_t>(cipher.getIvLength())) {
     ThrowNode("ERR_CRYPTO_INVALID_IV");
     return -1;
   }

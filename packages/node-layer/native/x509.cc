@@ -11,6 +11,8 @@
 #include <string>
 #include <vector>
 
+#include <openssl/pkcs12.h>
+
 #include "glue.h"
 
 using glue::KeyData;
@@ -114,7 +116,14 @@ void LegacyObject(Record& r, const X509View& cert) {
   r.utf8("issuer");
   NameField(r, cert.getIssuerName());
   r.utf8("subjectaltname");
-  BioField(r, cert.getSubjectAltName());
+  {
+    // GetSubjectAltNameString's kReturnLegacySentinel: a present SAN that cannot be formatted is
+    // "DNS:", so hostname verification cannot fall back to the common name.
+    bool has_extension = false;
+    auto san = cert.getSubjectAltName(&has_extension);
+    if (!san && has_extension) r.utf8("DNS:");
+    else BioField(r, san);
+  }
   r.utf8("infoAccess");
   BioField(r, cert.getInfoAccess());
   r.utf8("ca");
@@ -244,7 +253,8 @@ EXPORT(oc_x509_parse) X509* oc_x509_parse(const unsigned char* data, size_t len)
 EXPORT(oc_x509_free) void oc_x509_free(X509* cert) { X509_free(cert); }
 
 /**
- * The string or bytes accessors: 1 with the value in oc_out, 0 for undefined. Strings are
+ * The string or bytes accessors: 1 with the value in oc_out, 0 for undefined, -1 after recording an
+ * error (a subjectAltName that cannot be formatted). Strings are
  * UTF-8 except the fingerprints, which are one-byte, as crypto_x509.cc makes them.
  */
 EXPORT(oc_x509_text) int oc_x509_text(const X509* cert, int which) {
@@ -252,8 +262,16 @@ EXPORT(oc_x509_text) int oc_x509_text(const X509* cert, int which) {
   switch (which) {
     case kSubject:
       return BioOut(view.getSubject()) ? 1 : 0;
-    case kSubjectAltName:
-      return BioOut(view.getSubjectAltName()) ? 1 : 0;
+    case kSubjectAltName: {
+      // GetSubjectAltNameString: absent is undefined; present but unformattable throws.
+      bool has_extension = false;
+      auto san = view.getSubjectAltName(&has_extension);
+      if (!san && has_extension) {
+        glue::ThrowNode("ERR_CRYPTO_OPERATION_FAILED", "Failed to format subject alternative name");
+        return -1;
+      }
+      return BioOut(san) ? 1 : 0;
+    }
     case kIssuer:
       return BioOut(view.getIssuer()) ? 1 : 0;
     case kInfoAccess:
@@ -405,4 +423,68 @@ EXPORT(oc_x509_legacy) int oc_x509_legacy(const X509* cert) {
 EXPORT(oc_x509_ref) X509* oc_x509_ref(X509* cert) {
   X509_up_ref(cert);
   return cert;
+}
+
+/**
+ * crypto_pkcs12.cc's ParsePKCS12 (over ParsePKCS12Bundle): 1 with oc_out holding u32s: the private
+ * KeyData (0 for none), the X509 (0 for none), then one up-referenced X509 per further certificate.
+ * 0 after recording ParsePKCS12's error. `pass_len` < 0 is no passphrase; the binding has rejected
+ * a passphrase containing NUL.
+ */
+EXPORT(oc_pkcs12_parse) int oc_pkcs12_parse(const char* data, size_t len, const char* pass, int pass_len) {
+  using PKCS12Pointer = ncrypto::DeleteFnPtr<PKCS12, PKCS12_free>;
+  BIOPointer bio = BIOPointer::NewSecMem();
+  if (bio && len > 0 && BIO_write(bio.get(), data, static_cast<int>(len)) != static_cast<int>(len)) bio.reset();
+  if (!bio) {
+    glue::ThrowNode("ERR_CRYPTO_OPERATION_FAILED", "Unable to read PKCS#12 data");
+    return 0;
+  }
+  std::string pass_storage;
+  if (pass_len >= 0) pass_storage.assign(pass_len > 0 ? pass : "", static_cast<size_t>(pass_len));
+  if (pass_len >= 0 && pass_storage.find('\0') != std::string::npos) {
+    glue::ThrowNode("ERR_INVALID_ARG_VALUE", "passphrase must not contain null bytes");
+    return 0;
+  }
+  const char* passphrase = pass_len >= 0 ? pass_storage.c_str() : nullptr;
+
+  ncrypto::ClearErrorOnReturn clear_error_on_return;
+  PKCS12* p12_ptr = nullptr;
+  if (!d2i_PKCS12_bio(bio.get(), &p12_ptr) || p12_ptr == nullptr) {
+    glue::ThrowNode("ERR_CRYPTO_OPERATION_FAILED", "Input is not a valid PKCS#12 structure");
+    return 0;
+  }
+  PKCS12Pointer p12(p12_ptr);
+  EVP_PKEY* pkey_ptr = nullptr;
+  X509* cert_ptr = nullptr;
+  STACK_OF(X509)* ca_ptr = nullptr;
+  if (!PKCS12_parse(p12.get(), passphrase, &pkey_ptr, &cert_ptr, &ca_ptr)) {
+    const unsigned long err = ERR_get_error();  // NOLINT(runtime/int)
+    if (ERR_GET_REASON(err) == ERR_R_UNSUPPORTED) {
+      glue::ThrowNode("ERR_CRYPTO_UNSUPPORTED_OPERATION", "PKCS#12 bundle uses an unsupported algorithm; it may require the OpenSSL legacy provider");
+      return 0;
+    }
+    ERR_clear_error();  // ParsePKCS12Bundle's ClearErrorOnReturn has run when ParsePKCS12 throws.
+    glue::ThrowCrypto(static_cast<uint32_t>(err), "Unable to parse PKCS#12 data");
+    return 0;
+  }
+  ncrypto::EVPKeyPointer key(pkey_ptr);
+  X509Pointer cert(cert_ptr);
+  ncrypto::StackOfX509 ca(ca_ptr);
+
+  std::vector<uint32_t> out;
+  out.push_back(key ? static_cast<uint32_t>(reinterpret_cast<uintptr_t>(glue::NewKey(glue::kKeyTypePrivate, std::move(key)))) : 0);
+  out.push_back(static_cast<uint32_t>(reinterpret_cast<uintptr_t>(cert.release())));
+  const int ca_count = ca ? sk_X509_num(ca.get()) : 0;
+  for (int i = 0; i < ca_count; i++) {
+    X509* x = sk_X509_value(ca.get(), i);
+    if (x == nullptr) continue;
+    X509_up_ref(x);
+    out.push_back(static_cast<uint32_t>(reinterpret_cast<uintptr_t>(x)));
+  }
+  std::string bytes;
+  for (uint32_t value : out) {
+    for (int i = 0; i < 4; i++) bytes.push_back(static_cast<char>((value >> (8 * i)) & 0xff));
+  }
+  glue::SetOut(bytes);
+  return 1;
 }
