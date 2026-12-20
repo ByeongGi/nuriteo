@@ -21,11 +21,6 @@ export function workbenchLayoutClass({ focusMode, previewOpen, sidebarOpen }: Re
   return "grid-cols-[3rem_var(--studio-sidebar-width)_minmax(24rem,1fr)_var(--studio-preview-width)] max-[72rem]:grid-cols-[3rem_14rem_minmax(0,1fr)] max-[72rem]:grid-rows-[minmax(28rem,1fr)_24rem]";
 }
 
-export function commandKeyLabel(key: string): string {
-  const isApple = typeof navigator !== "undefined" && /Mac|iPhone|iPad/u.test(navigator.platform);
-  return isApple ? `⌘${key}` : `Ctrl+${key}`;
-}
-
 export interface StudioSaveState {
   readonly label: string;
   readonly tone: "danger" | "progress" | "success" | "warning";

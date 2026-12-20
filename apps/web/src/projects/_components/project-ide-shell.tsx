@@ -5,6 +5,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 
 import { ConfirmationDialog } from "#src/components/ui/confirmation-dialog.tsx";
+import { DEFAULT_EDITOR_SETTINGS, readEditorSettings, writeEditorSettings } from "@/projects/_utils/project-editor-settings.ts";
+import type { EditorSettings } from "@/projects/_utils/project-editor-settings.ts";
 import { readEditorThemePreference } from "@/projects/_utils/project-editor-theme.ts";
 import type { EditorThemePreference } from "@/projects/_utils/project-editor-theme.ts";
 import { createEditorDraftState, createEditorTabs } from "@/projects/studio/_utils/editor-tabs.ts";
@@ -12,9 +14,13 @@ import type { EditorDraftState, EditorTabs } from "@/projects/studio/_utils/edit
 import type { StudioConsoleEntry } from "@/projects/studio/_utils/preview-console.ts";
 import { visibleStudioExplorerFiles } from "@/projects/studio/_utils/explorer-files.ts";
 import { useStudioEditorActions } from "@/projects/studio/_hooks/studio-editor-actions.ts";
+import { useStudioShortcuts } from "@/projects/studio/_hooks/studio-shortcuts.ts";
+import { readPreviewViewport, writePreviewViewport } from "@/projects/studio/_utils/preview-viewport-storage.ts";
+import type { PreviewViewport } from "@/projects/studio/_utils/preview-viewport.ts";
+import { StudioCommandPalette, StudioShortcutSheet } from "@/projects/studio/_components/studio-command-palette.tsx";
 import { ideStyles } from "@/projects/studio/_components/studio-ide-styles.ts";
 import { workbenchLayoutClass } from "@/projects/studio/_utils/studio-shell-labels.ts";
-import { StudioActivityBar, StudioEditorColumn, StudioFileSidebar, StudioQuickOpen } from "@/projects/studio/_components/studio-shell-chrome.tsx";
+import { StudioActivityBar, StudioEditorColumn, StudioFileSidebar } from "@/projects/studio/_components/studio-shell-chrome.tsx";
 import { StudioShellHeader, StudioStatusBar } from "@/projects/studio/_components/studio-shell-header.tsx";
 import {
   EMPTY_RUNTIME_STATE,
@@ -157,6 +163,14 @@ export function ProjectIdeShell({ assetRevision, onProjectCommit, onProjectReloa
   const [bottomPanelHeight, setBottomPanelHeight] = useState(192);
   const [isFocusMode, setIsFocusMode] = useState(false);
   const [hasUnpublishedChanges, setHasUnpublishedChanges] = useState(false);
+  const [isShortcutSheetOpen, setIsShortcutSheetOpen] = useState(false);
+  const [editorSettings, setEditorSettings] = useState<EditorSettings>(DEFAULT_EDITOR_SETTINGS);
+  const updateEditorSettings = useCallback((next: EditorSettings) => {
+    setEditorSettings(next);
+    writeEditorSettings(next);
+  }, []);
+  // The shell only renders in the browser (ssr: false), so the stored size can seed the first render.
+  const [previewViewport, setPreviewViewport] = useState<PreviewViewport>(() => readPreviewViewport(workspaceScope, project.id));
   const [confirmingWorkspaceStop, setConfirmingWorkspaceStop] = useState(false);
 
   const hasWorkspace = workspace?.status === "ready";
@@ -180,7 +194,7 @@ export function ProjectIdeShell({ assetRevision, onProjectCommit, onProjectReloa
     files: explorerFiles,
     limit: fileListLimit,
     matchCase: matchFileCase,
-    query: isQuickOpenOpen ? quickOpenQuery : "",
+    query: "",
     useRegularExpression: useFileRegularExpression,
     selectedPath
   });
@@ -399,7 +413,13 @@ export function ProjectIdeShell({ assetRevision, onProjectCommit, onProjectReloa
     workspaceScope,
     workspaceStartOperationRef,
     isQuickOpenOpen,
-    setIsQuickOpenOpen
+    setIsQuickOpenOpen,
+    editorSettings,
+    updateEditorSettings,
+    isShortcutSheetOpen,
+    setIsShortcutSheetOpen,
+    previewViewport,
+    setPreviewViewport
   });
   useStudioEditorActions(session);
   useStudioPreview(session);
@@ -408,6 +428,7 @@ export function ProjectIdeShell({ assetRevision, onProjectCommit, onProjectReloa
   bindStudioWorkspace(session);
   session.kernel = useStudioKernel(session);
   useKernelPreview(session);
+  useStudioShortcuts(session);
 
   function startWorkspace(): Promise<void> {
     return session.startWorkspace();
@@ -415,7 +436,12 @@ export function ProjectIdeShell({ assetRevision, onProjectCommit, onProjectReloa
 
   useEffect(() => {
     setEditorThemePreference(readEditorThemePreference());
+    setEditorSettings(readEditorSettings());
   }, []);
+
+  useEffect(() => {
+    writePreviewViewport(workspaceScope, project.id, previewViewport);
+  }, [previewViewport, project.id, workspaceScope]);
 
   useEffect(() => {
     unmountedRef.current = false;
@@ -442,57 +468,6 @@ export function ProjectIdeShell({ assetRevision, onProjectCommit, onProjectReloa
     };
   }, []);
 
-  useEffect(() => {
-    const saveShortcut = (event: KeyboardEvent) => {
-      const command = event.metaKey || event.ctrlKey;
-      if (command && event.shiftKey && event.key.toLowerCase() === "e") {
-        event.preventDefault();
-        setSidebarPanel("files");
-        setIsSidebarOpen(true);
-        setIsQuickOpenOpen(false);
-        return;
-      }
-      if (command && event.shiftKey && event.key.toLowerCase() === "f") {
-        event.preventDefault();
-        setSidebarPanel("search");
-        setIsSidebarOpen(true);
-        setIsQuickOpenOpen(false);
-        globalThis.requestAnimationFrame(() => fileSearchRef.current?.focus());
-        return;
-      }
-      if (command && !event.shiftKey && !event.altKey && event.key === "\\") {
-        event.preventDefault();
-        session.toggleSplit();
-        return;
-      }
-      if (command && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "s") {
-        event.preventDefault();
-        void session.saveToServer();
-      }
-      if (command && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "p") {
-        event.preventDefault();
-        setQuickOpenQuery("");
-        setQuickOpenIndex(0);
-        setIsQuickOpenOpen(true);
-      }
-      if (command && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "b") {
-        event.preventDefault();
-        setIsSidebarOpen((current) => !current);
-      }
-      if (command && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "j") {
-        event.preventDefault();
-        setIsPreviewOpen((current) => !current);
-      }
-      if (event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey && event.key === "`") {
-        event.preventDefault();
-        setBottomPanel("terminal");
-        setIsTerminalOpen((current) => !current);
-      }
-    };
-    globalThis.addEventListener("keydown", saveShortcut);
-    return () => globalThis.removeEventListener("keydown", saveShortcut);
-  });
-
   const { deleteSelectedFile, stopWorkspace } = session;
   const showTourTarget = (target: StudioTourTarget) => {
     setIsFocusMode(false);
@@ -510,7 +485,8 @@ export function ProjectIdeShell({ assetRevision, onProjectCommit, onProjectReloa
   return (
     <section className={css.shell()} aria-labelledby="project-ide-title">
       <StudioShellHeader session={session} />
-      <StudioQuickOpen session={session} />
+      <StudioCommandPalette session={session} />
+      <StudioShortcutSheet session={session} />
       {hasWorkspace ? <StudioNotices session={session} /> : null}
       <StudioWorkspaceRecovery session={session} />
       {hasWorkspace ? <p className="sr-only" role="status">{resumeStatus}</p> : null}

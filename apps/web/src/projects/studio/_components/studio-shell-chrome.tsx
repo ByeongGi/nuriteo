@@ -1,25 +1,23 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useMemo, useRef, useState, type ReactNode } from "react";
 
 import { Button } from "#src/components/ui/button.tsx";
 import { Input } from "#src/components/ui/input.tsx";
 import { MenuGroupLabel, MenuItem, MenuPopup, MenuPortal, MenuPositioner, MenuRadioGroup, MenuRadioItem, MenuRadioItemIndicator, MenuRoot, MenuSeparator, MenuTrigger } from "#src/components/ui/menu.tsx";
 import { SearchField } from "#src/components/ui/search-field.tsx";
-import { DEFAULT_EDITOR_SETTINGS, EDITOR_FONT_SIZES, parseEditorFontSize, readEditorSettings, writeEditorSettings } from "@/projects/_utils/project-editor-settings.ts";
-import type { EditorSettings } from "@/projects/_utils/project-editor-settings.ts";
+import { EDITOR_FONT_SIZES, parseEditorFontSize } from "@/projects/_utils/project-editor-settings.ts";
 import { EDITOR_THEME_OPTIONS } from "@/projects/_utils/project-editor-theme.ts";
 import { ProjectFileTree } from "@/projects/_components/project-file-tree.tsx";
 import { carriesOsFiles, collectDroppedFiles } from "@/projects/_utils/dropped-files.ts";
 import { StudioFileUploadControls, useStudioFileUpload, type StudioFileUpload } from "@/projects/studio/_components/studio-file-upload.tsx";
 import { StudioIconButton } from "@/projects/studio/_components/studio-icon-button.tsx";
 import { StudioFileIcon, StudioIcon } from "@/projects/studio/_components/studio-icon.tsx";
-import { commandKeyLabel } from "@/projects/studio/_utils/studio-shell-labels.ts";
+import { shortcutLabel } from "@/projects/studio/_utils/studio-shortcuts.ts";
 import { FILE_LIST_BATCH_SIZE, type FileOperation, type StudioShellSession } from "@/projects/studio/_utils/studio-shell-session.ts";
 
 const NO_DIRECTORIES: readonly string[] = [];
-const QUICK_OPEN_LIMIT = 40;
 
 const FILE_OPERATION_COPY = {
   create: { label: "새 파일 경로", submit: "만들기" },
@@ -73,49 +71,6 @@ function EditorMenuGroup({ label, onValueChange, options, value }: Readonly<{
   );
 }
 
-export function StudioQuickOpen({ session }: { readonly session: StudioShellSession }) {
-  const {
-    css,
-    isQuickOpenOpen,
-    matchingFiles,
-    project,
-    quickOpenIndex,
-    quickOpenQuery,
-    selectFile,
-    setIsQuickOpenOpen,
-    setQuickOpenIndex,
-    setQuickOpenQuery
-  } = session;
-  if (!isQuickOpenOpen) return null;
-  const results = matchingFiles.slice(0, QUICK_OPEN_LIMIT);
-  return (
-    <>
-      <div className="absolute inset-0 z-40" aria-hidden="true" onPointerDown={() => setIsQuickOpenOpen(false)} />
-      <section className={css.quickOpen()} aria-label="빠른 파일 열기">
-        <label className="sr-only" htmlFor={`quick-open-${project.id}`}>빠른 파일 열기</label>
-        <Input className={css.quickOpenInput()} id={`quick-open-${project.id}`} autoFocus autoComplete="off" value={quickOpenQuery} placeholder="파일 이름을 입력하세요" onChange={(event) => { setQuickOpenQuery(event.currentTarget.value); setQuickOpenIndex(0); }} onKeyDown={(event) => {
-          if (event.key === "Escape") setIsQuickOpenOpen(false);
-          if (event.key === "ArrowDown" && results.length > 0) { event.preventDefault(); setQuickOpenIndex((current) => (current + 1) % results.length); }
-          if (event.key === "ArrowUp" && results.length > 0) { event.preventDefault(); setQuickOpenIndex((current) => (current - 1 + results.length) % results.length); }
-          if (event.key === "Enter" && matchingFiles[quickOpenIndex]) { selectFile(matchingFiles[quickOpenIndex].path); setIsQuickOpenOpen(false); }
-        }} />
-        {results.length > 0 && (
-          <ul className={css.quickOpenList()}>
-            {results.map((file, index) => (
-              <li key={file.path}>
-                <Button className={css.quickOpenItem()} type="button" size="sm" variant="ghost" aria-current={index === quickOpenIndex ? "true" : undefined} onMouseEnter={() => setQuickOpenIndex(index)} onClick={() => { selectFile(file.path); setIsQuickOpenOpen(false); }}>
-                  <StudioFileIcon path={file.path} /><strong>{file.name}</strong><small>{file.path}</small>
-                </Button>
-              </li>
-            ))}
-          </ul>
-        )}
-        {results.length === 0 && <p className="m-0 p-4 text-sm text-muted-foreground">이름이 일치하는 파일이 없습니다.</p>}
-      </section>
-    </>
-  );
-}
-
 export function StudioActivityBar({ session }: { readonly session: StudioShellSession }) {
   const {
     css,
@@ -133,7 +88,7 @@ export function StudioActivityBar({ session }: { readonly session: StudioShellSe
       <StudioIconButton
         icon="files"
         label="프로젝트 파일"
-        shortcut={commandKeyLabel("B")}
+        shortcut={shortcutLabel("toggleSidebar")}
         aria-pressed={isSidebarOpen && sidebarPanel === "files"}
         onClick={() => {
           setIsSidebarOpen((current) => sidebarPanel === "files" ? !current : true);
@@ -366,6 +321,7 @@ export function StudioEditorColumn({ children, session }: { readonly children: R
     css,
     editorContent,
     editorFormatRequestId,
+    editorSettings,
     editorPositionRequest,
     editorThemePreference,
     handlePrimaryEditorChange,
@@ -380,17 +336,10 @@ export function StudioEditorColumn({ children, session }: { readonly children: R
     splitContent,
     splitPath,
     toggleSplit,
+    updateEditorSettings,
     workspace,
     workspaceScope
   } = session;
-  const [editorSettings, setEditorSettings] = useState<EditorSettings>(DEFAULT_EDITOR_SETTINGS);
-  useEffect(() => {
-    setEditorSettings(readEditorSettings());
-  }, []);
-  function updateEditorSettings(next: EditorSettings): void {
-    setEditorSettings(next);
-    writeEditorSettings(next);
-  }
   const projectKey = `${workspaceScope}:${project.id}`;
   const priorityPaths = splitPath ? [...openPaths, splitPath] : openPaths;
   const splitValue = splitPath === selectedPath ? editorContent : splitContent;
@@ -406,8 +355,8 @@ export function StudioEditorColumn({ children, session }: { readonly children: R
         <div className={css.editorTabs()}>
           <div className={css.editorTabList()} role="toolbar" aria-label="열린 파일"><EditorTabs session={session} /></div>
           <div className={css.editorActions()} role="group" aria-label="편집기 작업">
-            <StudioIconButton icon="format" label="문서 서식 정리" disabled={!selectedPath || !canWriteLocalDraft} onClick={() => setEditorFormatRequestId(Date.now())} />
-            <StudioIconButton icon="split" label={isEditorSplit ? "편집기 분할 닫기" : "편집기 분할"} shortcut={commandKeyLabel("\\")} aria-pressed={isEditorSplit} disabled={!selectedPath} onClick={toggleSplit} />
+            <StudioIconButton icon="format" label="문서 서식 정리" shortcut={shortcutLabel("formatDocument")} disabled={!selectedPath || !canWriteLocalDraft} onClick={() => setEditorFormatRequestId(Date.now())} />
+            <StudioIconButton icon="split" label={isEditorSplit ? "편집기 분할 닫기" : "편집기 분할"} shortcut={shortcutLabel("toggleSplit")} aria-pressed={isEditorSplit} disabled={!selectedPath} onClick={toggleSplit} />
             <MenuRoot>
               <MenuTrigger className={css.menuTrigger()} type="button" aria-label="편집기 작업 더 보기" title="편집기 설정"><StudioIcon name="more" /></MenuTrigger>
               <MenuPortal>
@@ -415,6 +364,7 @@ export function StudioEditorColumn({ children, session }: { readonly children: R
                   <MenuPopup className="max-h-[var(--available-height)] w-56 overflow-auto">
                     <MenuItem disabled={openPaths.length === 0} onClick={closeSavedFiles}><span aria-hidden="true" /><span>변경 없는 탭 닫기</span></MenuItem>
                     <MenuItem disabled={openPaths.length === 0} onClick={closeAllFiles}><span aria-hidden="true" /><span>모든 탭 닫기</span></MenuItem>
+                    <MenuItem onClick={() => session.setIsShortcutSheetOpen(true)}><span aria-hidden="true" /><span>키보드 단축키</span></MenuItem>
                     <MenuSeparator />
                     <EditorMenuGroup label="편집기 테마" options={EDITOR_THEME_OPTIONS} value={editorThemePreference} onValueChange={changeEditorThemePreference} />
                     <MenuSeparator />
@@ -440,7 +390,7 @@ export function StudioEditorColumn({ children, session }: { readonly children: R
         ) : (
           <div className={css.empty()}>
             <strong>편집할 파일을 선택하세요</strong>
-            <p>왼쪽 파일 목록에서 고르거나 <kbd className="font-sans">{commandKeyLabel("P")}</kbd>를 눌러 이름으로 찾으세요.</p>
+            <p>왼쪽 파일 목록에서 고르거나 <kbd className="font-sans">{shortcutLabel("quickOpen")}</kbd>를 눌러 이름으로 찾으세요.</p>
           </div>
         )}
       </section>

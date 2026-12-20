@@ -1,7 +1,9 @@
 import type { Project } from "@nuriteo/api-client";
 import type { CSSProperties, Dispatch, FormEvent, PointerEvent as ReactPointerEvent, SetStateAction } from "react";
 
+import type { EditorSettings } from "@/projects/_utils/project-editor-settings.ts";
 import type { EditorThemePreference } from "@/projects/_utils/project-editor-theme.ts";
+import type { PreviewViewport } from "@/projects/studio/_utils/preview-viewport.ts";
 import type { ProjectContentSearchMatch } from "@/projects/_hooks/use-project-file-search.ts";
 import type { ProjectTerminalSession } from "@/projects/_hooks/use-project-terminal-sessions.ts";
 import type { EditorDraftState, EditorOpenMode, EditorTabs } from "@/projects/studio/_utils/editor-tabs.ts";
@@ -254,6 +256,13 @@ export interface StudioShellData {
   readonly workspaceStartOperationRef: StudioMutableRef<number>;
   readonly isQuickOpenOpen: boolean;
   readonly setIsQuickOpenOpen: SetState<boolean>;
+  readonly editorSettings: EditorSettings;
+  readonly updateEditorSettings: (next: EditorSettings) => void;
+  readonly isShortcutSheetOpen: boolean;
+  readonly setIsShortcutSheetOpen: SetState<boolean>;
+  /** The preview pane's device size, remembered per project. */
+  readonly previewViewport: PreviewViewport;
+  readonly setPreviewViewport: SetState<PreviewViewport>;
 }
 
 export interface StudioShellSession extends StudioShellData {
