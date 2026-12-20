@@ -13,11 +13,15 @@ import { createEditorDraftState, createEditorTabs } from "@/projects/studio/_uti
 import type { EditorDraftState, EditorTabs } from "@/projects/studio/_utils/editor-tabs.ts";
 import type { StudioConsoleEntry } from "@/projects/studio/_utils/preview-console.ts";
 import { visibleStudioExplorerFiles } from "@/projects/studio/_utils/explorer-files.ts";
+import { parseEmbedUrlOptions } from "@nuriteo/embed-sdk/options";
+
 import { useStudioEditorActions } from "@/projects/studio/_hooks/studio-editor-actions.ts";
 import { useStudioShortcuts } from "@/projects/studio/_hooks/studio-shortcuts.ts";
 import { readPreviewViewport, writePreviewViewport } from "@/projects/studio/_utils/preview-viewport-storage.ts";
 import type { PreviewViewport } from "@/projects/studio/_utils/preview-viewport.ts";
 import { StudioCommandPalette, StudioShortcutSheet } from "@/projects/studio/_components/studio-command-palette.tsx";
+import { applyStudioView, useStudioEmbedHost } from "@/projects/studio/_hooks/studio-embed-host.ts";
+import type { StudioEmbed } from "@/projects/studio/_hooks/studio-embed-host.ts";
 import { ideStyles } from "@/projects/studio/_components/studio-ide-styles.ts";
 import { workbenchLayoutClass } from "@/projects/studio/_utils/studio-shell-labels.ts";
 import { StudioActivityBar, StudioEditorColumn, StudioFileSidebar } from "@/projects/studio/_components/studio-shell-chrome.tsx";
@@ -59,6 +63,8 @@ type ResumeFeature = typeof import("#src/resume/project-content.ts");
 
 interface Props {
   readonly assetRevision?: string;
+  /** Runs the Studio inside an /embed/ page. */
+  readonly embed?: StudioEmbed;
   readonly previewConfiguration: PreviewOriginConfiguration;
   readonly previewBridgeFactory?: typeof createSubdomainPreviewBridge;
   readonly project: Project;
@@ -71,7 +77,7 @@ interface Props {
   readonly virtualKernel?: VirtualKernelConfiguration;
   readonly workspaceScope: string;
 }
-export function ProjectIdeShell({ assetRevision, onProjectCommit, onProjectReload, previewBridgeFactory, previewConfiguration, project, projectEtag, resumeProjectContentLoader, runtimeFeatureLoader, virtualKernel, workspaceScope }: Props) {
+export function ProjectIdeShell({ assetRevision, embed, onProjectCommit, onProjectReload, previewBridgeFactory, previewConfiguration, project, projectEtag, resumeProjectContentLoader, runtimeFeatureLoader, virtualKernel, workspaceScope }: Props) {
   const adapterRef = useRef<RuntimeAdapter | undefined>(undefined);
   const kernelRef = useRef<StudioKernel | undefined>(undefined);
   const processEnvironmentRef = useRef<readonly RuntimeEnvironmentVariable[]>([]);
@@ -127,7 +133,11 @@ export function ProjectIdeShell({ assetRevision, onProjectCommit, onProjectReloa
   const [editorThemePreference, setEditorThemePreference] = useState<EditorThemePreference>("system");
   const terminal = useProjectTerminalSessions();
   const [error, setError] = useState<string>();
-  const [isStarting, setIsStarting] = useState(project.state === "active");
+  // Read once: the Studio renders only in the browser (ssr: false), and later URL changes are its own.
+  const [urlOptions] = useState(() => parseEmbedUrlOptions(new URL(globalThis.location.href).searchParams));
+  // Click to load: an embed waits for the viewer before booting a runtime.
+  const waitsForClick = embed !== undefined && urlOptions.clickToLoad;
+  const [isStarting, setIsStarting] = useState(project.state === "active" && !waitsForClick);
   const [resumeStatus, setResumeStatus] = useState<string>();
   const [isRunningPreview, setIsRunningPreview] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -157,6 +167,7 @@ export function ProjectIdeShell({ assetRevision, onProjectCommit, onProjectReloa
   const [matchFileCase, setMatchFileCase] = useState(false);
   const [useFileRegularExpression, setUseFileRegularExpression] = useState(false);
   const [isPreviewOpen, setIsPreviewOpen] = useState(true);
+  const [isEditorOpen, setIsEditorOpen] = useState(true);
   const [isTerminalOpen, setIsTerminalOpen] = useState(false);
   isTerminalOpenRef.current = isTerminalOpen;
   const [bottomPanel, setBottomPanel] = useState<BottomPanel>("terminal");
@@ -221,7 +232,8 @@ export function ProjectIdeShell({ assetRevision, onProjectCommit, onProjectReloa
   const editorLineCount = editorContent.length === 0 ? 1 : editorContent.split("\n").length;
 
   useEffect(() => {
-    if (!hasWorkspace) return;
+    // An embed's URL is its configuration; the embedding page owns it.
+    if (!hasWorkspace || embed !== undefined) return;
     const nextUrl = new URL(globalThis.location.href);
     if (selectedPath) nextUrl.searchParams.set("file", selectedPath);
     else nextUrl.searchParams.delete("file");
@@ -231,10 +243,11 @@ export function ProjectIdeShell({ assetRevision, onProjectCommit, onProjectReloa
   }, [bottomPanel, hasWorkspace, isTerminalOpen, selectedPath]);
 
   const css = useMemo(
-    () => ideStyles({ focus: isFocusMode, previewOpen: isPreviewOpen, sidebarOpen: isSidebarOpen }),
-    [isFocusMode, isPreviewOpen, isSidebarOpen]
+    () => ideStyles({ editorOpen: isEditorOpen, focus: isFocusMode, previewOpen: isPreviewOpen, sidebarOpen: isSidebarOpen }),
+    [isEditorOpen, isFocusMode, isPreviewOpen, isSidebarOpen]
   );
   const workbenchLayout = workbenchLayoutClass({
+    editorOpen: isEditorOpen,
     focusMode: isFocusMode,
     previewOpen: isPreviewOpen,
     sidebarOpen: isSidebarOpen
@@ -271,6 +284,7 @@ export function ProjectIdeShell({ assetRevision, onProjectCommit, onProjectReloa
     editorTabs,
     editorTabsRef,
     editorThemePreference,
+    embed,
     error,
     explorerFiles,
     fileListLimit,
@@ -284,6 +298,7 @@ export function ProjectIdeShell({ assetRevision, onProjectCommit, onProjectReloa
     hasUnsavedEditorChange,
     hasWorkspace,
     isContentSearchPending,
+    isEditorOpen,
     isEditorSplit,
     isFocusMode,
     isPreviewOpen,
@@ -363,6 +378,7 @@ export function ProjectIdeShell({ assetRevision, onProjectCommit, onProjectReloa
     setFileOperationValue,
     setFileQuery,
     setHasUnpublishedChanges,
+    setIsEditorOpen,
     setIsEditorSplit,
     setIsFocusMode,
     setIsPreviewOpen,
@@ -407,6 +423,7 @@ export function ProjectIdeShell({ assetRevision, onProjectCommit, onProjectReloa
     totalContentSearchMatches,
     unmountedRef,
     unsubscribeRef,
+    urlOptions,
     useFileRegularExpression,
     virtualKernel,
     visibleFiles,
@@ -433,28 +450,35 @@ export function ProjectIdeShell({ assetRevision, onProjectCommit, onProjectReloa
   session.kernel = useStudioKernel(session);
   useKernelPreview(session);
   useStudioShortcuts(session);
+  useStudioEmbedHost(session);
 
   function startWorkspace(): Promise<void> {
     return session.startWorkspace();
   }
 
   useEffect(() => {
-    setEditorThemePreference(readEditorThemePreference());
+    // A theme in the URL applies to this page only; the saved preference stays.
+    setEditorThemePreference(urlOptions.theme === undefined ? readEditorThemePreference() : `stackblitz-${urlOptions.theme}`);
     setEditorSettings(readEditorSettings());
-  }, []);
+  }, [urlOptions.theme]);
 
   useEffect(() => {
+    // An embed's viewport choice is not this viewer's saved preference.
+    if (embed !== undefined) return;
     writePreviewViewport(workspaceScope, project.id, previewViewport);
-  }, [previewViewport, project.id, workspaceScope]);
+  }, [embed, previewViewport, project.id, workspaceScope]);
 
   useEffect(() => {
     unmountedRef.current = false;
-    const initialUrl = new URL(globalThis.location.href);
-    if (initialUrl.searchParams.get("terminal") === "dev") {
+    // URL options (?file=, view=, terminal=, theme=, hideExplorer, ctl) set how the Studio first looks.
+    const options = urlOptions;
+    if (options.terminal === true) {
       setBottomPanel("terminal");
       setIsTerminalOpen(true);
     }
-    if (project.state === "active") void startWorkspace();
+    if (options.hideExplorer) setIsSidebarOpen(false);
+    applyStudioView({ setIsEditorOpen, setIsFocusMode, setIsPreviewOpen }, options.view);
+    if (project.state === "active" && !waitsForClick) void startWorkspace();
     return () => {
       unmountedRef.current = true;
       workspaceStartOperationRef.current += 1;
@@ -514,10 +538,13 @@ export function ProjectIdeShell({ assetRevision, onProjectCommit, onProjectReloa
           <StudioTour onShowTarget={showTourTarget} />
         </>
       ) : <StudioWorkspaceStart session={session} />}
-      <UnsavedChangesGuard
-        description="서버에 저장하지 않은 내용은 이 탭에만 있습니다. 나가면 사라집니다."
-        when={hasUnpublishedChanges || hasUnsavedEditorChange}
-      />
+      {/* An embedded copy of a published source has nothing to save, so leaving needs no warning. */}
+      {embed?.readOnlySource === true ? null : (
+        <UnsavedChangesGuard
+          description="서버에 저장하지 않은 내용은 이 탭에만 있습니다. 나가면 사라집니다."
+          when={hasUnpublishedChanges || hasUnsavedEditorChange}
+        />
+      )}
       <ConfirmationDialog
         confirmLabel={deletesDirectory ? "폴더 삭제" : "파일 삭제"}
         description={`로컬 초안에서 삭제할 경로: ${pendingDeletePath ?? selectedPath ?? "선택한 파일"}. 서버 저장본은 다음에 서버에 저장할 때 바뀝니다.`}

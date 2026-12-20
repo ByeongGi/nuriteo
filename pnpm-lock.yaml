@@ -360,6 +360,9 @@ importers:
       '@nuriteo/browser-host':
         specifier: workspace:*
         version: link:../../packages/browser-host
+      '@nuriteo/embed-sdk':
+        specifier: workspace:*
+        version: link:../../packages/embed-sdk
       '@nuriteo/workspace-runtime':
         specifier: workspace:*
         version: link:../../packages/workspace-runtime
@@ -462,6 +465,8 @@ importers:
       '@nuriteo/protocol':
         specifier: workspace:*
         version: link:../protocol
+
+  packages/embed-sdk: {}
 
   packages/module-loader: {}
 

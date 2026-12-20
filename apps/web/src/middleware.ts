@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 
+import { frameHeaders } from "#src/embed/embed-policy.ts";
 import { previewOriginConfiguration, previewSigningKey } from "#src/lib/preview/config.ts";
 import { verifySignedPreviewBinding } from "#src/lib/preview/signed-binding.ts";
 import { KERNEL_RUNTIME_ROOT, kernelRuntimeHeaders } from "#src/runtime/kernel/kernel-runtime-assets.ts";
@@ -88,7 +89,10 @@ function applicationRequestResponse(request: NextRequest): NextResponse {
   // The kernel's files are served on runtime origins only: guest code never runs on the app's origin.
   const { pathname } = request.nextUrl;
   if (pathname.startsWith(`${KERNEL_RUNTIME_ROOT}/`) || pathname.startsWith(`${KERNEL_PREVIEW_ROOT}/`)) return applicationResponse(new NextResponse(null, { status: 404 }));
-  return applicationResponse(NextResponse.next({ request: { headers: requestHeaders } }));
+  const response = applicationResponse(NextResponse.next({ request: { headers: requestHeaders } }));
+  // Only /embed/ pages may be framed by other sites (embed-policy.ts).
+  for (const [name, value] of Object.entries(frameHeaders(pathname))) response.headers.set(name, value);
+  return response;
 }
 
 /**

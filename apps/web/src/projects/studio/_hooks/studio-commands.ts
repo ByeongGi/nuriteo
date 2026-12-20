@@ -37,6 +37,7 @@ export interface StudioNavigationLink {
 
 const NEEDS_FILE = "열린 파일이 없습니다";
 const READ_ONLY = "읽기 전용입니다";
+const NOT_SAVED = "이 임베드는 저장되지 않는 사본입니다";
 
 /** Opens the palette on files (`""`) or on commands (`">"`). */
 export function openStudioPalette(session: StudioShellSession, prefix: "" | ">"): void {
@@ -59,6 +60,18 @@ function showBottomPanel(session: StudioShellSession, panel: "console" | "ports"
   session.setIsTerminalOpen(true);
 }
 
+/** Why "서버에 저장" cannot run: a read-only Project, or an embed of a copy that is never saved. */
+function saveDisabledReason(session: StudioShellSession): string | undefined {
+  if (session.embed?.readOnlySource) return NOT_SAVED;
+  return session.canWriteLocalDraft && session.projectEtag !== undefined ? undefined : READ_ONLY;
+}
+
+/** Closing the preview while an embed hides the editor would leave nothing on screen. */
+export function togglePreview(session: Pick<StudioShellSession, "isEditorOpen" | "isPreviewOpen" | "setIsEditorOpen" | "setIsPreviewOpen">): void {
+  if (session.isPreviewOpen && !session.isEditorOpen) session.setIsEditorOpen(true);
+  session.setIsPreviewOpen((current) => !current);
+}
+
 /**
  * Every Studio command, wired to the shell's existing actions. The palette lists them and the
  * keyboard handler runs the one whose `shortcut` was pressed, so a key and its palette entry
@@ -77,7 +90,6 @@ export function studioCommands(session: StudioShellSession, navigationLinks: rea
     isTerminalOpen,
     kernelPreview,
     previewViewport,
-    projectEtag,
     runtime,
     selectedPath
   } = session;
@@ -93,7 +105,7 @@ export function studioCommands(session: StudioShellSession, navigationLinks: rea
     { disabledReason: writeDisabled, group: "파일", id: "file.rename", keywords: "rename", kind: "action", label: "선택한 파일 이름 변경", run: () => session.beginFileOperation("rename") },
     { disabledReason: writeDisabled, group: "파일", id: "file.delete", keywords: "delete remove", kind: "action", label: "선택한 파일 삭제", run: () => { session.setPendingDeletePath(selectedPath); session.setConfirmingFileDelete(true); } },
     { disabledReason: writeDisabled, group: "파일", id: "file.saveDraft", keywords: "save local draft apply", kind: "action", label: "로컬 초안에 적용", run: session.saveSelectedFile },
-    { disabledReason: canWriteLocalDraft && projectEtag !== undefined ? undefined : READ_ONLY, group: "파일", id: "file.saveServer", keywords: "save server commit", kind: "action", label: "서버에 저장", run: () => void session.saveToServer(), shortcut: "saveToServer" },
+    { disabledReason: saveDisabledReason(session), group: "파일", id: "file.saveServer", keywords: "save server commit", kind: "action", label: "서버에 저장", run: () => void session.saveToServer(), shortcut: "saveToServer" },
     { disabledReason: fileDisabled, group: "파일", id: "file.close", keywords: "close tab", kind: "action", label: "현재 탭 닫기", run: () => { if (selectedPath !== undefined) session.closeFile(selectedPath); } },
     { disabledReason: session.openPaths.length === 0 ? NEEDS_FILE : undefined, group: "파일", id: "file.closeSaved", keywords: "close saved tabs", kind: "action", label: "변경 없는 탭 닫기", run: session.closeSavedFiles },
     { disabledReason: session.openPaths.length === 0 ? NEEDS_FILE : undefined, group: "파일", id: "file.closeAll", keywords: "close all tabs", kind: "action", label: "모든 탭 닫기", run: session.closeAllFiles },
@@ -108,7 +120,7 @@ export function studioCommands(session: StudioShellSession, navigationLinks: rea
     { group: "보기", id: "view.sidebar", keywords: "toggle sidebar explorer", kind: "action", label: isSidebarOpen ? "파일 패널 닫기" : "파일 패널 열기", run: () => session.setIsSidebarOpen((current) => !current), shortcut: "toggleSidebar" },
     { group: "보기", id: "view.explorer", keywords: "explorer files", kind: "action", label: "프로젝트 파일 보기", run: () => showSidebarPanel(session, "files"), shortcut: "showExplorer" },
     { group: "보기", id: "view.search", keywords: "search find in files", kind: "action", label: "프로젝트 코드 검색", run: () => showSidebarPanel(session, "search"), shortcut: "showSearch" },
-    { group: "보기", id: "view.preview", keywords: "toggle preview", kind: "action", label: isPreviewOpen ? "미리보기 패널 닫기" : "미리보기 패널 열기", run: () => session.setIsPreviewOpen((current) => !current), shortcut: "togglePreview" },
+    { group: "보기", id: "view.preview", keywords: "toggle preview", kind: "action", label: isPreviewOpen ? "미리보기 패널 닫기" : "미리보기 패널 열기", run: () => togglePreview(session), shortcut: "togglePreview" },
     { group: "보기", id: "view.bottomPanel", keywords: "toggle terminal panel", kind: "action", label: isTerminalOpen ? "하단 패널 닫기" : "하단 패널 열기", run: () => { session.setBottomPanel("terminal"); session.setIsTerminalOpen((current) => !current); }, shortcut: "toggleTerminal" },
     { group: "보기", id: "view.problems", keywords: "problems diagnostics errors", kind: "action", label: "문제 보기", run: () => showBottomPanel(session, "problems") },
     { group: "보기", id: "view.console", keywords: "console log", kind: "action", label: "미리보기 콘솔 보기", run: () => showBottomPanel(session, "console") },

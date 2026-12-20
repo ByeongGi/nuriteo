@@ -26,3 +26,11 @@ export function initialStudioFile<T extends { readonly kind: string; readonly pa
   }
   return textFiles[0];
 }
+
+/** The files `?file=a,b` asks for that exist as text, or the usual first file when none does. */
+export function initialStudioFiles<T extends { readonly kind: string; readonly path: string }>(files: readonly T[], requestedPaths: readonly string[]): readonly string[] {
+  const requested = requestedPaths.filter((path) => files.some((file) => file.kind === "text" && file.path === path));
+  if (requested.length > 0) return requested;
+  const fallback = initialStudioFile(files, null);
+  return fallback === undefined ? [] : [fallback.path];
+}

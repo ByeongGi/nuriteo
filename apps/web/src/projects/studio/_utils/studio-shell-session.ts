@@ -1,4 +1,5 @@
 import type { Project, RuntimeEnvironmentVariable } from "@nuriteo/api-client";
+import type { ParsedEmbedOptions } from "@nuriteo/embed-sdk/options";
 import type { CSSProperties, Dispatch, FormEvent, PointerEvent as ReactPointerEvent, SetStateAction } from "react";
 
 import type { EditorSettings } from "@/projects/_utils/project-editor-settings.ts";
@@ -22,6 +23,7 @@ import type { PreviewChangeKind, SubdomainPreviewBridge } from "#src/runtime/sub
 import type { StudioKernel } from "#src/runtime/kernel/studio-kernel.ts";
 import type { KernelPreviewState } from "#src/runtime/kernel/kernel-preview-state.ts";
 import type { VirtualKernelConfiguration } from "@/projects/studio/_components/studio-kernel-terminal.tsx";
+import type { StudioEmbed } from "@/projects/studio/_hooks/studio-embed-host.ts";
 
 export const EMPTY_RUNTIME_STATE: RuntimeViewState = {
   generation: 0,
@@ -117,6 +119,8 @@ export interface StudioShellData {
   readonly editorTabs: EditorTabs;
   readonly editorTabsRef: StudioMutableRef<EditorTabs>;
   readonly editorThemePreference: EditorThemePreference;
+  /** Set on an /embed/ page. */
+  readonly embed: StudioEmbed | undefined;
   readonly error: string | undefined;
   readonly explorerFiles: readonly RuntimeWorkspaceFile[];
   readonly fileListLimit: number;
@@ -130,6 +134,7 @@ export interface StudioShellData {
   readonly hasUnsavedEditorChange: boolean;
   readonly hasWorkspace: boolean;
   readonly isContentSearchPending: boolean;
+  readonly isEditorOpen: boolean;
   readonly isEditorSplit: boolean;
   readonly isFocusMode: boolean;
   readonly isPreviewOpen: boolean;
@@ -208,6 +213,7 @@ export interface StudioShellData {
   readonly setFileOperationValue: SetState<string>;
   readonly setFileQuery: SetState<string>;
   readonly setHasUnpublishedChanges: SetState<boolean>;
+  readonly setIsEditorOpen: SetState<boolean>;
   readonly setIsEditorSplit: SetState<boolean>;
   readonly setIsFocusMode: SetState<boolean>;
   readonly setIsPreviewOpen: SetState<boolean>;
@@ -252,6 +258,8 @@ export interface StudioShellData {
   readonly totalContentSearchMatches: number;
   readonly unmountedRef: StudioMutableRef<boolean>;
   readonly unsubscribeRef: StudioMutableRef<() => void>;
+  /** The page URL's view options (?file=, view=, terminal=, theme=, hideExplorer, ctl, initialpath). */
+  readonly urlOptions: ParsedEmbedOptions;
   readonly useFileRegularExpression: boolean;
   /** Set when the terminal runs on the virtual kernel. */
   readonly virtualKernel: VirtualKernelConfiguration | undefined;

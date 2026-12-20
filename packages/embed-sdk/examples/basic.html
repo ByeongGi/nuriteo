@@ -1,0 +1,42 @@
+<!doctype html>
+<!--
+  Serve this page with these headers so the embedded project can run (see README.md):
+    Cross-Origin-Opener-Policy: same-origin
+    Cross-Origin-Embedder-Policy: require-corp
+  and a bundler or import map that resolves "@nuriteo/embed-sdk".
+-->
+<html lang="ko">
+  <meta charset="utf-8">
+  <title>Nuriteo embed example</title>
+  <style>body { font: 15px system-ui; max-width: 60rem; margin: 2rem auto; } button { margin-right: .5rem; }</style>
+  <h1>Nuriteo 임베드</h1>
+  <p>
+    <button id="write">App.tsx 바꾸기</button>
+    <button id="files">파일 목록</button>
+    <button id="preview">미리보기만</button>
+    <button id="both">둘 다</button>
+  </p>
+  <pre id="log"></pre>
+  <div id="demo"></div>
+  <script type="module">
+    import { embedProject } from "@nuriteo/embed-sdk";
+
+    const log = (value) => { document.querySelector("#log").textContent = typeof value === "string" ? value : JSON.stringify(value, null, 2); };
+    const vm = await embedProject("demo", { example: "REPLACE_WITH_PUBLIC_ID" }, {
+      origin: "https://nuriteo.example.com",
+      openFile: "src/App.tsx",
+      terminal: false,
+      height: 560
+    });
+    log(`연결됨: ${vm.capabilities.join(", ")}${vm.writable ? "" : " (읽기 전용)"}`);
+
+    document.querySelector("#write").onclick = async () => {
+      await vm.applyFsDiff({ create: { "src/App.tsx": "export default function App() {\n  return <h1>SDK에서 바꿨습니다</h1>;\n}\n" } });
+      await vm.editor.openFile("src/App.tsx");
+      log(`미리보기: ${await vm.preview.getUrl() ?? "아직 실행 전"}`);
+    };
+    document.querySelector("#files").onclick = async () => log(Object.keys(await vm.getFsSnapshot()));
+    document.querySelector("#preview").onclick = () => vm.setView("preview");
+    document.querySelector("#both").onclick = () => vm.setView("both");
+  </script>
+</html>

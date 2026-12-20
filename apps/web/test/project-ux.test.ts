@@ -540,7 +540,7 @@ function testProjectSourceContracts() {
   assert.match(ideShell, /createRuntimeAdapter/u);
   assert.match(ideShell, /materializeTemplate\(project\.templateId\)/u);
   assert.doesNotMatch(ideShell, /name="templateId"|ProjectTemplatePicker/u);
-  assert.match(ideShell, /if \(project\.state === "active"\) void startWorkspace\(\)/u);
+  assert.match(ideShell, /if \(project\.state === "active" && !waitsForClick\) void startWorkspace\(\)/u, "an active project opens at once unless an embed waits for a click");
   assert.doesNotMatch(ideShell, /템플릿으로 워크스페이스 시작|저장된 프로젝트 이어서 열기/u);
   assert.match(ideShell, /storageScopeId: project\.storageScopeId/u);
   assert.match(ideShell, /workspaceScopeId: workspaceScope/u);

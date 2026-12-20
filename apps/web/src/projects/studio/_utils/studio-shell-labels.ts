@@ -3,12 +3,13 @@ import type { Project } from "@nuriteo/api-client";
 import type { StudioConsoleEntry } from "@/projects/studio/_utils/preview-console.ts";
 import type { RuntimeRecoveryActionKind, RuntimeViewState } from "#src/runtime/runtime-adapter.ts";
 
-export function workbenchLayoutClass({ focusMode, previewOpen, sidebarOpen }: Readonly<{
+export function workbenchLayoutClass({ editorOpen = true, focusMode, previewOpen, sidebarOpen }: Readonly<{
+  editorOpen?: boolean;
   focusMode: boolean;
   previewOpen: boolean;
   sidebarOpen: boolean;
 }>): string {
-  if (focusMode) return "grid-cols-[minmax(0,1fr)]";
+  if (focusMode || !editorOpen) return "grid-cols-[minmax(0,1fr)]";
   if (!sidebarOpen && !previewOpen) {
     return "grid-cols-[3rem_minmax(0,1fr)]";
   }

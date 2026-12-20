@@ -6,13 +6,14 @@ import { Badge } from "#src/components/ui/badge.tsx";
 import { Button } from "#src/components/ui/button.tsx";
 import { MenuItem, MenuPopup, MenuPortal, MenuPositioner, MenuRoot, MenuSeparator, MenuTrigger } from "#src/components/ui/menu.tsx";
 import { PopoverPopup, PopoverPortal, PopoverPositioner, PopoverRoot, PopoverTitle, PopoverTrigger } from "#src/components/ui/popover.tsx";
+import { EmbedCodeDialog } from "#src/embed/_components/embed-code-dialog.tsx";
 import { editorLanguageLabel } from "@/projects/_utils/project-editor-language.ts";
 import { StudioIcon, type StudioIconName } from "@/projects/studio/_components/studio-icon.tsx";
 import { runtimeDot, studioBarStyles } from "@/projects/studio/_components/studio-ide-styles.ts";
 import { StudioNavigationContext } from "@/projects/studio/_components/studio-navigation.ts";
 import { StudioProjectDownloadDialog } from "@/projects/studio/_components/studio-project-download.tsx";
 import { useStudioTour } from "@/projects/studio/_components/studio-tour.tsx";
-import { openStudioPalette } from "@/projects/studio/_hooks/studio-commands.ts";
+import { openStudioPalette, togglePreview } from "@/projects/studio/_hooks/studio-commands.ts";
 import { shortcutLabel } from "@/projects/studio/_utils/studio-shortcuts.ts";
 import { studioRunState, studioSaveState, type StudioSaveState } from "@/projects/studio/_utils/studio-shell-labels.ts";
 import { INITIAL_SERVER_SAVE_STATUS, type StudioShellSession } from "@/projects/studio/_utils/studio-shell-session.ts";
@@ -88,21 +89,34 @@ const StudioSaveStatus = memo(function StudioSaveStatus({ css, hasLocalOnlyChang
 function StudioMenu({ session }: { readonly session: StudioShellSession }) {
   const {
     css,
+    embed,
     hasUnpublishedChanges,
     hasUnsavedEditorChange,
     hasWorkspace,
     isFocusMode,
+    project,
     setConfirmingWorkspaceStop,
     setIsFocusMode,
     setIsShortcutSheetOpen,
-    stopWorkspace
+    stopWorkspace,
+    workspaceScope
   } = session;
   const navigation = useContext(StudioNavigationContext);
   const [isDownloadOpen, setIsDownloadOpen] = useState(false);
   const tour = useStudioTour();
+  const [isEmbedDialogOpen, setIsEmbedDialogOpen] = useState(false);
   if (!hasWorkspace && !navigation) return null;
   return (
     <>
+    {embed === undefined ? (
+      <EmbedCodeDialog
+        audience="signed-in"
+        open={isEmbedDialogOpen}
+        source={{ workspaceId: workspaceScope, projectId: project.id }}
+        title={project.name}
+        onOpenChange={setIsEmbedDialogOpen}
+      />
+    ) : null}
     <MenuRoot>
       <MenuTrigger className={css.menuTrigger()} aria-label="Studio 메뉴" title="Studio 메뉴"><StudioIcon name="more" /></MenuTrigger>
       <MenuPortal>
@@ -143,6 +157,12 @@ function StudioMenu({ session }: { readonly session: StudioShellSession }) {
             </MenuItem>
             {hasWorkspace && navigation ? <MenuSeparator /> : null}
             {navigation?.menuLinks}
+            {embed === undefined ? (
+              <MenuItem onClick={() => setIsEmbedDialogOpen(true)}>
+                <StudioIcon name="external" />
+                <span>임베드 코드</span>
+              </MenuItem>
+            ) : null}
             {hasWorkspace ? (
               <>
                 <MenuSeparator />
@@ -168,11 +188,13 @@ export function StudioShellHeader({ session }: { readonly session: StudioShellSe
   const {
     canWriteLocalDraft,
     css,
+    embed,
     error,
     hasIsolatedPreview,
     hasUnpublishedChanges,
     hasUnsavedEditorChange,
     hasWorkspace,
+    isEditorOpen,
     isFocusMode,
     isPreviewOpen,
     isRunningPreview,
@@ -185,10 +207,12 @@ export function StudioShellHeader({ session }: { readonly session: StudioShellSe
     saveToServer,
     serverSaveFailure,
     serverSaveStatus,
+    setIsEditorOpen,
     setIsFocusMode,
     setIsPreviewOpen,
     setIsTerminalOpen
   } = session;
+  const canSave = embed?.readOnlySource !== true;
   const navigation = useContext(StudioNavigationContext);
   const runState = studioRunState({
     hasError: error !== undefined,
@@ -213,14 +237,20 @@ export function StudioShellHeader({ session }: { readonly session: StudioShellSe
       <div className={css.headerActions()}>
         {hasWorkspace && (
           <>
-            <StudioSaveStatus css={css} hasLocalOnlyChanges={hasUnpublishedChanges || hasUnsavedEditorChange} hasUnsavedEditorChange={hasUnsavedEditorChange} isSaving={isServerSaving} saveFailed={serverSaveFailure !== undefined} serverSaveStatus={serverSaveStatus} />
+            {canSave ? <StudioSaveStatus css={css} hasLocalOnlyChanges={hasUnpublishedChanges || hasUnsavedEditorChange} hasUnsavedEditorChange={hasUnsavedEditorChange} isSaving={isServerSaving} saveFailed={serverSaveFailure !== undefined} serverSaveStatus={serverSaveStatus} /> : <Badge size="sm" tone="neutral">저장되지 않는 사본</Badge>}
+            {embed !== undefined && !isFocusMode ? (
+              <Button className={css.panelToggle()} type="button" size="sm" variant="ghost" aria-label="편집기" aria-pressed={isEditorOpen} title="편집기" onClick={() => {
+                setIsEditorOpen((current) => !current);
+                if (isEditorOpen && !isPreviewOpen) setIsPreviewOpen(true);
+              }}><StudioIcon name="files" /><span className="max-[60rem]:hidden">편집기</span></Button>
+            ) : null}
             {isFocusMode ? (
               <Button className={css.panelToggle()} type="button" size="sm" onClick={() => setIsFocusMode(false)}><StudioIcon name="focus" />집중 모드 끝내기</Button>
             ) : (
-              <Button className={css.panelToggle()} type="button" size="sm" variant="ghost" aria-label="미리보기 패널" aria-pressed={isPreviewOpen} title={`미리보기 패널 (${shortcutLabel("togglePreview")})`} onClick={() => setIsPreviewOpen((current) => !current)}><StudioIcon name="panelRight" /><span className="max-[60rem]:hidden">미리보기</span></Button>
+              <Button className={css.panelToggle()} type="button" size="sm" variant="ghost" aria-label="미리보기 패널" aria-pressed={isPreviewOpen} title={`미리보기 패널 (${shortcutLabel("togglePreview")})`} onClick={() => togglePreview(session)}><StudioIcon name="panelRight" /><span className="max-[60rem]:hidden">미리보기</span></Button>
             )}
             <Button className={css.panelToggle()} type="button" size="sm" variant="ghost" aria-label="하단 패널" aria-pressed={isTerminalOpen} title={`하단 패널 (${shortcutLabel("toggleTerminal")})`} onClick={() => setIsTerminalOpen((current) => !current)}><StudioIcon name="panelBottom" /><span className="max-[60rem]:hidden">하단 패널</span></Button>
-            <Button className={css.saveButton()} aria-label="서버에 저장" data-studio-tour="save" type="button" size="sm" variant="primary" disabled={isServerSaving || !projectEtag || !canWriteLocalDraft} onClick={() => void saveToServer()}>{isServerSaving ? "저장 중…" : "서버에 저장"}<kbd className="max-[48rem]:hidden">{shortcutLabel("saveToServer")}</kbd></Button>
+            {canSave && <Button className={css.saveButton()} aria-label="서버에 저장" data-studio-tour="save" type="button" size="sm" variant="primary" disabled={isServerSaving || !projectEtag || !canWriteLocalDraft} onClick={() => void saveToServer()}>{isServerSaving ? "저장 중…" : "서버에 저장"}<kbd className="max-[48rem]:hidden">{shortcutLabel("saveToServer")}</kbd></Button>}
           </>
         )}
         <StudioMenu session={session} />

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 
-import { initialStudioFile, visibleStudioExplorerFiles } from "../../src/projects/studio/_utils/explorer-files.ts";
+import { initialStudioFile, initialStudioFiles, visibleStudioExplorerFiles } from "../../src/projects/studio/_utils/explorer-files.ts";
 
 const files = [
   { path: "package.json" },
@@ -30,3 +30,9 @@ assert.equal(initialStudioFile([{ kind: "text", path: "README.md" }], null)?.pat
 assert.equal(initialStudioFile([], null), undefined);
 
 console.log("studio explorer hides npm and pnpm install trees");
+
+// ?file=a,b opens every listed text file; the first one shows.
+assert.deepEqual(initialStudioFiles(openable, ["index.html", "src/App.tsx"]), ["index.html", "src/App.tsx"]);
+assert.deepEqual(initialStudioFiles(openable, ["missing.ts", "logo.png", "index.html"]), ["index.html"], "missing and binary files are skipped");
+assert.deepEqual(initialStudioFiles(openable, []), ["src/App.tsx"], "no list keeps the usual first file");
+assert.deepEqual(initialStudioFiles([], ["a.ts"]), []);

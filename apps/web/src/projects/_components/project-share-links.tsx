@@ -12,6 +12,7 @@ import { SelectField } from "@/components/ui/field.tsx";
 import { PageForm } from "@/components/ui/page.tsx";
 import { Panel } from "@/components/ui/panel.tsx";
 import { RadioCardGroup } from "@/components/ui/radio-group.tsx";
+import { EmbedCodeDialog } from "@/embed/_components/embed-code-dialog.tsx";
 import { Feedback } from "@/projects/_components/feedback.tsx";
 import { useProjectShareLinks } from "@/projects/_hooks/use-project-share-links.ts";
 import {
@@ -126,6 +127,7 @@ const COPY_MESSAGE: Record<CopyResult, string> = {
 /** The server keeps only a hash of the token, so this URL is shown exactly once. */
 function CreatedShareLink({ url }: Readonly<{ url: string }>) {
   const [copyResult, setCopyResult] = useState<CopyResult>("idle");
+  const token = shareToken(url);
 
   async function copy() {
     try {
@@ -142,11 +144,22 @@ function CreatedShareLink({ url }: Readonly<{ url: string }>) {
         <output className="select-all break-all rounded-md bg-subtle p-3 font-mono text-sm">{url}</output>
         <div className="flex flex-wrap items-center gap-3">
           <Button onClick={() => void copy()}>링크 복사</Button>
+          {token === undefined ? null : <EmbedCodeDialog audience="share" source={{ share: token }} title="공유된 프로젝트" triggerLabel="임베드 코드" />}
           <span className="text-sm text-muted-foreground" role="status">{COPY_MESSAGE[copyResult]}</span>
         </div>
       </Panel>
     </div>
   );
+}
+
+/** The token at the end of a /share/<token> URL. */
+function shareToken(url: string): string | undefined {
+  try {
+    const match = /^\/share\/([^/]+)$/u.exec(new URL(url, "http://localhost").pathname);
+    return match?.[1];
+  } catch {
+    return undefined;
+  }
 }
 
 function ShareFeedback({ error, text }: Readonly<{ error: boolean; text: string }>) {

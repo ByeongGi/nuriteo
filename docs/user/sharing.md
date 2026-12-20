@@ -36,6 +36,61 @@
 
 예제를 게시하는 화면은 아직 없습니다. 게시는 **공개 예제 게시** 권한이 있는 토큰으로 API를 호출해 합니다.
 
+## 다른 페이지에 임베드하기
+
+문서나 블로그에 프로젝트를 iframe으로 넣으면 읽는 사람이 그 자리에서 코드를 보고 실행할 수 있습니다.
+
+- **공개 예제**: 예제 화면의 **임베드** 패널에서 **임베드 코드 만들기**를 누릅니다.
+- **공유 링크**: 링크를 만든 직후 **링크 복사** 옆의 **임베드 코드**를 누릅니다. 코드에 공유 링크가 들어 있으므로 코드를 넣은 페이지를 보는 사람은 누구나 프로젝트를 읽을 수 있습니다. 링크를 폐기하면 임베드도 막힙니다.
+- **내 프로젝트**: Studio ⋯ 메뉴의 **임베드 코드**. 이 프로젝트를 볼 수 있는 사람이 로그인한 상태에서만 보이고, 다른 사이트에 넣으려면 관리자가 그 사이트를 허용해야 합니다.
+
+대화 상자에서 처음 보이는 화면을 고르면 HTML 코드와 JavaScript SDK 코드가 만들어집니다. 방문자가 임베드 안에서 고친 내용은 저장되지 않습니다(내 프로젝트 임베드는 Studio처럼 서버에 저장할 수 있습니다).
+
+임베드 주소는 `/embed/examples/<예제 ID>`, `/embed/share/<공유 토큰>`, `/embed/workspaces/<워크스페이스>/projects/<프로젝트>`, `/embed/github/<owner>/<repo>`입니다. 주소 뒤에 붙이는 옵션은 Studio 주소(`/workspaces/.../studio`)에서도 같이 동작합니다.
+
+| 옵션 | 뜻 |
+| --- | --- |
+| `file=src/App.tsx,README.md` | 파일을 탭으로 열고 첫 파일을 보여 줍니다. |
+| `view=editor`, `view=preview`, `view=both` | 편집기만, 미리보기만, 둘 다(기본) 보여 줍니다. |
+| `terminal=1`, `terminal=0` (`hideTerminal`) | 터미널을 열거나 닫아 둡니다. |
+| `theme=light`, `theme=dark` | 보는 사람의 설정 대신 이 테마로 보여 줍니다. |
+| `hideExplorer=1` | 파일 탐색기를 숨깁니다. |
+| `ctl=1` | 누르기 전까지 프로젝트를 실행하지 않습니다. 한 페이지에 여러 개를 넣을 때 씁니다. |
+| `initialpath=/about` | 미리보기가 처음 여는 경로입니다. |
+
+프로젝트는 브라우저 안에서 실행되므로, 임베드를 넣는 페이지가 `Cross-Origin-Opener-Policy: same-origin`과 `Cross-Origin-Embedder-Policy: require-corp` 헤더를 보내야 합니다. 이 헤더가 없으면 임베드에 그 이유와 **NURITEO에서 열기** 버튼이 나옵니다. GitHub 저장소 임베드는 저장소를 새 탭에서 새 프로젝트로 여는 카드입니다.
+
+### JavaScript SDK
+
+`@nuriteo/embed-sdk`로 임베드하면 페이지에서 프로젝트를 조종할 수 있습니다.
+
+```js
+import { embedProject } from "@nuriteo/embed-sdk";
+
+const vm = await embedProject("demo", { example: "<예제 ID>" }, {
+  origin: "https://nuriteo.example.com",
+  openFile: "src/App.tsx",
+  view: "both"
+});
+await vm.applyFsDiff({ create: { "src/App.tsx": "export default () => 'hi';" }, destroy: [] });
+const files = await vm.getFsSnapshot();
+await vm.editor.openFile("src/App.tsx");
+const url = await vm.preview.getUrl();
+await vm.setView("preview");
+```
+
+`openProject`와 `openGithubProject`는 같은 프로젝트를 새 탭에서 엽니다. 자세한 내용은 `packages/embed-sdk/README.md`에 있습니다.
+
+### 허용할 사이트 (관리자)
+
+어떤 사이트가 임베드할 수 있는지는 Web 서버의 `NURITEO_EMBED_ALLOWED_ORIGINS`로 정합니다.
+
+- 비워 두면(기본): 공개 예제, 공유 링크, GitHub 임베드는 어느 사이트나 넣을 수 있고, 로그인이 필요한 프로젝트 임베드는 이 서버 안에서만 열립니다.
+- `none`: 다른 사이트는 아무것도 임베드할 수 없습니다.
+- `https://docs.example.com,https://blog.example.com`: 적은 사이트만 임베드할 수 있습니다. 로그인이 필요한 프로젝트도 이 사이트들에서는 열립니다. 다만 세션 쿠키가 `SameSite=Lax`라서 이 서버와 다른 사이트(등록 도메인이 다른 곳)에서는 로그인 상태가 전달되지 않습니다.
+
+임베드 주소(`/embed/...`)가 아닌 화면은 언제나 다른 사이트의 iframe 안에서 열리지 않습니다.
+
 ## 프로젝트 토큰
 
 프로젝트 관리의 **토큰**에서 이 프로젝트에만 접근하는 토큰을 만듭니다. CI나 스크립트에서 씁니다.

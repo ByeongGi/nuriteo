@@ -1,0 +1,22 @@
+{
+  "name": "@nuriteo/embed-sdk",
+  "version": "0.1.0-beta.1",
+  "license": "Apache-2.0",
+  "description": "Embed Nuriteo projects in a page and drive them over postMessage.",
+  "publishConfig": {
+    "access": "public",
+    "provenance": true,
+    "tag": "beta"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts",
+    "./host": "./src/host.ts",
+    "./protocol": "./src/protocol.ts",
+    "./options": "./src/options.ts"
+  },
+  "scripts": {
+    "test": "node test/run.ts"
+  }
+}

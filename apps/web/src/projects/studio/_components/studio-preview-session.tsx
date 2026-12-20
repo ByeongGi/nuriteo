@@ -1,7 +1,7 @@
 "use client";
 
 import type { FormEvent } from "react";
-import { useCallback, useEffect } from "react";
+import { useCallback, useEffect, useRef } from "react";
 
 import { Button } from "#src/components/ui/button.tsx";
 import { Input } from "#src/components/ui/input.tsx";
@@ -56,6 +56,7 @@ export function useStudioPreview(session: StudioShellSession): void {
     unmountedRef,
     workspaceScope
   } = session;
+  const initialPathRef = useRef(session.urlOptions.initialPath);
   function hotUpdatePreviews(path: string, changeKind: PreviewChangeKind = "content"): void {
     hotUpdatePreviewBridges(previewBridgeRef.current, previewWindowBridgesRef.current, path, changeKind);
   }
@@ -170,8 +171,11 @@ export function useStudioPreview(session: StudioShellSession): void {
     previousServerLogsRef.current = adapter.getState().serverLogs;
     setIsRunningPreview(true);
     setPreviewConsole([]);
-    setBottomPanel("terminal");
-    setIsTerminalOpen(true);
+    // ?terminal=0 keeps the panel closed; the log is still there when the viewer opens it.
+    if (session.urlOptions.terminal !== false) {
+      setBottomPanel("terminal");
+      setIsTerminalOpen(true);
+    }
     terminal.append(sessionId, "❯ npm run dev\n의존성 설치 중\n");
     try {
       const next = await adapter.workflow.start();
@@ -229,6 +233,14 @@ export function useStudioPreview(session: StudioShellSession): void {
       ownerType: project.ownerType,
       projectId: project.id,
       onConsole: recordPreviewConsole,
+      onConnected() {
+        // ?initialpath= opens that page once, when the first preview connects.
+        const path = initialPathRef.current;
+        initialPathRef.current = undefined;
+        if (path === undefined || path === "/" || created === undefined || unmountedRef.current) return;
+        previewFrameRef.current?.contentWindow?.postMessage({ path, type: "nuriteo-preview:navigate", version: 1 }, new URL(created.url).origin);
+        setPreviewAddress(path);
+      },
       onDiagnostic() {
         if (!unmountedRef.current) setError("격리된 미리보기 연결을 안전하게 중지했습니다.");
       },

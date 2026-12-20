@@ -7,7 +7,8 @@ import { createRetryableLazyFeature } from "#src/lib/retryable-lazy-feature.ts";
 import { StudioBootPanel } from "@/projects/studio/_components/studio-boot-panel.tsx";
 import { StudioNavigationContext } from "@/projects/studio/_components/studio-navigation.ts";
 import { createEditorDraftState, createEditorTabs } from "@/projects/studio/_utils/editor-tabs.ts";
-import { initialStudioFile } from "@/projects/studio/_utils/explorer-files.ts";
+import { initialStudioFiles } from "@/projects/studio/_utils/explorer-files.ts";
+import { openStudioFiles } from "@/projects/studio/_hooks/studio-embed-host.ts";
 import { environmentRecord, loadStudioEnvironment } from "@/projects/studio/_utils/studio-environment.ts";
 import { projectContentErrorCode, projectTemplateLabel, resumeErrorMessage, runtimeErrorCode } from "@/projects/studio/_utils/studio-shell-labels.ts";
 import {
@@ -163,8 +164,7 @@ export function bindStudioWorkspace(session: StudioShellSession): void {
         if (savedContent === undefined) throw new Error("Saved project content is unavailable.");
         materialized = await adapter.workspace.materializeBundle(savedContent.files);
       }
-      const requestedPath = new URL(globalThis.location.href).searchParams.get("file");
-      const firstTextFile = initialStudioFile(materialized.files, requestedPath);
+      const initialFiles = initialStudioFiles(materialized.files, session.urlOptions.files);
       setWorkspace(materialized);
       const freshDrafts = createEditorDraftState();
       editorDraftsRef.current = freshDrafts;
@@ -177,10 +177,13 @@ export function bindStudioWorkspace(session: StudioShellSession): void {
       } else {
         if (savedContent === undefined) throw new Error("Saved project content is unavailable.");
         setHasUnpublishedChanges(false);
-        setEditorStatus(`서버 저장본 v${savedContent.descriptor.projectVersion} 복원됨`);
-        setResumeStatus(`이 브라우저에 서버 저장본 v${savedContent.descriptor.projectVersion}을 준비했습니다.`);
+        const version = savedContent.descriptor.projectVersion;
+        // An embedded published example is a copy of a published version, not a saved project.
+        const label = session.embed?.readOnlySource === true ? `게시 버전 v${version}` : `서버 저장본 v${version}`;
+        setEditorStatus(`${label} 복원됨`);
+        setResumeStatus(`이 브라우저에 ${label}을 준비했습니다.`);
       }
-      if (firstTextFile) session.selectFile(firstTextFile.path, materialized, "preview");
+      openStudioFiles(session, initialFiles, materialized);
       // With the virtual kernel the pane follows the kernel's listeners (studio-kernel-preview.tsx), not the shipped runtime.
       if (previewConfiguration.status === "enabled" && session.virtualKernel === undefined) void session.startPreview(adapter);
     } catch (caught) {
@@ -282,6 +285,14 @@ export function StudioWorkspaceStart({ session }: { readonly session: StudioShel
       <StudioBootPanel title="보관된 프로젝트입니다">
         <p>보관된 프로젝트는 읽기 전용이라 Studio에서 열 수 없습니다. 편집하려면 프로젝트 관리에서 먼저 복원하세요.</p>
         {navigation?.restoreLink}
+      </StudioBootPanel>
+    );
+  }
+  if (session.embed !== undefined && !error) {
+    return (
+      <StudioBootPanel title={project.name}>
+        <p>눌러서 프로젝트를 불러옵니다. 브라우저 안에서 실행되며 이 페이지에 설치되는 것은 없습니다.</p>
+        <Button className="mt-3 justify-self-center" type="button" variant="primary" onClick={() => void startWorkspace()}>프로젝트 불러오기</Button>
       </StudioBootPanel>
     );
   }

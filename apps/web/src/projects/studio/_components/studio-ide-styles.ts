@@ -96,6 +96,9 @@ export const ideStyles = tv({
     },
     focus: {
       true: { activity: "hidden", files: "hidden", utility: "hidden" }
+    },
+    editorOpen: {
+      false: { activity: "hidden", files: "hidden", editorStack: "hidden", utility: "border-l-0" }
     }
   }
 });
