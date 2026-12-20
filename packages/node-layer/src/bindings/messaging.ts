@@ -53,6 +53,9 @@ type PortState = {
 /** Objects a message may hold and still go through an inbox; past this the engine clones it. */
 const PLAIN_SCAN_LIMIT = 10_000;
 
+/** An ArrayBuffer a transfer can detach: a copy in the inbox stands for it (see #send). */
+const movableBuffer = (item: object): item is ArrayBuffer => item instanceof ArrayBuffer && !item.detached && !item.resizable;
+
 const nodeError = (Base: ErrorConstructor, code: string, message: string): Error => Object.assign(new Base(message), { code });
 
 /**
@@ -420,14 +423,19 @@ export class PortHub {
 
   /**
    * To another thread: through the peer's inbox when the message is plain data, so a peer blocked
-   * in Atomics.wait can take it; through the engine, in sequence, when it moves anything.
+   * in Atomics.wait can take it; through the engine, in sequence, when it moves a port or anything
+   * else the bytes cannot carry. Moved ArrayBuffers go through the inbox too: the bytes copy them
+   * and the sender's buffers are detached, which is all a transfer shows either side. Piscina's
+   * workers wait in Atomics.wait for tasks, and Angular's build moves each file's bytes to them.
    */
   #send(port: object, state: PortState, data: unknown, transfer: readonly object[], sent: readonly object[]): void {
     const outbox = state.boxes?.outbox;
     if (outbox === undefined) return this.#host.post(port, data, transfer);
-    const bytes = transfer.length === 0 && this.#plainData(data) ? this.#rt.codec()?.encode(data) : undefined;
+    const buffers = transfer.every(movableBuffer) ? (transfer as readonly ArrayBuffer[]) : undefined;
+    const bytes = buffers !== undefined && this.#plainData(data) ? this.#rt.codec()?.encode(data) : undefined;
     const seq = outbox.claim();
     if (bytes !== undefined && outbox.push(seq, bytes)) {
+      for (const buffer of buffers ?? []) buffer.transfer();
       if (outbox.ring()) this.#host.post(port, { [CONTROL]: "bell" }, []);
       return;
     }
