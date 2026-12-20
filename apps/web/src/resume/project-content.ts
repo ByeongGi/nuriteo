@@ -1,3 +1,10 @@
+import {
+  isProjectPathWithinLimits,
+  PROJECT_BUNDLE_MAX_BYTES,
+  PROJECT_BUNDLE_MAX_MANIFEST_BYTES,
+  PROJECT_CONTENT_LIMITS
+} from "@nuriteo/workspace-runtime/project-limits";
+
 import { IncrementalSha256 } from "#src/bundles/incremental-sha256.ts";
 
 const UUID_V7 = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
@@ -5,10 +12,10 @@ const CONTENT_ETAG = /^"content-v([1-9]\d*)-([A-Za-z0-9_-]{43})"$/u;
 const BASE64URL_SHA256 = /^[A-Za-z0-9_-]{43}$/u;
 const TAR_BLOCK_BYTES = 512;
 const MAX_DESCRIPTOR_BYTES = 32 * 1024;
-export const MAX_RESUME_FILE_BYTES = 1024 * 1024;
-export const MAX_RESUME_LOGICAL_BYTES = 8 * 1024 * 1024;
-export const MAX_RESUME_FILES = 256;
-export const MAX_RESUME_PHYSICAL_BYTES = 16 * 1024 * 1024;
+export const MAX_RESUME_FILE_BYTES = PROJECT_CONTENT_LIMITS.maxFileBytes;
+export const MAX_RESUME_LOGICAL_BYTES = PROJECT_CONTENT_LIMITS.maxTotalBytes;
+export const MAX_RESUME_FILES = PROJECT_CONTENT_LIMITS.maxFiles;
+export const MAX_RESUME_PHYSICAL_BYTES = PROJECT_BUNDLE_MAX_BYTES;
 
 const decoder = new TextDecoder("utf-8", { fatal: true });
 const encoder = new TextEncoder();
@@ -177,7 +184,10 @@ async function downloadBundle(
 
   const digest = new IncrementalSha256();
   try {
-    const bytes = await readBounded(response.body, descriptor.physicalBytes, signal, (chunk) => digest.update(chunk));
+    const bytes = await readBounded(response.body, descriptor.physicalBytes, signal, {
+      observe: (chunk) => digest.update(chunk),
+      preallocate: true
+    });
     if (bytes.byteLength !== descriptor.physicalBytes || hexToBase64Url(digest.finishHex()) !== descriptor.checksum) {
       throw failure("RESUME_INTEGRITY_FAILED", "Saved Project content did not pass integrity checks.");
     }
@@ -235,7 +245,7 @@ function parseProjectBundleV1(
     || manifestEntry.name !== "manifest.json"
     || manifestEntry.type !== "0"
     || manifestEntry.mode !== 0o644
-    || manifestEntry.bytes.byteLength > MAX_DESCRIPTOR_BYTES
+    || manifestEntry.bytes.byteLength > PROJECT_BUNDLE_MAX_MANIFEST_BYTES
   ) integrityFailure();
   const manifest = parseManifest(manifestEntry.bytes, descriptor, identity);
   const files: ResumedProjectFile[] = [];
@@ -338,21 +348,7 @@ function parseManifest(
 }
 
 function isSafeResumePath(path: string): boolean {
-  if (
-    path.length === 0
-    || path !== path.normalize("NFC")
-    || path.startsWith("/")
-    || path.includes("\\")
-    || /[\u0000-\u001f\u007f]/u.test(path)
-    || encoder.encode(path).byteLength > 512
-  ) return false;
-  const segments = path.split("/");
-  return segments.length <= 32 && segments.every((segment) =>
-    segment.length > 0
-    && segment !== "."
-    && segment !== ".."
-    && encoder.encode(segment).byteLength <= 255
-  );
+  return isProjectPathWithinLimits(path);
 }
 
 interface TarEntry { readonly bytes: Uint8Array; readonly mode: number; readonly name: string; readonly type: "0" | "x" }
@@ -396,10 +392,13 @@ async function readBounded(
   stream: ReadableStream<Uint8Array> | null,
   maximum: number,
   signal: AbortSignal | undefined,
-  observe?: (chunk: Uint8Array) => void
+  options: { readonly observe?: (chunk: Uint8Array) => void; readonly preallocate?: boolean } = {}
 ): Promise<Uint8Array> {
   if (stream === null) throw failure("RESUME_DOWNLOAD_FAILED", "Saved Project content could not be downloaded.");
   const reader = stream.getReader();
+  // When `maximum` is the declared length, fill one buffer rather than keep
+  // every chunk and copy them together, which would hold the bundle twice.
+  const preallocated = options.preallocate === true ? new Uint8Array(maximum) : undefined;
   const chunks: Uint8Array[] = [];
   let length = 0;
   const abort = () => { void reader.cancel(); };
@@ -414,8 +413,9 @@ async function readBounded(
         await reader.cancel();
         throw failure("RESUME_LIMIT_EXCEEDED", "Saved Project content exceeds this browser workspace limit.");
       }
-      observe?.(result.value);
-      chunks.push(Uint8Array.from(result.value));
+      options.observe?.(result.value);
+      if (preallocated === undefined) chunks.push(Uint8Array.from(result.value));
+      else preallocated.set(result.value, length - result.value.byteLength);
     }
   } catch (error) {
     if (error instanceof ProjectContentError) throw error;
@@ -424,6 +424,7 @@ async function readBounded(
     signal?.removeEventListener("abort", abort);
     reader.releaseLock();
   }
+  if (preallocated !== undefined) return preallocated.subarray(0, length);
   const bytes = new Uint8Array(length);
   let offset = 0;
   for (const chunk of chunks) {

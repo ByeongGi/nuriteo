@@ -1,3 +1,5 @@
+import { PROJECT_CONTENT_LIMITS } from "@nuriteo/workspace-runtime/project-limits";
+
 import type {
   ProjectBundleV1SourceFile,
   ValidatedProjectBundleV1Projection
@@ -13,13 +15,14 @@ const MAX_IGNORE_MATCH_EVALUATIONS = 10_000_000;
 const MAX_SCANNED_FILES = 100_000;
 const encoder = new TextEncoder();
 const strictDecoder = new TextDecoder("utf-8", { fatal: true });
+/** What the server admits by default, which is what the Studio opens. */
 const DEFAULT_LIMITS = Object.freeze({
-  maxFileBytes: 16 * MEBIBYTE,
-  maxLogicalBytes: 128 * MEBIBYTE,
-  maxFiles: 2_500,
-  maxDepth: 32,
-  maxPathBytes: 512,
-  maxSegmentBytes: 255
+  maxFileBytes: PROJECT_CONTENT_LIMITS.maxFileBytes,
+  maxLogicalBytes: PROJECT_CONTENT_LIMITS.maxTotalBytes,
+  maxFiles: PROJECT_CONTENT_LIMITS.maxFiles,
+  maxDepth: PROJECT_CONTENT_LIMITS.maxDepth,
+  maxPathBytes: PROJECT_CONTENT_LIMITS.maxPathBytes,
+  maxSegmentBytes: PROJECT_CONTENT_LIMITS.maxSegmentBytes
 });
 const CONFIGURABLE_BOUNDS = Object.freeze({
   maxFileBytes: Object.freeze({ min: 1, max: 16 * MEBIBYTE }),

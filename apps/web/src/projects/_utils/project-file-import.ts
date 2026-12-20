@@ -1,24 +1,25 @@
+import { PROJECT_CONTENT_LIMITS } from "@nuriteo/workspace-runtime/project-limits";
+
 import { listZipEntries, readZipEntry, ZipArchiveError } from "#src/bundles/zip-archive.ts";
-import { MAX_RESUME_FILE_BYTES, MAX_RESUME_FILES, MAX_RESUME_LOGICAL_BYTES } from "#src/resume/project-content.ts";
+import { formatByteLimit } from "#src/projects/_utils/project-limits.ts";
 import type { RuntimeBundleFile, RuntimeWorkspaceFile } from "#src/runtime/runtime-adapter.ts";
 import type { ProjectTemplateId } from "@nuriteo/api-client";
 
 /**
- * Limits for files brought in from the user's computer. They are the limits a
- * saved Project must meet for Studio to open it again (resume/project-content.ts),
- * which are also the Local Draft limits (runtime-workspace.ts); the server's
- * own Save admission limits are wider, so anything inside these saves too.
+ * Limits for files brought in from the user's computer: the limits of a saved
+ * Project (PROJECT_CONTENT_LIMITS), which the server admits and the Studio
+ * opens, so anything imported both saves and opens again.
  */
 export const PROJECT_IMPORT_LIMITS = Object.freeze({
-  maxFiles: MAX_RESUME_FILES,
-  maxFileBytes: MAX_RESUME_FILE_BYTES,
-  maxTotalBytes: MAX_RESUME_LOGICAL_BYTES,
+  maxFiles: PROJECT_CONTENT_LIMITS.maxFiles,
+  maxFileBytes: PROJECT_CONTENT_LIMITS.maxFileBytes,
+  maxTotalBytes: PROJECT_CONTENT_LIMITS.maxTotalBytes,
   /** A zip may hold more than it imports (node_modules, .git), so the archive itself gets more room. */
-  maxArchiveBytes: 32 * 1024 * 1024,
+  maxArchiveBytes: 2 * PROJECT_CONTENT_LIMITS.maxTotalBytes,
   maxArchiveEntries: 20_000,
-  maxPathBytes: 512,
-  maxDepth: 32,
-  maxSegmentBytes: 255
+  maxPathBytes: PROJECT_CONTENT_LIMITS.maxPathBytes,
+  maxDepth: PROJECT_CONTENT_LIMITS.maxDepth,
+  maxSegmentBytes: PROJECT_CONTENT_LIMITS.maxSegmentBytes
 });
 
 /** Folders never imported: they are rebuilt (node_modules) or are not Project content (.git). */
@@ -63,12 +64,6 @@ export interface ProjectUploadCandidate {
   readonly path: string;
   readonly size: number;
   read(): Promise<Uint8Array>;
-}
-
-export function formatByteLimit(bytes: number): string {
-  if (bytes >= 1024 * 1024) return `${Math.round(bytes / (1024 * 1024))}MB`;
-  if (bytes >= 1024) return `${Math.round(bytes / 1024)}KB`;
-  return `${bytes}B`;
 }
 
 /**
@@ -250,7 +245,7 @@ function assertWithinLimits(
   }
   const count = existingCount + files.length;
   if (checks.checkCount !== false && count > PROJECT_IMPORT_LIMITS.maxFiles) {
-    throw new ProjectImportError("TOO_MANY_FILES", `파일이 너무 많습니다. 프로젝트에는 파일을 ${PROJECT_IMPORT_LIMITS.maxFiles}개까지 둘 수 있는데 ${count}개가 됩니다.`);
+    throw new ProjectImportError("TOO_MANY_FILES", `파일이 너무 많습니다. 프로젝트에는 파일을 ${PROJECT_IMPORT_LIMITS.maxFiles.toLocaleString("ko-KR")}개까지 둘 수 있는데 ${count.toLocaleString("ko-KR")}개가 됩니다.`);
   }
   if (checks.checkTotal !== false && total > PROJECT_IMPORT_LIMITS.maxTotalBytes) {
     throw new ProjectImportError("TOTAL_TOO_LARGE", `파일 크기 합계가 너무 큽니다. 프로젝트 전체는 ${formatByteLimit(PROJECT_IMPORT_LIMITS.maxTotalBytes)}까지 둘 수 있습니다.`);

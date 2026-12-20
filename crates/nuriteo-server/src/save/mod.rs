@@ -29,7 +29,10 @@ pub use commit::{
 pub use content::{
     ContentDescriptor, ContentDownload, ContentError, ContentService, ContentServicePolicy,
 };
-pub use git_bundle::{EncodedGitBundle, decode_git_bundle, encode_git_snapshot};
+pub use git_bundle::{
+    EncodedGitBundle, GitSnapshotRejection, check_git_snapshot, decode_git_bundle,
+    encode_git_snapshot,
+};
 pub use history::{
     HistoricalPromotionOutcome, HistoricalReferenceKind, ProjectHistoryError,
     ProjectHistoryService, ProjectHistoryServicePolicy, PromoteHistoricalReference,

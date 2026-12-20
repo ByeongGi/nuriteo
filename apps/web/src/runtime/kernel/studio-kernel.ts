@@ -5,6 +5,7 @@
  * owns the interactive shells behind the terminal tabs, and knows which guest ports listen.
  */
 import { WorkbenchError } from "@nuriteo/browser-host/kernel";
+import { PROJECT_CONTENT_LIMITS } from "@nuriteo/workspace-runtime/project-limits";
 import type { PortEvent, TerminalSize, WaitStatus, WorkbenchFailure } from "@nuriteo/browser-host/kernel";
 
 import type { RuntimeTerminalFileChange, RuntimeWorkspacePort } from "#src/runtime/runtime-adapter.ts";
@@ -22,8 +23,8 @@ const SCROLLBACK_BYTES = 1 << 20;
 const WORKSPACE_POLL_MS = 250;
 const KERNEL_SETTLE_MS = 120;
 const SIGINT = 2;
-/** The workspace keeps files up to 1 MiB (runtime-workspace.ts). */
-const MAX_SYNCED_BYTES = 1024 * 1024;
+/** The largest file the workspace keeps (runtime-workspace.ts). */
+const MAX_SYNCED_BYTES = PROJECT_CONTENT_LIMITS.maxFileBytes;
 /** A package manager writes its lockfile once it has finished changing node_modules. */
 const LOCKFILES = new Set(["package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock"]);
 /**

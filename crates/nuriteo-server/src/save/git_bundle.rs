@@ -97,6 +97,66 @@ struct DecodedFile {
     sha256: String,
 }
 
+/// Why a Git tree cannot become a Project bundle, and so a Project the
+/// Studio opens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GitSnapshotRejection {
+    /// The files kept after `.nuriteoignore` and the system exclusions exceed
+    /// the admission contract's file count, file size or total size.
+    TooLarge,
+    /// A path is too long, too deep, has an over-long segment or is not NFC.
+    UnsupportedPath,
+    /// The tree is malformed in another way, such as an invalid
+    /// `.nuriteoignore`.
+    Invalid,
+}
+
+/// Checks a Git tree against the admission contract before anything is
+/// encoded or stored, so an import that cannot be saved or opened is refused
+/// with its reason instead of failing later as an invalid bundle.
+pub fn check_git_snapshot(snapshot: &GitTreeSnapshot) -> Result<(), GitSnapshotRejection> {
+    let admission = AdmissionContract::load().map_err(|_| GitSnapshotRejection::Invalid)?;
+    if snapshot
+        .files()
+        .iter()
+        .any(|file| admission.validate_path(file.path()).is_err())
+    {
+        return Err(GitSnapshotRejection::UnsupportedPath);
+    }
+    let paths = snapshot
+        .files()
+        .iter()
+        .map(|file| file.path().to_owned())
+        .collect::<Vec<_>>();
+    let ignore = snapshot
+        .files()
+        .iter()
+        .find(|file| file.path() == ROOT_IGNORE_PATH)
+        .map(|file| file.content());
+    let admitted = admission
+        .admitted_paths(&paths, ignore)
+        .map_err(|_| GitSnapshotRejection::Invalid)?;
+    let mut file_count = 0_usize;
+    let mut logical_bytes = 0_u64;
+    for (file, _) in snapshot
+        .files()
+        .iter()
+        .zip(admitted)
+        .filter(|(_, admitted)| *admitted)
+    {
+        let size = file.content().len() as u64;
+        file_count += 1;
+        logical_bytes = logical_bytes.saturating_add(size);
+        if size > admission.limits.max_file_bytes
+            || file_count > admission.limits.max_files
+            || logical_bytes > admission.limits.max_logical_bytes
+        {
+            return Err(GitSnapshotRejection::TooLarge);
+        }
+    }
+    Ok(())
+}
+
 pub fn encode_git_snapshot(
     project_id: ProjectId,
     storage_scope_id: StorageScopeId,
@@ -415,6 +475,57 @@ mod tests {
     use super::*;
     use crate::git_operations::embedded::GitTreeFile;
     use crate::save::archive::verify_archive;
+
+    fn tree(files: Vec<(String, Bytes)>) -> GitTreeSnapshot {
+        GitTreeSnapshot::new(
+            files
+                .into_iter()
+                .map(|(path, content)| GitTreeFile::new(path, false, content).unwrap())
+                .collect(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn git_snapshots_the_studio_cannot_open_are_rejected_with_their_reason() {
+        let limits = AdmissionContract::load().unwrap().limits;
+        let small = |path: &str| (path.to_owned(), Bytes::from_static(b"x"));
+        assert_eq!(
+            check_git_snapshot(&tree(vec![small("README.md"), small("src/main.ts")])),
+            Ok(())
+        );
+
+        // Bytes past the total: eight files of 16 MiB hold 128 MiB, a ninth exceeds it.
+        let full = Bytes::from(vec![b'a'; usize::try_from(limits.max_file_bytes).unwrap()]);
+        let files = (0..=limits.max_logical_bytes / limits.max_file_bytes)
+            .map(|index| (format!("blob-{index}.txt"), full.clone()))
+            .collect();
+        assert_eq!(
+            check_git_snapshot(&tree(files)),
+            Err(GitSnapshotRejection::TooLarge)
+        );
+
+        // Ignored files do not count toward the limits.
+        let mut files = (0..=limits.max_logical_bytes / limits.max_file_bytes)
+            .map(|index| (format!("assets/blob-{index}.txt"), full.clone()))
+            .collect::<Vec<_>>();
+        files.push((
+            ROOT_IGNORE_PATH.to_owned(),
+            Bytes::from_static(b"assets/\n"),
+        ));
+        files.push(small("README.md"));
+        assert_eq!(check_git_snapshot(&tree(files)), Ok(()));
+
+        let deep = vec!["d"; limits.max_depth + 1].join("/");
+        assert_eq!(
+            check_git_snapshot(&tree(vec![small(&deep)])),
+            Err(GitSnapshotRejection::UnsupportedPath)
+        );
+        assert_eq!(
+            check_git_snapshot(&tree(vec![small("cafe\u{0301}.txt")])),
+            Err(GitSnapshotRejection::UnsupportedPath)
+        );
+    }
 
     #[tokio::test]
     async fn git_snapshot_encodes_as_the_canonical_verified_bundle() {

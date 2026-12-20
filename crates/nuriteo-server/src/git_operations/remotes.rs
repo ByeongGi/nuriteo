@@ -385,6 +385,7 @@ impl super::GitOperationService {
             let tree = outcome
                 .materialized_tree()
                 .ok_or(GitOperationError::Unavailable)?;
+            ensure_openable(tree)?;
             let prepared_head = self
                 .working_heads
                 .prepare(GitWorkingHeadPrepare {
@@ -637,6 +638,7 @@ impl super::GitOperationService {
             let tree = outcome
                 .materialized_tree()
                 .ok_or(GitOperationError::Unavailable)?;
+            ensure_openable(tree)?;
             // Bundle encoding and object persistence happen after the first
             // transaction is committed and before the finalize transaction.
             let prepared_head = self
@@ -736,6 +738,7 @@ impl fmt::Display for GitOperationError {
             Self::ProviderUnavailable => "Git provider is unavailable",
             Self::CredentialUnavailable => "Git credential is unavailable",
             Self::TransferLimitExceeded => "Git transfer limit was exceeded",
+            Self::UnsupportedPath => "Git tree holds a path a Project cannot hold",
             Self::RateLimited => "Git host rate limit was reached",
             Self::OperationTimeout => "Git operation timed out",
             Self::CommitOutcomeUnknown => {

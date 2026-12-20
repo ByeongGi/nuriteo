@@ -29,7 +29,7 @@ use super::embedded::GitTreeSnapshot;
 use super::remotes::ensure_active_user;
 use super::{
     GitCredential, GitExecutorError, GitOperationError, GitOperationService, GitRepositorySnapshot,
-    GitSnapshotRequest, GitWorkingHeadPrepare, map_executor_error,
+    GitSnapshotRequest, GitWorkingHeadPrepare, ensure_openable, map_executor_error,
 };
 
 const MAX_SEGMENT_BYTES: usize = 100;
@@ -340,6 +340,7 @@ impl GitOperationService {
             })
             .await
             .map_err(map_open_executor_error)?;
+        ensure_openable(&snapshot.tree)?;
         let project_id = ProjectId::new();
         let prepared_head = self
             .working_heads

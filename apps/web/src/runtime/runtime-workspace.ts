@@ -1,4 +1,5 @@
 import type { FileSystemTree, PreviewWorkflowController, PreviewWorkflowSnapshot } from "@nuriteo/workspace-runtime";
+import { isProjectPathWithinLimits, PROJECT_CONTENT_LIMITS } from "@nuriteo/workspace-runtime/project-limits";
 
 import { RuntimeAdapterError } from "#src/runtime/runtime-adapter-error.ts";
 import type {
@@ -10,9 +11,9 @@ import type {
   RuntimeWorkspaceState
 } from "#src/runtime/runtime-adapter.ts";
 
-const MAX_TEMPLATE_FILES = 256;
-const MAX_TEMPLATE_FILE_BYTES = 1024 * 1024;
-const MAX_TEMPLATE_TOTAL_BYTES = 8 * 1024 * 1024;
+const MAX_TEMPLATE_FILES = PROJECT_CONTENT_LIMITS.maxFiles;
+const MAX_TEMPLATE_FILE_BYTES = PROJECT_CONTENT_LIMITS.maxFileBytes;
+const MAX_TEMPLATE_TOTAL_BYTES = PROJECT_CONTENT_LIMITS.maxTotalBytes;
 
 type WorkspaceController = Pick<PreviewWorkflowController,
   | "loadTemplate"
@@ -115,28 +116,13 @@ function verifyRuntimeBundleRoundTrip(
     if (
       candidate?.path !== file.path
       || candidate.kind !== file.kind
-      || candidate.bytes.byteLength !== file.bytes.byteLength
-      || candidate.bytes.some((byte, byteIndex) => byte !== file.bytes[byteIndex])
+      || !equalBytes(candidate.bytes, file.bytes)
     ) throw new Error("Runtime materialization changed verified Project bytes.");
   }
 }
 
 function isSafeRuntimeBundlePath(path: string): boolean {
-  if (
-    path.length === 0
-    || path !== path.normalize("NFC")
-    || path.startsWith("/")
-    || path.includes("\\")
-    || /[\u0000-\u001f\u007f]/u.test(path)
-    || new TextEncoder().encode(path).byteLength > 512
-  ) return false;
-  const segments = path.split("/");
-  return segments.length <= 32 && segments.every((segment) =>
-    segment.length > 0
-    && segment !== "."
-    && segment !== ".."
-    && new TextEncoder().encode(segment).byteLength <= 255
-  );
+  return isProjectPathWithinLimits(path);
 }
 
 function compareUtf8Paths(left: string, right: string): number {
@@ -201,7 +187,11 @@ export function diffRuntimeFiles(
 
 function equalBytes(left: Uint8Array, right: Uint8Array): boolean {
   if (left.byteLength !== right.byteLength) return false;
-  return left.every((value, index) => value === right[index]);
+  // A plain loop: a Project holds up to 128 MiB, and a callback per byte costs seconds there.
+  for (let index = 0; index < left.byteLength; index += 1) {
+    if (left[index] !== right[index]) return false;
+  }
+  return true;
 }
 
 export function projectRoot(projectId: string): string {

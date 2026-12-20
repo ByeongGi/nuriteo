@@ -14,7 +14,7 @@ export const FRAME_CONNECT = "vk-runtime-connect";
 
 /** Guest paths the app accepts from the frame are at most this long. */
 export const MAX_PATH_LENGTH = 4096;
-/** A file the frame may hand the app; the workspace itself keeps files up to 1 MiB. */
+/** A file the frame may hand the app; the workspace itself keeps files up to 16 MiB (project-limits.ts). */
 export const MAX_FILE_BYTES = 64 * 1024 * 1024;
 /** One terminal output chunk. */
 export const MAX_OUTPUT_BYTES = 1024 * 1024;

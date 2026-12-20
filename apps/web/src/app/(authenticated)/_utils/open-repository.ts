@@ -1,6 +1,10 @@
+import { PROJECT_PATH_LIMITS_TEXT, PROJECT_SIZE_LIMITS_TEXT } from "@/projects/_utils/project-limits.ts";
 import { ApiError } from "@/services/http/api.ts";
 
 import type { Workspace } from "@nuriteo/api-client";
+
+/** The field violation the server answers with for a path the Studio cannot open. */
+const UNSUPPORTED_PATH = "UNSUPPORTED_PATH";
 
 export const OPEN_INPUT_ERROR = "프로젝트 이름과 주소를 확인하고 다시 시도하세요.";
 
@@ -15,6 +19,9 @@ export function openRepositoryError(error: unknown): string {
   if (error.code === "COMMIT_OUTCOME_UNKNOWN") {
     return "프로젝트가 만들어졌을 수 있습니다. 워크스페이스에서 먼저 확인한 뒤 다시 시도하세요.";
   }
+  if (error.fieldErrors.some((violation) => violation.code === UNSUPPORTED_PATH)) {
+    return `저장소에 Studio가 열 수 없는 경로의 파일이 있습니다. 파일 경로는 ${PROJECT_PATH_LIMITS_TEXT}까지 열 수 있습니다. 주소 끝에 /tree/<브랜치>/<폴더>를 붙여 필요한 폴더만 열어 보세요.`;
+  }
   switch (error.status) {
     case 401:
       return "세션이 종료되어 로그아웃되었습니다. 다시 로그인한 뒤 시도하세요.";
@@ -25,7 +32,7 @@ export function openRepositoryError(error: unknown): string {
     case 409:
       return "이미 있는 프로젝트 주소입니다. 주소를 바꾸거나 다른 워크스페이스를 고르세요.";
     case 413:
-      return "저장소가 너무 커서 가져올 수 없습니다. 파일 2,500개, 전체 256MB, 파일 하나 16MB까지 가져올 수 있습니다. 주소 끝에 /tree/<브랜치>/<폴더>를 붙여 필요한 폴더만 열어 보세요.";
+      return `저장소가 너무 커서 가져올 수 없습니다. Studio는 ${PROJECT_SIZE_LIMITS_TEXT}까지 엽니다. 주소 끝에 /tree/<브랜치>/<폴더>를 붙여 필요한 폴더만 열어 보세요.`;
     case 429:
       return "Git 호스트의 요청 한도에 도달했습니다. 잠시 후 다시 시도하세요.";
     case 400:
