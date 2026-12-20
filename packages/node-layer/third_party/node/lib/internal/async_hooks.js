@@ -5,6 +5,7 @@ const {
   ErrorCaptureStackTrace,
   ObjectDefineProperty,
   ObjectPrototypeHasOwnProperty,
+  ReflectApply,
   Symbol,
 } = primordials;
 
@@ -51,6 +52,7 @@ const {
   pushAsyncContext: pushAsyncContext_,
   popAsyncContext: popAsyncContext_,
   executionAsyncResource: executionAsyncResource_,
+  lazyExecutionAsyncResource,
   clearAsyncIdStack,
 } = async_wrap;
 // Properties in active_hooks are used to keep track of the set of hooks being
@@ -90,6 +92,7 @@ const {
   kInit, kBefore, kAfter, kDestroy, kTotals, kPromiseResolve,
   kCheck, kExecutionAsyncId, kAsyncIdCounter, kTriggerAsyncId,
   kDefaultTriggerAsyncId, kStackLength, kUsesExecutionAsyncResource,
+  kLazyScopes,
 } = async_wrap.constants;
 
 const { async_id_symbol,
@@ -104,6 +107,7 @@ const before_symbol = Symbol('before');
 const after_symbol = Symbol('after');
 const destroy_symbol = Symbol('destroy');
 const promise_resolve_symbol = Symbol('promiseResolve');
+const async_local_storage_context_symbol = Symbol('kAsyncLocalStorageContext');
 const emitBeforeNative = emitHookFactory(before_symbol, 'emitBeforeNative');
 const emitAfterNative = emitHookFactory(after_symbol, 'emitAfterNative');
 const emitDestroyNative = emitHookFactory(destroy_symbol, 'emitDestroyNative');
@@ -125,9 +129,9 @@ function callbackTrampoline(asyncId, resource, cb, ...args) {
   let result;
   if (asyncId === 0 && typeof domain_cb === 'function') {
     args.unshift(cb);
-    result = domain_cb.apply(this, args);
+    result = ReflectApply(domain_cb, this, args);
   } else {
-    result = cb.apply(this, args);
+    result = ReflectApply(cb, this, args);
   }
 
   if (asyncId !== 0 && hasHooks(kAfter))
@@ -146,6 +150,12 @@ function executionAsyncResource() {
   async_hook_fields[kUsesExecutionAsyncResource] = 1;
 
   const index = async_hook_fields[kStackLength] - 1;
+  // A native callback that started before anybody used this function did not
+  // push its resource on the stack.
+  if (async_hook_fields[kLazyScopes] !== 0) {
+    const lazy = lazyExecutionAsyncResource(index + 1);
+    if (lazy !== undefined) return lookupPublicResource(lazy);
+  }
   if (index === -1) return topLevelResource;
   const resource = execution_async_resources[index] ||
     executionAsyncResource_(index);
@@ -462,14 +472,14 @@ function clearDefaultTriggerAsyncId() {
  */
 function defaultTriggerAsyncIdScope(triggerAsyncId, block, ...args) {
   if (triggerAsyncId === undefined)
-    return block.apply(null, args);
+    return ReflectApply(block, null, args);
   // CHECK(NumberIsSafeInteger(triggerAsyncId))
   // CHECK(triggerAsyncId > 0)
   const oldDefaultTriggerAsyncId = async_id_fields[kDefaultTriggerAsyncId];
   async_id_fields[kDefaultTriggerAsyncId] = triggerAsyncId;
 
   try {
-    return block.apply(null, args);
+    return ReflectApply(block, null, args);
   } finally {
     async_id_fields[kDefaultTriggerAsyncId] = oldDefaultTriggerAsyncId;
   }
@@ -560,7 +570,15 @@ function pushAsyncContext(asyncId, triggerAsyncId, resource) {
 // This is the equivalent of the native pop_async_ids() call.
 function popAsyncContext(asyncId) {
   const stackLength = async_hook_fields[kStackLength];
-  if (stackLength === 0) return false;
+  if (stackLength === 0) {
+    // A native callback that skipped the stack still has its id checked.
+    if (async_hook_fields[kLazyScopes] !== 0 &&
+        async_hook_fields[kCheck] > 0 &&
+        async_id_fields[kExecutionAsyncId] !== asyncId) {
+      return popAsyncContext_(asyncId);
+    }
+    return false;
+  }
 
   if (async_hook_fields[kCheck] > 0 && async_id_fields[kExecutionAsyncId] !== asyncId) {
     // Do the same thing as the native code (i.e. crash hard).
@@ -594,7 +612,8 @@ module.exports = {
   symbols: {
     async_id_symbol, trigger_async_id_symbol,
     init_symbol, before_symbol, after_symbol, destroy_symbol,
-    promise_resolve_symbol, owner_symbol,
+    promise_resolve_symbol, async_local_storage_context_symbol,
+    owner_symbol,
   },
   constants: {
     kInit, kBefore, kAfter, kDestroy, kTotals, kPromiseResolve,

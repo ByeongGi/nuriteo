@@ -99,7 +99,6 @@ async function stopListeningAfterCatchingError() {
   } catch (_e) {
     err = _e;
   }
-  process.removeAllListeners('multipleResolves');
   assert.strictEqual(err, expected);
   assert.strictEqual(ee.listenerCount('error'), 0);
   assert.strictEqual(ee.listenerCount('myevent'), 0);
