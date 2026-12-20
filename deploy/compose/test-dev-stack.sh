@@ -25,6 +25,7 @@ for path in \
   rustfs-secret-key \
   bootstrap-admin-password \
   preview-signing-key \
+  runtime-signing-key \
   save-idempotency-secret \
   master-key \
   postgres-tls/ca.crt \
@@ -40,6 +41,9 @@ openssl x509 -in "$NURITEO_DEV_STATE_DIR/postgres-tls/server.crt" -noout -ext su
 openssl x509 -in "$NURITEO_DEV_STATE_DIR/postgres-tls/server.crt" -noout -ext subjectAltName | grep -Fq 'IP Address:127.0.0.1'
 openssl x509 -in "$NURITEO_DEV_STATE_DIR/rustfs-tls/rustfs_cert.pem" -noout -ext subjectAltName | grep -Fq 'DNS:rustfs'
 openssl x509 -in "$NURITEO_DEV_STATE_DIR/rustfs-tls/rustfs_cert.pem" -noout -ext subjectAltName | grep -Fq 'IP Address:127.0.0.1'
+# The virtual kernel's runtime origins are signed with a key of their own (docs/design/virtual-kernel.md 10.2).
+grep -Eq '^[A-Za-z0-9_-]{43}$' "$NURITEO_DEV_STATE_DIR/runtime-signing-key"
+! cmp -s "$NURITEO_DEV_STATE_DIR/runtime-signing-key" "$NURITEO_DEV_STATE_DIR/preview-signing-key"
 grep -Eq '^postgres://nuriteo:[0-9a-f]+@postgres:5432/nuriteo$' "$NURITEO_DEV_STATE_DIR/database-url"
 grep -Eq '^postgres://nuriteo:[0-9a-f]+@127\.0\.0\.1:15432/nuriteo$' "$NURITEO_DEV_STATE_DIR/database-url-host"
 
@@ -52,6 +56,12 @@ credentials="$($stack credentials)"
 grep -Fq 'URL:      http://127.0.0.1:19307' <<<"$credentials"
 grep -Fq 'Email:    admin@example.test' <<<"$credentials"
 grep -Fq "Password: $(cat "$NURITEO_DEV_STATE_DIR/bootstrap-admin-password")" <<<"$credentials"
+grep -Fq 'Runtime:  virtual kernel on *.runtime.localhost' <<<"$credentials"
+grep -Fq 'Runtime:  shipped runtime' <<<"$(NURITEO_VIRTUAL_KERNEL=0 "$stack" credentials)"
+if NURITEO_VIRTUAL_KERNEL=yes "$stack" credentials >/dev/null 2>&1; then
+  echo "an unknown NURITEO_VIRTUAL_KERNEL value unexpectedly passed" >&2
+  exit 1
+fi
 
 if "$stack" reset >"$fixture_root/reset.out" 2>&1; then
   echo "reset without --yes unexpectedly succeeded" >&2

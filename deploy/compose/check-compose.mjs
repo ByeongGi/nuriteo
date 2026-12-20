@@ -12,6 +12,7 @@ const browserAcceptance = fs.readFileSync("deploy/compose/relay-save-resume-brow
 validate(compose, external, init, acceptance, browserAcceptance);
 verifyDriftDetection();
 validateVirtualKernel(compose, fs.readFileSync("deploy/compose/compose.virtual-kernel.yaml", "utf8"));
+validateDevStackKernel(fs.readFileSync("deploy/compose/dev-stack.sh", "utf8"));
 console.log("compose relay contract ok (private bundled storage, direct external preflight, ordered one-shots)");
 
 function validate(
@@ -252,4 +253,13 @@ function validateVirtualKernel(source, overlay) {
   assert.match(overlay, /secrets:\n      - preview_signing_key\n      - runtime_signing_key/u);
   assert.match(overlay, /^  runtime_signing_key:\n    file: \$\{NURITEO_RUNTIME_SIGNING_KEY_FILE:\?set NURITEO_RUNTIME_SIGNING_KEY_FILE\}$/mu);
   assert.doesNotMatch(serviceBlock(source, "core"), /runtime_signing_key/u, "Core must not receive the runtime signing key");
+}
+
+/** The local stack is where the kernel is the default: dev-stack.sh adds the overlay unless NURITEO_VIRTUAL_KERNEL=0. */
+function validateDevStackKernel(script) {
+  assert.match(script, /^virtual_kernel="\$\{NURITEO_VIRTUAL_KERNEL:-1\}"$/mu, "dev-stack.sh turns the kernel on by default");
+  assert.match(script, /^runtime_base_domain="\$\{NURITEO_RUNTIME_BASE_DOMAIN:-runtime\.localhost\}"$/mu);
+  assert.match(script, /--file "\$compose_file" --file "\$virtual_kernel_compose_file"/u, "dev-stack.sh adds compose.virtual-kernel.yaml");
+  assert.match(script, /write_secret_if_missing "\$state_root\/runtime-signing-key" "\$\(random_base64url\)"/u, "dev-stack.sh init writes the runtime signing key");
+  assert.match(script, /nuriteo-web:dev-virtual-kernel/u, "a kernel build has its own local tag");
 }

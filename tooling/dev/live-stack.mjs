@@ -23,6 +23,11 @@ const webOnlyVariables = [
   "NURITEO_RUNTIME_SIGNING_KEY_FILE",
   "NURITEO_RUNTIME_WILDCARD_READY",
 ];
+// The virtual kernel is the Studio's default runtime; NURITEO_VIRTUAL_KERNEL=0 runs the shipped one.
+const virtualKernel = process.env.NURITEO_VIRTUAL_KERNEL !== "0";
+// Runtime origins (k-<label>.runtime.localhost) need no DNS or TLS on loopback: Chrome resolves
+// *.localhost itself and treats it as another site than 127.0.0.1 (docs/design/virtual-kernel.md 10.2).
+const runtimeBaseDomain = process.env.NURITEO_RUNTIME_BASE_DOMAIN || "runtime.localhost";
 const processes = new Set();
 let stopping = false;
 
@@ -198,10 +203,19 @@ async function prepareBackend() {
 
 async function startWeb() {
   await run("pnpm", ["--filter", "@nuriteo/web", "runtime:assets"], "Preparing browser runtime assets");
-  if (process.env.NURITEO_VIRTUAL_KERNEL === "1") {
-    await run("pnpm", ["--filter", "@nuriteo/web", "runtime:kernel-assets"], "Preparing virtual kernel assets");
-  }
+  // Without the flag the build removes the kernel's assets, so the shipped runtime is all that is served.
+  await run(
+    "pnpm",
+    ["--filter", "@nuriteo/web", "runtime:kernel-assets"],
+    virtualKernel ? "Preparing virtual kernel assets" : "Removing virtual kernel assets (NURITEO_VIRTUAL_KERNEL=0)",
+    { ...process.env, NURITEO_VIRTUAL_KERNEL: virtualKernel ? "1" : "0" },
+  );
   console.log(`[live] Web listening on http://127.0.0.1:${webPort} (Next.js HMR enabled)`);
+  console.log(
+    virtualKernel
+      ? `[live] Studio runtime: virtual kernel on *.${runtimeBaseDomain} (NURITEO_VIRTUAL_KERNEL=0 for the shipped runtime)`
+      : "[live] Studio runtime: shipped runtime (NURITEO_VIRTUAL_KERNEL=0)",
+  );
   const web = spawnProcess(
     "pnpm",
     ["--filter", "@nuriteo/web", "exec", "next", "dev", "--hostname", "127.0.0.1", "--port", String(webPort)],
@@ -213,12 +227,25 @@ async function startWeb() {
         NURITEO_PREVIEW_BASE_DOMAIN: "preview.localhost",
         NURITEO_PREVIEW_SIGNING_KEY_FILE: path.join(stateRoot, "preview-signing-key"),
         NURITEO_PREVIEW_WILDCARD_READY: "true",
+        ...virtualKernelEnvironment(),
       },
     },
   );
   web.once("exit", (code) => {
     if (!stopping) void shutdown(code ?? 1);
   });
+}
+
+/** Web's kernel variables: on by default, with the runtime signing key dev-stack.sh init writes. */
+function virtualKernelEnvironment() {
+  if (!virtualKernel) return { NURITEO_VIRTUAL_KERNEL: "0" };
+  const keyFile = process.env.NURITEO_RUNTIME_SIGNING_KEY_FILE || path.join(stateRoot, "runtime-signing-key");
+  const environment = { NURITEO_VIRTUAL_KERNEL: "1", NURITEO_RUNTIME_BASE_DOMAIN: runtimeBaseDomain };
+  if (fs.existsSync(keyFile)) return { ...environment, NURITEO_RUNTIME_SIGNING_KEY_FILE: keyFile };
+  // A state directory from before the key existed, with --web-only: loopback development with a
+  // .localhost runtime domain signs runtime labels with the preview key instead (chooseRuntimeSigningKey).
+  console.warn(`[live] ${keyFile} is missing; runtime origins use the preview signing key until pnpm dev:stack:init writes it`);
+  return environment;
 }
 
 async function main() {
