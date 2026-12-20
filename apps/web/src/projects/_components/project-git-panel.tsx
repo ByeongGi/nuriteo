@@ -11,6 +11,7 @@ import { EmptyState } from "@/components/ui/empty-state.tsx";
 import { SelectField, TextField } from "@/components/ui/field.tsx";
 import { Panel } from "@/components/ui/panel.tsx";
 import { Feedback } from "@/projects/_components/feedback.tsx";
+import { ProjectGitWorkflow } from "@/projects/_components/project-git-workflow.tsx";
 import { useProjectGitPanel } from "@/projects/_hooks/use-project-git-panel.ts";
 
 const TOKEN_HELP = "Git 서비스에서 발급한 토큰을 입력하세요. 서버에만 보관되고 다시 표시되지 않습니다.";
@@ -47,12 +48,33 @@ export function ProjectGitPanel({ project }: Readonly<{ project: Project }>) {
             {git.activeProvider?.allowsWrite === false ? (
               <p className="m-0 text-sm text-muted-foreground">이 Git 서비스는 읽기 전용으로 등록되어 있어 변경사항을 보낼 수 없습니다.</p>
             ) : (
-              <form aria-busy={isPending} className="grid gap-4" onSubmit={git.push}>
+              <form aria-busy={isPending} className="grid gap-4" key={remote.branch} onSubmit={git.push}>
                 <TextField autoComplete="off" disabled={isPending} label="커밋 메시지" maxLength={10_240} name="commitMessage" required />
+                <TextField
+                  autoCapitalize="none"
+                  autoComplete="off"
+                  defaultValue={remote.branch}
+                  description="다른 이름을 적으면 그 브랜치(없으면 새로 만듦)로 커밋하고, 이 프로젝트도 그 브랜치에 연결합니다."
+                  disabled={isPending}
+                  label="반영할 브랜치"
+                  maxLength={255}
+                  name="branch"
+                  required
+                  spellCheck={false}
+                />
                 <Button className="justify-self-start" disabled={isPending} type="submit">커밋하고 반영</Button>
               </form>
             )}
           </Panel>
+          <ProjectGitWorkflow
+            isPending={isPending}
+            projectId={project.id}
+            provider={git.activeProvider}
+            remote={remote}
+            remoteEtag={git.remoteEtag}
+            run={git.run}
+            onRemoteChange={git.updateRemote}
+          />
         </>
       )}
       {hasConnection && remote === undefined ? (
