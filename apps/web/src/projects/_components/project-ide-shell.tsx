@@ -1,6 +1,6 @@
 "use client";
 
-import type { Project } from "@nuriteo/api-client";
+import type { Project, RuntimeEnvironmentVariable } from "@nuriteo/api-client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 
@@ -68,6 +68,7 @@ interface Props {
 export function ProjectIdeShell({ assetRevision, onProjectCommit, onProjectReload, previewBridgeFactory, previewConfiguration, project, projectEtag, resumeProjectContentLoader, runtimeFeatureLoader, virtualKernel, workspaceScope }: Props) {
   const adapterRef = useRef<RuntimeAdapter | undefined>(undefined);
   const kernelRef = useRef<StudioKernel | undefined>(undefined);
+  const processEnvironmentRef = useRef<readonly RuntimeEnvironmentVariable[]>([]);
   const previewBridgeRef = useRef<SubdomainPreviewBridge | undefined>(undefined);
   const previewFrameRef = useRef<HTMLIFrameElement | null>(null);
   const previewBridgeOperationRef = useRef(0);
@@ -280,6 +281,7 @@ export function ProjectIdeShell({ assetRevision, onProjectCommit, onProjectReloa
     isTerminalOpenRef,
     isolatedPreviewUrl,
     kernelRef,
+    processEnvironmentRef,
     manifestAbortRef,
     matchFileCase,
     matchingFiles,

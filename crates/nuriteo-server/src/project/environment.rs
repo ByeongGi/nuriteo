@@ -178,7 +178,6 @@ pub struct EnvironmentVariableSummary {
     pub name: String,
     pub kind: EnvironmentVariableKind,
     pub value: Option<String>,
-    pub value_bytes: usize,
     pub updated_at: OffsetDateTime,
 }
 
@@ -242,7 +241,7 @@ impl ProjectEnvironmentStore {
         include_plain_values: bool,
     ) -> Result<Vec<EnvironmentVariableSummary>, EnvironmentStoreError> {
         let rows = sqlx::query(
-            "SELECT name,kind,plain_value,value_bytes,updated_at \
+            "SELECT name,kind,plain_value,updated_at \
              FROM project_environment_variables WHERE project_id=$1::uuid ORDER BY name",
         )
         .bind(project_id.to_string())
@@ -261,8 +260,6 @@ impl ProjectEnvironmentStore {
                     } else {
                         None
                     },
-                    value_bytes: usize::try_from(row.get::<i32, _>("value_bytes"))
-                        .map_err(|_| EnvironmentStoreError::Database)?,
                     updated_at: row.get("updated_at"),
                 })
             })

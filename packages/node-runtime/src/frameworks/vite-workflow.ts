@@ -63,6 +63,8 @@ export class ViteProductWorkflow {
   readonly wasmAdapterPolicy: WasmAdapterPolicy | null;
   readonly workspace: MemoryPackageManagerWorkspace;
   readonly network: LoopbackNetwork;
+  /** Project environment variables every process of this workflow starts with; never written to files. */
+  processEnv: Readonly<RuntimeEnv> = {};
   #state = { count: 1 };
   #port: number;
   #restartCount = 0;
@@ -282,7 +284,7 @@ export class ViteProductWorkflow {
       },
       args,
       cwd: this.projectRoot,
-      env
+      env: { ...this.processEnv, ...env }
     };
     if (isolation === "worker" && !options.workerFactory) {
       throw new Error("ERR_VITE_CLI_WORKER_FACTORY_REQUIRED");

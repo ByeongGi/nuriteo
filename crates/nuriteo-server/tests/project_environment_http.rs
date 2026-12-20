@@ -100,7 +100,7 @@ async fn project_environment_is_role_bound_write_only_and_audited() {
     let token = item(&secret, "API_TOKEN");
     assert_eq!(token["kind"], "secret");
     assert!(token["value"].is_null());
-    assert_eq!(token["valueBytes"], SECRET.len());
+    assert!(token.get("valueBytes").is_none());
     assert_eq!(item(&secret, "API_URL")["value"], PLAIN);
 
     // At rest the secret is ciphertext only.

@@ -1,4 +1,4 @@
-import type { Project } from "@nuriteo/api-client";
+import type { Project, RuntimeEnvironmentVariable } from "@nuriteo/api-client";
 import type { CSSProperties, Dispatch, FormEvent, PointerEvent as ReactPointerEvent, SetStateAction } from "react";
 
 import type { EditorThemePreference } from "@/projects/_utils/project-editor-theme.ts";
@@ -135,6 +135,8 @@ export interface StudioShellData {
   readonly isTerminalOpen: boolean;
   readonly isTerminalOpenRef: StudioMutableRef<boolean>;
   readonly kernelRef: StudioMutableRef<StudioKernel | undefined>;
+  /** The project's environment variables for this session's processes, loaded at start; memory only. */
+  readonly processEnvironmentRef: StudioMutableRef<readonly RuntimeEnvironmentVariable[]>;
   readonly isolatedPreviewUrl: string | undefined;
   readonly manifestAbortRef: StudioMutableRef<AbortController | null>;
   readonly matchFileCase: boolean;

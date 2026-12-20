@@ -104,6 +104,7 @@ export function createPreviewWorkflowController(
   const shellLifecycle = createPreviewShellLifecycle({
     getCwd: () => state.workflow?.projectRoot || state.project?.root || "/workspace/app",
     getProject: () => state.project,
+    getEnv: () => options.processEnvironment?.() ?? {},
     terminalProcessTable: options.terminalProcessTable || null,
     log: scope.log,
     onProcessFinish(command, exitCode) {

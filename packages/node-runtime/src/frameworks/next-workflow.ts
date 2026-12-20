@@ -139,6 +139,8 @@ export class NextProductWorkflow {
   readonly projectId: string;
   readonly projectRoot: string;
   readonly network: LoopbackNetwork;
+  /** Project environment variables every process of this workflow starts with; never written to files. */
+  processEnv: Readonly<RuntimeEnv> = {};
   readonly workspace: MemoryPackageManagerWorkspace;
   readonly nextPackageArtifact: NextProductPackageArtifact | null;
   readonly dependencyArtifacts: NextProductDependencyArtifact[];
@@ -247,7 +249,7 @@ export class NextProductWorkflow {
       },
       args,
       cwd: this.projectRoot,
-      env
+      env: { ...this.processEnv, ...env }
     });
     if ((command === "dev" || command === "start") && serverRegistrations.length === 0) {
       const port = [...this.network.listeners.keys()].find((candidate) => !portsBeforeExecution.has(candidate));

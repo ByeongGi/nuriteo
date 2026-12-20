@@ -105,6 +105,8 @@ export interface RuntimeMountInput {
   };
   /** False when the virtual kernel serves the preview; see PreviewWorkflowControllerOptions. */
   devServerChangeDiagnostics?: boolean;
+  /** The project's environment variables for the shell, scripts and dev server; kept in memory only. */
+  processEnvironment?: () => Readonly<Record<string, string>>;
   reportDiagnostic(diagnostic: RuntimeDiagnostic): void;
 }
 
@@ -482,7 +484,8 @@ export function createRuntimeAdapter(dependencies: RuntimeAdapterDependencies = 
         workspaceProjectId: localDraftNamespace(project),
         workspaceRoot: projectRoot(project.id),
         relayTimeoutMs: input.policy.relayTimeoutMs,
-        ...(input.devServerChangeDiagnostics === undefined ? {} : { devServerChangeDiagnostics: input.devServerChangeDiagnostics })
+        ...(input.devServerChangeDiagnostics === undefined ? {} : { devServerChangeDiagnostics: input.devServerChangeDiagnostics }),
+        ...(input.processEnvironment === undefined ? {} : { processEnvironment: input.processEnvironment })
       });
       constructingController = controller;
       const abortController = new AbortController();

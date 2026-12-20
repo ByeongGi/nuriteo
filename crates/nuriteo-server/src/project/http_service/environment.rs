@@ -54,14 +54,14 @@ impl From<EnvironmentVariableKind> for EnvironmentVariableKindView {
 }
 
 /// One variable in the settings list. `value` is present only for a plain
-/// variable read by a writer or admin; a secret's value is never returned.
+/// variable read by a writer or admin; a secret's value, or even its size,
+/// is never returned.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct EnvironmentVariableView {
     pub(crate) name: String,
     pub(crate) kind: EnvironmentVariableKindView,
     pub(crate) value: Option<String>,
-    pub(crate) value_bytes: usize,
     pub(crate) updated_at: String,
 }
 
@@ -121,7 +121,6 @@ fn view(summary: EnvironmentVariableSummary) -> Result<EnvironmentVariableView, 
         name: summary.name,
         kind: summary.kind.into(),
         value: summary.value,
-        value_bytes: summary.value_bytes,
         updated_at: summary
             .updated_at
             .format(&Rfc3339)

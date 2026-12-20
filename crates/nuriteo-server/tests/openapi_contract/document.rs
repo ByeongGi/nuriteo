@@ -827,7 +827,7 @@ pub(crate) fn project_environment_is_write_only_for_secrets_and_session_bound() 
         .keys()
         .map(String::as_str)
         .collect::<Vec<_>>();
-    assert_eq!(listed, ["kind", "name", "updatedAt", "value", "valueBytes"]);
+    assert_eq!(listed, ["kind", "name", "updatedAt", "value"]);
     assert_eq!(
         schemas["EnvironmentVariableKindView"]["enum"],
         json!(["plain", "secret"])

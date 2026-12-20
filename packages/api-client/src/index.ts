@@ -425,6 +425,29 @@ export type {
   TeamRole
 } from "./access/teams.ts";
 export {
+  deleteEnvironmentVariable,
+  ENVIRONMENT_VARIABLE_LIMITS,
+  environmentNameProblem,
+  getProjectEnvironment,
+  getRuntimeEnvironment,
+  importEnvironmentVariables,
+  RESERVED_ENVIRONMENT_NAMES,
+  RESERVED_ENVIRONMENT_PREFIXES,
+  writeEnvironmentVariable
+} from "./projects/environment.ts";
+export type {
+  DeleteEnvironmentVariableInput,
+  EnvironmentNameProblem,
+  EnvironmentVariable,
+  EnvironmentVariableKind,
+  ImportEnvironmentInput,
+  ProjectEnvironment,
+  ProjectEnvironmentInput,
+  RuntimeEnvironment,
+  RuntimeEnvironmentVariable,
+  WriteEnvironmentVariableInput
+} from "./projects/environment.ts";
+export {
   createProjectVersion,
   listProjectVersions,
   listRecoveryCheckpoints,

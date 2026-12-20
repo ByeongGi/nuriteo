@@ -20,6 +20,8 @@ export const MAX_FILE_BYTES = 64 * 1024 * 1024;
 export const MAX_OUTPUT_BYTES = 1024 * 1024;
 const MAX_TREE_ENTRIES = 1_000_000;
 const MAX_MESSAGE_LENGTH = 4096;
+/** A terminal's `NAME=value`: a project variable's name and value may be 128 bytes and 32 KiB. */
+const MAX_ENV_ENTRY_LENGTH = 128 + 1 + 32 * 1024;
 
 export type FrameStorage = "persistent" | "memory";
 export type FsChange = { readonly kind: "content" | "entries"; readonly path: string };
@@ -153,7 +155,7 @@ export function parseRequest(value: unknown): FrameRequest {
     }
     case "terminal-open": {
       const env = fields["env"];
-      if (!Array.isArray(env) || env.length > 256 || !env.every((entry) => typeof entry === "string" && entry.length <= MAX_MESSAGE_LENGTH)) throw new ProtocolError("terminal env is not a list of strings");
+      if (!Array.isArray(env) || env.length > 256 || !env.every((entry) => typeof entry === "string" && entry.length <= MAX_ENV_ENTRY_LENGTH)) throw new ProtocolError("terminal env is not a list of strings");
       return { op, id, cols: integer(fields, "cols", 1, 4096), rows: integer(fields, "rows", 1, 4096), cwd: absolutePath(fields["cwd"]), env: env as string[] };
     }
     case "terminal-input":

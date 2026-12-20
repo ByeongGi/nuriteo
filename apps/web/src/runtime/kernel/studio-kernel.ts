@@ -59,6 +59,11 @@ export type StudioKernelOptions = {
   readonly onWorkspaceChanged: (changes: readonly RuntimeTerminalFileChange[]) => void;
   /** The declarations node_modules holds for the project's dependencies; undefined while it holds none. */
   readonly onPackageTypes?: (types: PackageTypes | undefined) => void;
+  /**
+   * The project's environment variables, read each time a shell starts. They reach the shell's
+   * environment only, so the dev servers and scripts it runs inherit them; no file holds them.
+   */
+  readonly environment?: () => readonly { readonly name: string; readonly value: string }[];
 };
 
 /** One terminal tab's shell, kept running while the tab is hidden. */
@@ -228,7 +233,8 @@ export class StudioKernel {
     if (existing !== undefined) return existing;
     const workbench = this.#workbench;
     if (workbench === undefined || this.#state.status !== "ready") return Promise.reject(new Error("the kernel is not ready"));
-    const opened = workbench.openTerminal({ ...size, cwd: KERNEL_WORKSPACE, env: SHELL_ENV }).then((terminal) => new StudioTerminal(terminal));
+    const env = shellEnvironment(this.#options.environment?.() ?? []);
+    const opened = workbench.openTerminal({ ...size, cwd: KERNEL_WORKSPACE, env }).then((terminal) => new StudioTerminal(terminal));
     this.#terminals.set(id, opened);
     opened.catch(() => this.#terminals.delete(id));
     return opened;
@@ -551,4 +557,13 @@ export class StudioKernel {
     await this.#packagesWatch;
     workbench.invalidateModules({ kind: "entries", path: modules });
   }
+}
+
+/**
+ * A shell's `NAME=value` list: the kernel's own variables, then the project's. A project variable
+ * never replaces one of the kernel's (the server refuses those names too).
+ */
+export function shellEnvironment(variables: readonly { readonly name: string; readonly value: string }[]): string[] {
+  const taken = new Set(SHELL_ENV.map((entry) => entry.slice(0, entry.indexOf("="))));
+  return [...SHELL_ENV, ...variables.filter((variable) => !taken.has(variable.name)).map(({ name, value }) => `${name}=${value}`)];
 }

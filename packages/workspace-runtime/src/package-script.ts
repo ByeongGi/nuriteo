@@ -194,6 +194,7 @@ async function executePackageScriptCommand(
       args: command.args,
       cwd,
       env: {
+        ...workflow.processEnv,
         PATH: `${cwd}/node_modules/.bin:${workflow.projectRoot}/node_modules/.bin:/bin`,
         PWD: cwd,
         INIT_CWD: workflow.projectRoot,

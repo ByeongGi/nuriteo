@@ -3,9 +3,13 @@ export {
   changeDirectProjectRole,
   createProject,
   createProjectVersion,
+  deleteEnvironmentVariable,
   deleteProject,
   getProject,
+  getProjectEnvironment,
+  getRuntimeEnvironment,
   grantDirectProjectRole,
+  importEnvironmentVariables,
   listDirectProjectRoles,
   listProjectVersions,
   listProjects,
@@ -14,5 +18,6 @@ export {
   renameProject,
   restoreProject,
   restoreProjectHistory,
-  revokeDirectProjectRole
+  revokeDirectProjectRole,
+  writeEnvironmentVariable
 } from "@nuriteo/api-client";
