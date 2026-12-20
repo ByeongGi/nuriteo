@@ -15,6 +15,7 @@ import { StudioBootPanel } from "@/projects/studio/_components/studio-boot-panel
 import { StudioIcon } from "@/projects/studio/_components/studio-icon.tsx";
 import { studioBarStyles } from "@/projects/studio/_components/studio-ide-styles.ts";
 import { StudioNavigationContext } from "@/projects/studio/_components/studio-navigation.ts";
+import { StudioTourProvider } from "@/projects/studio/_components/studio-tour.tsx";
 import type { PreviewOriginConfiguration } from "@/runtime/preview-origin-contract.ts";
 import type { VirtualKernelConfiguration } from "@/projects/studio/_components/studio-kernel-terminal.tsx";
 
@@ -44,6 +45,7 @@ interface Props {
   readonly project: Project;
   readonly projectEtag: string;
   readonly runtimeAssetRevision?: string;
+  readonly userId: string;
   readonly virtualKernel?: VirtualKernelConfiguration;
   readonly workspaceLabel: string;
   readonly workspaceScope: string;
@@ -53,7 +55,7 @@ export function ProjectStudioScreen(props: Props) {
   const { commitProject, etag, openCount, project, reopenProject } = useProjectStudioScreen(props.project, props.projectEtag);
 
   return (
-    <ProjectStudioFrame project={project} workspaceLabel={props.workspaceLabel} workspaceScope={props.workspaceScope}>
+    <ProjectStudioFrame project={project} userId={props.userId} workspaceLabel={props.workspaceLabel} workspaceScope={props.workspaceScope}>
       <ProjectIdeShell
         key={`${props.workspaceScope}:${project.id}:${project.state}:${openCount}`}
         {...(props.runtimeAssetRevision === undefined ? {} : { assetRevision: props.runtimeAssetRevision })}
@@ -69,9 +71,10 @@ export function ProjectStudioScreen(props: Props) {
   );
 }
 
-export function ProjectStudioFrame({ children, project, workspaceLabel, workspaceScope }: Readonly<{
+export function ProjectStudioFrame({ children, project, userId, workspaceLabel, workspaceScope }: Readonly<{
   children: ReactNode;
   project: Project;
+  userId?: string | undefined;
   workspaceLabel: string;
   workspaceScope: string;
 }>) {
@@ -94,6 +97,8 @@ export function ProjectStudioFrame({ children, project, workspaceLabel, workspac
           <StudioIcon name="copy" />
           <span>프로젝트 복제</span>
         </MenuItem>
+        {/* A new tab, so leaving for help never puts the local draft at risk. */}
+        <MenuLinkItem className={menuLinkClass} render={<a href="/help" rel="noopener" target="_blank">도움말</a>} />
       </>
     ),
     ...(origin === undefined ? {} : { origin: <ProjectOriginLabel className="min-w-0 truncate text-xs max-[48rem]:hidden" summary={origin} /> }),
@@ -103,7 +108,9 @@ export function ProjectStudioFrame({ children, project, workspaceLabel, workspac
 
   return (
     <main id="main-content" className="h-dvh min-w-0 overflow-hidden bg-background text-foreground" tabIndex={-1}>
-      <StudioNavigationContext value={navigation}>{children}</StudioNavigationContext>
+      <StudioNavigationContext value={navigation}>
+        {userId === undefined ? children : <StudioTourProvider userId={userId}>{children}</StudioTourProvider>}
+      </StudioNavigationContext>
       <DuplicateProjectDialog
         onOpenChange={setIsDuplicating}
         open={isDuplicating}

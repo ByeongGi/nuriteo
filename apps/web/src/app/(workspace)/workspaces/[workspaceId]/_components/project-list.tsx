@@ -2,7 +2,7 @@
 
 import type { Project, ProjectCollection, ProjectListState, ProjectOwner, Workspace } from "@nuriteo/api-client";
 import Link from "next/link";
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 import { tv } from "tailwind-variants";
 
 import { Row, RowList } from "@/app/(workspace)/_components/row-list.tsx";
@@ -49,7 +49,6 @@ export function ProjectList({ canCreate, initialCollection, state, workspace }: 
   const scope = workspace.storageScopeId;
   const isEmpty = projectCount === 0;
   const isSearchable = projectCount >= SEARCHABLE_LIST_SIZE || hasMore;
-  const isFirstProject = isEmpty && state !== "archived";
   const showToolbar = isSearchable || state !== "active";
   const hasVisibleProjects = visibleProjects.length > 0;
   const listTitle = `${state === "archived" ? "보관된 프로젝트" : "프로젝트"} ${visibleProjects.length}개${hasMore ? " 이상" : ""}`;
@@ -60,7 +59,7 @@ export function ProjectList({ canCreate, initialCollection, state, workspace }: 
 
   return (
     <Page>
-      <PageHeader actions={isFirstProject ? undefined : newProject} description="프로젝트를 선택하면 Studio에서 바로 이어서 작업합니다." title="프로젝트" />
+      <PageHeader actions={newProject} description="프로젝트를 선택하면 Studio에서 바로 이어서 작업합니다." title="프로젝트" />
       {showToolbar && (
         <section aria-label="프로젝트 검색 및 상태 필터" className={styles.toolbar()}>
           {isSearchable && <SearchField autoComplete="off" className="flex-1" label="프로젝트 검색" placeholder="이름 또는 주소로 검색" value={projectQuery} onChange={(event) => setProjectQuery(event.currentTarget.value)} />}
@@ -74,7 +73,7 @@ export function ProjectList({ canCreate, initialCollection, state, workspace }: 
       {error === undefined ? null : <Feedback tone="error">{error}</Feedback>}
       <p className="sr-only" role="status">{isSearchPending ? "검색 결과를 갱신하는 중" : `${visibleProjects.length}개 프로젝트 표시 중`}</p>
       {isEmpty ? (
-        <Panel><EmptyProjects canCreate={canCreate} newProject={newProject} state={state} workspace={workspace} /></Panel>
+        <Panel><EmptyProjects canCreate={canCreate} state={state} workspace={workspace} /></Panel>
       ) : null}
       {!isEmpty && visibleProjects.length === 0 ? (
         <Panel><EmptyState title="검색 결과가 없습니다">다른 이름이나 주소로 검색하세요.</EmptyState></Panel>
@@ -136,26 +135,53 @@ function ProjectRow({ onDuplicate, project, scope, state }: Readonly<{
   );
 }
 
-function EmptyProjects({ canCreate, newProject, state, workspace }: Readonly<{
+function EmptyProjects({ canCreate, state, workspace }: Readonly<{
   canCreate: boolean;
-  newProject: ReactNode;
   state: ProjectListState;
   workspace: Workspace;
 }>) {
   if (state === "archived") return <EmptyState title="보관된 프로젝트가 없습니다">프로젝트 설정에서 보관한 프로젝트가 여기에 모입니다. 언제든 복원할 수 있습니다.</EmptyState>;
   if (!canCreate) return <EmptyState title="볼 수 있는 프로젝트가 없습니다">소유자가 나에게 직접 권한을 준 프로젝트가 여기에 표시됩니다. 팀으로 받은 프로젝트는 팀 화면에서 열 수 있습니다.</EmptyState>;
-  const inviteHref = `/workspaces/${encodeURIComponent(workspace.storageScopeId)}/members/invite`;
+  return <FirstProjectGuide workspace={workspace} />;
+}
+
+interface StartOption {
+  readonly description: string;
+  readonly href: string;
+  readonly label: string;
+  readonly primary?: boolean;
+}
+
+/** The first-run guide: ways to get a first project, and where to read more. */
+function FirstProjectGuide({ workspace }: Readonly<{ workspace: Workspace }>) {
+  const scope = encodeURIComponent(workspace.storageScopeId);
+  const options: readonly StartOption[] = [
+    { description: "Vite + React나 Next.js 템플릿을 고르면 바로 실행되는 프로젝트가 만들어집니다.", href: `/workspaces/${scope}/projects/new`, label: "템플릿으로 시작", primary: true },
+    { description: "내 컴퓨터에 있는 프로젝트를 zip 파일로 올려 이어서 작업합니다.", href: `/workspaces/${scope}/projects/new?source=zip`, label: "zip 파일 가져오기" },
+    { description: "다른 사람이 공개한 예제를 내 워크스페이스로 복제해 고쳐 봅니다.", href: "/examples", label: "공개 예제에서 복제" },
+    { description: "프로젝트 만들기, 편집기·터미널·미리보기, 저장까지 한 번에 훑어봅니다.", href: "/help/getting-started", label: "시작하기 안내 읽기" }
+  ];
   return (
-    <EmptyState
-      action={(
-        <>
-          {newProject}
-          {workspace.ownerType === "organization" ? <Link className={buttonVariants()} href={inviteHref}>멤버 초대</Link> : null}
-        </>
-      )}
-      title="첫 프로젝트를 만들어 보세요"
-    >
-      이름과 템플릿만 고르면 브라우저에서 바로 코드를 쓰고 실행할 수 있습니다.
-    </EmptyState>
+    <div className="grid gap-5 px-6 py-10 max-[48rem]:px-4 max-[48rem]:py-6">
+      <div className="grid justify-items-center gap-2 text-center">
+        <p className="m-0 text-base font-semibold text-foreground">첫 프로젝트를 만들어 보세요</p>
+        <p className="m-0 max-w-md text-sm text-muted-foreground">브라우저에서 바로 코드를 쓰고 실행합니다. 설치할 것은 없습니다.</p>
+      </div>
+      <ul aria-label="시작하는 방법" className="m-0 grid list-none grid-cols-2 gap-3 p-0 max-[60rem]:grid-cols-1">
+        {options.map((option) => (
+          <li key={option.label}>
+            <Link className="grid h-full gap-1.5 rounded-lg border border-border bg-surface p-4 text-left no-underline transition-colors hover:border-strong-border hover:bg-hover" href={option.href}>
+              <span className={option.primary ? "text-sm font-semibold text-primary" : "text-sm font-semibold text-foreground"}>{option.label}</span>
+              <span className="text-sm text-muted-foreground">{option.description}</span>
+            </Link>
+          </li>
+        ))}
+      </ul>
+      {workspace.ownerType === "organization" ? (
+        <p className="m-0 text-center text-sm text-muted-foreground">
+          함께 쓸 사람이 있나요? <Link className="font-medium text-primary" href={`/workspaces/${scope}/members/invite`}>멤버 초대</Link>
+        </p>
+      ) : null}
+    </div>
   );
 }

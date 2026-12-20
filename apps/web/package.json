@@ -17,6 +17,8 @@
     "runtime:assets": "node --experimental-strip-types tooling/build-runtime-assets.ts",
     "runtime:kernel-assets": "node --experimental-strip-types tooling/build-kernel-runtime-assets.ts",
     "check:kernel-assets": "node --experimental-strip-types tooling/build-kernel-runtime-assets.ts --check",
+    "help:content": "node --experimental-strip-types tooling/build-help-content.ts",
+    "check:help-content": "node --experimental-strip-types tooling/build-help-content.ts --check",
     "test": "node --conditions=react-server --import ./test/register-alias.mjs test/run.ts",
     "test:browser-entry": "node test/auth/browser-entry.test.ts",
     "test:browser-shell": "node test/auth/authenticated-shell-browser.test.ts",

@@ -124,6 +124,10 @@ function ShellMenu({ area, displayName, email, isInstanceAdmin, navigation, onOp
       <CommandPaletteTrigger onOpen={onOpenPalette} />
       <div className={styles.navigation()}>{navigation}</div>
       <div className={styles.footer()}>
+        <Link aria-current={pathname.startsWith("/help") ? "page" : undefined} className={links.link()} href="/help">
+          <AppIcon className={links.icon()} name="help" />
+          <span className={links.text()}>도움말</span>
+        </Link>
         <Link aria-current={pathname === "/notifications" ? "page" : undefined} className={links.link()} href="/notifications">
           <AppIcon className={links.icon()} name="notification" />
           <span className={links.text()}>알림</span>

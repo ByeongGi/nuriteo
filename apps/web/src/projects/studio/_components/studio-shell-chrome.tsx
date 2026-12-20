@@ -328,7 +328,7 @@ function CodeSearchPanel({ session }: { readonly session: StudioShellSession }) 
 export function StudioFileSidebar({ session }: { readonly session: StudioShellSession }) {
   const { beginHorizontalResize, css, sidebarPanel, sidebarWidth } = session;
   return (
-    <nav className={css.files()} aria-label="프로젝트 파일">
+    <nav className={css.files()} aria-label="프로젝트 파일" data-studio-tour="files">
       <div className="absolute inset-y-0 right-[-0.25rem] z-20 w-2 cursor-col-resize touch-none max-[72rem]:hidden" role="separator" aria-label="파일 패널 너비 조절" aria-orientation="vertical" aria-valuemin={192} aria-valuemax={360} aria-valuenow={sidebarWidth} onPointerDown={(event) => beginHorizontalResize("files", event)} />
       {sidebarPanel === "search" ? <CodeSearchPanel session={session} /> : <ProjectFilesPanel session={session} />}
     </nav>
@@ -402,7 +402,7 @@ export function StudioEditorColumn({ children, session }: { readonly children: R
   ) : null;
   return (
     <div className={css.editorStack()}>
-      <section className={css.editor()} aria-label="텍스트 편집기">
+      <section className={css.editor()} aria-label="텍스트 편집기" data-studio-tour="editor">
         <div className={css.editorTabs()}>
           <div className={css.editorTabList()} role="toolbar" aria-label="열린 파일"><EditorTabs session={session} /></div>
           <div className={css.editorActions()} role="group" aria-label="편집기 작업">

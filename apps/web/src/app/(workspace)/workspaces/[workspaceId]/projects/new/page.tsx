@@ -12,8 +12,13 @@ import { createServerApiClient } from "#src/lib/api/server-client.ts";
 
 export const metadata: Metadata = { title: "새 프로젝트" };
 
-export default async function NewProjectPage({ params }: Readonly<{ params: Promise<{ workspaceId: string }> }>) {
-  const { workspaceId } = await params;
+export default async function NewProjectPage({ params, searchParams }: Readonly<{
+  params: Promise<{ workspaceId: string }>;
+  searchParams: Promise<{ source?: string | string[] }>;
+}>) {
+  const [{ workspaceId }, query] = await Promise.all([params, searchParams]);
+  // ?source=zip opens the form on the zip import, as the first-project guide links it.
+  const initialSource = query.source === "zip" ? "zip" : "template";
   try {
     const workspaces = (await getCurrentWorkspaces(await createServerApiClient())).data.workspaces;
     const workspace = workspaces.find((item) => item.storageScopeId === workspaceId);
@@ -26,7 +31,7 @@ export default async function NewProjectPage({ params }: Readonly<{ params: Prom
           description={`${workspace.displayLabel}에 만들고 바로 Studio를 엽니다.`}
           title="새 프로젝트"
         />
-        <PageForm><ProjectCreateForm workspace={workspace} /></PageForm>
+        <PageForm><ProjectCreateForm initialSource={initialSource} workspace={workspace} /></PageForm>
       </Page>
     );
   } catch (error) {

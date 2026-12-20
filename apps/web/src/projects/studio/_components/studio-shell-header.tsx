@@ -11,6 +11,7 @@ import { StudioIcon, type StudioIconName } from "@/projects/studio/_components/s
 import { runtimeDot, studioBarStyles } from "@/projects/studio/_components/studio-ide-styles.ts";
 import { StudioNavigationContext } from "@/projects/studio/_components/studio-navigation.ts";
 import { StudioProjectDownloadDialog } from "@/projects/studio/_components/studio-project-download.tsx";
+import { useStudioTour } from "@/projects/studio/_components/studio-tour.tsx";
 import { commandKeyLabel, studioRunState, studioSaveState, type StudioSaveState } from "@/projects/studio/_utils/studio-shell-labels.ts";
 import { INITIAL_SERVER_SAVE_STATUS, type StudioShellSession } from "@/projects/studio/_utils/studio-shell-session.ts";
 
@@ -98,6 +99,7 @@ function StudioMenu({ session }: { readonly session: StudioShellSession }) {
   } = session;
   const navigation = useContext(StudioNavigationContext);
   const [isDownloadOpen, setIsDownloadOpen] = useState(false);
+  const tour = useStudioTour();
   if (!hasWorkspace && !navigation) return null;
   return (
     <>
@@ -117,6 +119,12 @@ function StudioMenu({ session }: { readonly session: StudioShellSession }) {
                   <span>파일 빨리 열기</span>
                   <kbd className="font-sans text-xs text-muted-foreground">{commandKeyLabel("P")}</kbd>
                 </MenuItem>
+                {tour ? (
+                  <MenuItem onClick={() => tour.dispatch("start")}>
+                    <StudioIcon name="help" />
+                    <span>Studio 둘러보기</span>
+                  </MenuItem>
+                ) : null}
               </>
             )}
             <MenuItem onClick={() => setIsDownloadOpen(true)}>
@@ -202,7 +210,7 @@ export function StudioShellHeader({ session }: { readonly session: StudioShellSe
               <Button className={css.panelToggle()} type="button" size="sm" variant="ghost" aria-label="미리보기 패널" aria-pressed={isPreviewOpen} title={`미리보기 패널 (${commandKeyLabel("J")})`} onClick={() => setIsPreviewOpen((current) => !current)}><StudioIcon name="panelRight" /><span className="max-[60rem]:hidden">미리보기</span></Button>
             )}
             <Button className={css.panelToggle()} type="button" size="sm" variant="ghost" aria-label="하단 패널" aria-pressed={isTerminalOpen} title="하단 패널 (Ctrl+`)" onClick={() => setIsTerminalOpen((current) => !current)}><StudioIcon name="panelBottom" /><span className="max-[60rem]:hidden">하단 패널</span></Button>
-            <Button className={css.saveButton()} aria-label="서버에 저장" type="button" size="sm" variant="primary" disabled={isServerSaving || !projectEtag || !canWriteLocalDraft} onClick={() => void saveToServer()}>{isServerSaving ? "저장 중…" : "서버에 저장"}<kbd className="max-[48rem]:hidden">{commandKeyLabel("S")}</kbd></Button>
+            <Button className={css.saveButton()} aria-label="서버에 저장" data-studio-tour="save" type="button" size="sm" variant="primary" disabled={isServerSaving || !projectEtag || !canWriteLocalDraft} onClick={() => void saveToServer()}>{isServerSaving ? "저장 중…" : "서버에 저장"}<kbd className="max-[48rem]:hidden">{commandKeyLabel("S")}</kbd></Button>
           </>
         )}
         <StudioMenu session={session} />

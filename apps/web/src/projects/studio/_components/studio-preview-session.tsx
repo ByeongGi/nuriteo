@@ -476,7 +476,7 @@ export function StudioPreviewPanel({ session }: { readonly session: StudioShellS
   const restartLabel = isRunningPreview ? "취소" : "개발 서버 다시 실행";
   const runButton = <Button className="min-h-8 px-2.5" aria-label={previewRunLabel} type="button" size="sm" onClick={toggleRunningPreview}>{isRunningPreview ? null : <StudioIcon name="play" />}{runLabel}</Button>;
   return (
-    <section className={css.utility()} aria-label="미리보기 패널">
+    <section className={css.utility()} aria-label="미리보기 패널" data-studio-tour="preview">
       <div className="absolute inset-y-0 left-[-0.25rem] z-20 w-2 cursor-col-resize touch-none max-[72rem]:hidden" role="separator" aria-label="미리보기 너비 조절" aria-orientation="vertical" aria-valuemin={320} aria-valuemax={720} aria-valuenow={previewWidth} onPointerDown={(event) => beginHorizontalResize("preview", event)} />
       <section className={css.preview()} aria-label="미리보기" data-preview-url={isolatedPreviewUrl}>
         <div className={css.previewToolbar()}>

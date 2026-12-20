@@ -14,6 +14,7 @@ const STROKE_PATHS = {
   files: <><path d="M5.5 2.5h4l3 3v6h-7z" /><path d="M9.5 2.5v3h3M10.5 13.5h-7v-8" /></>,
   focus: <path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10" />,
   folder: <path d="M2 4a1 1 0 0 1 1-1h3.25l1.5 1.75H13a1 1 0 0 1 1 1V12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z" />,
+  help: <><circle cx="8" cy="8" r="5.75" /><path d="M6.4 6.3a1.65 1.65 0 1 1 2.35 1.5c-.5.24-.75.6-.75 1.1v.3M8 11.1v.1" /></>,
   format: <path d="M2.5 3.5h11M5.5 6.5h8M5.5 9.5h8M2.5 12.5h11" />,
   forward: <path d="M3 8h10M9 4l4 4-4 4" />,
   more: <path d="M3.5 8v.01M8 8v.01M12.5 8v.01" strokeWidth="2" />,

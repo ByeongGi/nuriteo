@@ -173,7 +173,7 @@ export function StudioTerminalDock({
     { count: runtime.processes.length, id: "processes", label: "프로세스" }
   ] as const;
   return (
-    <section className={css.terminal()} aria-label="하단 도구 패널" style={{ height: bottomPanelHeight }}>
+    <section className={css.terminal()} aria-label="하단 도구 패널" data-studio-tour="terminal" style={{ height: bottomPanelHeight }}>
       <div className="absolute inset-x-0 top-[-0.25rem] z-20 h-2 cursor-row-resize touch-none" role="separator" aria-label="하단 패널 높이 조절" aria-orientation="horizontal" aria-valuemin={120} aria-valuemax={480} aria-valuenow={bottomPanelHeight} onPointerDown={beginBottomPanelResize} />
       <div className={css.terminalToolbar()}>
         <div className={css.terminalTabs()} role="toolbar" aria-label="하단 패널">

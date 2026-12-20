@@ -36,6 +36,8 @@ import { useKernelPreview } from "@/projects/studio/_components/studio-kernel-pr
 import type { VirtualKernelConfiguration } from "@/projects/studio/_components/studio-kernel-terminal.tsx";
 import type { StudioKernel } from "#src/runtime/kernel/studio-kernel.ts";
 import { StudioWorkspaceStart, bindStudioWorkspace } from "@/projects/studio/_components/studio-workspace-session.tsx";
+import { StudioTour } from "@/projects/studio/_components/studio-tour.tsx";
+import type { StudioTourTarget } from "@/projects/studio/_utils/studio-tour.ts";
 import { UnsavedChangesGuard } from "#src/components/unsaved-changes-guard.tsx";
 import { useProjectContentSearch, useProjectFileSearch } from "@/projects/_hooks/use-project-file-search.ts";
 import { useProjectTerminalSessions } from "@/projects/_hooks/use-project-terminal-sessions.ts";
@@ -492,6 +494,18 @@ export function ProjectIdeShell({ assetRevision, onProjectCommit, onProjectReloa
   });
 
   const { deleteSelectedFile, stopWorkspace } = session;
+  const showTourTarget = (target: StudioTourTarget) => {
+    setIsFocusMode(false);
+    if (target === "files") {
+      setSidebarPanel("files");
+      setIsSidebarOpen(true);
+    }
+    if (target === "terminal") {
+      setBottomPanel("terminal");
+      setIsTerminalOpen(true);
+    }
+    if (target === "preview") setIsPreviewOpen(true);
+  };
   const deletesDirectory = pendingDeletePath !== undefined && !workspace?.files.some((file) => file.path === pendingDeletePath);
   return (
     <section className={css.shell()} aria-labelledby="project-ide-title">
@@ -517,6 +531,7 @@ export function ProjectIdeShell({ assetRevision, onProjectCommit, onProjectReloa
             <StudioPreviewPanel session={session} />
           </div>
           <StudioStatusBar session={session} />
+          <StudioTour onShowTarget={showTourTarget} />
         </>
       ) : <StudioWorkspaceStart session={session} />}
       <UnsavedChangesGuard

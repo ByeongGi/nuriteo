@@ -6,6 +6,10 @@ This repository is the self-hosted product. Managed cloud, billing, and phone-ho
 
 한국어 안내: [README.ko.md](./README.ko.md).
 
+## User guide
+
+The user guide is in Korean, under [docs/user](./docs/user/README.md): getting started, creating and importing projects, the Studio, saving and versions, Git, sharing, keyboard shortcuts, and troubleshooting. The app serves the same pages under **도움말** (`/help`).
+
 ## Develop
 
 Requirements:
