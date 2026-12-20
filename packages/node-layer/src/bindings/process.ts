@@ -30,7 +30,7 @@ const nullProto = <T extends object>(value: T): T => Object.assign(Object.create
 
 /**
  * DefineCryptoConstants with OpenSSL: node_constants.cc's values from the OpenSSL headers, which
- * generate-node-data.ts does not read, as host Node v24.17.0 reports them (constants.test.ts checks
+ * generate-node-data.ts does not read, as host Node v26.15.1 reports them (constants.test.ts checks
  * them against it and against the generated CRYPTO_CONSTANTS they include).
  */
 export const OPENSSL_CRYPTO_CONSTANTS: Readonly<Record<string, number | string>> = {

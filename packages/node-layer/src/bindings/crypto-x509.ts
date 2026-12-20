@@ -288,8 +288,8 @@ export function x509Members(openssl: OpenSSL, keys: Keys, deps: X509Deps) {
       },
       /**
        * crypto_pkcs12.cc's ParsePKCS12: [keyHandle | null, certificate | null, [...other certificates]]
-       * from a bundle (LoadBIO: a string or view) and an optional passphrase view. Needs the native
-       * export oc_pkcs12_parse, which the Node 24 build of node-native.wasm lacks.
+       * from a bundle (LoadBIO: a string or view) and an optional passphrase view, through the native
+       * export oc_pkcs12_parse.
        */
       parsePKCS12(bundle: unknown, passphrase: unknown): unknown[] {
         const bytes = typeof bundle === "string" ? new TextEncoder().encode(bundle) : ArrayBuffer.isView(bundle) ? deps.bufferBytes(bundle) : undefined;

@@ -1,7 +1,8 @@
 // cares_wrap without a network. getaddrinfo and getnameinfo answer as glibc does from the kernel's
 // /etc/hosts on a host whose one interface is `lo`, and a name glibc would send to DNS fails as it
 // does when no server answers. c-ares queries fail as they do offline. Every answer here was taken
-// from Linux Node 24.17.0 in a container with no network and the kernel's /etc files.
+// from Linux Node 24.17.0 in a container
+// (test/net/udp-dns.test.ts compares them against Linux Node 26.15.1) with no network and the kernel's /etc files.
 //
 // When the host relays outbound connections (`bridge`), getaddrinfo gives such a name a synthetic
 // address instead: the relay routes by the TLS server name or the Host header, never by address,

@@ -489,7 +489,7 @@ const TYPE_CODE: Record<string, number> = {
 /** Values as GetCLIOptionsValues serializes them: booleans also get their `--no-` form. */
 /**
  * node_options.h's tls_cipher_list default, DEFAULT_CIPHER_LIST_CORE (src/node_constants.h), which
- * the option table generator cannot evaluate. Value from host Node v24.17.0.
+ * the option table generator cannot evaluate. Value from host Node v26.15.1.
  */
 const TLS_CIPHER_LIST_DEFAULT =
   "TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_GCM_SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-AES256-GCM-SHA384:DHE-RSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-SHA256:DHE-RSA-AES128-SHA256:ECDHE-RSA-AES256-SHA384:DHE-RSA-AES256-SHA384:ECDHE-RSA-AES256-SHA256:DHE-RSA-AES256-SHA256:HIGH:!aNULL:!eNULL:!EXPORT:!DES:!RC4:!MD5:!PSK:!SRP:!CAMELLIA";
