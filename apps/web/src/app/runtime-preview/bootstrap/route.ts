@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 
+import { previewFrameAncestors } from "#src/embed/embed-policy.ts";
 import { previewOriginConfiguration, previewSigningKey } from "#src/lib/preview/config.ts";
 import { verifySignedPreviewBinding } from "#src/lib/preview/signed-binding.ts";
 import { previewBootstrapDocument } from "#src/runtime/preview-bootstrap-document.ts";
@@ -27,7 +28,7 @@ export async function GET(request: Request): Promise<NextResponse> {
 function previewBootstrapHeaders(applicationOrigin: string): HeadersInit {
   return {
     "Cache-Control": "no-store",
-    "Content-Security-Policy": `default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; worker-src 'self'; frame-src 'self'; connect-src 'self'; frame-ancestors ${applicationOrigin}; base-uri 'none'; form-action 'none'`,
+    "Content-Security-Policy": `default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; worker-src 'self'; frame-src 'self'; connect-src 'self'; frame-ancestors ${previewFrameAncestors(applicationOrigin)}; base-uri 'none'; form-action 'none'`,
     "Content-Type": "text/html; charset=utf-8",
     "Cross-Origin-Embedder-Policy": "require-corp",
     "Cross-Origin-Opener-Policy": "same-origin",

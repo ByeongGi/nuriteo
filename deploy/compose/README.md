@@ -26,6 +26,8 @@ Set these variables to absolute paths before rendering or starting the stack:
 
 The Compose file has no credential defaults. Protect every credential and private-key file with owner-only permissions. A minimal PostgreSQL derivative copies its mounted certificate and key into a private runtime path before delegating to the upstream entrypoint with TLS enabled. The Dockerfile build context allowlists only that wrapper. The database URL, database CA, PostgreSQL identity, and RustFS credentials are mounted as Compose secrets; RustFS TLS material is mounted read-only. Core always verifies the PostgreSQL hostname and CA; this topology does not claim that PostgreSQL rejects every non-TLS client.
 
+`NURITEO_EMBED_ALLOWED_ORIGINS` controls which sites may put `/embed/...` pages in an iframe: empty (default) lets any site embed public sources (published examples, share links, GitHub cards) while signed-in projects embed only on this instance; `none` refuses every other site; a comma-separated list of exact origins (`https://docs.example.com,https://blog.example.com`) allows exactly those sites for every source. A malformed value fails closed to `none`. Every page outside `/embed/` answers `frame-ancestors 'self'` and `X-Frame-Options: SAMEORIGIN`. See `docs/user/sharing.md`.
+
 Optional settings are `NURITEO_WEB_BIND_IP` (default `127.0.0.1`), `NURITEO_WEB_PORT` (default `3000`), `NURITEO_POSTGRES_IMAGE`, `NURITEO_SERVER_IMAGE`, and `NURITEO_WEB_IMAGE`.
 
 ## Persistent local development

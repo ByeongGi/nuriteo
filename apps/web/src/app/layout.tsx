@@ -1,8 +1,9 @@
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
 
 import { Providers } from "#src/app/providers.tsx";
+import { embedThemeMode } from "#src/embed/embed-theme.ts";
 import { SiteHeader } from "#src/components/site-header.tsx";
 import { parseThemeMode, THEME_COOKIE_NAME } from "#src/lib/theme.ts";
 import "#src/styles/globals.css";
@@ -24,8 +25,9 @@ export const viewport: Viewport = {
 };
 
 export default async function RootLayout({ children }: Readonly<{ children: ReactNode }>) {
-  const cookieStore = await cookies();
-  const themeMode = parseThemeMode(cookieStore.get(THEME_COOKIE_NAME)?.value);
+  const [cookieStore, requestHeaders] = await Promise.all([cookies(), headers()]);
+  // An embed's ?theme= wins over the viewer's saved theme, without changing it.
+  const themeMode = embedThemeMode(requestHeaders.get("x-nuriteo-request-path")) ?? parseThemeMode(cookieStore.get(THEME_COOKIE_NAME)?.value);
 
   return (
     <html lang="ko" data-theme-mode={themeMode}>
