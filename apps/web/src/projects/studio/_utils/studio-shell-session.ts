@@ -300,7 +300,7 @@ export interface StudioShellSession extends StudioShellData {
   releaseAdapter: () => Promise<void>;
   replaceInProject: () => void;
   requestDelete: (path: string) => void;
-  runCommand: (command: string) => Promise<void>;
+  runCommand: (command: string, history?: readonly string[]) => Promise<void>;
   runPreview: () => Promise<void>;
   saveSelectedFile: () => void;
   saveToServer: (options?: { readonly replaceServerContent?: boolean }) => Promise<void>;

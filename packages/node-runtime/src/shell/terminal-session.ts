@@ -1,5 +1,5 @@
 import { ShellRuntime, createShellRuntime } from "./runtime.ts";
-import type { ShellRunResult, ShellRuntimeOptions, ShellTerminalControl, ShellTerminalSize } from "./types.ts";
+import type { ShellJobSnapshot, ShellRunResult, ShellRuntimeOptions, ShellTerminalControl, ShellTerminalSize } from "./types.ts";
 
 export type TerminalEntryStatus = "running" | "completed" | "cancelled";
 
@@ -29,6 +29,11 @@ export interface TerminalTranscriptEntry {
 
 export interface TerminalRunResult extends ShellRunResult {
   entry: TerminalTranscriptEntry;
+}
+
+export interface TerminalRunOptions {
+  /** The terminal's command history, oldest first, for the `history` builtin. */
+  history?: readonly string[];
 }
 
 export interface TerminalSessionSnapshot {
@@ -99,7 +104,12 @@ export class TerminalSession {
     return { ...this.#size };
   }
 
-  async run(command: string): Promise<TerminalRunResult> {
+  /** Background jobs (`cmd &`) still running or not yet reported. */
+  jobs(): ShellJobSnapshot[] {
+    return this.#runtime.listJobs();
+  }
+
+  async run(command: string, options: TerminalRunOptions = {}): Promise<TerminalRunResult> {
     if (this.#active) throw new Error("terminal command already running");
     const controller = new AbortController();
     const entry = this.#createEntry(command);
@@ -115,7 +125,10 @@ export class TerminalSession {
           this.#onChunk?.({ entryId: entry.id, ...chunk });
         },
         signal: controller.signal,
-        terminal: this.#terminalControl()
+        terminal: this.#terminalControl(),
+        // A job's output arrives after this run has ended, under the entry that started it.
+        onBackgroundOutput: (chunk) => this.#onChunk?.({ entryId: entry.id, ...chunk }),
+        ...(options.history ? { history: options.history } : {})
       });
       if (!streamedOutput.stdout) entry.stdout = result.stdout;
       if (!streamedOutput.stderr) entry.stderr = result.stderr;
@@ -150,12 +163,15 @@ export class TerminalSession {
     return true;
   }
 
+  /** Kills the foreground command and every background job, as closing the terminal does. */
   kill(): boolean {
-    return this.signal("SIGKILL");
+    const foreground = this.signal("SIGKILL");
+    return this.#runtime.killJobs("SIGKILL") > 0 || foreground;
   }
 
   restart(): void {
     this.cancel();
+    this.#runtime.killJobs("SIGTERM");
     this.#runtime = createShellRuntime(this.#runtimeOptions);
   }
 
@@ -207,6 +223,7 @@ function cloneRuntimeOptions(options: ShellRuntimeOptions): ShellRuntimeOptions 
   if (options.env) clone.env = { ...options.env };
   if (options.files) clone.files = { ...options.files };
   if (options.onFileWrite) clone.onFileWrite = options.onFileWrite;
+  if (options.readFile) clone.readFile = options.readFile;
   if (options.maxOutputBytes !== undefined) clone.maxOutputBytes = options.maxOutputBytes;
   if (options.maxInputChunkBytes !== undefined) clone.maxInputChunkBytes = options.maxInputChunkBytes;
   return clone;

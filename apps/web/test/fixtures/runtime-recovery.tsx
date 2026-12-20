@@ -174,6 +174,8 @@ function createRecoveryFixtureAdapter(initialDraftAccess: "conflict" | "writer",
         if (command === "stress-log") onOutput?.({ stream: "stdout", data: "x".repeat(70 * 1_024) });
         return { exitCode: 0 };
       },
+      complete: () => ({ replace: 0, candidates: [] }),
+      continues: () => false,
       input: () => true,
       resize() {},
       signal: () => true,

@@ -4,7 +4,7 @@ import {
   type HostProcessStatus,
   type HostProcessTable
 } from "../../browser-host/src/process/index.ts";
-import type { TerminalRunResult } from "../../node-runtime/src/shell/index.ts";
+import type { CompletionResult, TerminalRunOptions, TerminalRunResult } from "../../node-runtime/src/shell/index.ts";
 import { createPreviewShellSession, type PreviewShellSession } from "./shell.ts";
 import type { PreviewPackageInstallRequest } from "./shell.ts";
 
@@ -44,14 +44,17 @@ type PreviewShellProcess = {
 export interface PreviewShellLifecycle {
   cancelShellCommand(terminalId?: string): boolean;
   closeShell(terminalId: string): boolean;
+  completeShell(before: string, terminalId?: string): CompletionResult;
   dispose(): void;
   listShellProcesses(): PreviewShellProcess[];
   resizeShell(cols: number, rows: number, terminalId?: string): void;
   runShellCommand(
     command: string,
     terminalId?: string,
-    onOutput?: (chunk: ShellOutputChunk) => void
+    onOutput?: (chunk: ShellOutputChunk) => void,
+    options?: TerminalRunOptions
   ): Promise<TerminalRunResult>;
+  shellInputContinues(command: string, terminalId?: string): boolean;
   signalShell(signal?: "SIGINT" | "SIGTERM" | "SIGKILL", terminalId?: string): boolean;
   writeShellInput(data: string, terminalId?: string): boolean;
 }
@@ -90,7 +93,8 @@ export function createPreviewShellLifecycle(
   async function runShellCommand(
     command: string,
     terminalId = "default",
-    onOutput?: (chunk: ShellOutputChunk) => void
+    onOutput?: (chunk: ShellOutputChunk) => void,
+    runOptions?: TerminalRunOptions
   ): Promise<TerminalRunResult> {
     const trimmed = command.trim();
     if (!trimmed) {
@@ -116,8 +120,9 @@ export function createPreviewShellLifecycle(
 
     options.log(`$ ${trimmed}`);
     try {
+      // The listener stays after the run: `cmd &` jobs keep writing to this terminal.
       if (onOutput) outputListeners.set(terminalId, onOutput);
-      const pending = shellFor(terminalId).run(trimmed);
+      const pending = shellFor(terminalId).run(trimmed, runOptions);
       options.onProcessStart(terminalId, trimmed);
       const result = await pending;
       options.onProcessFinish(trimmed, result.exitCode);
@@ -126,8 +131,6 @@ export function createPreviewShellLifecycle(
       const message = error instanceof Error ? error.message : String(error);
       options.log(`shell error: ${message}`);
       throw error;
-    } finally {
-      if (onOutput) outputListeners.delete(terminalId);
     }
   }
 
@@ -141,6 +144,9 @@ export function createPreviewShellLifecycle(
       shell.session.kill();
       outputListeners.delete(terminalId);
       return shells.delete(terminalId);
+    },
+    completeShell(before, terminalId = "default") {
+      return shellFor(terminalId).complete(before);
     },
     dispose() {
       for (const terminalId of [...shells.keys()]) {
@@ -187,6 +193,9 @@ export function createPreviewShellLifecycle(
       shellFor(terminalId).session.resize(cols, rows);
     },
     runShellCommand,
+    shellInputContinues(command, terminalId = "default") {
+      return shellFor(terminalId).continues(command);
+    },
     signalShell(signal = "SIGTERM", terminalId = "default") {
       return shellFor(terminalId).session.signal(signal);
     },

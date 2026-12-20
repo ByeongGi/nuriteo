@@ -16,7 +16,7 @@ const MONACO_ERROR_SEVERITY = 8;
 
 export function bindStudioTerminal(session: StudioShellSession): void {
   const { adapterRef, setError, terminal } = session;
-  async function runCommand(command: string): Promise<void> {
+  async function runCommand(command: string, history?: readonly string[]): Promise<void> {
     if (!command) return;
     if (command.length > MAX_TERMINAL_COMMAND_CHARS) {
       setError("터미널 명령어가 너무 깁니다.");
@@ -29,7 +29,7 @@ export function bindStudioTerminal(session: StudioShellSession): void {
       const adapter = adapterRef.current;
       if (!adapter) throw new Error("runtime unavailable");
       session.persistSelectedEditorToDraft(adapter);
-      const result = await adapter.terminal.run(command, `ide-terminal-${sessionId}`, (chunk) => terminal.append(sessionId, chunk.data));
+      const result = await adapter.terminal.run(command, `ide-terminal-${sessionId}`, (chunk) => terminal.append(sessionId, chunk.data), history ? { history } : undefined);
       const changedFiles = result.changedFiles ?? [];
       hotUpdateChangedFiles(session, changedFiles);
       if (/^(?:npm|pnpm|yarn)\s+(?:install|i|add|update|up)(?:\s|$)/u.test(command.trim()) && result.exitCode === 0) {
@@ -248,8 +248,11 @@ export function StudioTerminalDock({
         <ProjectTerminalView
           key={terminal.activeSession.id}
           output={terminal.activeSession.output}
+          historyKey={session.project.id}
           sessionName={terminal.activeSession.name}
+          continues={(command) => adapterRef.current?.terminal.continues(command, `ide-terminal-${terminal.activeSessionId}`) ?? false}
           onClear={() => terminal.clear()}
+          onComplete={(before) => adapterRef.current?.terminal.complete(before, `ide-terminal-${terminal.activeSessionId}`) ?? { replace: 0, candidates: [] }}
           onInput={(data) => { adapterRef.current?.terminal.input(data, `ide-terminal-${terminal.activeSessionId}`); }}
           onInterrupt={() => { adapterRef.current?.terminal.signal("SIGINT", `ide-terminal-${terminal.activeSessionId}`); }}
           onResize={(cols, rows) => { adapterRef.current?.terminal.resize(cols, rows, `ide-terminal-${terminal.activeSessionId}`); }}

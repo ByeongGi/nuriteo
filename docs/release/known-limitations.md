@@ -11,6 +11,8 @@ The supported path is desktop Chrome: open a Vite project, install its declared 
 - native addons
 - arbitrary native binaries
 
+The Studio terminal runs one of two shells. With the virtual kernel on (`NURITEO_VIRTUAL_KERNEL=1`) it is a POSIX `sh` on a kernel PTY with the whole sh grammar and job control, including ^Z. Without the kernel it is a smaller shell: it runs pipelines, `&&`, `||`, `;`, `cmd &` jobs with `jobs`, `fg`, `bg`, `kill %n` and `wait`, `$(...)` and backquotes, `$NAME`, the redirections `>`, `>>`, `<`, `2>&1`, `&>`, and here-documents. It does not run `{ ...; }` blocks, `( ... )` subshells, `if`/`for`/`while`, `$((...))`, `${NAME:-...}` operators or globs, and reports them with `ERR_NURITEO_UNSUPPORTED_SHELL_SYNTAX`. Its jobs cannot be stopped: ^Z does nothing there, and `bg` only reports that the job already runs. Both shells complete with Tab and keep a per-project command history across sessions.
+
 Rollback of a published SDK asset set switches the channel pointer. It does not rewrite an installed database. Database changes move forward only.
 
 Files brought in from a computer, as a zip for a new Project or dropped on the Studio file tree, must fit what Studio can open again: 256 files, 1 MiB per file, 8 MiB in total. `node_modules` and `.git` are not imported, and symbolic links, encrypted zips, and ZIP64 archives are refused. A Project zip download holds the files the browser workspace holds, within the same limits.

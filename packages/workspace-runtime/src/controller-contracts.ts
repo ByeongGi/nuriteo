@@ -31,7 +31,7 @@ import type {
   HostProcessStatus,
   HostProcessTable
 } from "../../browser-host/src/process/index.ts";
-import type { TerminalRunResult } from "../../node-runtime/src/shell/index.ts";
+import type { CompletionResult, TerminalRunOptions, TerminalRunResult } from "../../node-runtime/src/shell/index.ts";
 
 export type ProductWorkflow = ViteProductWorkflow | NextProductWorkflow;
 export type ProductInstallResult = ViteProductInstallResult | NextProductInstallResult;
@@ -173,7 +173,11 @@ export interface PreviewWorkflowController {
   resolveWriterConflict(): void;
   runRecoveryAction(kind: RuntimeRecoveryActionKind | string): Promise<unknown>;
   simulateQuotaPressure(bytes?: number): void;
-  runShellCommand(command: string, terminalId?: string, onOutput?: (chunk: { stream: "stdout" | "stderr"; data: string }) => void): Promise<TerminalRunResult>;
+  runShellCommand(command: string, terminalId?: string, onOutput?: (chunk: { stream: "stdout" | "stderr"; data: string }) => void, options?: TerminalRunOptions): Promise<TerminalRunResult>;
+  /** Tab completion for the text before the cursor in a terminal's shell. */
+  completeShell(before: string, terminalId?: string): CompletionResult;
+  /** True when the shell needs more lines before the command can run (open quote, here-document, trailing |). */
+  shellInputContinues(command: string, terminalId?: string): boolean;
   writeShellInput(data: string, terminalId?: string): boolean;
   resizeShell(cols: number, rows: number, terminalId?: string): void;
   signalShell(signal?: "SIGINT" | "SIGTERM" | "SIGKILL", terminalId?: string): boolean;

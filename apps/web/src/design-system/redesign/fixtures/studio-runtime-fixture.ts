@@ -72,6 +72,8 @@ function createStudioRuntimeAdapter({ fileCount = 4, mode = "ready", projectId }
         onOutput?.({ stream: "stdout", data: `$ ${command}\nready in 428ms\n` });
         return { exitCode: 0 };
       },
+      complete: () => ({ replace: 0, candidates: [] }),
+      continues: () => false,
       input: () => true,
       resize() {},
       signal: () => true,
