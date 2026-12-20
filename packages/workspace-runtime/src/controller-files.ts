@@ -211,6 +211,19 @@ export function bindPreviewControllerFiles(scope: PreviewControllerScope): void 
     return scope.getSnapshot();
   };
 
+  scope.writeBinaryFile = function writeBinaryFile(path: string, bytes: Uint8Array): PreviewWorkflowSnapshot {
+    if (scope.disposed || !scope.state.editor) throw new Error("Preview editor is unavailable");
+    const relative = normalizeRelativeProjectPath(path);
+    if (scope.state.projectFiles.some((file) => file.path === relative && file.kind === "text")) {
+      throw new Error(`A text file already exists: ${relative}`);
+    }
+    const next = { path: relative, kind: "binary" as const, bytes: Uint8Array.from(bytes) };
+    scope.state.workflow?.workspace.writeBytes(`${scope.state.workflow.projectRoot}/${relative}`, next.bytes);
+    scope.state.projectFiles = [...scope.state.projectFiles.filter((file) => file.path !== relative), next]
+      .sort((left, right) => left.path.localeCompare(right.path));
+    return scope.getSnapshot();
+  };
+
   scope.createDirectory = function createDirectory(path: string): PreviewWorkflowSnapshot {
     if (scope.disposed || !scope.state.workflow) throw new Error("Preview editor is unavailable");
     const relative = normalizeRelativeProjectPath(path);

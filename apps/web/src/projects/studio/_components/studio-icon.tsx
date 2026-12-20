@@ -7,6 +7,7 @@ const STROKE_PATHS = {
   chevronRight: <path d="m6.25 4.5 3.5 3.5-3.5 3.5" />,
   clear: <><circle cx="8" cy="8" r="5.5" /><path d="m4.25 4.25 7.5 7.5" /></>,
   close: <path d="m4 4 8 8M12 4l-8 8" />,
+  download: <path d="M8 2.5v8M4.75 7.25 8 10.5l3.25-3.25M2.5 10.5v2a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-2" />,
   copy: <><rect x="5.5" y="5.5" width="8" height="8" rx="1.25" /><path d="M10.5 5.5v-2a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2" /></>,
   error: <><circle cx="8" cy="8" r="5.75" /><path d="M8 5v3.5M8 10.9v.1" /></>,
   external: <path d="M9.5 2.5h4v4M13.5 2.5 7.5 8.5M11.5 9.5v3a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1h3" />,
@@ -28,6 +29,7 @@ const STROKE_PATHS = {
   search: <><circle cx="7" cy="7" r="4.25" /><path d="m10.25 10.25 3.25 3.25" /></>,
   split: <><rect x="2" y="2.5" width="12" height="11" rx="1.5" /><path d="M8 2.5v11" /></>,
   trash: <path d="M2.5 4.5h11M6 4.5v-2h4v2M4 4.5l.6 9h6.8l.6-9M6.75 7v4M9.25 7v4" />,
+  upload: <path d="M8 10.5v-8M4.75 5.75 8 2.5l3.25 3.25M2.5 10.5v2a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-2" />,
   warning: <path d="M8 2.5 14 13H2zM8 6.5V9.5M8 11.2v.1" />
 } satisfies Record<string, ReactNode>;
 

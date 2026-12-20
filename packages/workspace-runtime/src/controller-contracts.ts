@@ -153,6 +153,8 @@ export interface PreviewWorkflowController {
   setPreviewErrorBridge(enabled: boolean): void;
   getChangeStatus(): PreviewChangeStatus;
   createTextFile(path: string, data?: string): PreviewWorkflowSnapshot;
+  /** Creates or replaces a binary Project file; a text file at the path must be deleted first. */
+  writeBinaryFile(path: string, bytes: Uint8Array): PreviewWorkflowSnapshot;
   createDirectory(path: string): PreviewWorkflowSnapshot;
   renameFile(from: string, to: string): PreviewWorkflowSnapshot;
   movePath(from: string, to: string): PreviewWorkflowSnapshot;

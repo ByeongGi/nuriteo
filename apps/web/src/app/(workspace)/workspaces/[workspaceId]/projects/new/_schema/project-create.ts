@@ -2,6 +2,8 @@ import { z } from "zod";
 
 const projectSlugPattern = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u;
 
+export type ProjectSource = "template" | "zip";
+
 export const projectCreateSchema = z.object({
   name: z.string().min(1, "프로젝트 이름을 입력하세요.").max(200, "프로젝트 이름은 200자 이하여야 합니다."),
   slug: z.string()

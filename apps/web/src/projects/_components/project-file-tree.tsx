@@ -6,6 +6,8 @@ import { tv } from "tailwind-variants";
 import { Button } from "#src/components/ui/button.tsx";
 import { ContextMenuItem, ContextMenuPopup, ContextMenuPortal, ContextMenuPositioner, ContextMenuRoot, ContextMenuSeparator, ContextMenuTrigger } from "#src/components/ui/context-menu.tsx";
 import { StudioFileIcon, StudioIcon } from "@/projects/studio/_components/studio-icon.tsx";
+import { carriesOsFiles, collectDroppedFiles } from "#src/projects/_utils/dropped-files.ts";
+import type { ProjectUploadCandidate } from "#src/projects/_utils/project-file-import.ts";
 import type { RuntimeWorkspaceFile } from "#src/runtime/runtime-adapter.ts";
 
 const treeStyles = tv({
@@ -41,15 +43,18 @@ interface Props {
   readonly onCreateDirectory: (directoryPath: string) => void;
   readonly onCreateInDirectory: (directoryPath: string) => void;
   readonly onDelete: (path: string) => void;
+  /** Files dragged in from the operating system; the promise rejects with a user-facing error. */
+  readonly onDropFiles: (targetDirectory: string, candidates: Promise<readonly ProjectUploadCandidate[]>) => void;
   readonly onMove: (from: string, targetDirectory: string) => void;
   readonly onOpenInSplit: (path: string) => void;
   readonly onPin: (path: string) => void;
   readonly onRename: (path: string) => void;
+  readonly onUploadInDirectory: (directoryPath: string) => void;
   readonly onSelect: (path: string) => void;
   readonly selectedPath?: string | undefined;
 }
 
-export const ProjectFileTree = memo(function ProjectFileTree({ canWrite, directories, dirtyPaths, files, onCopyPath, onCreateDirectory, onCreateInDirectory, onDelete, onMove, onOpenInSplit, onPin, onRename, onSelect, selectedPath }: Props) {
+export const ProjectFileTree = memo(function ProjectFileTree({ canWrite, directories, dirtyPaths, files, onCopyPath, onCreateDirectory, onCreateInDirectory, onDelete, onDropFiles, onMove, onOpenInSplit, onPin, onRename, onSelect, onUploadInDirectory, selectedPath }: Props) {
   const tree = useMemo(() => buildTree(files, directories), [directories, files]);
   const [collapsedPaths, setCollapsedPaths] = useState<ReadonlySet<string>>(() => new Set());
 
@@ -62,9 +67,9 @@ export const ProjectFileTree = memo(function ProjectFileTree({ canWrite, directo
     });
   };
 
-  const shared: SharedTreeProps = { canWrite, collapsedPaths, dirtyPaths, onCopyPath, onCreateDirectory, onCreateInDirectory, onDelete, onMove, onOpenInSplit, onPin, onRename, onSelect, selectedPath, toggleDirectory };
+  const shared: SharedTreeProps = { canWrite, collapsedPaths, dirtyPaths, onCopyPath, onCreateDirectory, onCreateInDirectory, onDelete, onDropFiles, onMove, onOpenInSplit, onPin, onRename, onSelect, onUploadInDirectory, selectedPath, toggleDirectory };
   return (
-    <ul className={treeStyles.root()} onDragOver={allowDrop} onDrop={(event) => dropOnDirectory(event, "", onMove)}>
+    <ul className={treeStyles.root()} onDragOver={(event) => allowDrop(event, canWrite)} onDrop={(event) => dropOnDirectory(event, "", shared)}>
       {tree.map((node) => <TreeItem key={nodePath(node)} node={node} shared={shared} />)}
     </ul>
   );
@@ -83,13 +88,15 @@ function TreeItem({ node, shared }: Readonly<{ node: TreeNode; shared: SharedTre
   return node.type === "file" ? <FileTreeItem node={node} {...shared} /> : <DirectoryTreeItem node={node} shared={shared} />;
 }
 
-function FileTreeItem({ canWrite, dirtyPaths, node, onCopyPath, onDelete, onOpenInSplit, onPin, onRename, onSelect, selectedPath }: SharedTreeProps & { readonly node: FileNode }) {
+function FileTreeItem({ node, ...shared }: SharedTreeProps & { readonly node: FileNode }) {
+  const { canWrite, dirtyPaths, onCopyPath, onDelete, onOpenInSplit, onPin, onRename, onSelect, selectedPath } = shared;
   const { name, path, kind } = node.file;
+  const parentDirectory = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
   return (
     <li>
       <ContextMenuRoot>
         <ContextMenuTrigger className="block w-full text-left">
-          <Button className={rowClass} type="button" variant="ghost" size="sm" title={path} aria-current={selectedPath === path ? "page" : undefined} draggable={canWrite} onDragStart={(event) => event.dataTransfer.setData("text/plain", path)} onClick={() => onSelect(node.file.path)} onDoubleClick={() => onPin(node.file.path)}>
+          <Button className={rowClass} type="button" variant="ghost" size="sm" title={path} aria-current={selectedPath === path ? "page" : undefined} draggable={canWrite} onDragStart={(event) => event.dataTransfer.setData("text/plain", path)} onDragOver={(event) => { if (carriesOsFiles(event.dataTransfer)) allowDrop(event, canWrite); }} onDrop={(event) => { if (carriesOsFiles(event.dataTransfer)) dropOnDirectory(event, parentDirectory, shared); }} onClick={() => onSelect(node.file.path)} onDoubleClick={() => onPin(node.file.path)}>
             <span className="size-4 shrink-0" aria-hidden="true" />
             <StudioFileIcon path={path} />
             <span className="min-w-0 flex-1 truncate">{name}</span>
@@ -114,13 +121,13 @@ function FileTreeItem({ canWrite, dirtyPaths, node, onCopyPath, onDelete, onOpen
 }
 
 function DirectoryTreeItem({ node, shared }: Readonly<{ node: DirectoryNode; shared: SharedTreeProps }>) {
-  const { canWrite, collapsedPaths, onCopyPath, onCreateDirectory, onCreateInDirectory, onDelete, onMove, toggleDirectory } = shared;
+  const { canWrite, collapsedPaths, onCopyPath, onCreateDirectory, onCreateInDirectory, onDelete, onUploadInDirectory, toggleDirectory } = shared;
   const collapsed = collapsedPaths.has(node.path);
   return (
     <li>
       <ContextMenuRoot>
         <ContextMenuTrigger className="block w-full text-left">
-          <Button className={rowClass} type="button" variant="ghost" size="sm" aria-expanded={!collapsed} draggable={canWrite} onDragStart={(event) => event.dataTransfer.setData("text/plain", node.path)} onDragOver={allowDrop} onDrop={(event) => dropOnDirectory(event, node.path, onMove)} onClick={() => toggleDirectory(node.path)}>
+          <Button className={rowClass} type="button" variant="ghost" size="sm" aria-expanded={!collapsed} draggable={canWrite} onDragStart={(event) => event.dataTransfer.setData("text/plain", node.path)} onDragOver={(event) => allowDrop(event, canWrite)} onDrop={(event) => dropOnDirectory(event, node.path, shared)} onClick={() => toggleDirectory(node.path)}>
             <StudioIcon name={collapsed ? "chevronRight" : "chevronDown"} />
             <StudioIcon className="size-4 shrink-0 text-subtle-foreground" name="folder" />
             <span className="truncate">{node.name}</span>
@@ -131,6 +138,7 @@ function DirectoryTreeItem({ node, shared }: Readonly<{ node: DirectoryNode; sha
             <ContextMenuPopup className="w-56">
               <ContextMenuItem disabled={!canWrite} onClick={() => onCreateInDirectory(node.path)}><StudioIcon name="newFile" /><span>이 폴더에 새 파일</span></ContextMenuItem>
               <ContextMenuItem disabled={!canWrite} onClick={() => onCreateDirectory(node.path)}><StudioIcon name="newFolder" /><span>이 폴더에 새 폴더</span></ContextMenuItem>
+              <ContextMenuItem disabled={!canWrite} onClick={() => onUploadInDirectory(node.path)}><StudioIcon name="upload" /><span>이 폴더에 파일 올리기</span></ContextMenuItem>
               <ContextMenuItem onClick={() => onCopyPath(node.path)}><StudioIcon name="copy" /><span>경로 복사</span></ContextMenuItem>
               <ContextMenuSeparator />
               <ContextMenuItem className="text-danger" disabled={!canWrite} onClick={() => onDelete(node.path)}><StudioIcon name="trash" /><span>삭제</span></ContextMenuItem>
@@ -143,13 +151,28 @@ function DirectoryTreeItem({ node, shared }: Readonly<{ node: DirectoryNode; sha
   );
 }
 
-function allowDrop(event: { preventDefault(): void }): void {
-  event.preventDefault();
+interface TreeDragEvent {
+  readonly dataTransfer: DataTransfer;
+  preventDefault(): void;
+  stopPropagation(): void;
 }
 
-function dropOnDirectory(event: { preventDefault(): void; stopPropagation(): void; dataTransfer: DataTransfer }, targetDirectory: string, onMove: (from: string, targetDirectory: string) => void): void {
+/** Always takes the drop, so a file dropped on a read-only tree is not opened by the browser instead. */
+function allowDrop(event: TreeDragEvent, canWrite: boolean): void {
+  event.preventDefault();
+  if (carriesOsFiles(event.dataTransfer)) {
+    event.stopPropagation();
+    event.dataTransfer.dropEffect = canWrite ? "copy" : "none";
+  }
+}
+
+function dropOnDirectory(event: TreeDragEvent, targetDirectory: string, { canWrite, onDropFiles, onMove }: Pick<SharedTreeProps, "canWrite" | "onDropFiles" | "onMove">): void {
   event.preventDefault();
   event.stopPropagation();
+  if (carriesOsFiles(event.dataTransfer)) {
+    if (canWrite) onDropFiles(targetDirectory, collectDroppedFiles(event.dataTransfer));
+    return;
+  }
   const from = event.dataTransfer.getData("text/plain");
   if (!from || from === targetDirectory || targetDirectory.startsWith(`${from}/`)) return;
   onMove(from, targetDirectory);

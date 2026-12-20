@@ -40,6 +40,7 @@
     "test:history-browser": "node --experimental-strip-types test/project-history-browser.test.ts",
     "test:relay-browser-actual": "test/fixtures/private-relay/run.sh",
     "test:local-draft-writer-browser": "node --experimental-strip-types test/local-draft-writer-browser.test.ts",
+    "test:file-tree-drop-browser": "node --experimental-strip-types test/studio/file-tree-drop-browser.test.ts",
     "test:preview-browser": "node --experimental-strip-types test/preview-subdomain-browser.test.ts",
     "test:preview-next-browser": "node --experimental-strip-types test/preview-next-subdomain-browser.test.ts",
     "test:preview-standalone": "node --experimental-strip-types test/preview-standalone.test.ts",

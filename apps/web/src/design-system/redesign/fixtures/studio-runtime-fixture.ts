@@ -148,6 +148,11 @@ function createStudioRuntimeAdapter({ fileCount = 4, mode = "ready", projectId }
       writeText(path, content) {
         workspaceText.set(path, content);
         return copyRuntimeState(state);
+      },
+      writeFiles(files) {
+        const decoder = new TextDecoder();
+        for (const file of files) if (file.kind === "text") workspaceText.set(file.path, decoder.decode(file.bytes));
+        return copyRuntimeState(state);
       }
     },
     async dispose() {

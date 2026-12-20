@@ -11,6 +11,8 @@ import { DEFAULT_EDITOR_SETTINGS, EDITOR_FONT_SIZES, parseEditorFontSize, readEd
 import type { EditorSettings } from "@/projects/_utils/project-editor-settings.ts";
 import { EDITOR_THEME_OPTIONS } from "@/projects/_utils/project-editor-theme.ts";
 import { ProjectFileTree } from "@/projects/_components/project-file-tree.tsx";
+import { carriesOsFiles, collectDroppedFiles } from "@/projects/_utils/dropped-files.ts";
+import { StudioFileUploadControls, useStudioFileUpload, type StudioFileUpload } from "@/projects/studio/_components/studio-file-upload.tsx";
 import { StudioIconButton } from "@/projects/studio/_components/studio-icon-button.tsx";
 import { StudioFileIcon, StudioIcon } from "@/projects/studio/_components/studio-icon.tsx";
 import { commandKeyLabel } from "@/projects/studio/_utils/studio-shell-labels.ts";
@@ -174,11 +176,15 @@ function FileOperationForm({ operation, session }: Readonly<{ operation: FileOpe
 }
 
 // Typing re-renders the whole shell, so the tree gets stable props and skips those renders.
-function SessionFileTree({ session }: { readonly session: StudioShellSession }) {
+function SessionFileTree({ session, upload }: { readonly session: StudioShellSession; readonly upload: StudioFileUpload }) {
   const { canWriteLocalDraft, editorDrafts, selectedPath, visibleFiles, workspace } = session;
   const sessionRef = useRef(session);
   sessionRef.current = session;
+  const uploadRef = useRef(upload);
+  uploadRef.current = upload;
   const [handlers] = useState(() => ({
+    dropFiles: (targetDirectory: string, candidates: Parameters<StudioFileUpload["dropFiles"]>[1]) => uploadRef.current.dropFiles(targetDirectory, candidates),
+    uploadInDirectory: (directoryPath: string) => uploadRef.current.pickFiles(directoryPath, "files"),
     beginCreate: (path: string) => sessionRef.current.beginCreate(path),
     beginCreateDirectory: (path: string) => sessionRef.current.beginCreateDirectory(path),
     beginRename: (path: string) => sessionRef.current.beginRename(path),
@@ -189,10 +195,10 @@ function SessionFileTree({ session }: { readonly session: StudioShellSession }) 
     requestDelete: (path: string) => sessionRef.current.requestDelete(path),
     selectFile: (path: string) => sessionRef.current.selectFile(path)
   }));
-  const { beginCreate, beginCreateDirectory, beginRename, copyExplorerPath, moveExplorerPath, openInSplit, pinFile, requestDelete, selectFile } = handlers;
+  const { beginCreate, beginCreateDirectory, beginRename, copyExplorerPath, dropFiles, moveExplorerPath, openInSplit, pinFile, requestDelete, selectFile, uploadInDirectory } = handlers;
   const dirtyKey = [...editorDrafts.dirtyPaths].join("\n");
   const dirtyPaths = useMemo(() => new Set(dirtyKey.split("\n")), [dirtyKey]);
-  return <ProjectFileTree canWrite={canWriteLocalDraft} directories={workspace?.directories ?? NO_DIRECTORIES} dirtyPaths={dirtyPaths} files={visibleFiles} onCopyPath={copyExplorerPath} onCreateDirectory={beginCreateDirectory} onCreateInDirectory={beginCreate} onDelete={requestDelete} onMove={moveExplorerPath} onOpenInSplit={openInSplit} onPin={pinFile} onRename={beginRename} onSelect={selectFile} selectedPath={selectedPath} />;
+  return <ProjectFileTree canWrite={canWriteLocalDraft} directories={workspace?.directories ?? NO_DIRECTORIES} dirtyPaths={dirtyPaths} files={visibleFiles} onCopyPath={copyExplorerPath} onCreateDirectory={beginCreateDirectory} onCreateInDirectory={beginCreate} onDelete={requestDelete} onDropFiles={dropFiles} onMove={moveExplorerPath} onOpenInSplit={openInSplit} onPin={pinFile} onRename={beginRename} onSelect={selectFile} onUploadInDirectory={uploadInDirectory} selectedPath={selectedPath} />;
 }
 
 function ProjectFilesPanel({ session }: { readonly session: StudioShellSession }) {
@@ -213,6 +219,8 @@ function ProjectFilesPanel({ session }: { readonly session: StudioShellSession }
     visibleFiles
   } = session;
   const hasTree = visibleFiles.length > 0 || (session.workspace?.directories.length ?? 0) > 0;
+  const uploadControls = useStudioFileUpload(session);
+  const { upload } = uploadControls;
   return (
     <>
       <div className={css.panelHeading()}>
@@ -220,15 +228,40 @@ function ProjectFilesPanel({ session }: { readonly session: StudioShellSession }
         <div className={css.fileActions()}>
           <StudioIconButton icon="newFile" label="새 파일" disabled={!canWriteLocalDraft} onClick={() => beginCreate()} />
           <StudioIconButton icon="newFolder" label="새 폴더" disabled={!canWriteLocalDraft} onClick={() => beginCreateDirectory()} />
+          <MenuRoot>
+            <MenuTrigger className={css.menuTrigger()} type="button" aria-label="업로드" title="파일이나 폴더를 프로젝트 맨 위에 올립니다. 파일 트리에 끌어다 놓아도 됩니다." disabled={!canWriteLocalDraft || upload.isUploading}><StudioIcon name="upload" /></MenuTrigger>
+            <MenuPortal>
+              <MenuPositioner align="end" side="bottom" sideOffset={4}>
+                <MenuPopup className="w-48">
+                  <MenuItem onClick={() => upload.pickFiles("", "files")}><StudioIcon name="newFile" /><span>파일 올리기</span></MenuItem>
+                  <MenuItem onClick={() => upload.pickFiles("", "folder")}><StudioIcon name="folder" /><span>폴더 올리기</span></MenuItem>
+                </MenuPopup>
+              </MenuPositioner>
+            </MenuPortal>
+          </MenuRoot>
           <StudioIconButton icon="rename" label="선택한 파일 이름 변경" disabled={!selectedPath || !canWriteLocalDraft} onClick={() => beginFileOperation("rename")} />
           <StudioIconButton icon="trash" label="선택한 파일 삭제" disabled={!selectedPath || !canWriteLocalDraft} onClick={() => { setPendingDeletePath(selectedPath); setConfirmingFileDelete(true); }} />
         </div>
       </div>
       {fileOperation ? <FileOperationForm operation={fileOperation} session={session} /> : null}
-      <div className={css.fileList()}>
+      <StudioFileUploadControls controls={uploadControls} />
+      <div
+        className={css.fileList()}
+        data-testid="studio-file-drop-zone"
+        onDragOver={(event) => {
+          if (!carriesOsFiles(event.dataTransfer)) return;
+          event.preventDefault();
+          event.dataTransfer.dropEffect = canWriteLocalDraft ? "copy" : "none";
+        }}
+        onDrop={(event) => {
+          if (!carriesOsFiles(event.dataTransfer)) return;
+          event.preventDefault();
+          if (canWriteLocalDraft) upload.dropFiles("", collectDroppedFiles(event.dataTransfer));
+        }}
+      >
         {hasTree
-          ? <SessionFileTree session={session} />
-          : <p className={css.fileEmpty()}>파일이 없습니다. 위의 새 파일 버튼으로 시작하세요.</p>}
+          ? <SessionFileTree session={session} upload={upload} />
+          : <p className={css.fileEmpty()}>파일이 없습니다. 위의 새 파일 버튼으로 시작하거나 파일을 여기에 끌어다 놓으세요.</p>}
         {hasMoreFiles ? <Button className={css.fileMore()} variant="ghost" type="button" onClick={() => setFileListLimit((current) => current + FILE_LIST_BATCH_SIZE)}>다음 {Math.min(FILE_LIST_BATCH_SIZE, matchingFiles.length - visibleFiles.length)}개 보기</Button> : null}
       </div>
     </>

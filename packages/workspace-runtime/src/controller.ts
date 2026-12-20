@@ -220,6 +220,7 @@ export function createPreviewWorkflowController(
     setPreviewErrorBridge: scope.setPreviewErrorBridge,
     getChangeStatus: scope.getChangeStatus,
     createTextFile: scope.createTextFile,
+    writeBinaryFile: scope.writeBinaryFile,
     createDirectory: scope.createDirectory,
     renameFile: scope.renameFile,
     movePath: scope.movePath,
