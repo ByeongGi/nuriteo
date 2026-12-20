@@ -294,6 +294,41 @@ export type {
   SharingProjectInput
 } from "./projects/project-sharing.ts";
 export {
+  connectDeployCredential,
+  createSiteDeployment,
+  DEPLOY_PROVIDERS,
+  DEPLOYMENT_STATES,
+  DEPLOYMENT_TARGETS,
+  deleteSiteDeployment,
+  disconnectDeployCredential,
+  finalizeSiteDeployment,
+  getProjectSite,
+  isDeploymentFilePath,
+  listDeployCredentials,
+  listSiteDeployments,
+  promoteSiteDeployment,
+  siteDeploymentFilePath,
+  updateProjectSite
+} from "./projects/site-deployments.ts";
+export type {
+  CreateDeploymentInput,
+  CreatedDeployment,
+  DeployCredential,
+  DeployCredentialCollection,
+  DeploymentFile,
+  DeploymentInput,
+  DeploymentState,
+  DeploymentTarget,
+  DeployProvider,
+  FinalizeDeploymentInput,
+  ProjectSite,
+  SiteDeployment,
+  SiteDeploymentCollection,
+  SiteLimits,
+  SiteProjectInput,
+  SiteSettingsInput
+} from "./projects/site-deployments.ts";
+export {
   API_PREFIX,
   DEFAULT_MAX_RESPONSE_BYTES,
   DEFAULT_REQUEST_TIMEOUT_MS,

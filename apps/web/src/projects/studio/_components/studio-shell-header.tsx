@@ -12,6 +12,7 @@ import { StudioIcon, type StudioIconName } from "@/projects/studio/_components/s
 import { runtimeDot, studioBarStyles } from "@/projects/studio/_components/studio-ide-styles.ts";
 import { StudioNavigationContext } from "@/projects/studio/_components/studio-navigation.ts";
 import { StudioPresence } from "@/projects/studio/_components/studio-presence.tsx";
+import { StudioDeployDialog } from "@/projects/studio/_components/studio-deploy-dialog.tsx";
 import { StudioProjectDownloadDialog } from "@/projects/studio/_components/studio-project-download.tsx";
 import { useStudioTour } from "@/projects/studio/_components/studio-tour.tsx";
 import { openStudioPalette, togglePreview } from "@/projects/studio/_hooks/studio-commands.ts";
@@ -89,6 +90,7 @@ const StudioSaveStatus = memo(function StudioSaveStatus({ css, hasLocalOnlyChang
 
 function StudioMenu({ session }: { readonly session: StudioShellSession }) {
   const {
+    canWriteLocalDraft,
     css,
     embed,
     hasUnpublishedChanges,
@@ -104,6 +106,7 @@ function StudioMenu({ session }: { readonly session: StudioShellSession }) {
   } = session;
   const navigation = useContext(StudioNavigationContext);
   const [isDownloadOpen, setIsDownloadOpen] = useState(false);
+  const [isDeployOpen, setIsDeployOpen] = useState(false);
   const tour = useStudioTour();
   const [isEmbedDialogOpen, setIsEmbedDialogOpen] = useState(false);
   if (!hasWorkspace && !navigation) return null;
@@ -154,6 +157,12 @@ function StudioMenu({ session }: { readonly session: StudioShellSession }) {
                 ) : null}
               </>
             )}
+            {hasWorkspace && canWriteLocalDraft ? (
+              <MenuItem onClick={() => setIsDeployOpen(true)}>
+                <StudioIcon name="globe" />
+                <span>배포</span>
+              </MenuItem>
+            ) : null}
             <MenuItem onClick={() => setIsDownloadOpen(true)}>
               <StudioIcon name="download" />
               <span>zip으로 내려받기</span>
@@ -183,6 +192,7 @@ function StudioMenu({ session }: { readonly session: StudioShellSession }) {
       </MenuPortal>
     </MenuRoot>
     {isDownloadOpen ? <StudioProjectDownloadDialog open onOpenChange={setIsDownloadOpen} session={session} /> : null}
+    {isDeployOpen ? <StudioDeployDialog open onOpenChange={setIsDeployOpen} session={session} /> : null}
     </>
   );
 }

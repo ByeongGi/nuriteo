@@ -15,6 +15,7 @@ const STROKE_PATHS = {
   device: <><rect x="4.5" y="1.75" width="7" height="12.5" rx="1.25" /><path d="M7.25 11.75h1.5" /></>,
   error: <><circle cx="8" cy="8" r="5.75" /><path d="M8 5v3.5M8 10.9v.1" /></>,
   external: <path d="M9.5 2.5h4v4M13.5 2.5 7.5 8.5M11.5 9.5v3a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1h3" />,
+  globe: <><circle cx="8" cy="8" r="5.75" /><path d="M2.25 8h11.5M8 2.25c1.6 1.6 2.4 3.5 2.4 5.75S9.6 12.15 8 13.75C6.4 12.15 5.6 10.25 5.6 8S6.4 3.85 8 2.25Z" /></>,
   files: <><path d="M5.5 2.5h4l3 3v6h-7z" /><path d="M9.5 2.5v3h3M10.5 13.5h-7v-8" /></>,
   focus: <path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10" />,
   folder: <path d="M2 4a1 1 0 0 1 1-1h3.25l1.5 1.75H13a1 1 0 0 1 1 1V12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z" />,
