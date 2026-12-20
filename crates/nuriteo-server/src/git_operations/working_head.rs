@@ -12,8 +12,8 @@ use crate::workspace::StorageScopeId;
 
 use super::embedded::GitTreeSnapshot;
 use super::{
-    GitExecutorError, GitWorkingHeadFuture, GitWorkingHeadPreparation, GitWorkingHeadPrepare,
-    GitWorkingHeadStore,
+    GitExecutorError, GitTreeReference, GitWorkingHeadFuture, GitWorkingHeadPreparation,
+    GitWorkingHeadPrepare, GitWorkingHeadStore,
 };
 
 const MAX_RECOVERY_CHECKPOINTS: usize = 3;
@@ -75,6 +75,41 @@ impl GitWorkingHeadStore for S3GitWorkingHeadStore {
         _actor_user_id: crate::identity::UserId,
     ) -> GitWorkingHeadFuture<'a, GitTreeSnapshot> {
         Box::pin(async move { self.load_inner(connection, project_id).await })
+    }
+
+    fn load_reference<'a>(
+        &'a self,
+        connection: &'a mut PgConnection,
+        project_id: crate::project::ProjectId,
+        reference: GitTreeReference,
+    ) -> GitWorkingHeadFuture<'a, GitTreeSnapshot> {
+        Box::pin(async move {
+            let (reference_id, kind) = match reference {
+                GitTreeReference::WorkingHead => {
+                    return self.load_inner(connection, project_id).await;
+                }
+                GitTreeReference::Version(id) => (id, "version"),
+                GitTreeReference::Recovery(id) => (id, "recovery"),
+            };
+            let row = sqlx::query(
+                "SELECT project.storage_scope_id::text,bundle.object_key,bundle.sha256,\
+                        bundle.physical_bytes \
+                 FROM project_bundle_refs reference \
+                 JOIN projects project ON project.id=reference.project_id \
+                  AND project.storage_scope_id=reference.storage_scope_id \
+                 JOIN bundles bundle ON bundle.id=reference.bundle_id \
+                 WHERE reference.id=$1::uuid AND reference.project_id=$2::uuid \
+                   AND reference.kind=$3 AND project.state='active'",
+            )
+            .bind(reference_id.to_string())
+            .bind(project_id.to_string())
+            .bind(kind)
+            .fetch_optional(&mut *connection)
+            .await
+            .map_err(|_| GitExecutorError::Unavailable)?
+            .ok_or(GitExecutorError::CommitNotFound)?;
+            self.load_row(project_id, &row).await
+        })
     }
 }
 
@@ -223,6 +258,14 @@ impl S3GitWorkingHeadStore {
         .await
         .map_err(|_| GitExecutorError::Unavailable)?
         .ok_or(GitExecutorError::Unavailable)?;
+        self.load_row(project_id, &row).await
+    }
+
+    async fn load_row(
+        &self,
+        project_id: crate::project::ProjectId,
+        row: &sqlx::postgres::PgRow,
+    ) -> Result<GitTreeSnapshot, GitExecutorError> {
         let scope: String = row.try_get(0).map_err(|_| GitExecutorError::Unavailable)?;
         let object_key: String = row.try_get(1).map_err(|_| GitExecutorError::Unavailable)?;
         let expected_sha: Vec<u8> = row.try_get(2).map_err(|_| GitExecutorError::Unavailable)?;

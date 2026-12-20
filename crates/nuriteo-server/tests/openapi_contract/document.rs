@@ -379,10 +379,18 @@ pub(crate) async fn serves_the_versioned_document_from_the_application_router() 
             "/api/v1/projects/{projectId}/access-tokens",
             "/api/v1/projects/{projectId}/access-tokens/{tokenId}",
             "/api/v1/projects/{projectId}/access-tokens/{tokenId}/rotate",
+            "/api/v1/projects/{project_id}/changes",
+            "/api/v1/projects/{project_id}/changes/file",
+            "/api/v1/projects/{project_id}/changes/revert",
             "/api/v1/projects/{project_id}/git",
+            "/api/v1/projects/{project_id}/git/branches",
             "/api/v1/projects/{project_id}/git/commit-push",
             "/api/v1/projects/{project_id}/git/import",
             "/api/v1/projects/{project_id}/git/pull",
+            "/api/v1/projects/{project_id}/git/pull-requests",
+            "/api/v1/projects/{project_id}/git/switch",
+            "/api/v1/projects/{project_id}/history/compare",
+            "/api/v1/projects/{project_id}/history/compare/file",
             "/api/v1/published-examples",
             "/api/v1/published-examples/{public_id}",
             "/api/v1/published-examples/{public_id}/content",
@@ -466,6 +474,8 @@ pub(crate) fn git_api_exposes_only_metadata_and_requires_browser_mutation_guards
         "GitRemoteView",
         "GitOperationView",
         "GitRepositoryOpenView",
+        "GitBranchListView",
+        "GitPullRequestView",
     ] {
         let serialized = serde_json::to_string(&schemas[schema]).unwrap();
         assert!(!serialized.contains("token"));
@@ -478,6 +488,10 @@ pub(crate) fn git_api_exposes_only_metadata_and_requires_browser_mutation_guards
         "/api/v1/projects/{project_id}/git/pull",
         "/api/v1/projects/{project_id}/git/commit-push",
         "/api/v1/git/repository-imports",
+        "/api/v1/projects/{project_id}/git/branches",
+        "/api/v1/projects/{project_id}/git/switch",
+        "/api/v1/projects/{project_id}/git/pull-requests",
+        "/api/v1/projects/{project_id}/changes/revert",
     ] {
         let operation = &document["paths"][path]["post"];
         let parameters = operation["parameters"].as_array().unwrap();
@@ -496,6 +510,9 @@ pub(crate) fn git_api_exposes_only_metadata_and_requires_browser_mutation_guards
     for path in [
         "/api/v1/projects/{project_id}/git/pull",
         "/api/v1/projects/{project_id}/git/commit-push",
+        "/api/v1/projects/{project_id}/git/branches",
+        "/api/v1/projects/{project_id}/git/switch",
+        "/api/v1/projects/{project_id}/changes/revert",
     ] {
         let parameters = document["paths"][path]["post"]["parameters"]
             .as_array()

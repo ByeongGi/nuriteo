@@ -46,7 +46,13 @@ use crate::quota::EffectiveQuota;
 
 use crate::workspace::StorageScopeId;
 
+pub mod changes;
+
 pub mod embedded;
+
+pub mod forge;
+
+mod branches;
 
 mod http_routes;
 
@@ -140,8 +146,35 @@ pub struct GitUpdateExecution<'a> {
 #[derive(Debug)]
 pub struct GitPushExecution<'a> {
     pub update: GitUpdateExecution<'a>,
+    /// Branch that receives the commit. Equal to `update.remote.branch` for a
+    /// normal push; a different name pushes the commit to that branch instead
+    /// (creating it, or fast-forwarding it when it already points at the
+    /// expected parent).
+    pub target_branch: &'a str,
     pub commit_message: &'a str,
     pub working_tree: &'a embedded::GitTreeSnapshot,
+}
+
+/// Reads the exact tree of one already-synchronized commit on a branch.
+#[derive(Debug)]
+pub struct GitSnapshotExecution<'a> {
+    pub remote: GitExecution<'a>,
+    pub commit_sha: &'a str,
+}
+
+/// Creates `new_branch` on the remote pointing at `commit_sha`, which must be
+/// reachable from `remote.branch`. Never moves an existing branch.
+#[derive(Debug)]
+pub struct GitCreateBranchExecution<'a> {
+    pub remote: GitExecution<'a>,
+    pub commit_sha: &'a str,
+    pub new_branch: &'a str,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GitBranchRef {
+    pub name: String,
+    pub head_sha: String,
 }
 
 pub type GitExecutionFuture<'a> =
@@ -173,6 +206,8 @@ pub struct GitRepositorySnapshot {
 
 pub type GitSnapshotFuture<'a> =
     Pin<Box<dyn Future<Output = Result<GitRepositorySnapshot, GitExecutorError>> + Send + 'a>>;
+pub type GitExecutorFuture<'a, T> =
+    Pin<Box<dyn Future<Output = Result<T, GitExecutorError>> + Send + 'a>>;
 
 /// Narrow adapter boundary for a bounded HTTPS Git implementation.
 /// Implementations must not log, persist, or return `GitCredential` contents.
@@ -180,6 +215,28 @@ pub trait GitRemoteExecutor: Send + Sync {
     fn import<'a>(&'a self, input: GitExecution<'a>) -> GitExecutionFuture<'a>;
     fn pull<'a>(&'a self, input: GitUpdateExecution<'a>) -> GitExecutionFuture<'a>;
     fn commit_and_push<'a>(&'a self, input: GitPushExecution<'a>) -> GitExecutionFuture<'a>;
+
+    /// Lists remote branches (`refs/heads/*`). `input.branch` is ignored.
+    fn list_branches<'a>(
+        &'a self,
+        _input: GitExecution<'a>,
+    ) -> GitExecutorFuture<'a, Vec<GitBranchRef>> {
+        Box::pin(async { Err(GitExecutorError::Unavailable) })
+    }
+
+    fn snapshot<'a>(
+        &'a self,
+        _input: GitSnapshotExecution<'a>,
+    ) -> GitExecutorFuture<'a, embedded::GitTreeSnapshot> {
+        Box::pin(async { Err(GitExecutorError::Unavailable) })
+    }
+
+    fn create_branch<'a>(
+        &'a self,
+        _input: GitCreateBranchExecution<'a>,
+    ) -> GitExecutorFuture<'a, ()> {
+        Box::pin(async { Err(GitExecutorError::Unavailable) })
+    }
 
     /// Reads one ref of a repository without binding it to a Project.
     fn fetch_snapshot<'a>(&'a self, input: GitSnapshotRequest<'a>) -> GitSnapshotFuture<'a> {
@@ -221,6 +278,25 @@ pub trait GitWorkingHeadStore: Send + Sync {
         project_id: ProjectId,
         actor_user_id: UserId,
     ) -> GitWorkingHeadFuture<'a, embedded::GitTreeSnapshot>;
+
+    /// Loads a saved tree of the Project: its Working Head or one of its
+    /// explicit versions / recovery checkpoints. Callers authorize first.
+    fn load_reference<'a>(
+        &'a self,
+        _connection: &'a mut PgConnection,
+        _project_id: ProjectId,
+        _reference: GitTreeReference,
+    ) -> GitWorkingHeadFuture<'a, embedded::GitTreeSnapshot> {
+        Box::pin(async { Err(GitExecutorError::Unavailable) })
+    }
+}
+
+/// A saved Project tree that can be compared with another.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GitTreeReference {
+    WorkingHead,
+    Version(Uuid),
+    Recovery(Uuid),
 }
 
 #[derive(Debug, Default, Clone, Copy)]
@@ -243,6 +319,10 @@ pub enum GitExecutorError {
     RateLimited,
     TransferLimitExceeded,
     InvalidRemote,
+    /// The commit expected by the caller is not reachable on the remote.
+    CommitNotFound,
+    /// A branch that must be created already exists on the remote.
+    BranchExists,
     Unavailable,
 }
 
@@ -252,6 +332,8 @@ pub struct GitOperationService {
     providers: GitProviderService,
     executor: Arc<dyn GitRemoteExecutor>,
     working_heads: Arc<dyn GitWorkingHeadStore>,
+    forge: Arc<dyn forge::ForgeHttp>,
+    base_cache: Arc<std::sync::Mutex<branches::BaseTreeCache>>,
     operation_timeout: Duration,
 }
 
@@ -318,6 +400,8 @@ const fn map_executor_error(error: GitExecutorError) -> GitOperationError {
         GitExecutorError::InvalidRemote => GitOperationError::InvalidInput,
         GitExecutorError::NotFound => GitOperationError::NotFound,
         GitExecutorError::RateLimited => GitOperationError::RateLimited,
+        GitExecutorError::CommitNotFound => GitOperationError::NonFastForward,
+        GitExecutorError::BranchExists => GitOperationError::Conflict,
         GitExecutorError::RepositoryUnavailable | GitExecutorError::Unavailable => {
             GitOperationError::Unavailable
         }

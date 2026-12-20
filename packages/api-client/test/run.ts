@@ -4,6 +4,7 @@ import "./admin/admin.test.ts";
 import "./domain.test.ts";
 import "./fixture-environment.test.ts";
 import "./integrations/git.test.ts";
+import "./integrations/git-branches.test.ts";
 import "./projects/history.test.ts";
 import "./integrations/integration-ca.test.ts";
 import "./auth/mfa.test.ts";

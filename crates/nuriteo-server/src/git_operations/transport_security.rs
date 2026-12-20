@@ -105,6 +105,56 @@ impl GitHttpsTransportGuard {
         })
     }
 
+    /// Builds a no-proxy/no-redirect client pinned to the provider's REST API
+    /// origin. `api_url` must share the exact origin of the registered
+    /// `api_base_url`; the provider's custom CA applies only when the API is
+    /// served from the canonical Git host itself (GHE, self-managed GitLab).
+    pub async fn prepare_api(
+        &self,
+        provider: &GitProviderMetadata,
+        api_url: &Url,
+    ) -> Result<Client, GitExecutorError> {
+        if provider.state != GitProviderState::Active || provider.validated_at.is_none() {
+            return Err(GitExecutorError::InvalidRemote);
+        }
+        let registered =
+            Url::parse(&provider.api_base_url).map_err(|_| GitExecutorError::InvalidRemote)?;
+        if !same_origin(api_url, &registered)
+            || api_url.query().is_some()
+            || api_url.fragment().is_some()
+        {
+            return Err(GitExecutorError::InvalidRemote);
+        }
+        let host = api_url
+            .host_str()
+            .ok_or(GitExecutorError::InvalidRemote)?
+            .to_ascii_lowercase();
+        let port = api_url
+            .port_or_known_default()
+            .ok_or(GitExecutorError::InvalidRemote)?;
+        let addresses =
+            resolve_checked(&host, port, self.allow_test_addresses, self.dns_timeout).await?;
+        let ca = if host.eq_ignore_ascii_case(&provider.canonical_host)
+            && port == provider.canonical_port
+        {
+            let binding = CaEndpointBinding::new(
+                INTEGRATION_TYPE,
+                provider.id.to_string(),
+                provider.canonical_host.clone(),
+                provider.canonical_port,
+                "https",
+            )
+            .map_err(|_| GitExecutorError::InvalidRemote)?;
+            self.integrations
+                .active_ca_for_endpoint(&binding)
+                .await
+                .map_err(|_| GitExecutorError::RepositoryUnavailable)?
+        } else {
+            None
+        };
+        build_client(&host, &addresses, ca.as_ref(), self.connect_timeout)
+    }
+
     #[cfg(test)]
     pub(super) fn allowing_test_addresses(mut self) -> Self {
         self.allow_test_addresses = true;

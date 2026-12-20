@@ -25,12 +25,14 @@ use zeroize::Zeroizing;
 use super::repository_open::AdvertisedRefs;
 use super::transport_security::{GitHttpsTransportGuard, PreparedGitHttpsTransport};
 use super::{
-    GitCredential, GitExecution, GitExecutionFuture, GitExecutorError, GitOperationOutcome,
-    GitPushExecution, GitRemoteExecutor, GitRepositorySnapshot, GitSnapshotFuture,
-    GitSnapshotRequest, GitUpdateExecution, MAX_CHANGED_OBJECTS, MAX_TRANSFER_BYTES,
+    GitBranchRef, GitCreateBranchExecution, GitCredential, GitExecution, GitExecutionFuture,
+    GitExecutorError, GitExecutorFuture, GitOperationOutcome, GitPushExecution, GitRemoteExecutor,
+    GitRepositorySnapshot, GitSnapshotExecution, GitSnapshotFuture, GitSnapshotRequest,
+    GitUpdateExecution, MAX_CHANGED_OBJECTS, MAX_TRANSFER_BYTES,
 };
 
 const MAX_TREE_FILES: usize = 2_500;
+const MAX_LISTED_BRANCHES: usize = 1_000;
 const MAX_TREE_BYTES: u64 = 256 * 1024 * 1024;
 const MAX_FILE_BYTES: usize = 16 * 1024 * 1024;
 
@@ -132,6 +134,7 @@ pub struct EmbeddedFetchResult {
 
 pub struct EmbeddedPush<'a> {
     pub branch: String,
+    pub target_branch: String,
     pub credential_username: String,
     pub credential: &'a GitCredential,
     pub expected_remote_head_sha: String,
@@ -144,6 +147,7 @@ impl std::fmt::Debug for EmbeddedPush<'_> {
         formatter
             .debug_struct("EmbeddedPush")
             .field("branch", &self.branch)
+            .field("target_branch", &self.target_branch)
             .field("credential_username", &self.credential_username)
             .field("credential", &"[REDACTED]")
             .field("expected_remote_head_sha", &self.expected_remote_head_sha)
@@ -213,6 +217,7 @@ impl EmbeddedGitHttps {
         input: EmbeddedPush<'_>,
     ) -> Result<GitOperationOutcome, GitExecutorError> {
         validate_component(&input.branch)?;
+        validate_component(&input.target_branch)?;
         validate_username(&input.credential_username)?;
         if input.commit_message.is_empty()
             || input.commit_message.len() > 10 * 1024
@@ -224,6 +229,7 @@ impl EmbeddedGitHttps {
         let token = Some(Arc::new(Zeroizing::new(input.credential.expose().to_vec())));
         let EmbeddedPush {
             branch,
+            target_branch,
             credential_username,
             credential: _,
             expected_remote_head_sha,
@@ -235,6 +241,7 @@ impl EmbeddedGitHttps {
             push_blocking(
                 &operation_prepared,
                 &branch,
+                &target_branch,
                 &credential_username,
                 token,
                 &expected_remote_head_sha,
@@ -246,6 +253,91 @@ impl EmbeddedGitHttps {
         .map_err(|_| GitExecutorError::Unavailable)??;
         prepared.revalidate_dns().await?;
         Ok(result)
+    }
+
+    /// Lists `refs/heads/*` with one ls-remote round trip.
+    pub async fn list_branches(
+        &self,
+        prepared: PreparedGitHttpsTransport,
+        credential_username: String,
+        credential: &GitCredential,
+    ) -> Result<Vec<GitBranchRef>, GitExecutorError> {
+        validate_username(&credential_username)?;
+        prepared.revalidate_dns().await?;
+        let token = Arc::new(Zeroizing::new(credential.expose().to_vec()));
+        let operation_prepared = prepared.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            list_branches_blocking(&operation_prepared, &credential_username, token)
+        })
+        .await
+        .map_err(|_| GitExecutorError::Unavailable)??;
+        prepared.revalidate_dns().await?;
+        Ok(result)
+    }
+
+    /// Fetches `branch` and returns the tree of `commit_sha`, which must be
+    /// reachable from it.
+    pub async fn commit_snapshot(
+        &self,
+        prepared: PreparedGitHttpsTransport,
+        branch: String,
+        commit_sha: String,
+        credential_username: String,
+        credential: &GitCredential,
+    ) -> Result<GitTreeSnapshot, GitExecutorError> {
+        validate_component(&branch)?;
+        validate_username(&credential_username)?;
+        let commit =
+            git2::Oid::from_str(&commit_sha).map_err(|_| GitExecutorError::InvalidRemote)?;
+        prepared.revalidate_dns().await?;
+        let token = Arc::new(Zeroizing::new(credential.expose().to_vec()));
+        let operation_prepared = prepared.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            commit_snapshot_blocking(
+                &operation_prepared,
+                &branch,
+                commit,
+                &credential_username,
+                token,
+            )
+        })
+        .await
+        .map_err(|_| GitExecutorError::Unavailable)??;
+        prepared.revalidate_dns().await?;
+        Ok(result)
+    }
+
+    /// Creates `new_branch` at `commit_sha` without moving any existing ref.
+    pub async fn create_branch(
+        &self,
+        prepared: PreparedGitHttpsTransport,
+        source_branch: String,
+        commit_sha: String,
+        new_branch: String,
+        credential_username: String,
+        credential: &GitCredential,
+    ) -> Result<(), GitExecutorError> {
+        validate_component(&source_branch)?;
+        validate_component(&new_branch)?;
+        validate_username(&credential_username)?;
+        let commit =
+            git2::Oid::from_str(&commit_sha).map_err(|_| GitExecutorError::InvalidRemote)?;
+        prepared.revalidate_dns().await?;
+        let token = Arc::new(Zeroizing::new(credential.expose().to_vec()));
+        let operation_prepared = prepared.clone();
+        tokio::task::spawn_blocking(move || {
+            create_branch_blocking(
+                &operation_prepared,
+                &source_branch,
+                commit,
+                &new_branch,
+                &credential_username,
+                token,
+            )
+        })
+        .await
+        .map_err(|_| GitExecutorError::Unavailable)??;
+        prepared.revalidate_dns().await
     }
 }
 
@@ -344,6 +436,7 @@ impl GitRemoteExecutor for EmbeddedGitRemoteExecutor {
                     prepared,
                     EmbeddedPush {
                         branch: input.update.remote.branch.to_owned(),
+                        target_branch: input.target_branch.to_owned(),
                         credential_username: credential_username(input.update.remote.provider.kind)
                             .to_owned(),
                         credential: input.update.remote.credential,
@@ -351,6 +444,68 @@ impl GitRemoteExecutor for EmbeddedGitRemoteExecutor {
                         commit_message: input.commit_message.to_owned(),
                         snapshot: input.working_tree.clone(),
                     },
+                )
+                .await
+        })
+    }
+
+    fn list_branches<'a>(
+        &'a self,
+        input: GitExecution<'a>,
+    ) -> GitExecutorFuture<'a, Vec<GitBranchRef>> {
+        Box::pin(async move {
+            let prepared = self
+                .guard
+                .prepare(input.provider, input.repository_url)
+                .await?;
+            self.transport
+                .list_branches(
+                    prepared,
+                    credential_username(input.provider.kind).to_owned(),
+                    input.credential,
+                )
+                .await
+        })
+    }
+
+    fn snapshot<'a>(
+        &'a self,
+        input: GitSnapshotExecution<'a>,
+    ) -> GitExecutorFuture<'a, GitTreeSnapshot> {
+        Box::pin(async move {
+            let prepared = self
+                .guard
+                .prepare(input.remote.provider, input.remote.repository_url)
+                .await?;
+            self.transport
+                .commit_snapshot(
+                    prepared,
+                    input.remote.branch.to_owned(),
+                    input.commit_sha.to_owned(),
+                    credential_username(input.remote.provider.kind).to_owned(),
+                    input.remote.credential,
+                )
+                .await
+        })
+    }
+
+    fn create_branch<'a>(
+        &'a self,
+        input: GitCreateBranchExecution<'a>,
+    ) -> GitExecutorFuture<'a, ()> {
+        Box::pin(async move {
+            let prepared = self
+                .guard
+                .prepare(input.remote.provider, input.remote.repository_url)
+                .await?;
+            self.transport
+                .create_branch(
+                    prepared,
+                    input.remote.branch.to_owned(),
+                    input.commit_sha.to_owned(),
+                    input.new_branch.to_owned(),
+                    credential_username(input.remote.provider.kind).to_owned(),
+                    input.remote.credential,
                 )
                 .await
         })
@@ -638,6 +793,7 @@ fn fetch_blocking(
 fn push_blocking(
     prepared: &PreparedGitHttpsTransport,
     branch: &str,
+    target_branch: &str,
     username: &str,
     token: Option<Arc<Zeroizing<Vec<u8>>>>,
     expected_remote_head_sha: &str,
@@ -690,7 +846,7 @@ fn push_blocking(
     let tree_id = index.write_tree().map_err(map_git_error)?;
     let tree = repository.find_tree(tree_id).map_err(map_git_error)?;
     let signature = Signature::now("Nuriteo", "noreply@nuriteo.invalid").map_err(map_git_error)?;
-    let local_ref = format!("refs/heads/{branch}");
+    let local_ref = format!("refs/heads/{target_branch}");
     let commit_id = repository
         .commit(
             Some(&local_ref),
@@ -730,7 +886,7 @@ fn push_blocking(
         .proxy_options(proxy)
         .follow_redirects(RemoteRedirect::None);
     let mut remote = repository.remote_anonymous(&url).map_err(map_git_error)?;
-    let push_refspec = format!("{local_ref}:refs/heads/{branch}");
+    let push_refspec = format!("{local_ref}:refs/heads/{target_branch}");
     if let Err(error) = remote.push(&[push_refspec.as_str()], Some(&mut options)) {
         if rejected.load(Ordering::Relaxed) {
             return Err(GitExecutorError::NonFastForward);
@@ -745,6 +901,223 @@ fn push_blocking(
         transferred_bytes,
     )
     .map_err(|_| GitExecutorError::TransferLimitExceeded)
+}
+
+/// Fetches one branch into `refs/remotes/nuriteo/<branch>` of an ephemeral
+/// repository with the same bounds as import.
+fn fetch_branch_into(
+    repository: &Repository,
+    prepared: &PreparedGitHttpsTransport,
+    branch: &str,
+    username: &str,
+    token: Arc<Zeroizing<Vec<u8>>>,
+) -> Result<(), GitExecutorError> {
+    let url = prepared.repository_url().as_str().to_owned();
+    let host = prepared
+        .repository_url()
+        .host_str()
+        .ok_or(GitExecutorError::InvalidRemote)?
+        .to_owned();
+    let mut callbacks = remote_callbacks(
+        url.clone(),
+        host,
+        username.to_owned(),
+        Some(token),
+        prepared.custom_ca_pem(),
+    );
+    callbacks.transfer_progress(|progress| {
+        progress.received_objects() as u64 <= MAX_CHANGED_OBJECTS
+            && progress.received_bytes() as u64 <= MAX_TRANSFER_BYTES
+    });
+    let proxy = ProxyOptions::new();
+    let mut options = FetchOptions::new();
+    options
+        .remote_callbacks(callbacks)
+        .proxy_options(proxy)
+        .follow_redirects(RemoteRedirect::None)
+        .download_tags(git2::AutotagOption::None);
+    let mut remote = repository.remote_anonymous(&url).map_err(map_git_error)?;
+    let refspec = format!("+refs/heads/{branch}:refs/remotes/nuriteo/{branch}");
+    remote
+        .fetch(&[refspec.as_str()], Some(&mut options), None)
+        .map_err(map_git_error)?;
+    Ok(())
+}
+
+fn list_remote_heads(
+    repository: &Repository,
+    prepared: &PreparedGitHttpsTransport,
+    username: &str,
+    token: Arc<Zeroizing<Vec<u8>>>,
+) -> Result<Vec<GitBranchRef>, GitExecutorError> {
+    let url = prepared.repository_url().as_str().to_owned();
+    let host = prepared
+        .repository_url()
+        .host_str()
+        .ok_or(GitExecutorError::InvalidRemote)?
+        .to_owned();
+    let callbacks = remote_callbacks(
+        url.clone(),
+        host,
+        username.to_owned(),
+        Some(token),
+        prepared.custom_ca_pem(),
+    );
+    let mut remote = repository.remote_anonymous(&url).map_err(map_git_error)?;
+    let connection = remote
+        .connect_auth(
+            git2::Direction::Fetch,
+            Some(callbacks),
+            Some(ProxyOptions::new()),
+        )
+        .map_err(map_git_error)?;
+    let heads = connection.list().map_err(map_git_error)?;
+    Ok(branch_refs(
+        heads
+            .iter()
+            .map(|head| (head.name(), head.oid().to_string())),
+    ))
+}
+
+/// Keeps valid `refs/heads/*` names, sorted and bounded.
+fn branch_refs<'a>(heads: impl Iterator<Item = (&'a str, String)>) -> Vec<GitBranchRef> {
+    let mut branches: Vec<_> = heads
+        .filter_map(|(name, head_sha)| {
+            let name = name.strip_prefix("refs/heads/")?;
+            validate_component(name).ok()?;
+            Some(GitBranchRef {
+                name: name.to_owned(),
+                head_sha,
+            })
+        })
+        .collect();
+    branches.sort_unstable_by(|left, right| left.name.cmp(&right.name));
+    branches.dedup_by(|left, right| left.name == right.name);
+    branches.truncate(MAX_LISTED_BRANCHES);
+    branches
+}
+
+fn list_branches_blocking(
+    prepared: &PreparedGitHttpsTransport,
+    username: &str,
+    token: Arc<Zeroizing<Vec<u8>>>,
+) -> Result<Vec<GitBranchRef>, GitExecutorError> {
+    let workspace = TempDir::new().map_err(|_| GitExecutorError::Unavailable)?;
+    let repository = Repository::init(workspace.path()).map_err(map_git_error)?;
+    configure_repository(&repository, prepared.custom_ca_pem())?;
+    list_remote_heads(&repository, prepared, username, token)
+}
+
+fn commit_snapshot_blocking(
+    prepared: &PreparedGitHttpsTransport,
+    branch: &str,
+    commit: git2::Oid,
+    username: &str,
+    token: Arc<Zeroizing<Vec<u8>>>,
+) -> Result<GitTreeSnapshot, GitExecutorError> {
+    let workspace = TempDir::new().map_err(|_| GitExecutorError::Unavailable)?;
+    let repository = Repository::init(workspace.path()).map_err(map_git_error)?;
+    configure_repository(&repository, prepared.custom_ca_pem())?;
+    fetch_branch_into(&repository, prepared, branch, username, token)?;
+    commit_tree_snapshot(&repository, branch, commit)
+}
+
+/// Returns the tree of `commit` only if it is reachable from the fetched
+/// branch, so a force-pushed (orphaned) object is never treated as the base.
+fn commit_tree_snapshot(
+    repository: &Repository,
+    branch: &str,
+    commit: git2::Oid,
+) -> Result<GitTreeSnapshot, GitExecutorError> {
+    ensure_reachable(repository, branch, commit)?;
+    let commit = repository
+        .find_commit(commit)
+        .map_err(|_| GitExecutorError::CommitNotFound)?;
+    let tree = commit.tree().map_err(map_git_error)?;
+    snapshot_tree(repository, &tree)
+}
+
+fn ensure_reachable(
+    repository: &Repository,
+    branch: &str,
+    commit: git2::Oid,
+) -> Result<(), GitExecutorError> {
+    let tip = repository
+        .find_reference(&format!("refs/remotes/nuriteo/{branch}"))
+        .and_then(|reference| reference.peel_to_commit())
+        .map_err(map_git_error)?
+        .id();
+    if tip == commit || repository.graph_descendant_of(tip, commit).unwrap_or(false) {
+        Ok(())
+    } else {
+        Err(GitExecutorError::CommitNotFound)
+    }
+}
+
+fn create_branch_blocking(
+    prepared: &PreparedGitHttpsTransport,
+    source_branch: &str,
+    commit: git2::Oid,
+    new_branch: &str,
+    username: &str,
+    token: Arc<Zeroizing<Vec<u8>>>,
+) -> Result<(), GitExecutorError> {
+    let workspace = TempDir::new().map_err(|_| GitExecutorError::Unavailable)?;
+    let repository = Repository::init(workspace.path()).map_err(map_git_error)?;
+    configure_repository(&repository, prepared.custom_ca_pem())?;
+    let existing = list_remote_heads(&repository, prepared, username, token.clone())?;
+    if existing.iter().any(|branch| branch.name == new_branch) {
+        return Err(GitExecutorError::BranchExists);
+    }
+    fetch_branch_into(
+        &repository,
+        prepared,
+        source_branch,
+        username,
+        token.clone(),
+    )?;
+    ensure_reachable(&repository, source_branch, commit)?;
+    let local_ref = format!("refs/heads/{new_branch}");
+    repository
+        .reference(&local_ref, commit, false, "nuriteo branch")
+        .map_err(map_git_error)?;
+    let url = prepared.repository_url().as_str().to_owned();
+    let host = prepared
+        .repository_url()
+        .host_str()
+        .ok_or(GitExecutorError::InvalidRemote)?
+        .to_owned();
+    let mut callbacks = remote_callbacks(
+        url.clone(),
+        host,
+        username.to_owned(),
+        Some(token),
+        prepared.custom_ca_pem(),
+    );
+    let rejected = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let rejected_callback = rejected.clone();
+    callbacks.push_update_reference(move |_, status| {
+        if status.is_some() {
+            rejected_callback.store(true, Ordering::Relaxed);
+            Err(git2::Error::from_str("remote rejected update"))
+        } else {
+            Ok(())
+        }
+    });
+    let mut options = PushOptions::new();
+    options
+        .remote_callbacks(callbacks)
+        .proxy_options(ProxyOptions::new())
+        .follow_redirects(RemoteRedirect::None);
+    let mut remote = repository.remote_anonymous(&url).map_err(map_git_error)?;
+    let refspec = format!("{local_ref}:{local_ref}");
+    if let Err(error) = remote.push(&[refspec.as_str()], Some(&mut options)) {
+        if rejected.load(Ordering::Relaxed) {
+            return Err(GitExecutorError::BranchExists);
+        }
+        return Err(map_git_error(error));
+    }
+    Ok(())
 }
 
 fn remote_callbacks(
@@ -1027,6 +1400,65 @@ pub(crate) mod tests {
         assert_eq!(snapshot.logical_bytes(), 19);
         assert_eq!(snapshot.files()[0].path(), "README.md");
         assert_eq!(snapshot.files()[1].path(), "src/main.rs");
+    }
+
+    #[test]
+    fn branch_listing_keeps_only_valid_heads_sorted() {
+        let heads = [
+            ("refs/heads/main", "a".repeat(40)),
+            ("refs/tags/v1", "b".repeat(40)),
+            ("HEAD", "a".repeat(40)),
+            ("refs/heads/feature/x", "c".repeat(40)),
+            ("refs/heads/bad..name", "d".repeat(40)),
+            ("refs/pull/1/head", "e".repeat(40)),
+        ];
+        let branches = branch_refs(heads.iter().map(|(name, sha)| (*name, sha.clone())));
+        assert_eq!(
+            branches
+                .iter()
+                .map(|branch| branch.name.as_str())
+                .collect::<Vec<_>>(),
+            ["feature/x", "main"]
+        );
+        assert_eq!(branches[1].head_sha, "a".repeat(40));
+    }
+
+    #[test]
+    fn base_snapshot_requires_a_commit_reachable_from_the_branch() {
+        let workspace = TempDir::new().unwrap();
+        let repository = Repository::init(workspace.path()).unwrap();
+        let signature = Signature::now("Nuriteo", "noreply@nuriteo.invalid").unwrap();
+        let commit = |content: &[u8], parents: &[&git2::Commit<'_>]| {
+            std::fs::write(workspace.path().join("file.txt"), content).unwrap();
+            let mut index = repository.index().unwrap();
+            index
+                .add_all(["*"], git2::IndexAddOption::DEFAULT, None)
+                .unwrap();
+            let tree = repository.find_tree(index.write_tree().unwrap()).unwrap();
+            repository
+                .commit(None, &signature, &signature, "fixture", &tree, parents)
+                .unwrap()
+        };
+        let base = commit(b"base\n", &[]);
+        let base_commit = repository.find_commit(base).unwrap();
+        let tip = commit(b"tip\n", &[&base_commit]);
+        let orphan = commit(b"orphan\n", &[]);
+        repository
+            .reference("refs/remotes/nuriteo/main", tip, true, "fixture")
+            .unwrap();
+        let snapshot = commit_tree_snapshot(&repository, "main", base).unwrap();
+        assert_eq!(snapshot.files()[0].content(), b"base\n");
+        assert_eq!(
+            commit_tree_snapshot(&repository, "main", tip)
+                .unwrap()
+                .files()[0]
+                .content(),
+            b"tip\n"
+        );
+        assert_eq!(
+            commit_tree_snapshot(&repository, "main", orphan).unwrap_err(),
+            GitExecutorError::CommitNotFound
+        );
     }
 
     #[test]

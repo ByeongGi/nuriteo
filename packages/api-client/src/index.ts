@@ -143,9 +143,38 @@ export {
   openGitRepository,
   pullGitRemote,
   rotateGitCredential,
-  updateGitProvider
+  updateGitProvider,
+  createGitBranch,
+  createGitPullRequest,
+  isValidGitBranchName,
+  listGitBranches,
+  listGitPullRequests,
+  switchGitBranch
 } from "./integrations/git.ts";
+export {
+  compareProjectTrees,
+  getProjectChangeFile,
+  getProjectComparisonFile,
+  listProjectChanges,
+  referenceParameter,
+  revertProjectChanges
+} from "./projects/changes.ts";
 export type {
+  ProjectChangeBase,
+  ProjectChanges,
+  ProjectFileChange,
+  ProjectFileChangeStatus,
+  ProjectFileDiff,
+  ProjectFileSide,
+  ProjectFileSideKind,
+  ProjectTreeReference
+} from "./projects/changes.ts";
+export type {
+  GitBranch,
+  GitBranchList,
+  GitBranchListResult,
+  GitPullRequest,
+  GitPullRequestState,
   GitConnection,
   GitConnectionResult,
   GitOperation,

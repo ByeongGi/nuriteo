@@ -71,13 +71,16 @@ impl super::GitOperationService {
     ) -> Self {
         let integrations = IntegrationRepository::new(pool.clone(), keyring);
         let guard = transport_security::GitHttpsTransportGuard::new(integrations.clone());
+        let forge = Arc::new(forge::PinnedForgeHttp::new(guard.clone()));
         let executor = Arc::new(embedded::EmbeddedGitRemoteExecutor::new(guard));
         let working_heads = Arc::new(working_head::S3GitWorkingHeadStore::new(
             pool,
             store,
             effective_quota,
         ));
-        Self::new(integrations, executor).with_working_head_store(working_heads)
+        Self::new(integrations, executor)
+            .with_working_head_store(working_heads)
+            .with_forge_http(forge)
     }
 
     #[must_use]
@@ -87,8 +90,16 @@ impl super::GitOperationService {
             integrations,
             executor,
             working_heads: Arc::new(UnavailableGitWorkingHeadStore),
+            forge: Arc::new(forge::UnavailableForgeHttp),
+            base_cache: Arc::default(),
             operation_timeout: DEFAULT_OPERATION_TIMEOUT,
         }
+    }
+
+    #[must_use]
+    pub fn with_forge_http(mut self, forge: Arc<dyn forge::ForgeHttp>) -> Self {
+        self.forge = forge;
+        self
     }
 
     #[must_use]
@@ -465,15 +476,20 @@ impl super::GitOperationService {
         project_id: ProjectId,
         expected_remote_head_sha: &str,
         commit_message: &str,
+        target_branch: Option<&str>,
         correlation_id: &str,
     ) -> Result<(GitRemoteBinding, GitOperationOutcome), GitOperationError> {
         validate_expected_sha(expected_remote_head_sha)?;
         validate_commit_message(commit_message)?;
+        if let Some(branch) = target_branch {
+            validate_branch(branch)?;
+        }
         self.push_remote_two_phase(
             user_id,
             project_id,
             expected_remote_head_sha,
             commit_message,
+            target_branch,
             correlation_id,
         )
         .await
@@ -485,6 +501,7 @@ impl super::GitOperationService {
         project_id: ProjectId,
         expected_head: &str,
         commit_message: &str,
+        target_branch: Option<&str>,
         correlation_id: &str,
     ) -> Result<(GitRemoteBinding, GitOperationOutcome), GitOperationError> {
         validate_correlation(correlation_id)?;
@@ -512,6 +529,7 @@ impl super::GitOperationService {
             .load(&mut connection, project_id, user_id)
             .await
             .map_err(map_executor_error)?;
+        let target_branch = target_branch.unwrap_or(&remote.branch).to_owned();
 
         // Execute: libgit2 push is intentionally not wrapped in a cancelling
         // Tokio timeout because its blocking worker cannot be stopped safely.
@@ -527,6 +545,7 @@ impl super::GitOperationService {
                     },
                     expected_remote_head_sha: expected_head,
                 },
+                target_branch: &target_branch,
                 commit_message,
                 working_tree: &working_tree,
             })
@@ -559,7 +578,7 @@ impl super::GitOperationService {
             }
             lock_provider_generation(&mut tx, &current_provider, true).await?;
             let row = sqlx::query(
-                "UPDATE project_git_remotes SET remote_head_sha=$2,\
+                "UPDATE project_git_remotes SET remote_head_sha=$2,branch=$4,\
                  remote_version=remote_version+1,updated_at=CURRENT_TIMESTAMP \
                  WHERE project_id=$1::uuid AND remote_version=$3 \
                  RETURNING project_id::text,provider_id::text,repository_url,branch,\
@@ -568,6 +587,7 @@ impl super::GitOperationService {
             .bind(project_id.to_string())
             .bind(outcome.head_sha())
             .bind(i64::try_from(remote.remote_version).map_err(|_| GitOperationError::Unavailable)?)
+            .bind(&target_branch)
             .fetch_one(&mut *tx)
             .await
             .map_err(map_database_error)?;

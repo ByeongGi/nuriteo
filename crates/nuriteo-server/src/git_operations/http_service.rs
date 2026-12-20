@@ -70,11 +70,17 @@ impl fmt::Display for GitHttpError {
 
 impl std::error::Error for GitHttpError {}
 
+mod branches;
 mod connections;
 mod providers;
 mod remotes;
 mod repository_open;
 
+pub use branches::{
+    GitBranchListView, GitBranchView, GitPullRequestView, ProjectChangeBaseView,
+    ProjectChangesView, ProjectFileChangeView, ProjectFileDiffView, ProjectFileSideView,
+    ProjectRevertView, ProjectTreeComparisonView,
+};
 pub use connections::{GitConnectionView, GitProviderView};
 pub use providers::GitProviderAdminView;
 pub use remotes::{GitOperationView, GitRemoteView};

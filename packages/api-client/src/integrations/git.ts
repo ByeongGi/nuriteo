@@ -11,6 +11,7 @@ import type { ProjectOwner } from "../projects/projects.ts";
 import type { ApiClient, ApiResponse } from "../types.ts";
 import {
   readBoolean,
+  readBoundedArray,
   readBoundedString,
   readEnum,
   readExactRecord,
@@ -30,6 +31,9 @@ const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u;
 const CONNECTION_ETAG = /^"git-connection-v([1-9]\d*)"$/u;
 const REMOTE_ETAG = /^"git-remote-((?:[0-9a-f]{40}|[0-9a-f]{64}))"$/u;
 const MAX_TOKEN_BYTES = 60 * 1024;
+const MAX_BRANCHES = 1_000;
+const MAX_PULL_REQUEST_BODY_BYTES = 60 * 1024;
+const PULL_REQUEST_STATES = ["open", "merged", "closed"] as const;
 
 export type GitProviderKind = (typeof PROVIDER_KINDS)[number];
 
@@ -96,6 +100,35 @@ export interface OpenedGitRepository {
   readonly skippedEntries: number;
   /** Whether pull and push are available from the Project's Git panel. */
   readonly linked: boolean;
+}
+
+export interface GitBranch {
+  readonly name: string;
+  readonly headSha: string;
+  readonly current: boolean;
+}
+
+export interface GitBranchList {
+  readonly remote: GitRemote;
+  readonly branches: readonly GitBranch[];
+}
+
+export interface GitBranchListResult extends ApiResult<GitBranchList> {
+  readonly etag: string;
+}
+
+export type GitPullRequestState = (typeof PULL_REQUEST_STATES)[number];
+
+export interface GitPullRequest {
+  readonly id: string;
+  readonly number: number;
+  readonly webUrl: string;
+  readonly title: string;
+  readonly sourceBranch: string;
+  readonly targetBranch: string;
+  readonly state: GitPullRequestState;
+  readonly createdAt: string;
+  readonly updatedAt: string;
 }
 
 export interface GitProviderAdmin {
@@ -324,15 +357,145 @@ export async function pullGitRemote(
 
 export async function commitAndPushGitRemote(
   client: ApiClient,
-  input: { readonly projectId: string; readonly etag: string; readonly commitMessage: string },
+  input: {
+    readonly projectId: string;
+    readonly etag: string;
+    readonly commitMessage: string;
+    /** Push to this branch (new or existing) instead of the linked one. */
+    readonly branch?: string | undefined;
+  },
   options: BrowserMutationOptions
 ): Promise<GitOperationResult> {
-  const response = await client.post<unknown, { commitMessage: string }>(
+  const body = input.branch === undefined
+    ? { commitMessage: input.commitMessage }
+    : { commitMessage: input.commitMessage, branch: validateBranch(input.branch) };
+  const response = await client.post<unknown, { commitMessage: string; branch?: string }>(
     `/projects/${parseUuidInput(input.projectId)}/git/commit-push`,
-    { commitMessage: input.commitMessage },
+    body,
     mutationOptions(options, { "if-match": validateRemoteEtagValue(input.etag) })
   );
   return operationResult(response, 200);
+}
+
+export async function listGitBranches(
+  client: ApiClient,
+  projectId: string,
+  options: DomainRequestOptions = {}
+): Promise<GitBranchListResult> {
+  const response = await client.get<unknown>(`/projects/${parseUuidInput(projectId)}/git/branches`, options);
+  const result = validatedResult(response, parseBranchList);
+  return { ...result, etag: validateRemoteEtag(response, result.data.remote.remoteHeadSha) };
+}
+
+export async function createGitBranch(
+  client: ApiClient,
+  input: { readonly projectId: string; readonly etag: string; readonly name: string; readonly checkout: boolean },
+  options: BrowserMutationOptions
+): Promise<GitRemoteResult> {
+  const response = await client.post<unknown, { name: string; checkout: boolean }>(
+    `/projects/${parseUuidInput(input.projectId)}/git/branches`,
+    { name: validateBranch(input.name), checkout: input.checkout },
+    mutationOptions(options, { "if-match": validateRemoteEtagValue(input.etag) })
+  );
+  const result = validatedResultForStatus(response, 201, parseRemote);
+  return { ...result, etag: validateRemoteEtag(response, result.data.remoteHeadSha) };
+}
+
+export async function switchGitBranch(
+  client: ApiClient,
+  input: { readonly projectId: string; readonly etag: string; readonly branch: string; readonly discardChanges: boolean },
+  options: BrowserMutationOptions
+): Promise<GitOperationResult> {
+  const response = await client.post<unknown, { branch: string; discardChanges: boolean }>(
+    `/projects/${parseUuidInput(input.projectId)}/git/switch`,
+    { branch: validateBranch(input.branch), discardChanges: input.discardChanges },
+    mutationOptions(options, { "if-match": validateRemoteEtagValue(input.etag) })
+  );
+  return operationResult(response, 200);
+}
+
+export async function listGitPullRequests(
+  client: ApiClient,
+  projectId: string,
+  options: DomainRequestOptions = {}
+): Promise<ApiResult<readonly GitPullRequest[]>> {
+  return validatedResult(
+    await client.get<unknown>(`/projects/${parseUuidInput(projectId)}/git/pull-requests`, options),
+    (value) => parseBoundedCollection(value, parsePullRequest)
+  );
+}
+
+export async function createGitPullRequest(
+  client: ApiClient,
+  input: { readonly projectId: string; readonly title: string; readonly body: string; readonly targetBranch: string },
+  options: BrowserMutationOptions
+): Promise<ApiResult<GitPullRequest>> {
+  const title = input.title.trim();
+  if (title.length === 0 || [...title].length > 256) throw new TypeError("invalid pull request title");
+  if (new TextEncoder().encode(input.body).byteLength > MAX_PULL_REQUEST_BODY_BYTES) throw new TypeError("invalid pull request body");
+  const response = await client.post<unknown, { title: string; body: string; targetBranch: string }>(
+    `/projects/${parseUuidInput(input.projectId)}/git/pull-requests`,
+    { title, body: input.body, targetBranch: validateBranch(input.targetBranch) },
+    mutationOptions(options)
+  );
+  return validatedResultForStatus(response, 201, parsePullRequest);
+}
+
+function parseBranchList(value: unknown): GitBranchList {
+  const record = readExactRecord(value, ["branches", "remote"]);
+  return {
+    remote: parseRemote(record.remote),
+    branches: readBoundedArray(record, "branches", MAX_BRANCHES).map((item) => {
+      const branch = readExactRecord(item, ["current", "headSha", "name"]);
+      return {
+        name: readBoundedString(branch, "name", 255),
+        headSha: readSha(branch, "headSha"),
+        current: readBoolean(branch, "current")
+      };
+    })
+  };
+}
+
+function parsePullRequest(value: unknown): GitPullRequest {
+  const record = readExactRecord(value, [
+    "createdAt",
+    "id",
+    "number",
+    "sourceBranch",
+    "state",
+    "targetBranch",
+    "title",
+    "updatedAt",
+    "webUrl"
+  ]);
+  const webUrl = readBoundedString(record, "webUrl", 2_048);
+  if (!webUrl.startsWith("https://")) throw new TypeError("invalid pull request URL");
+  return {
+    id: readUuidV7(record, "id"),
+    number: readPositiveInteger(record, "number"),
+    webUrl,
+    title: readBoundedString(record, "title", 1_024, { maxCharacters: 256 }),
+    sourceBranch: readBoundedString(record, "sourceBranch", 255),
+    targetBranch: readBoundedString(record, "targetBranch", 255),
+    state: readEnum(record, "state", PULL_REQUEST_STATES),
+    createdAt: readUtcTimestamp(record, "createdAt"),
+    updatedAt: readUtcTimestamp(record, "updatedAt")
+  };
+}
+
+function validateBranch(value: string): string {
+  if (!isValidGitBranchName(value)) throw new TypeError("invalid Git branch");
+  return value;
+}
+
+/** Mirrors the server's branch-name rule (a subset of `git check-ref-format`). */
+export function isValidGitBranchName(value: string): boolean {
+  return value.length > 0 &&
+    new TextEncoder().encode(value).byteLength <= 255 &&
+    !value.startsWith("/") && !value.endsWith("/") &&
+    !value.startsWith(".") && !value.endsWith(".") &&
+    !value.endsWith(".lock") && !value.includes("..") && !value.includes("@{") &&
+    !/[\u0000-\u0020\u007f~^:?*\[\\]/u.test(value);
 }
 
 function parseBoundedCollection<T>(value: unknown, parse: (value: unknown) => T): readonly T[] {
