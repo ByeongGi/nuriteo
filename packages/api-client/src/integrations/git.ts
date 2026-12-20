@@ -7,6 +7,7 @@ import {
   validatedResultForStatus
 } from "../domain.ts";
 import type { ApiEmptyResult, ApiResult, DomainRequestOptions } from "../domain.ts";
+import type { ProjectOwner } from "../projects/projects.ts";
 import type { ApiClient, ApiResponse } from "../types.ts";
 import {
   readBoolean,
@@ -66,6 +67,35 @@ export interface GitOperation {
   readonly headSha: string;
   readonly changedObjects: number;
   readonly transferredBytes: number;
+}
+
+/** `github` is github.com; `gitlab` is the configured GitLab provider, else gitlab.com. */
+export type GitRepositoryHost = "github" | "gitlab";
+
+export interface OpenGitRepositoryInput {
+  readonly host: GitRepositoryHost;
+  /** `owner/repo` (GitHub) or `group[/subgroup...]/repo` (GitLab). */
+  readonly repository: string;
+  /** `<branch-or-tag>[/<directory>]` from a `/tree/` URL; omit for the default branch. */
+  readonly treePath?: string | undefined;
+  readonly destinationOwner: ProjectOwner;
+  readonly slug: string;
+  readonly name: string;
+}
+
+export interface OpenedGitRepository {
+  readonly projectId: string;
+  readonly storageScopeId: string;
+  readonly slug: string;
+  readonly name: string;
+  readonly referenceKind: "branch" | "tag";
+  readonly referenceName: string;
+  readonly subpath: string | null;
+  readonly headSha: string;
+  readonly fileCount: number;
+  readonly skippedEntries: number;
+  /** Whether pull and push are available from the Project's Git panel. */
+  readonly linked: boolean;
 }
 
 export interface GitProviderAdmin {
@@ -251,6 +281,33 @@ export async function importGitRepository(
   return operationResult(response, 201);
 }
 
+/** Creates a Project from one ref of a hosted repository (POST /git/repository-imports). */
+export async function openGitRepository(
+  client: ApiClient,
+  input: OpenGitRepositoryInput,
+  options: BrowserMutationOptions
+): Promise<ApiResult<OpenedGitRepository>> {
+  const response = await client.post<unknown, unknown>(
+    "/git/repository-imports",
+    {
+      source: {
+        host: input.host,
+        repository: input.repository,
+        ...(input.treePath === undefined || input.treePath === "" ? {} : { treePath: input.treePath })
+      },
+      destinationOwner: { ownerType: input.destinationOwner.ownerType, ownerId: input.destinationOwner.ownerId },
+      slug: input.slug,
+      name: input.name
+    },
+    mutationOptions(options)
+  );
+  const result = validatedResultForStatus(response, 201, parseOpenedRepository);
+  if (result.data.slug !== input.slug || result.data.name !== input.name) {
+    throw invalidResponse(response);
+  }
+  return result;
+}
+
 export async function pullGitRemote(
   client: ApiClient,
   projectId: string,
@@ -333,6 +390,37 @@ function parseRemote(value: unknown): GitRemote {
     remoteVersion: readPositiveInteger(record, "remoteVersion"),
     createdAt: readUtcTimestamp(record, "createdAt"),
     updatedAt: readUtcTimestamp(record, "updatedAt")
+  };
+}
+
+function parseOpenedRepository(value: unknown): OpenedGitRepository {
+  const record = readExactRecord(value, [
+    "fileCount",
+    "headSha",
+    "linked",
+    "name",
+    "projectId",
+    "referenceKind",
+    "referenceName",
+    "skippedEntries",
+    "slug",
+    "storageScopeId",
+    "subpath"
+  ]);
+  return {
+    projectId: readUuidV7(record, "projectId"),
+    storageScopeId: readUuidV7(record, "storageScopeId"),
+    slug: readBoundedString(record, "slug", 63),
+    name: readBoundedString(record, "name", 800, { maxCharacters: 200 }),
+    referenceKind: readEnum(record, "referenceKind", ["branch", "tag"] as const),
+    referenceName: readBoundedString(record, "referenceName", 1_024),
+    subpath: record["subpath"] === null || record["subpath"] === undefined
+      ? null
+      : readBoundedString(record, "subpath", 1_024),
+    headSha: readSha(record, "headSha"),
+    fileCount: readNonNegativeInteger(record, "fileCount"),
+    skippedEntries: readNonNegativeInteger(record, "skippedEntries"),
+    linked: readBoolean(record, "linked")
   };
 }
 

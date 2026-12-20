@@ -140,6 +140,7 @@ export {
   listGitConnections,
   listGitProvidersForAdmin,
   listGitProviders,
+  openGitRepository,
   pullGitRemote,
   rotateGitCredential,
   updateGitProvider
@@ -155,7 +156,10 @@ export type {
   GitProviderAdminUpdate,
   GitProviderKind,
   GitRemote,
-  GitRemoteResult
+  GitRemoteResult,
+  GitRepositoryHost,
+  OpenedGitRepository,
+  OpenGitRepositoryInput
 } from "./integrations/git.ts";
 export {
   archiveProject,

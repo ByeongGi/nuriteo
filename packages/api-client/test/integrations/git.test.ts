@@ -15,6 +15,7 @@ import {
   listGitConnections,
   listGitProvidersForAdmin,
   listGitProviders,
+  openGitRepository,
   pullGitRemote,
   rotateGitCredential,
   updateGitProvider
@@ -31,6 +32,54 @@ const CSRF = "nrt_csrf_git-contract";
 await lifecycleContract();
 await adminLifecycleContract();
 await secretAndResponseBoundaries();
+await openRepositoryContract();
+
+async function openRepositoryContract(): Promise<void> {
+  const USER_ID = "0199ee6c-c777-7000-8000-000000090004";
+  const SCOPE_ID = "0199ee6c-c777-7000-8000-000000090005";
+  const opened = {
+    projectId: PROJECT_ID,
+    storageScopeId: SCOPE_ID,
+    slug: "next-blog",
+    name: "next.js blog",
+    referenceKind: "branch",
+    referenceName: "canary",
+    subpath: "examples/blog",
+    headSha: SHA,
+    fileCount: 12,
+    skippedEntries: 0,
+    linked: false
+  };
+  const calls: Array<{ input: RequestInfo | URL; init?: RequestInit }> = [];
+  const queue = [json(opened, 201), json({ ...opened, slug: "other" }, 201), json({ ...opened, token: "x" }, 201)];
+  const client = createApiClient({
+    fetch: async (input, init) => {
+      calls.push({ input, ...(init === undefined ? {} : { init }) });
+      return queue.shift()!;
+    }
+  });
+  const input = {
+    host: "github",
+    repository: "vercel/next.js",
+    treePath: "canary/examples/blog",
+    destinationOwner: { ownerType: "user", ownerId: USER_ID },
+    slug: "next-blog",
+    name: "next.js blog"
+  } as const;
+  const result = await openGitRepository(client, input, { csrfToken: CSRF });
+  assert.deepEqual(result.data, opened);
+  assert.equal(String(calls[0]?.input), "/api/v1/git/repository-imports");
+  assert.equal(calls[0]?.init?.method, "POST");
+  assert.equal(new Headers(calls[0]?.init?.headers).get("x-csrf-token"), CSRF);
+  assert.deepEqual(JSON.parse(String(calls[0]?.init?.body)), {
+    source: { host: "github", repository: "vercel/next.js", treePath: "canary/examples/blog" },
+    destinationOwner: { ownerType: "user", ownerId: USER_ID },
+    slug: "next-blog",
+    name: "next.js blog"
+  });
+  await assert.rejects(() => openGitRepository(client, input, { csrfToken: CSRF }), ApiInvalidResponseError);
+  await assert.rejects(() => openGitRepository(client, input, { csrfToken: CSRF }), ApiInvalidResponseError);
+}
 
 async function adminLifecycleContract(): Promise<void> {
   const calls: Array<{ input: RequestInfo | URL; init?: RequestInit }> = [];
