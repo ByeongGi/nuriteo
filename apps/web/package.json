@@ -41,6 +41,7 @@
     "test:save-browser": "node --experimental-strip-types test/project-save-browser.test.ts",
     "test:resume-browser": "node --experimental-strip-types test/runtime/resume-browser.test.ts",
     "test:editor-tooling-browser": "node --experimental-strip-types test/studio/editor-tooling-browser.test.ts",
+    "test:large-project-browser": "node --experimental-strip-types test/runtime/large-project-browser.test.ts",
     "test:history-browser": "node --experimental-strip-types test/project-history-browser.test.ts",
     "test:relay-browser-actual": "test/fixtures/private-relay/run.sh",
     "test:local-draft-writer-browser": "node --experimental-strip-types test/local-draft-writer-browser.test.ts",
@@ -59,6 +60,7 @@
     "test:kernel-preview-grant-browser": "node --experimental-strip-types test/runtime/kernel-preview-grant-browser.test.ts",
     "test:kernel-preview-https-browser": "node --experimental-strip-types test/runtime/kernel-preview-https-browser.test.ts",
     "bench:kernel-preview": "node --experimental-strip-types test/runtime/kernel-preview-bench.ts",
+    "bench:kernel-sync": "node --experimental-strip-types test/runtime/kernel-sync-bench.ts",
     "test:kernel-terminal-off-browser": "node --experimental-strip-types test/runtime/kernel-terminal-off-browser.test.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },

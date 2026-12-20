@@ -110,7 +110,7 @@ function noticeMessage(notice: StudioKernelNotice): string {
   const list = notice.paths.slice(0, 5).join(", ") + (notice.paths.length > 5 ? ` 외 ${notice.paths.length - 5}개` : "");
   return notice.kind === "conflict"
     ? `서버 저장본과 터미널에서 모두 바뀐 파일은 터미널 쪽 내용을 유지했습니다: ${list}`
-    : `편집기에 표시하지 않는 파일(이진 파일이거나 1 MiB 초과): ${list}`;
+    : `편집기에 표시하지 않는 파일(이진 파일이거나 프로젝트 크기 한도를 넘는 파일): ${list}`;
 }
 
 type TerminalProps = {

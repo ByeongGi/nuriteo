@@ -16,12 +16,20 @@ export class IncrementalSha256 {
     if (!Number.isSafeInteger(totalBytes)) throw new RangeError("SHA-256 input is too large.");
     this.#totalBytes = totalBytes;
     let offset = 0;
-    while (offset < bytes.byteLength) {
-      const copied = Math.min(64 - this.#bufferedBytes, bytes.byteLength - offset);
-      this.#buffer.set(bytes.subarray(offset, offset + copied), this.#bufferedBytes);
+    if (this.#bufferedBytes > 0) {
+      const copied = Math.min(64 - this.#bufferedBytes, bytes.byteLength);
+      this.#buffer.set(bytes.subarray(0, copied), this.#bufferedBytes);
       this.#bufferedBytes += copied;
-      offset += copied;
-      if (this.#bufferedBytes === 64) { this.#compress(this.#buffer); this.#bufferedBytes = 0; }
+      offset = copied;
+      if (this.#bufferedBytes < 64) return;
+      compress(this.#state, this.#schedule, this.#buffer, 0);
+      this.#bufferedBytes = 0;
+    }
+    // Whole blocks are read in place: a Project bundle is up to 160 MiB.
+    for (; offset + 64 <= bytes.byteLength; offset += 64) compress(this.#state, this.#schedule, bytes, offset);
+    if (offset < bytes.byteLength) {
+      this.#buffer.set(bytes.subarray(offset), 0);
+      this.#bufferedBytes = bytes.byteLength - offset;
     }
   }
 
@@ -31,14 +39,14 @@ export class IncrementalSha256 {
     this.#buffer[this.#bufferedBytes++] = 0x80;
     if (this.#bufferedBytes > 56) {
       this.#buffer.fill(0, this.#bufferedBytes);
-      this.#compress(this.#buffer);
+      compress(this.#state, this.#schedule, this.#buffer, 0);
       this.#bufferedBytes = 0;
     }
     this.#buffer.fill(0, this.#bufferedBytes, 56);
     for (let index = 0; index < 8; index += 1) {
       this.#buffer[63 - index] = Number((bitLength >> BigInt(index * 8)) & 0xffn);
     }
-    this.#compress(this.#buffer);
+    compress(this.#state, this.#schedule, this.#buffer, 0);
     this.#finished = true;
     return [...this.#state].map((word) => word.toString(16).padStart(8, "0")).join("");
   }
@@ -47,37 +55,50 @@ export class IncrementalSha256 {
     this.#state.fill(0); this.#buffer.fill(0); this.#schedule.fill(0);
     this.#bufferedBytes = 0; this.#totalBytes = 0; this.#finished = true;
   }
+}
 
-  #compress(block: Uint8Array): void {
-    for (let index = 0; index < 16; index += 1) {
-      const offset = index * 4;
-      this.#schedule[index] = (((block[offset] ?? 0) << 24) | ((block[offset + 1] ?? 0) << 16)
-        | ((block[offset + 2] ?? 0) << 8) | (block[offset + 3] ?? 0)) >>> 0;
-    }
-    for (let index = 16; index < 64; index += 1) {
-      const first = this.#schedule[index - 15] ?? 0;
-      const second = this.#schedule[index - 2] ?? 0;
-      const sigma0 = rotateRight(first, 7) ^ rotateRight(first, 18) ^ (first >>> 3);
-      const sigma1 = rotateRight(second, 17) ^ rotateRight(second, 19) ^ (second >>> 10);
-      this.#schedule[index] = ((this.#schedule[index - 16] ?? 0) + sigma0
-        + (this.#schedule[index - 7] ?? 0) + sigma1) >>> 0;
-    }
-    let [a, b, c, d, e, f, g, h] = this.#state;
-    for (let index = 0; index < 64; index += 1) {
-      const sum1 = rotateRight(e ?? 0, 6) ^ rotateRight(e ?? 0, 11) ^ rotateRight(e ?? 0, 25);
-      const choice = ((e ?? 0) & (f ?? 0)) ^ (~(e ?? 0) & (g ?? 0));
-      const temporary1 = ((h ?? 0) + sum1 + choice + CONSTANTS[index]! + this.#schedule[index]!) >>> 0;
-      const sum0 = rotateRight(a ?? 0, 2) ^ rotateRight(a ?? 0, 13) ^ rotateRight(a ?? 0, 22);
-      const majority = ((a ?? 0) & (b ?? 0)) ^ ((a ?? 0) & (c ?? 0)) ^ ((b ?? 0) & (c ?? 0));
-      const temporary2 = (sum0 + majority) >>> 0;
-      h = g; g = f; f = e; e = ((d ?? 0) + temporary1) >>> 0;
-      d = c; c = b; b = a; a = (temporary1 + temporary2) >>> 0;
-    }
-    const values = [a, b, c, d, e, f, g, h];
-    for (let index = 0; index < 8; index += 1) {
-      this.#state[index] = ((this.#state[index] ?? 0) + (values[index] ?? 0)) >>> 0;
-    }
+/**
+ * One SHA-256 block of `block` at `offset` into `state`. A plain function over locals: class
+ * private fields compile to helper calls in the app bundle, which made hashing ten times slower.
+ */
+function compress(state: Uint32Array, schedule: Uint32Array, block: Uint8Array, offset: number): void {
+  for (let index = 0; index < 16; index += 1) {
+    const at = offset + index * 4;
+    schedule[index] = ((block[at]! << 24) | (block[at + 1]! << 16) | (block[at + 2]! << 8) | block[at + 3]!) >>> 0;
   }
+  for (let index = 16; index < 64; index += 1) {
+    const first = schedule[index - 15]!;
+    const second = schedule[index - 2]!;
+    const sigma0 = rotateRight(first, 7) ^ rotateRight(first, 18) ^ (first >>> 3);
+    const sigma1 = rotateRight(second, 17) ^ rotateRight(second, 19) ^ (second >>> 10);
+    schedule[index] = (schedule[index - 16]! + sigma0 + schedule[index - 7]! + sigma1) >>> 0;
+  }
+  let a = state[0]!;
+  let b = state[1]!;
+  let c = state[2]!;
+  let d = state[3]!;
+  let e = state[4]!;
+  let f = state[5]!;
+  let g = state[6]!;
+  let h = state[7]!;
+  for (let index = 0; index < 64; index += 1) {
+    const sum1 = rotateRight(e, 6) ^ rotateRight(e, 11) ^ rotateRight(e, 25);
+    const choice = (e & f) ^ (~e & g);
+    const temporary1 = (h + sum1 + choice + CONSTANTS[index]! + schedule[index]!) >>> 0;
+    const sum0 = rotateRight(a, 2) ^ rotateRight(a, 13) ^ rotateRight(a, 22);
+    const majority = (a & b) ^ (a & c) ^ (b & c);
+    const temporary2 = (sum0 + majority) >>> 0;
+    h = g; g = f; f = e; e = (d + temporary1) >>> 0;
+    d = c; c = b; b = a; a = (temporary1 + temporary2) >>> 0;
+  }
+  state[0] = (state[0]! + a) >>> 0;
+  state[1] = (state[1]! + b) >>> 0;
+  state[2] = (state[2]! + c) >>> 0;
+  state[3] = (state[3]! + d) >>> 0;
+  state[4] = (state[4]! + e) >>> 0;
+  state[5] = (state[5]! + f) >>> 0;
+  state[6] = (state[6]! + g) >>> 0;
+  state[7] = (state[7]! + h) >>> 0;
 }
 
 function rotateRight(value: number, amount: number): number { return (value >>> amount) | (value << (32 - amount)); }

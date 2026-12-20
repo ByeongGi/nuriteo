@@ -1,7 +1,7 @@
 import { tv } from "tailwind-variants";
 
 import { Input } from "#src/components/ui/input.tsx";
-import { formatByteLimit, PROJECT_IMPORT_LIMITS } from "#src/projects/_utils/project-file-import.ts";
+import { PROJECT_SIZE_LIMITS_TEXT } from "#src/projects/_utils/project-limits.ts";
 
 const fieldStyles = tv({
   slots: {
@@ -14,7 +14,7 @@ const fieldStyles = tv({
 
 export const PROJECT_ARCHIVE_FIELD = "archive";
 
-const LIMIT_HINT = `파일 ${PROJECT_IMPORT_LIMITS.maxFiles}개, 파일 하나 ${formatByteLimit(PROJECT_IMPORT_LIMITS.maxFileBytes)}, 전체 ${formatByteLimit(PROJECT_IMPORT_LIMITS.maxTotalBytes)}까지 가져옵니다.`;
+const LIMIT_HINT = `${PROJECT_SIZE_LIMITS_TEXT}까지 가져옵니다.`;
 
 export function ProjectZipImportField({ disabled }: Readonly<{ disabled: boolean }>) {
   const styles = fieldStyles();

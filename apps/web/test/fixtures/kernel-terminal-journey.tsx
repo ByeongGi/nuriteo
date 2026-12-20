@@ -48,6 +48,22 @@ const SAVED: Readonly<Record<string, string>> = {
   "notes.txt": "first draft\n"
 };
 
+/**
+ * `?bulkFiles=N&bulkBytes=M` adds N generated source files of M bytes in all, for measuring how
+ * a large saved Project opens and syncs into the kernel (kernel-sync-bench.ts).
+ */
+function bulkFiles(): Record<string, string> {
+  const count = Number(query.get("bulkFiles") ?? "0");
+  const total = Number(query.get("bulkBytes") ?? "0");
+  const files: Record<string, string> = {};
+  for (let index = 0; index < count; index += 1) {
+    const line = `export const value${index} = ${JSON.stringify("x".repeat(60))};\n`;
+    files[`packages/pkg-${index % 40}/src/file-${String(index).padStart(4, "0")}.ts`] = line.repeat(Math.max(1, Math.floor(total / count / line.length)));
+  }
+  return files;
+}
+const BULK = bulkFiles();
+
 const named = document.getElementById("root")?.dataset["runtimeOrigin"];
 const runtimeOrigin = named === undefined || query.get("runtime") === "none" ? {} : { runtimeOrigin: named };
 
@@ -83,7 +99,7 @@ async function loadResumeFeature() {
       if (template !== null) throw Object.assign(new Error("no saved content"), { code: "RESUME_NOT_SAVED" });
       const encoder = new TextEncoder();
       // A saved bundle lists its paths in UTF-8 order.
-      const files = Object.entries(SAVED).sort(([left], [right]) => (left < right ? -1 : 1)).map(([path, text]) => ({ path, kind: "text" as const, executable: false, bytes: encoder.encode(text) }));
+      const files = Object.entries({ ...SAVED, ...BULK }).sort(([left], [right]) => (left < right ? -1 : 1)).map(([path, text]) => ({ path, kind: "text" as const, executable: false, bytes: encoder.encode(text) }));
       const bytes = files.reduce((total, file) => total + file.bytes.byteLength, 0);
       return {
         descriptor: {

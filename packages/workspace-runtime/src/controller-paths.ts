@@ -2,6 +2,7 @@ import { ProjectWorkspaceStore } from "../../browser-host/src/storage/index.ts";
 
 
 import type { FileSystemTree, PreviewProjectFile, PreviewProjectFileInput, ProductWorkflow } from "./controller-contracts.ts";
+import { isProjectPathWithinLimits, PROJECT_CONTENT_LIMITS } from "./project-limits.ts";
 
 
 export interface NormalizedRelayResponse {
@@ -10,17 +11,11 @@ export interface NormalizedRelayResponse {
   body: string;
 }
 
-export const MAX_IMPORTED_PROJECT_FILES = 256;
+export const MAX_IMPORTED_PROJECT_FILES = PROJECT_CONTENT_LIMITS.maxFiles;
 
-export const MAX_IMPORTED_PROJECT_FILE_BYTES = 1024 * 1024;
+export const MAX_IMPORTED_PROJECT_FILE_BYTES = PROJECT_CONTENT_LIMITS.maxFileBytes;
 
-export const MAX_IMPORTED_PROJECT_TOTAL_BYTES = 8 * 1024 * 1024;
-
-export const MAX_IMPORTED_PROJECT_PATH_BYTES = 512;
-
-export const MAX_IMPORTED_PROJECT_PATH_SEGMENTS = 32;
-
-export const MAX_IMPORTED_PROJECT_PATH_SEGMENT_BYTES = 255;
+export const MAX_IMPORTED_PROJECT_TOTAL_BYTES = PROJECT_CONTENT_LIMITS.maxTotalBytes;
 
 export function normalizeRelativeProjectPath(path: string): string {
   const relative = path.replace(/^\/+/u, "").replace(/\/+$/u, "");
@@ -132,39 +127,7 @@ export function validateImportedProjectFiles(
 }
 
 export function isSafeImportedProjectPath(path: unknown): path is string {
-  if (
-    typeof path !== "string"
-    || path.length === 0
-    || path !== path.normalize("NFC")
-    || path.startsWith("/")
-    || /^[A-Za-z]:\//u.test(path)
-    || path.includes("\\")
-    || /[\u0000-\u001f\u007f]/u.test(path)
-    || hasUnpairedSurrogate(path)
-  ) return false;
-  const encoder = new TextEncoder();
-  if (encoder.encode(path).byteLength > MAX_IMPORTED_PROJECT_PATH_BYTES) return false;
-  const segments = path.split("/");
-  return segments.length <= MAX_IMPORTED_PROJECT_PATH_SEGMENTS && segments.every((segment) =>
-    segment.length > 0
-    && segment !== "."
-    && segment !== ".."
-    && encoder.encode(segment).byteLength <= MAX_IMPORTED_PROJECT_PATH_SEGMENT_BYTES
-  );
-}
-
-export function hasUnpairedSurrogate(value: string): boolean {
-  for (let index = 0; index < value.length; index += 1) {
-    const unit = value.charCodeAt(index);
-    if (unit >= 0xd800 && unit <= 0xdbff) {
-      const trailing = value.charCodeAt(index + 1);
-      if (!(trailing >= 0xdc00 && trailing <= 0xdfff)) return true;
-      index += 1;
-    } else if (unit >= 0xdc00 && unit <= 0xdfff) {
-      return true;
-    }
-  }
-  return false;
+  return typeof path === "string" && isProjectPathWithinLimits(path);
 }
 
 export function relativeProjectPath(path: string, root: string): string {

@@ -8,6 +8,7 @@ import { ApiError } from "@nuriteo/api-client";
 import { projectError } from "../src/lib/api/browser-security.ts";
 import { forwardCollaborationMutation } from "../src/lib/api/collaboration-bff.ts";
 import { forwardProjectContentDownload } from "../src/lib/api/content-bff.ts";
+import { PROJECT_BUNDLE_MAX_BYTES } from "@nuriteo/workspace-runtime/project-limits";
 import {
   exactProjectListPath,
   forwardProjectRequest,
@@ -206,7 +207,7 @@ async function testContentStreamForwarding() {
   assert.equal(requestCancelled, true, "a disconnected request must cancel the upstream body");
 
   globalThis.fetch = async () => new Response(Uint8Array.of(1), { headers: {
-    "content-length": String(16 * 1024 * 1024 + 1),
+    "content-length": String(PROJECT_BUNDLE_MAX_BYTES + 1),
     "content-type": "application/octet-stream",
     etag,
     "x-content-type-options": "nosniff"

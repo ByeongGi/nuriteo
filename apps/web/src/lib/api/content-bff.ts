@@ -2,9 +2,10 @@ import "server-only";
 
 import { randomUUID } from "node:crypto";
 
+import { PROJECT_BUNDLE_MAX_BYTES } from "@nuriteo/workspace-runtime/project-limits";
+
 import { selectForwardedHeaders, validateInternalApiUrl } from "#src/lib/api/server-policy.ts";
 
-const MAX_RESUME_PHYSICAL_BYTES = 16 * 1024 * 1024;
 const RESPONSE_HEADER_TIMEOUT_MS = 15_000;
 const RESPONSE_BODY_IDLE_TIMEOUT_MS = 60_000;
 const RESPONSE_BODY_TOTAL_TIMEOUT_MS = 10 * 60_000;
@@ -83,7 +84,7 @@ export async function forwardProjectContentDownload(
   if (
     declaredLength === undefined
     || declaredLength < 1
-    || declaredLength > MAX_RESUME_PHYSICAL_BYTES
+    || declaredLength > PROJECT_BUNDLE_MAX_BYTES
     || upstreamEtag !== etag
     || mediaType(upstream.headers.get("content-type")) !== "application/octet-stream"
     || upstream.headers.get("x-content-type-options")?.toLowerCase() !== "nosniff"

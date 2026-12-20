@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 
+import { PROJECT_CONTENT_LIMITS } from "@nuriteo/workspace-runtime/project-limits";
+
+
 import { validateProjectBundleV1Projection } from "../../src/bundles/project-bundle-v1-validation.ts";
 import {
   RuntimeAdapterError,
@@ -305,7 +308,7 @@ function readyWriterLease(): LocalDraftWriterLease {
   });
   assert.match(adapter.workspace.readText("src/main.tsx"), /edited/u);
   assert.throws(
-    () => adapter.workspace.writeText("src/main.tsx", "x".repeat(1024 * 1024 + 1)),
+    () => adapter.workspace.writeText("src/main.tsx", "x".repeat(PROJECT_CONTENT_LIMITS.maxFileBytes + 1)),
     (error: unknown) => error instanceof RuntimeAdapterError && error.code === "RUNTIME_EDIT_LIMIT_EXCEEDED"
   );
   const generated = await adapter.terminal.run("node generate.cjs", "terminal-1");
@@ -427,7 +430,7 @@ function readyWriterLease(): LocalDraftWriterLease {
       && error.code === "RUNTIME_MATERIALIZATION_FAILED"
   );
   controller.exportTreeJson = () => ({
-    "oversized.txt": { file: { contents: "x".repeat(1024 * 1024 + 1) } }
+    "oversized.txt": { file: { contents: "x".repeat(PROJECT_CONTENT_LIMITS.maxFileBytes + 1) } }
   });
   await assert.rejects(
     adapter.workspace.materializeTemplate("vite-react"),
@@ -797,8 +800,8 @@ function readyWriterLease(): LocalDraftWriterLease {
   const rejected = (error: unknown) => error instanceof RuntimeAdapterError && error.code === "RUNTIME_FILE_CREATE_FAILED";
   assert.throws(() => adapter.workspace.writeFiles([{ path: "../escape.txt", kind: "text", bytes: encoder.encode("x") }]), rejected);
   assert.throws(() => adapter.workspace.writeFiles([{ path: "src/main.tsx/inner.ts", kind: "text", bytes: encoder.encode("x") }]), rejected, "a file cannot become a folder");
-  assert.throws(() => adapter.workspace.writeFiles([{ path: "huge.bin", kind: "binary", bytes: new Uint8Array(1024 * 1024 + 1) }]), rejected);
-  assert.throws(() => adapter.workspace.writeFiles(Array.from({ length: 252 }, (_, index) => ({ path: `many/${index}.txt`, kind: "text" as const, bytes: encoder.encode("x") }))), rejected);
+  assert.throws(() => adapter.workspace.writeFiles([{ path: "huge.bin", kind: "binary", bytes: new Uint8Array(PROJECT_CONTENT_LIMITS.maxFileBytes + 1) }]), rejected);
+  assert.throws(() => adapter.workspace.writeFiles(Array.from({ length: PROJECT_CONTENT_LIMITS.maxFiles - state.files.length + 1 }, (_, index) => ({ path: `many/${index}.txt`, kind: "text" as const, bytes: encoder.encode("x") }))), rejected);
   assert.throws(() => adapter.workspace.writeFiles([{ path: "bad.txt", kind: "text", bytes: Uint8Array.of(0xff) }]), rejected, "text must be UTF-8");
   assert.equal(adapter.workspace.currentRevision(), revision + 1, "a refused upload changes nothing");
   await adapter.dispose();

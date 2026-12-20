@@ -44,6 +44,7 @@ await import("./integrations/registry-bff.test.ts");
 await import("./account/team-bff.test.ts");
 await import("./shell/ui-safety-ux.test.ts");
 await import("./project/project-bundle-v1-validation.test.ts");
+await import("./project/project-limits.test.ts");
 await import("./project/project-bundle-v1.test.ts");
 await import("./project/project-bundle-v1-stream.test.ts");
 await import("./project/project-content-resume.test.ts");

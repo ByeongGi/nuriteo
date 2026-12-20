@@ -9,7 +9,8 @@ import { createBrowserApiClient } from "@/lib/api/browser-client.ts";
 import { readCsrfCredential } from "@/lib/api/browser-security.ts";
 import { PROJECT_ARCHIVE_FIELD } from "@/projects/_components/project-zip-import-field.tsx";
 import { useProjectMutation } from "@/projects/_hooks/use-project-mutation.ts";
-import { formatByteLimit, inferProjectTemplate, PROJECT_IMPORT_LIMITS, ProjectImportError, readProjectZip } from "@/projects/_utils/project-file-import.ts";
+import { inferProjectTemplate, PROJECT_IMPORT_LIMITS, ProjectImportError, readProjectZip } from "@/projects/_utils/project-file-import.ts";
+import { formatByteLimit } from "@/projects/_utils/project-limits.ts";
 import { projectStudioHref } from "@/projects/_utils/project-links.ts";
 import { createProject } from "@/services/projects/api.ts";
 

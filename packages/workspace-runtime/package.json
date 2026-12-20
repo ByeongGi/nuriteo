@@ -10,7 +10,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./controller": "./src/controller.ts",
-    "./observability": "./src/observability.ts"
+    "./observability": "./src/observability.ts",
+    "./project-limits": "./src/project-limits.ts"
   },
   "dependencies": {
     "@nuriteo/browser-host": "workspace:*",
