@@ -3,6 +3,7 @@ pub mod environment;
 mod http_routes;
 mod http_service;
 mod model;
+pub mod realtime;
 mod repository;
 mod service;
 mod types;
@@ -19,6 +20,7 @@ pub use http_service::{ProjectHttpError, ProjectHttpPolicy, ProjectHttpService};
 pub use model::Project;
 #[cfg(test)]
 pub(crate) use model::ProjectFields;
+pub(crate) use realtime::router as realtime_router;
 pub use repository::{
     DEFAULT_PROJECT_PAGE_SIZE, MAX_PROJECT_PAGE_SIZE, NewProject, ProjectConflict, ProjectPage,
     ProjectPageKey, ProjectPageLimit, ProjectRepository, ProjectRepositoryError,

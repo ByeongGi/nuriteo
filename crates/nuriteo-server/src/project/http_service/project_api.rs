@@ -155,6 +155,9 @@ impl ProjectHttpService {
                 cursor: CursorSigner::new(key),
                 content: None,
                 environment: None,
+                realtime: Arc::new(crate::project::realtime::RealtimeHub::new(
+                    crate::project::realtime::RealtimeLimits::default(),
+                )),
                 versions: ProjectVersionService::new(
                     pool.clone(),
                     ProjectVersionServicePolicy::new(policy.operation_timeout)

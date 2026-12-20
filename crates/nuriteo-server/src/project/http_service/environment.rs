@@ -385,7 +385,7 @@ impl ProjectHttpService {
 impl Runtime {
     /// The project service's own visibility and owner check: a project the
     /// caller cannot see answers 404, as every other project route does.
-    async fn visible_project(
+    pub(super) async fn visible_project(
         &self,
         identity: &BrowserIdentity,
         owner: ProjectOwner,
@@ -399,7 +399,7 @@ impl Runtime {
     }
 }
 
-async fn begin<'c>(
+pub(super) async fn begin<'c>(
     connection: &'c mut sqlx::pool::PoolConnection<Postgres>,
     runtime: &Runtime,
 ) -> Result<Transaction<'c, Postgres>, ProjectHttpError> {
@@ -411,7 +411,7 @@ async fn begin<'c>(
     Ok(transaction)
 }
 
-async fn effective_role(
+pub(super) async fn effective_role(
     transaction: &mut Transaction<'_, Postgres>,
     project_id: ProjectId,
     identity: &BrowserIdentity,

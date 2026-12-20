@@ -112,6 +112,7 @@ pub(crate) struct Runtime {
     versions: ProjectVersionService,
     history: ProjectHistoryService,
     environment: Option<crate::project::environment::ProjectEnvironmentStore>,
+    realtime: Arc<crate::project::realtime::RealtimeHub>,
 }
 
 pub(crate) struct BrowserIdentity {
@@ -197,6 +198,7 @@ mod environment;
 mod history;
 mod lifecycle;
 mod project_api;
+mod realtime;
 mod response_cursors;
 mod roles;
 
@@ -210,6 +212,7 @@ pub(crate) use history::{
 };
 pub(crate) use lifecycle::{ProjectAccessTokenIdentity, ProjectListView, ProjectView};
 pub(crate) use project_api::*;
+pub(crate) use realtime::RealtimeGrant;
 pub(crate) use response_cursors::*;
 pub(crate) use roles::{
     ProjectRoleListView, ProjectRoleMutationView, ProjectRoleView, RoleOperation,
