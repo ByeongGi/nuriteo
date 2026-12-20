@@ -42,10 +42,10 @@ try {
 
   mark = await type(page, `node -e "console.log('node', process.version, 6 * 7)"`);
   await until(page, mark, /node v26\.15\.1 42/u);
-  check("node -e runs Node v24 in the kernel");
+  check("node -e runs Node v26 in the kernel");
 
   mark = await type(page, "npm --version");
-  await until(page, mark, /\r\n11\.13\.0\r\n/u);
+  await until(page, mark, /\r\n11\.21\.3\r\n/u);
   check("npm is on the terminal's PATH: npm --version prints 11.21.3, the npm Node v26.15.1 ships");
 
   mark = await type(page, "echo made by the shell > from-shell.txt && mkdir -p gen/deep && echo deep > gen/deep/file.txt");
