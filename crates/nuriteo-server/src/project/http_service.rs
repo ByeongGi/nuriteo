@@ -90,6 +90,8 @@ pub enum ProjectHttpError {
     RateLimited,
     OperationTimeout,
     CommitOutcomeUnknown,
+    /// A project-scoped collection would pass its size or count limit.
+    LimitExceeded,
     Internal,
 }
 
@@ -109,6 +111,7 @@ pub(crate) struct Runtime {
     content: Option<ContentService>,
     versions: ProjectVersionService,
     history: ProjectHistoryService,
+    environment: Option<crate::project::environment::ProjectEnvironmentStore>,
 }
 
 pub(crate) struct BrowserIdentity {
@@ -190,12 +193,17 @@ mod tests {
     }
 }
 
+mod environment;
 mod history;
 mod lifecycle;
 mod project_api;
 mod response_cursors;
 mod roles;
 
+pub(crate) use environment::{
+    EnvironmentVariableKindView, EnvironmentVariableView, EnvironmentWrite, ProjectEnvironmentView,
+    RuntimeEnvironmentView,
+};
 pub(crate) use history::{
     HistoricalPromotionView, ProjectVersionCreateView, ProjectVersionListView, ProjectVersionView,
     RecoveryCheckpointListView, RecoveryCheckpointView, SaveProjectContext,

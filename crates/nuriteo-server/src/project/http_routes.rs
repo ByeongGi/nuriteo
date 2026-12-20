@@ -265,3 +265,5 @@ mod project_http;
 pub(crate) use project_http::*;
 mod role_http;
 pub(crate) use role_http::*;
+mod environment_http;
+pub(crate) use environment_http::*;
