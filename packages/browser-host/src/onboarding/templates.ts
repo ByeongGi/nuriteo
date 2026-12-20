@@ -26,10 +26,90 @@ export function listProjectTemplates(): ProjectTemplate[] {
   ];
 }
 
-export function getProjectTemplate(id: TemplateId): ProjectTemplate {
+/**
+ * Where a new project's packages come from. `kernel` (the default Studio runtime) installs real
+ * packages with the virtual kernel's npm on wasm32 Node; `shipped` is the runtime the Studio falls
+ * back to when the kernel is off, which resolves the product templates' `product-fixture` lockfile
+ * markers to packages it ships (Next.js 15.5.26 only).
+ */
+export type TemplateRuntime = "shipped" | "kernel";
+
+export function getProjectTemplate(id: TemplateId, runtime: TemplateRuntime = "shipped"): ProjectTemplate {
   const template = listProjectTemplates().find((entry) => entry.id === id);
   if (!template) throw new Error(`Unknown project template: ${id}`);
-  return template;
+  return runtime === "kernel" ? kernelVariant(template) : template;
+}
+
+/**
+ * The product templates' packages for the virtual kernel, verified there by the Studio's kernel
+ * browser tests (apps/web/test/runtime/kernel-templates-browser.test.ts) against the pinned
+ * tarballs of tests/fixtures/vite-react-kernel and tests/fixtures/next-app. The shipped manifests
+ * do not install on the kernel: the kernel has npm, not pnpm, so the pnpm lockfile's markers mean
+ * nothing there; Vite 6 depends on native esbuild, whose install script fails on wasm32; and
+ * Next 15's SWC loads its native binary before the wasm one. Vite 8 (Rolldown's wasm binding,
+ * lightningcss-wasm) and Next 16 (wasm SWC fetched at run time) need nothing native. The sources
+ * are the same files; only package.json differs and the lockfile is left to npm.
+ */
+const KERNEL_MANIFESTS: Partial<Record<TemplateId, Record<string, unknown>>> = {
+  "vite-react": {
+    name: "vite-react-ts",
+    private: true,
+    version: "0.0.0",
+    type: "module",
+    scripts: {
+      dev: "vite --host 127.0.0.1",
+      build: "vite build",
+      preview: "vite preview --host 127.0.0.1"
+    },
+    // vite.config.ts loads @vitejs/plugin-react for React Fast Refresh; the kernel resolves
+    // lightningcss to lightningcss-wasm (packages/module-loader/src/substitution/table.ts).
+    dependencies: {
+      vite: "8.2.0",
+      typescript: "6.0.3",
+      react: "18.3.1",
+      "react-dom": "18.3.1",
+      "lightningcss-wasm": "1.33.0",
+      "@vitejs/plugin-react": "6.3.1",
+      "@types/react": "18.3.32",
+      "@types/react-dom": "18.3.7"
+    }
+  },
+  "next-app": {
+    name: "next-app",
+    private: true,
+    version: "0.0.0",
+    scripts: {
+      dev: "next dev",
+      build: "next build",
+      start: "next start"
+    },
+    dependencies: {
+      next: "16.5.1",
+      react: "19.3.1",
+      "react-dom": "19.3.1"
+    },
+    devDependencies: {
+      "@types/node": "^20",
+      "@types/react": "^19",
+      "@types/react-dom": "^19",
+      typescript: "^5"
+    }
+  }
+};
+
+/** The kernel's lockfile is npm's own package-lock.json, written by the first `npm install`. */
+const SHIPPED_ONLY_FILES = new Set(["pnpm-lock.yaml"]);
+
+function kernelVariant(template: ProjectTemplate): ProjectTemplate {
+  const manifest = KERNEL_MANIFESTS[template.id];
+  if (manifest === undefined) throw new Error(`Project template ${template.id} has no virtual kernel variant`);
+  return {
+    ...template,
+    packageManager: "npm",
+    files: template.files
+      .filter((file) => !SHIPPED_ONLY_FILES.has(file.path))
+      .map((file) => (file.path === "package.json" ? { path: file.path, data: `${JSON.stringify(manifest, null, 2)}\n` } : file))
+  };
 }
 
 /** Maps product gallery templates onto ViteProductWorkflow template kinds. */

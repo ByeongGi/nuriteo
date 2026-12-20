@@ -25,6 +25,8 @@ pnpm dev
 
 `pnpm dev` keeps PostgreSQL and RustFS in containers, rebuilds and restarts Core when Rust sources change, and refreshes Web through Next.js HMR. The app is at `http://127.0.0.1:3000`. Data containers stay after shutdown so the next start is faster. Stop them with `pnpm dev:stack:down`.
 
+The Studio runs projects on the virtual kernel, Node in the browser (desktop Chrome), with no extra setup: runtime origins use `*.runtime.localhost` and a signing key written under `.local/nuriteo-compose`. Set `NURITEO_VIRTUAL_KERNEL=0` for the shipped runtime. `pnpm dev:stack` does the same. Deployments turn the kernel on as `deploy/compose/README.md` ("Virtual kernel runtime origin") describes.
+
 To restart Backend and Web separately, use two terminals. The first prepares PostgreSQL, RustFS, and Core. The second can stop and start Web on its own.
 
 ```bash

@@ -4,11 +4,16 @@ set -Eeuo pipefail
 repository_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 compose_file="$repository_root/deploy/compose/compose.yaml"
 dev_compose_file="$repository_root/deploy/compose/compose.dev.yaml"
+virtual_kernel_compose_file="$repository_root/deploy/compose/compose.virtual-kernel.yaml"
 state_root="${NURITEO_DEV_STATE_DIR:-$repository_root/.local/nuriteo-compose}"
 project="${NURITEO_DEV_PROJECT:-nuriteo-dev}"
 web_port="${NURITEO_DEV_WEB_PORT:-3000}"
 postgres_port="${NURITEO_DEV_POSTGRES_PORT:-15432}"
 rustfs_port="${NURITEO_DEV_RUSTFS_PORT:-19000}"
+# The Studio runs on the virtual kernel unless NURITEO_VIRTUAL_KERNEL=0. On loopback its runtime
+# origins live under runtime.localhost, which needs no DNS, TLS or wildcard flag.
+virtual_kernel="${NURITEO_VIRTUAL_KERNEL:-1}"
+runtime_base_domain="${NURITEO_RUNTIME_BASE_DOMAIN:-runtime.localhost}"
 marker="$state_root/.nuriteo-dev-state"
 compose_command=()
 engine=""
@@ -32,6 +37,7 @@ validate_settings() {
   done
   [ "$state_root" != "/" ] || fail "state directory cannot be /"
   [ "$state_root" != "$repository_root" ] || fail "state directory cannot be the repository root"
+  [[ "$virtual_kernel" =~ ^[01]$ ]] || fail "NURITEO_VIRTUAL_KERNEL must be 0 or 1"
 }
 
 select_compose() {
@@ -62,7 +68,11 @@ verify_engine() {
 }
 
 compose() {
-  "${compose_command[@]}" --file "$compose_file" --project-name "$project" "$@"
+  if [ "$virtual_kernel" = 1 ]; then
+    "${compose_command[@]}" --file "$compose_file" --file "$virtual_kernel_compose_file" --project-name "$project" "$@"
+  else
+    "${compose_command[@]}" --file "$compose_file" --project-name "$project" "$@"
+  fi
 }
 
 dev_compose() {
@@ -155,6 +165,7 @@ initialize() {
   write_secret_if_missing "$state_root/rustfs-secret-key" "$(random_hex 32)"
   write_secret_if_missing "$state_root/bootstrap-admin-password" "$(random_hex 24)"
   write_secret_if_missing "$state_root/preview-signing-key" "$(random_base64url)"
+  write_secret_if_missing "$state_root/runtime-signing-key" "$(random_base64url)"
   write_secret_if_missing "$state_root/save-idempotency-secret" "$(random_base64)"
   write_secret_if_missing "$state_root/master-key" "$(random_base64)"
 
@@ -194,6 +205,9 @@ export_compose_environment() {
   export NURITEO_EXTERNAL_URL="http://127.0.0.1:$web_port"
   export NURITEO_PREVIEW_BASE_DOMAIN="preview.localhost"
   export NURITEO_PREVIEW_WILDCARD_READY=true
+  export NURITEO_VIRTUAL_KERNEL="$virtual_kernel"
+  export NURITEO_RUNTIME_BASE_DOMAIN="$runtime_base_domain"
+  export NURITEO_RUNTIME_SIGNING_KEY_FILE="$state_root/runtime-signing-key"
   export NURITEO_WEB_BIND_IP=127.0.0.1
   export NURITEO_WEB_PORT="$web_port"
   export NURITEO_DEV_POSTGRES_PORT="$postgres_port"
@@ -201,7 +215,12 @@ export_compose_environment() {
   export NURITEO_LOG_FORMAT="${NURITEO_LOG_FORMAT:-text}"
   export NURITEO_POSTGRES_IMAGE="${NURITEO_POSTGRES_IMAGE:-localhost/nuriteo-postgres:dev}"
   export NURITEO_SERVER_IMAGE="${NURITEO_SERVER_IMAGE:-localhost/nuriteo-server:dev}"
-  export NURITEO_WEB_IMAGE="${NURITEO_WEB_IMAGE:-localhost/nuriteo-web:dev}"
+  # A kernel build has its own tag, so NURITEO_DEV_SKIP_BUILD=1 never reuses an image built without it.
+  if [ "$virtual_kernel" = 1 ]; then
+    export NURITEO_WEB_IMAGE="${NURITEO_WEB_IMAGE:-localhost/nuriteo-web:dev-virtual-kernel}"
+  else
+    export NURITEO_WEB_IMAGE="${NURITEO_WEB_IMAGE:-localhost/nuriteo-web:dev}"
+  fi
 }
 
 service_container() {
@@ -290,6 +309,11 @@ credentials() {
   printf 'Email:    %s\n' "${NURITEO_DEV_ADMIN_EMAIL:-admin@example.test}"
   printf 'Password: %s\n' "$(cat "$state_root/bootstrap-admin-password")"
   printf 'State:    %s\n' "$state_root"
+  if [ "$virtual_kernel" = 1 ]; then
+    printf 'Runtime:  virtual kernel on *.%s (NURITEO_VIRTUAL_KERNEL=0 for the shipped runtime)\n' "$runtime_base_domain"
+  else
+    printf 'Runtime:  shipped runtime (NURITEO_VIRTUAL_KERNEL=0)\n'
+  fi
 }
 
 status() {
@@ -333,7 +357,8 @@ Usage: deploy/compose/dev-stack.sh <command>
 Commands:
   init             Create stable local credentials and TLS material
   infra            Start host-accessible PostgreSQL and RustFS for live development
-  up               Build and start PostgreSQL, RustFS, Core, and Web
+  up               Build and start PostgreSQL, RustFS, Core, and Web (Web on the virtual
+                   kernel; NURITEO_VIRTUAL_KERNEL=0 for the shipped runtime)
   status           Show Compose service state
   logs [services]  Follow the latest service logs
   credentials      Print the local URL and administrator credentials

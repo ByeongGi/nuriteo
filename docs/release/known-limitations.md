@@ -2,7 +2,15 @@
 
 NURITEO Core is the self-hosted edition. Managed cloud, billing, license keys, and phone-home activation are out of scope.
 
-The supported path is desktop Chrome: open a Vite project, install its declared packages, edit, and preview. These are outside that path:
+The supported path is desktop Chrome: open a Vite or Next.js project, install its declared packages with npm, edit, and preview. The Studio runs projects on the virtual kernel (Node in the browser) by default in local development (`pnpm dev`, `pnpm dev:stack`). A Compose or Helm deployment turns it on with `compose.virtual-kernel.yaml` or `virtualKernel.enabled`, once a separate runtime domain has wildcard DNS and TLS (`deploy/compose/README.md`, "Virtual kernel runtime origin"). Without the kernel the Studio runs the shipped runtime.
+
+Virtual kernel and runtime choice:
+
+- A new project's packages depend on the runtime it was created on. On the kernel the product templates install Vite 8 and Next.js 16 with npm; on the shipped runtime they keep Vite 6, Next.js 15.5.26 and a pnpm lockfile the shipped runtime reads. A project saved on one runtime and opened on the other keeps its own `package.json`, so it may not install there: change the versions in `package.json` (for the kernel, as in `getProjectTemplate(id, "kernel")`) and delete the old lockfile.
+- The kernel has npm, not pnpm or Yarn.
+- Packages with native binaries run only where a wasm build exists and npm or the kernel's substitution table selects it (`docs/design/virtual-kernel.md`, 8.6).
+
+These are outside the supported path:
 
 - arbitrary npm packages
 - mobile Safari

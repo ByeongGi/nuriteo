@@ -18,7 +18,8 @@ export {
 export type {
   ProjectTemplate,
   TemplateFile,
-  TemplateId
+  TemplateId,
+  TemplateRuntime
 } from "./templates.ts";
 
 export {
