@@ -47,7 +47,7 @@ pub(crate) fn validates_migration_deadlines() {
 pub(crate) fn embedded_baseline_is_forward_only_and_framework_scoped() {
     let embedded = embedded_migrator();
     let migrations: Vec<_> = embedded.iter().collect();
-    assert_eq!(migrations.len(), 54);
+    assert_eq!(migrations.len(), 55);
     assert_eq!(
         migrations
             .iter()
