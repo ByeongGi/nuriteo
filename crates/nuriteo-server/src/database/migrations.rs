@@ -88,6 +88,8 @@ const BACKUP_OPERATIONS_SQL: &str = include_str!("../../migrations/0050_backup_o
 const PROJECT_TEMPLATES_SQL: &str = include_str!("../../migrations/0051_project_templates.sql");
 const SESSION_SECOND_FACTOR_SQL: &str =
     include_str!("../../migrations/0052_session_second_factor.sql");
+const PROJECT_DUPLICATES_AND_SHARE_LINKS_SQL: &str =
+    include_str!("../../migrations/0053_project_duplicates_and_share_links.sql");
 
 // Two-key advisory locks use a namespace distinct from PostgreSQL's one-key
 // bigint locks. 0x4e555249 is the ASCII representation of "NURI".
@@ -509,6 +511,13 @@ pub(super) fn embedded_migrator() -> Migrator {
             Cow::Borrowed("session second factor verification"),
             MigrationType::Simple,
             SESSION_SECOND_FACTOR_SQL.into_sql_str(),
+            false,
+        ),
+        Migration::new(
+            53,
+            Cow::Borrowed("project duplicates and read-only share links"),
+            MigrationType::Simple,
+            PROJECT_DUPLICATES_AND_SHARE_LINKS_SQL.into_sql_str(),
             false,
         ),
     ])

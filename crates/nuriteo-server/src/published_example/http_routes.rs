@@ -321,3 +321,4 @@ mod publication;
 pub(crate) use publication::*;
 mod publication_requests;
 pub(crate) use publication_requests::*;
+mod sharing;

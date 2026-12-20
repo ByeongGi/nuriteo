@@ -69,6 +69,16 @@ pub(crate) fn openapi_router(
         .routes(routes!(download_public_version_content))
         .routes(routes!(fork_public))
         .routes(routes!(fork_public_version))
+        .routes(routes!(super::sharing::duplicate_project))
+        .routes(routes!(super::sharing::get_project_origin))
+        .routes(routes!(
+            super::sharing::list_share_links,
+            super::sharing::create_share_link
+        ))
+        .routes(routes!(super::sharing::revoke_share_link))
+        .routes(routes!(super::sharing::get_shared_project))
+        .routes(routes!(super::sharing::download_shared_content))
+        .routes(routes!(super::sharing::duplicate_shared_project))
         .layer(DefaultBodyLimit::max(MAX_BODY))
 }
 

@@ -69,6 +69,7 @@ impl std::error::Error for PublishedContentError {}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct PublishedContentDescriptor {
+    etag_label: &'static str,
     version_number: i64,
     checksum: String,
     physical_bytes: u64,
@@ -79,8 +80,8 @@ pub(crate) struct PublishedContentDescriptor {
 impl PublishedContentDescriptor {
     pub(crate) fn etag(&self) -> String {
         format!(
-            "\"published-content-v{}-{}\"",
-            self.version_number, self.checksum
+            "\"{}-v{}-{}\"",
+            self.etag_label, self.version_number, self.checksum
         )
     }
 
@@ -161,6 +162,28 @@ impl PublishedContentService {
         if version_number.is_some_and(|value| value < 1) {
             return Err(PublishedContentError::InvalidInput);
         }
+        self.download_from(ContentSource::Published {
+            public_id,
+            version_number,
+        })
+        .await
+    }
+
+    /// Streams the latest saved Working Head of a Project in the same
+    /// sanitized public format. The caller has already authorized the read
+    /// (a valid share link); no Project identity leaves this boundary.
+    pub(crate) async fn download_working_head(
+        &self,
+        project_id: ProjectId,
+    ) -> Result<PublishedContentDownload, PublishedContentError> {
+        self.download_from(ContentSource::WorkingHead { project_id })
+            .await
+    }
+
+    async fn download_from(
+        &self,
+        selector: ContentSource<'_>,
+    ) -> Result<PublishedContentDownload, PublishedContentError> {
         let permit = time::timeout(
             self.operation_timeout,
             Arc::clone(&self.sanitize_slots).acquire_owned(),
@@ -170,7 +193,7 @@ impl PublishedContentService {
         .map_err(|_| PublishedContentError::ObjectUnavailable)?;
         let loaded = time::timeout(
             self.operation_timeout,
-            load_descriptor(&self.pool, public_id, version_number),
+            load_descriptor(&self.pool, selector),
         )
         .await
         .map_err(|_| PublishedContentError::OperationTimeout)??;
@@ -208,7 +231,7 @@ impl PublishedContentService {
         .map_err(|_| PublishedContentError::ObjectUnavailable)??;
         let current = time::timeout(
             self.operation_timeout,
-            load_descriptor(&self.pool, public_id, version_number),
+            load_descriptor(&self.pool, selector),
         )
         .await
         .map_err(|_| PublishedContentError::OperationTimeout)??;
@@ -218,6 +241,7 @@ impl PublishedContentService {
         let checksum = URL_SAFE_NO_PAD.encode(sanitized.sha256);
         Ok(PublishedContentDownload {
             descriptor: PublishedContentDescriptor {
+                etag_label: selector.etag_label(),
                 version_number: loaded.descriptor.version_number,
                 checksum,
                 physical_bytes: sanitized.physical_bytes,
@@ -251,37 +275,78 @@ struct LoadedContent {
     storage_scope_id: StorageScopeId,
 }
 
+#[derive(Clone, Copy)]
+enum ContentSource<'a> {
+    Published {
+        public_id: &'a PublishedExamplePublicId,
+        version_number: Option<i64>,
+    },
+    WorkingHead {
+        project_id: ProjectId,
+    },
+}
+
+impl ContentSource<'_> {
+    const fn etag_label(self) -> &'static str {
+        match self {
+            Self::Published { .. } => "published-content",
+            Self::WorkingHead { .. } => "shared-content",
+        }
+    }
+}
+
 async fn load_descriptor(
     pool: &DatabasePool,
-    public_id: &PublishedExamplePublicId,
-    version_number: Option<i64>,
+    source: ContentSource<'_>,
 ) -> Result<LoadedContent, PublishedContentError> {
-    // One statement fences publication state, selected immutable version, and
-    // verified Bundle metadata. No Project ACL, user, or storage identifier is
-    // projected across the public boundary.
-    let row = sqlx::query_as::<_, ContentRow>(
-        "SELECT version.version_number,bundle.sha256,bundle.physical_bytes,\
-                bundle.logical_bytes,bundle.file_count,bundle.format,bundle.object_key,\
-                version.project_id::text,reference.storage_scope_id::text \
-         FROM published_examples example \
-         JOIN published_example_versions version ON version.example_id=example.id \
-         JOIN project_bundle_refs reference ON reference.id=version.project_version_id \
-              AND reference.project_id=version.project_id AND reference.kind='version' \
-         JOIN bundles bundle ON bundle.id=reference.bundle_id \
-              AND bundle.verification_state='verified' \
-         WHERE example.public_id=$1 AND example.state='published' \
-           AND (($2::bigint IS NULL AND version.id=example.active_version_id) \
-                OR ($2::bigint IS NOT NULL AND version.version_number=$2))",
-    )
-    .bind(public_id.as_str())
-    .bind(version_number)
-    .fetch_optional(
-        &mut *pool
-            .acquire()
+    let mut connection = pool
+        .acquire()
+        .await
+        .map_err(|_| PublishedContentError::PersistenceUnavailable)?;
+    let row = match source {
+        // One statement fences publication state, selected immutable version,
+        // and verified Bundle metadata. No Project ACL, user, or storage
+        // identifier is projected across the public boundary.
+        ContentSource::Published {
+            public_id,
+            version_number,
+        } => {
+            sqlx::query_as::<_, ContentRow>(
+                "SELECT version.version_number,bundle.sha256,bundle.physical_bytes,\
+                        bundle.logical_bytes,bundle.file_count,bundle.format,bundle.object_key,\
+                        version.project_id::text,reference.storage_scope_id::text \
+                 FROM published_examples example \
+                 JOIN published_example_versions version ON version.example_id=example.id \
+                 JOIN project_bundle_refs reference ON reference.id=version.project_version_id \
+                      AND reference.project_id=version.project_id AND reference.kind='version' \
+                 JOIN bundles bundle ON bundle.id=reference.bundle_id \
+                      AND bundle.verification_state='verified' \
+                 WHERE example.public_id=$1 AND example.state='published' \
+                   AND (($2::bigint IS NULL AND version.id=example.active_version_id) \
+                        OR ($2::bigint IS NOT NULL AND version.version_number=$2))",
+            )
+            .bind(public_id.as_str())
+            .bind(version_number)
+            .fetch_optional(&mut *connection)
             .await
-            .map_err(|_| PublishedContentError::PersistenceUnavailable)?,
-    )
-    .await
+        }
+        // The Project lock version labels the snapshot; a concurrent Save is
+        // detected by the descriptor re-check after sanitization.
+        ContentSource::WorkingHead { project_id } => {
+            sqlx::query_as::<_, ContentRow>(
+                "SELECT project.lock_version,bundle.sha256,bundle.physical_bytes,\
+                        bundle.logical_bytes,bundle.file_count,bundle.format,bundle.object_key,\
+                        project.id::text,project.storage_scope_id::text \
+                 FROM projects project \
+                 JOIN bundles bundle ON bundle.id=project.working_head_bundle_id \
+                      AND bundle.verification_state='verified' \
+                 WHERE project.id=$1::uuid AND project.state='active'",
+            )
+            .bind(project_id.to_string())
+            .fetch_optional(&mut *connection)
+            .await
+        }
+    }
     .map_err(|_| PublishedContentError::PersistenceUnavailable)?
     .ok_or(PublishedContentError::NotFound)?;
     decode_descriptor(row)
