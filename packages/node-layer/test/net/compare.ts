@@ -56,7 +56,7 @@ export async function onHost(c: Case): Promise<ProcOutput[]> {
 }
 
 /** The Linux Node the layer reproduces; `--network none` leaves the container only `lo`, as the kernel has. */
-const LINUX_IMAGE = "docker.io/library/node:24.17.0";
+const LINUX_IMAGE = "docker.io/library/node:26.15.1";
 
 /** Spawns each process of a case at once and prints their outputs as JSON, inside the container. */
 const LINUX_DRIVER = `

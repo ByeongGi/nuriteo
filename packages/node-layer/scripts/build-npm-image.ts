@@ -1,5 +1,5 @@
-// Packs the npm CLI of Node v24.17.0's distribution into dist/npm-image.bin for src/npm-image.ts.
-// The tree is read from a Node v24.17.0 install (default: the one running this script) and must
+// Packs the npm CLI of Node v26.15.1's distribution into dist/npm-image.bin for src/npm-image.ts.
+// The tree is read from a Node v26.15.1 install (default: the one running this script) and must
 // match NPM_RELEASE's digest, so every image holds the same bytes. Nothing in npm is changed; the
 // image adds npm's builtin config file and the npm and npx links.
 // Usage: node packages/node-layer/scripts/build-npm-image.ts [--from <npm dir>] [--print-digest]

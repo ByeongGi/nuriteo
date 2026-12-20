@@ -1,4 +1,4 @@
-// The npm CLI a guest runs: the npm that Node v24.17.0's distribution ships, unmodified, installed
+// The npm CLI a guest runs: the npm that Node v26.15.1's distribution ships, unmodified, installed
 // in the user's prefix (processes run as `user`, who cannot write /usr). Its builtin config file,
 // the documented place for a distribution's defaults, sets that prefix and turns off the two
 // requests a browser cannot make or does not need: the audit POST and the update check.
@@ -9,8 +9,8 @@ import type { AsyncSys } from "../../protocol/src/sys/index.ts";
 
 const { at: AT, open: O } = SYSCALL_FLAGS;
 
-/** npm 11.13.0 as Node v24.17.0 bundles it (deps/npm), Artistic-2.0; the digest covers every path, mode, and byte. */
-export const NPM_RELEASE = { version: "11.13.0", license: "Artistic-2.0", treeSha256: "56e5a22393c28665b6271cfb8537e1f5afff51b8037bc55397252371c0294b21" } as const;
+/** npm 11.21.3 as Node v26.15.1 bundles it (deps/npm), Artistic-2.0; the digest covers every path, mode, and byte. */
+export const NPM_RELEASE = { version: "11.21.3", license: "Artistic-2.0", treeSha256: "f99efdeafedcc83b1120aa2ecfad9fad8edad36bf93620f559670a98e6a4e6d6" } as const;
 
 export const NPM_PREFIX = "/home/user/.local";
 export const NPM_ROOT = `${NPM_PREFIX}/lib/node_modules/npm`;

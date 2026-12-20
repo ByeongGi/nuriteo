@@ -43,7 +43,7 @@ export function assertMatchesHost(scenario: Scenario, layer: GuestRun, host: Hos
   if (scenario.compare === "code-only") {
     const firstErrorLine = host.stderr.split("\n").find((line) => /^\w*Error/.test(line));
     assert.ok(firstErrorLine !== undefined && layer.stderr.includes(firstErrorLine), `stderr names the error: ${layer.stderr}`);
-    assert.match(layer.stderr, /Node\.js v24\.17\.0/);
+    assert.match(layer.stderr, /Node\.js v26\.15\.1/);
   }
   const settle = (stdout: string): string => settleUnordered(stdout, scenario.unorderedLines ?? []);
   assert.equal(settle(layer.stdout), settle(host.stdout), "stdout matches host Node");

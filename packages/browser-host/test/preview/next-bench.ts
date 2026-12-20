@@ -1,5 +1,5 @@
 /**
- * The Next.js journey's timings on host Node v24.17.0 and in Chrome on the virtual kernel, run by
+ * The Next.js journey's timings on host Node v26.15.1 and in Chrome on the virtual kernel, run by
  * run, alternating sides, from the same local registry and fixture. Host Node is forced onto the
  * wasm SWC (NEXT_TEST_WASM=1) the guest gets on its own. Chrome runs on a persistent profile.
  * Prints the median and range of each step per side and the guest tab's peak resident memory.

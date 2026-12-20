@@ -226,14 +226,14 @@ try {
   assert.equal(result.isolated, true, "page is cross-origin isolated");
   for (const run of result.hello) {
     assert.deepEqual(run.status, { kind: "exited", code: 0 }, `hello exits 0: ${run.stderr}`);
-    assert.equal(run.stdout, "linux wasm32 v24.17.0 function\n", "identity per design 5.1");
+    assert.equal(run.stdout, "linux wasm32 v26.15.1 function\n", "identity per design 5.1");
   }
   assert.deepEqual(result.work.status, { kind: "exited", code: 0 }, `work exits 0: ${result.work.stderr}`);
   // A main-module setTimeout(1) against setImmediate is a race in Node too, so the two are sorted.
   assert.equal(result.work.stdout, "undefined 400000 ABC deep,in.txt tick,promise immediate,timeout\nexit 0\n", "fs, streams, timers in Chrome");
   assert.deepEqual(result.fail.status, { kind: "exited", code: 1 }, "uncaught exception exits 1");
   assert.equal(result.fail.stdout, "exit 1\n");
-  assert.match(result.fail.stderr, /Error: boom in chrome[\s\S]*Node\.js v24\.17\.0/);
+  assert.match(result.fail.stderr, /Error: boom in chrome[\s\S]*Node\.js v26\.15\.1/);
   assert.deepEqual(result.zlib.status, { kind: "exited", code: 0 }, `zlib exits 0: ${result.zlib.stderr}`);
   assert.equal(result.zlib.stdout, "null true 167 4033d52d 26 30\n", "gzip, gunzip, brotli, and zstd through node-native.wasm in Chrome");
   assert.deepEqual(result.parent.status, { kind: "exited", code: 0 }, `parent exits 0: ${result.parent.stderr}`);
