@@ -13,11 +13,12 @@ import "../../../node_modules/monaco-editor/esm/vs/languages/definitions/markdow
 import "../../../node_modules/monaco-editor/esm/vs/languages/definitions/mdx/register.js";
 import "../../../node_modules/monaco-editor/esm/vs/languages/definitions/xml/register.js";
 import "../../../node_modules/monaco-editor/esm/vs/languages/definitions/yaml/register.js";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { editorLanguageForPath } from "@/projects/_utils/project-editor-language.ts";
 import { DEFAULT_EDITOR_SETTINGS } from "@/projects/_utils/project-editor-settings.ts";
 import type { EditorSettings } from "@/projects/_utils/project-editor-settings.ts";
+import { attachEslint, formatEditorForSave, installProjectEditorTooling, setProjectToolingReader, trackToolingModel } from "@/projects/_utils/project-editor-tooling.ts";
 import { EDITOR_THEME_CHANGE_EVENT, parseEditorThemePreference } from "@/projects/_utils/project-editor-theme.ts";
 import type { EditorThemePreference } from "@/projects/_utils/project-editor-theme.ts";
 import { defineProjectMonacoThemes, resolveProjectMonacoTheme } from "@/projects/_utils/project-monaco-theme.ts";
@@ -27,6 +28,7 @@ import type { RuntimeWorkspaceFile } from "#src/runtime/runtime-adapter.ts";
 loader.config({ monaco });
 configureMonacoTypeScript();
 defineProjectMonacoThemes(monaco);
+installProjectEditorTooling();
 
 const COMPACT_EDITOR_WIDTH = 520;
 const EDITOR_LINE_HEIGHT = 22;
@@ -68,6 +70,8 @@ interface Props {
   readonly readOnly: boolean;
   readonly readWorkspaceText?: ((path: string) => string) | undefined;
   readonly revealPosition?: EditorPositionRequest | undefined;
+  /** Receives what formats this editor's file before a save while format-on-save is on. */
+  readonly saveFormatterRef?: { current: (() => Promise<void>) | undefined } | undefined;
   readonly themePreference: EditorThemePreference;
   readonly value: string;
   readonly workspaceFiles?: readonly RuntimeWorkspaceFile[] | undefined;
@@ -76,10 +80,14 @@ interface Props {
 }
 
 export interface EditorDiagnostic {
+  /** The rule or error code, e.g. ESLint's `no-unused-vars`. */
+  readonly code?: string | undefined;
   readonly column: number;
   readonly line: number;
   readonly message: string;
   readonly severity: number;
+  /** What reported it, e.g. `eslint`, `prettier` or `ts`. */
+  readonly source?: string | undefined;
 }
 
 export interface EditorPositionRequest {
@@ -88,7 +96,7 @@ export interface EditorPositionRequest {
   readonly requestId: number;
 }
 
-export function ProjectMonacoEditor({ editorSettings = DEFAULT_EDITOR_SETTINGS, formatRequestId, onChange, onDiagnosticsChange, path, priorityPaths = [], projectKey, readOnly, readWorkspaceText, revealPosition, themePreference, value, workspaceFiles }: Props) {
+export function ProjectMonacoEditor({ editorSettings = DEFAULT_EDITOR_SETTINGS, formatRequestId, onChange, onDiagnosticsChange, path, priorityPaths = [], projectKey, readOnly, readWorkspaceText, revealPosition, saveFormatterRef, themePreference, value, workspaceFiles }: Props) {
   const editorRef = useRef<Parameters<OnMount>[0] | null>(null);
   const mountedMonacoRef = useRef<Parameters<OnMount>[1] | null>(null);
   const hostRef = useRef<HTMLDivElement>(null);
@@ -98,6 +106,10 @@ export function ProjectMonacoEditor({ editorSettings = DEFAULT_EDITOR_SETTINGS, 
   const synchronizesWorkspace = workspaceFiles !== undefined;
   const [isCompact, setIsCompact] = useState(false);
   const [theme, setTheme] = useState(() => resolveProjectMonacoTheme(themePreference));
+  const [mountedEditor, setMountedEditor] = useState<Parameters<OnMount>[0] | null>(null);
+  const lintEnabledRef = useRef(editorSettings.lint);
+  lintEnabledRef.current = editorSettings.lint;
+  const workspacePaths = useMemo(() => workspaceFiles === undefined ? undefined : new Set(workspaceFiles.map((file) => file.path)), [workspaceFiles]);
 
   useEffect(() => {
     const media = globalThis.matchMedia("(prefers-color-scheme: dark)");
@@ -165,6 +177,46 @@ export function ProjectMonacoEditor({ editorSettings = DEFAULT_EDITOR_SETTINGS, 
     if (synchronizesWorkspace) disposeProjectMonacoWorkspace(projectKey);
   }, [projectKey, synchronizesWorkspace]);
 
+  // The editor that holds the workspace's file list tells Prettier and ESLint which files exist.
+  useEffect(() => {
+    if (workspacePaths === undefined || readWorkspaceText === undefined) return;
+    setProjectToolingReader(projectKey, (filePath) => workspacePaths.has(filePath) ? readWorkspaceText(filePath) : undefined);
+  }, [projectKey, readWorkspaceText, workspacePaths]);
+
+  useEffect(() => () => {
+    if (synchronizesWorkspace) setProjectToolingReader(projectKey, undefined);
+  }, [projectKey, synchronizesWorkspace]);
+
+  useEffect(() => {
+    const model = mountedEditor?.getModel();
+    if (model) trackToolingModel(model, projectKey, path);
+  }, [mountedEditor, path, projectKey]);
+
+  const eslintRef = useRef<ReturnType<typeof attachEslint> | null>(null);
+  useEffect(() => {
+    if (mountedEditor === null) return;
+    const eslint = attachEslint(mountedEditor, () => lintEnabledRef.current);
+    eslintRef.current = eslint;
+    return () => {
+      eslintRef.current = null;
+      eslint.dispose();
+    };
+  }, [mountedEditor]);
+
+  useEffect(() => {
+    eslintRef.current?.refresh();
+  }, [editorSettings.lint, workspacePaths]);
+
+  useEffect(() => {
+    if (saveFormatterRef === undefined) return;
+    const formatsOnSave = editorSettings.formatOnSave && !readOnly && mountedEditor !== null;
+    const formatter = formatsOnSave ? () => formatEditorForSave(mountedEditor) : undefined;
+    saveFormatterRef.current = formatter;
+    return () => {
+      if (saveFormatterRef.current === formatter) saveFormatterRef.current = undefined;
+    };
+  }, [editorSettings.formatOnSave, mountedEditor, readOnly, saveFormatterRef]);
+
   useEffect(() => {
     editorRef.current?.updateOptions(editorOptions(editorSettings, isCompact));
   }, [editorSettings, isCompact]);
@@ -210,6 +262,9 @@ export function ProjectMonacoEditor({ editorSettings = DEFAULT_EDITOR_SETTINGS, 
     applyExternalValue(editor, latestValueRef.current);
     mountedMonacoRef.current = mountedMonaco;
     mountedMonaco.editor.setTheme(theme);
+    const model = editor.getModel();
+    if (model) trackToolingModel(model, projectKey, path);
+    setMountedEditor(editor);
     editor.focus();
   };
 
@@ -222,10 +277,12 @@ export function ProjectMonacoEditor({ editorSettings = DEFAULT_EDITOR_SETTINGS, 
         defaultValue={value}
         onChange={(nextValue) => emitChange(nextValue ?? "")}
         onValidate={(markers) => onDiagnosticsChange?.(markers.map((marker) => ({
+          code: typeof marker.code === "string" ? marker.code : marker.code?.value,
           column: marker.startColumn,
           line: marker.startLineNumber,
           message: marker.message,
-          severity: marker.severity
+          severity: marker.severity,
+          source: marker.source ?? marker.owner
         })))}
         onMount={onMount}
         options={{

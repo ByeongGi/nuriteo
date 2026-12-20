@@ -65,6 +65,7 @@ await import("./studio/terminal-line-editor.test.ts");
 await import("./studio/studio-shortcuts.test.ts");
 await import("./studio/studio-fuzzy-match.test.ts");
 await import("./studio/studio-preview-viewport.test.ts");
+await import("./studio/studio-editor-tooling.test.ts");
 await import("./runtime/runtime-adapter.test.ts");
 await import("./runtime/workspace-start.test.ts");
 await import("./runtime/runtime-assets.test.ts");

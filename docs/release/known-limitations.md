@@ -32,3 +32,8 @@ Opening a repository URL (`/github/<owner>/<repo>[/tree/<ref>/<path>]`, `/gitlab
 - Symlinks and submodules are left out of the Project.
 - The Project is bound to the remote for pull and push only when it holds a whole branch of an administrator-registered provider. Tags, subdirectories, trees with left-out entries, and the built-in public github.com/gitlab.com origin open as unlinked copies.
 - `/gitlab/` uses the first active GitLab provider an administrator registered, or gitlab.com when there is none. A registered but disabled github.com or gitlab.com provider blocks the built-in fallback.
+
+The editor formats with Prettier and lints with ESLint in browser workers on the app's origin, where project code does not run:
+
+- Prettier uses the project's own Prettier 3 when the virtual kernel's `node_modules` holds one, and the bundled Prettier otherwise. Prettier 2 and Prettier plugins (for example `prettier-plugin-tailwindcss`) are not loaded. A config written as JavaScript is read only when it exports an object literal; TOML configs and shared config packages are reported instead of applied. Svelte and Astro files have no formatter: Prettier needs plugins for them, and it replaces Monaco's HTML formatter.
+- ESLint runs the bundled Linter, not the project's `eslint` from `node_modules`: the kernel offers interactive shells only, with no way to run a command and read its output. Projects that use ESLint (a config file or the `eslint` dependency) get the recommended core rules as warnings, plus the core-rule settings, `files` and `ignores` their config states literally. Imported shared configs, plugins and type-aware rules are not applied.

@@ -53,10 +53,14 @@ export type BottomPanel = "console" | "ports" | "problems" | "processes" | "outp
 export type FileOperation = "create" | "directory" | "rename";
 
 export interface EditorDiagnostic {
+  /** The rule or error code, e.g. ESLint's `no-unused-vars`. */
+  readonly code?: string | undefined;
   readonly column: number;
   readonly line: number;
   readonly message: string;
   readonly severity: number;
+  /** What reported it, e.g. `eslint`, `prettier` or `typescript`. */
+  readonly source?: string | undefined;
 }
 
 export interface EditorPositionRequest {
@@ -178,6 +182,8 @@ export interface StudioShellData {
   readonly runtime: RuntimeViewState;
   readonly runtimeFeatureLoader: RuntimeLoader | undefined;
   readonly saveAbortRef: StudioMutableRef<AbortController | null>;
+  /** Formats the active file before a save while format-on-save is on; set by its editor. */
+  readonly saveFormatterRef: StudioMutableRef<(() => Promise<void>) | undefined>;
   readonly selectedFileName: string | undefined;
   readonly selectedPath: string | undefined;
   readonly selectedPathRef: StudioMutableRef<string | undefined>;
@@ -313,7 +319,7 @@ export interface StudioShellSession extends StudioShellData {
   requestDelete: (path: string) => void;
   runCommand: (command: string, history?: readonly string[]) => Promise<void>;
   runPreview: () => Promise<void>;
-  saveSelectedFile: () => void;
+  saveSelectedFile: () => Promise<void>;
   saveToServer: (options?: { readonly replaceServerContent?: boolean }) => Promise<void>;
   selectFile: (path: string, currentWorkspace?: RuntimeWorkspaceState, mode?: EditorOpenMode) => void;
   showEditorText: (content: string) => void;

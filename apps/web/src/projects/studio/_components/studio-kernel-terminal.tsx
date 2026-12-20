@@ -6,6 +6,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { Button } from "#src/components/ui/button.tsx";
 import { fitTerminal, guardRenderServiceDimensions, terminalTheme } from "@/projects/_components/project-terminal-view.tsx";
+import { setProjectPackageReader } from "@/projects/_utils/project-package-files.ts";
 import { applyRuntimeFileChanges, hotUpdateChangedFiles } from "@/projects/studio/_components/studio-terminal-session.tsx";
 import type { StudioShellSession } from "@/projects/studio/_utils/studio-shell-session.ts";
 import type { StudioKernel, StudioKernelFailure, StudioKernelNotice, StudioKernelStorage, StudioTerminal } from "#src/runtime/kernel/studio-kernel.ts";
@@ -41,7 +42,7 @@ export function useStudioKernel(session: StudioShellSession): StudioKernel | und
     let created: StudioKernel | undefined;
     let cancelled = false;
     // Loaded only with the flag on, so the shipped Studio downloads none of the kernel's code.
-    void import("#src/runtime/kernel/studio-kernel.ts").then(({ StudioKernel }) => {
+    void import("#src/runtime/kernel/studio-kernel.ts").then(({ KERNEL_WORKSPACE, StudioKernel }) => {
       if (cancelled) return;
       created = new StudioKernel({
         projectKey,
@@ -62,6 +63,13 @@ export function useStudioKernel(session: StudioShellSession): StudioKernel | und
         }
       });
       latest.current.kernelRef.current = created;
+      const kernelForReads = created;
+      // Editor tooling reads the project's installed tools (its Prettier) from the kernel's node_modules.
+      setProjectPackageReader(editorKey, async (paths) => {
+        const workbench = kernelForReads.workbench;
+        if (workbench === undefined) return paths.map(() => null);
+        return workbench.readTexts(paths.map((path) => `${KERNEL_WORKSPACE}/${path}`));
+      });
       setKernel(created);
       latest.current.virtualKernel?.onKernel?.(created);
       void created.start();
@@ -69,6 +77,7 @@ export function useStudioKernel(session: StudioShellSession): StudioKernel | und
     return () => {
       cancelled = true;
       if (created === undefined) return;
+      setProjectPackageReader(editorKey, undefined);
       void import("@/projects/_utils/project-monaco-workspace.ts").then(({ setProjectPackageTypes }) => setProjectPackageTypes(editorKey, undefined));
       if (latest.current.kernelRef.current === created) latest.current.kernelRef.current = undefined;
       setKernel(undefined);

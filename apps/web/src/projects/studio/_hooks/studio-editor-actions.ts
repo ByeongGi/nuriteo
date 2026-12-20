@@ -592,17 +592,20 @@ export function useStudioEditorActions(session: StudioShellSession): void {
     globalThis.addEventListener("pointerup", stop, { once: true });
   }
 
-  function saveSelectedFile() {
+  async function saveSelectedFile() {
     const adapter = adapterRef.current;
     if (!adapter || !selectedPath) return;
     setError(undefined);
     setIsSaving(true);
     try {
-      const next = adapter.workspace.writeText(selectedPath, editorContent);
+      await session.saveFormatterRef.current?.().catch(() => undefined);
+      // Formatting reaches the draft through the editor's change, after this closure's content.
+      const content = editorDraftsRef.current.pending.get(selectedPath) ?? editorContent;
+      const next = adapter.workspace.writeText(selectedPath, content);
       setRuntime(next);
       setWorkspace(adapter.workspace.getState());
       session.hotUpdatePreviews(selectedPath);
-      editorDraftsRef.current = settleEditorDraft(editorDraftsRef.current, selectedPath, editorContent);
+      editorDraftsRef.current = settleEditorDraft(editorDraftsRef.current, selectedPath, content);
       setEditorDrafts(editorDraftsRef.current);
       setEditorStatus(savedDraftStatus({ hmrState: next.hmrState, onKernel: session.virtualKernel !== undefined }));
     } catch {

@@ -200,7 +200,7 @@ export function StudioTerminalDock({
                 return (
                   <li className={css.problem()} key={`${diagnostic.line}:${diagnostic.column}:${index}`}>
                     <span className={isError ? "flex items-center gap-1 text-danger" : "flex items-center gap-1 text-warning"}><StudioIcon name={isError ? "error" : "warning"} />{isError ? "오류" : "경고"}</span>
-                    <span>{diagnostic.message}</span>
+                    <span>{diagnostic.message}{diagnosticOrigin(diagnostic) ? <span className="ml-1 text-muted-foreground">{diagnosticOrigin(diagnostic)}</span> : null}</span>
                     <Button className={css.runtimeAction({ className: "font-mono" })} type="button" size="sm" variant="ghost" onClick={() => setEditorPositionRequest({ column: diagnostic.column, line: diagnostic.line, requestId: Date.now() })}>{selectedFileName}:{diagnostic.line}:{diagnostic.column}</Button>
                   </li>
                 );
@@ -261,4 +261,10 @@ export function StudioTerminalDock({
       ) : null}
     </section>
   );
+}
+
+/** Where a problem came from, e.g. `eslint(no-unused-vars)`; nothing for the language service's own. */
+function diagnosticOrigin(diagnostic: { readonly code?: string | undefined; readonly source?: string | undefined }): string | undefined {
+  if (diagnostic.source !== "eslint" && diagnostic.source !== "prettier") return undefined;
+  return diagnostic.code ? `${diagnostic.source}(${diagnostic.code})` : diagnostic.source;
 }

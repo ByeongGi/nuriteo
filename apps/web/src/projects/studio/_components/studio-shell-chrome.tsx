@@ -330,6 +330,7 @@ export function StudioEditorColumn({ children, session }: { readonly children: R
     openPaths,
     project,
     readWorkspaceText,
+    saveFormatterRef,
     selectedPath,
     setEditorDiagnostics,
     setEditorFormatRequestId,
@@ -373,6 +374,10 @@ export function StudioEditorColumn({ children, session }: { readonly children: R
                     <EditorMenuGroup label="줄바꿈" options={ON_OFF_OPTIONS} value={editorSettings.wordWrap} onValueChange={(value) => updateEditorSettings({ ...editorSettings, wordWrap: value === "on" ? "on" : "off" })} />
                     <MenuSeparator />
                     <EditorMenuGroup label="미니맵" options={ON_OFF_OPTIONS} value={editorSettings.minimap ? "on" : "off"} onValueChange={(value) => updateEditorSettings({ ...editorSettings, minimap: value === "on" })} />
+                    <MenuSeparator />
+                    <EditorMenuGroup label="저장 시 Prettier 서식" options={ON_OFF_OPTIONS} value={editorSettings.formatOnSave ? "on" : "off"} onValueChange={(value) => updateEditorSettings({ ...editorSettings, formatOnSave: value === "on" })} />
+                    <MenuSeparator />
+                    <EditorMenuGroup label="ESLint 진단" options={ON_OFF_OPTIONS} value={editorSettings.lint ? "on" : "off"} onValueChange={(value) => updateEditorSettings({ ...editorSettings, lint: value === "on" })} />
                   </MenuPopup>
                 </MenuPositioner>
               </MenuPortal>
@@ -383,7 +388,7 @@ export function StudioEditorColumn({ children, session }: { readonly children: R
         {selectedPath ? (
           <div className={css.editorHost()}>
             <div className={css.editorPanes()} data-split={isEditorSplit}>
-              <ProjectMonacoEditor editorSettings={editorSettings} formatRequestId={editorFormatRequestId} path={selectedPath} priorityPaths={priorityPaths} projectKey={projectKey} readOnly={!canWriteLocalDraft} readWorkspaceText={readWorkspaceText} revealPosition={editorPositionRequest} themePreference={editorThemePreference} value={editorContent} workspaceFiles={workspace?.files} onDiagnosticsChange={setEditorDiagnostics} onChange={handlePrimaryEditorChange} />
+              <ProjectMonacoEditor editorSettings={editorSettings} formatRequestId={editorFormatRequestId} path={selectedPath} priorityPaths={priorityPaths} projectKey={projectKey} readOnly={!canWriteLocalDraft} readWorkspaceText={readWorkspaceText} revealPosition={editorPositionRequest} saveFormatterRef={saveFormatterRef} themePreference={editorThemePreference} value={editorContent} workspaceFiles={workspace?.files} onDiagnosticsChange={setEditorDiagnostics} onChange={handlePrimaryEditorChange} />
               {splitPane}
             </div>
           </div>
