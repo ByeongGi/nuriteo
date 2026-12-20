@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 
 const STROKE_PATHS = {
+  ai: <><path d="M7 2.5 8.3 6l3.2 1.3-3.2 1.3L7 12 5.7 8.6 2.5 7.3 5.7 6z" /><path d="M12 2v2.5M10.75 3.25h2.5M12 10.75v2.5M10.75 12h2.5" /></>,
   back: <path d="M13 8H3M7 4 3 8l4 4" />,
   check: <path d="m3.5 8.5 3 3 6-7" />,
   chevronDown: <path d="m4.5 6.25 3.5 3.5 3.5-3.5" />,

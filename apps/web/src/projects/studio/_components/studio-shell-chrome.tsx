@@ -11,6 +11,7 @@ import { EDITOR_FONT_SIZES, EDITOR_KEYBINDING_OPTIONS, parseEditorFontSize, pars
 import { editorThemeOptions, readStoredEditorTheme, writeStoredEditorTheme } from "@/projects/_utils/project-editor-theme.ts";
 import { ProjectFileTree } from "@/projects/_components/project-file-tree.tsx";
 import { carriesOsFiles, collectDroppedFiles } from "@/projects/_utils/dropped-files.ts";
+import { StudioAiPanel } from "@/projects/studio/_components/studio-ai-panel.tsx";
 import { StudioFileUploadControls, useStudioFileUpload, type StudioFileUpload } from "@/projects/studio/_components/studio-file-upload.tsx";
 import { StudioIconButton } from "@/projects/studio/_components/studio-icon-button.tsx";
 import { StudioMobileEditToggle } from "@/projects/studio/_components/studio-mobile-tabs.tsx";
@@ -75,6 +76,7 @@ function EditorMenuGroup({ label, onValueChange, options, value }: Readonly<{
 
 export function StudioActivityBar({ session }: { readonly session: StudioShellSession }) {
   const {
+    ai,
     css,
     fileSearchRef,
     isFocusMode,
@@ -109,6 +111,17 @@ export function StudioActivityBar({ session }: { readonly session: StudioShellSe
           globalThis.requestAnimationFrame(() => fileSearchRef.current?.focus());
         }}
       />
+      {ai.status?.enabled === true && (
+        <StudioIconButton
+          icon="ai"
+          label="AI 어시스턴트"
+          aria-pressed={isSidebarOpen && sidebarPanel === "ai"}
+          onClick={() => {
+            setIsSidebarOpen((current) => sidebarPanel !== "ai" || !current);
+            setSidebarPanel("ai");
+          }}
+        />
+      )}
       <StudioIconButton
         icon="focus"
         label={isFocusMode ? "전체 패널 표시" : "편집기에 집중"}
@@ -290,13 +303,21 @@ function CodeSearchPanel({ session }: { readonly session: StudioShellSession }) 
 }
 
 export function StudioFileSidebar({ session }: { readonly session: StudioShellSession }) {
-  const { beginHorizontalResize, css, sidebarPanel, sidebarWidth } = session;
+  const { beginHorizontalResize, css, sidebarWidth } = session;
   return (
     <nav className={css.files()} aria-label="프로젝트 파일" data-studio-tour="files">
       <div className={studioSplitterStyles({ edge: "right" })} role="separator" aria-label="파일 패널 너비 조절" aria-orientation="vertical" aria-valuemin={192} aria-valuemax={360} aria-valuenow={sidebarWidth} onPointerDown={(event) => beginHorizontalResize("files", event)} />
-      {sidebarPanel === "search" ? <CodeSearchPanel session={session} /> : <ProjectFilesPanel session={session} />}
+      <SidebarPanelContent session={session} />
     </nav>
   );
+}
+
+function SidebarPanelContent({ session }: { readonly session: StudioShellSession }) {
+  switch (session.sidebarPanel) {
+    case "ai": return <StudioAiPanel session={session} />;
+    case "search": return <CodeSearchPanel session={session} />;
+    case "files": return <ProjectFilesPanel session={session} />;
+  }
 }
 
 function EditorTabs({ session }: { readonly session: StudioShellSession }) {
@@ -323,6 +344,7 @@ function EditorTabs({ session }: { readonly session: StudioShellSession }) {
 export function StudioEditorColumn({ children, session }: { readonly children: ReactNode; readonly session: StudioShellSession }) {
   const {
     collaboration,
+    ai,
     changeEditorThemePreference,
     closeAllFiles,
     closeSavedFiles,
@@ -345,6 +367,7 @@ export function StudioEditorColumn({ children, session }: { readonly children: R
     selectedPath,
     setEditorDiagnostics,
     setEditorFormatRequestId,
+    setEditorSelection,
     setEditorStatus,
     setError,
     splitContent,
@@ -437,7 +460,7 @@ export function StudioEditorColumn({ children, session }: { readonly children: R
         {selectedPath ? (
           <div className={css.editorHost()}>
             <div className={css.editorPanes()} data-split={isEditorSplit}>
-              <ProjectMonacoEditor collaboration={collaboration.client} editorSettings={editorSettings} formatRequestId={editorFormatRequestId} layout={layout} path={selectedPath} priorityPaths={priorityPaths} projectKey={projectKey} readOnly={editorReadOnly} readWorkspaceText={readWorkspaceText} revealPosition={editorPositionRequest} saveFormatterRef={saveFormatterRef} themePreference={editorThemePreference} value={editorContent} workspaceFiles={workspace?.files} onDiagnosticsChange={setEditorDiagnostics} onChange={handlePrimaryEditorChange} />
+              <ProjectMonacoEditor collaboration={collaboration.client} editorSettings={editorSettings} formatRequestId={editorFormatRequestId} layout={layout} path={selectedPath} priorityPaths={priorityPaths} projectKey={projectKey} readOnly={editorReadOnly} readWorkspaceText={readWorkspaceText} revealPosition={editorPositionRequest} saveFormatterRef={saveFormatterRef} themePreference={editorThemePreference} value={editorContent} workspaceFiles={workspace?.files} inlineCompletion={ai.inlineCompletion} onDiagnosticsChange={setEditorDiagnostics} onSelectionChange={(selection) => setEditorSelection(selection && { ...selection, path: selectedPath })} onChange={handlePrimaryEditorChange} />
               {splitPane}
             </div>
           </div>

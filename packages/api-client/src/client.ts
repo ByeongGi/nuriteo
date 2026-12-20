@@ -383,7 +383,7 @@ function isJsonContentType(contentType: string | null): boolean {
   return mediaType === "application/json" || mediaType?.endsWith("+json") === true;
 }
 
-function parseProblemDetails(text: string, responseStatus: number): ProblemDetails | undefined {
+export function parseProblemDetails(text: string, responseStatus: number): ProblemDetails | undefined {
   let value: unknown;
   try {
     value = JSON.parse(text);

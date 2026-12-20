@@ -27,7 +27,8 @@ export const adminNavigationSections: readonly AppNavigationSection[] = [
     items: [
       { href: "/admin/integrations/git", icon: "git", label: "Git 제공자" },
       { href: "/admin/integrations/registries", icon: "registry", label: "패키지 저장소" },
-      { href: "/admin/integrations/smtp/trust", icon: "smtp", label: "SMTP 인증서" }
+      { href: "/admin/integrations/smtp/trust", icon: "smtp", label: "SMTP 인증서" },
+      { href: "/admin/integrations/ai", icon: "ai", label: "AI 어시스턴트" }
     ]
   },
   {

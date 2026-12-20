@@ -4,6 +4,7 @@ import type { FormEvent, PointerEvent as ReactPointerEvent } from "react";
 import { useEffect } from "react";
 
 import { parseEditorThemePreference, writeEditorThemePreference } from "@/projects/_utils/project-editor-theme.ts";
+import type { AiEditWrite } from "@/projects/studio/_utils/ai-edits.ts";
 import { planProjectContentReplace } from "@/projects/studio/_utils/content-replace.ts";
 import { closeEditorFile, closeSavedEditorTabs, createEditorTabs, forgetEditorDraft, forgetEditorDraftPrefix, noteEditorDraft, openEditorFile, relocateEditorDraft, relocateEditorPath, renameEditorDraft, renameEditorPath, settleEditorDraft } from "@/projects/studio/_utils/editor-tabs.ts";
 import type { EditorOpenMode } from "@/projects/studio/_utils/editor-tabs.ts";
@@ -691,6 +692,68 @@ export function useStudioEditorActions(session: StudioShellSession): void {
       setError("코드 바꾸기를 완료하지 못했습니다.");
     }
   }
+  /**
+   * Applies accepted AI edits through the same local-draft writes the editor
+   * uses, so previews, drafts and the Save flow see them like typed changes.
+   * Returns the paths that failed, in order.
+   */
+  function applyAiEdits(writes: readonly AiEditWrite[]): readonly string[] {
+    const adapter = adapterRef.current;
+    if (!adapter || runtime.localDraftAccess !== "writer" || writes.length === 0) return writes.map((write) => write.path);
+    persistSelectedEditorToDraft(adapter);
+    persistSplitDraft(adapter);
+    const failed: string[] = [];
+    let next = adapter.getState();
+    let nextTabs = editorTabsRef.current;
+    let nextSelectedPath = selectedPathRef.current;
+    let closesSplit = false;
+    for (const write of writes) {
+      try {
+        if (write.kind === "delete") {
+          next = adapter.workspace.deleteText(write.path);
+          editorDraftsRef.current = forgetEditorDraft(editorDraftsRef.current, write.path);
+          nextTabs = closeEditorFile(nextTabs, write.path);
+          if (nextSelectedPath === write.path) nextSelectedPath = nextTabs.openPaths.at(-1);
+          if (splitPath === write.path) closesSplit = true;
+          session.hotUpdatePreviews(write.path, "delete");
+          continue;
+        }
+        next = write.kind === "create"
+          ? adapter.workspace.createText(write.path, write.content)
+          : adapter.workspace.writeText(write.path, write.content);
+        editorDraftsRef.current = forgetEditorDraft(editorDraftsRef.current, write.path);
+        session.hotUpdatePreviews(write.path, write.kind === "create" ? "create" : undefined);
+      } catch {
+        failed.push(write.path);
+      }
+    }
+    setRuntime(next);
+    setWorkspace(adapter.workspace.getState());
+    setEditorDrafts(editorDraftsRef.current);
+    setEditorTabs(nextTabs);
+    if (closesSplit) {
+      setIsEditorSplit(false);
+      setSplitPath(undefined);
+      showSplitText("");
+    }
+    if (nextSelectedPath !== selectedPathRef.current) {
+      setSelectedPath(nextSelectedPath);
+      showEditorText(nextSelectedPath ? readBufferedText(adapter, nextSelectedPath) : "");
+    } else if (nextSelectedPath !== undefined && writes.some((write) => write.path === nextSelectedPath && write.kind !== "delete")) {
+      showEditorText(readBufferedText(adapter, nextSelectedPath));
+    }
+    if (!closesSplit && splitPath !== undefined && splitPath !== nextSelectedPath && writes.some((write) => write.path === splitPath)) {
+      showSplitText(readBufferedText(adapter, splitPath));
+    }
+    const applied = writes.length - failed.length;
+    if (applied > 0) {
+      setHasUnpublishedChanges(true);
+      setEditorStatus(next.hmrState === "connected" ? `AI 제안 ${applied}개를 적용했습니다 · HMR 적용됨` : `AI 제안 ${applied}개를 로컬 초안에 적용했습니다`);
+      setError(undefined);
+    }
+    return failed;
+  }
+  session.applyAiEdits = applyAiEdits;
   session.readBufferedText = readBufferedText;
   session.showEditorText = showEditorText;
   session.showSplitText = showSplitText;

@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 export type AppIconName =
   | "account"
   | "admin"
+  | "ai"
   | "audit"
   | "backup"
   | "check"
@@ -32,6 +33,7 @@ export type AppIconName =
   | "updates";
 
 const ICON_PATHS: Record<AppIconName, ReactNode> = {
+  ai: <><path d="M7 2.5 8.3 6l3.2 1.3-3.2 1.3L7 12 5.7 8.6 2.5 7.3 5.7 6z" /><path d="M12 2v2.5M10.75 3.25h2.5M12 10.75v2.5M10.75 12h2.5" /></>,
   account: <><circle cx="8" cy="5.25" r="2.75" /><path d="M2.75 14a5.25 5.25 0 0 1 10.5 0" /></>,
   admin: <><path d="M8 1.75 3 3.8v3.7c0 3.15 1.95 5.35 5 6.75 3.05-1.4 5-3.6 5-6.75V3.8Z" /><path d="M8 5.5v3M8 10.75v.01" /></>,
   check: <path d="m3.5 8.5 3 3 6-7" />,
