@@ -30,9 +30,16 @@ use super::{
     GitSnapshotRequest, GitUpdateExecution, MAX_CHANGED_OBJECTS, MAX_TRANSFER_BYTES,
 };
 
+// What a fetch may hold before `.nuriteoignore` and the system exclusions
+// drop files. The files kept must then meet the admission contract
+// (compat/project-bundle-admission-v1.json, `defaults`), which is also what
+// the Studio opens; `save::check_git_snapshot` checks that before any bundle
+// is written. The tests below keep these in step with that file.
 const MAX_TREE_FILES: usize = 2_500;
 const MAX_TREE_BYTES: u64 = 256 * 1024 * 1024;
 const MAX_FILE_BYTES: usize = 16 * 1024 * 1024;
+const MAX_PATH_BYTES: usize = 512;
+const MAX_SEGMENT_BYTES: usize = 255;
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct GitTreeFile {
@@ -975,15 +982,18 @@ fn validate_username(value: &str) -> Result<(), GitExecutorError> {
 
 fn validate_path(value: &str) -> Result<(), GitExecutorError> {
     if value.is_empty()
-        || value.len() > 512
         || value.starts_with('/')
         || value.contains('\\')
         || value.chars().any(char::is_control)
-        || value.split('/').any(|part| {
-            part.is_empty() || part == "." || part == ".." || part.len() > 255 || part == ".git"
-        })
+        || value
+            .split('/')
+            .any(|part| part.is_empty() || part == "." || part == ".." || part == ".git")
     {
         Err(GitExecutorError::InvalidRemote)
+    } else if value.len() > MAX_PATH_BYTES
+        || value.split('/').any(|part| part.len() > MAX_SEGMENT_BYTES)
+    {
+        Err(GitExecutorError::UnsupportedPath)
     } else {
         Ok(())
     }
@@ -1033,6 +1043,9 @@ pub(crate) mod tests {
     fn paths_and_credentials_fail_closed() {
         for path in ["", "../secret", ".git/config", "a\\b", "/root"] {
             assert_eq!(validate_path(path), Err(GitExecutorError::InvalidRemote));
+        }
+        for path in ["a".repeat(513), format!("{}/b", "a".repeat(256))] {
+            assert_eq!(validate_path(&path), Err(GitExecutorError::UnsupportedPath));
         }
         for username in ["", "user:name", "user name", "user\nname"] {
             assert_eq!(
@@ -1229,6 +1242,36 @@ pub(crate) mod tests {
         drop(tree);
         drop(repository);
         workspace
+    }
+
+    /// A fetch may hold the contract's widest configurable bound before
+    /// ignore rules drop files; a single file and a path follow its defaults,
+    /// which the Studio opens (packages/workspace-runtime/src/project-limits.ts).
+    #[test]
+    fn tree_limits_follow_the_admission_contract() {
+        let contract: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../compat/project-bundle-admission-v1.json"
+        ))
+        .unwrap();
+        let defaults = &contract["defaults"];
+        let bounds = &contract["configurableBounds"];
+        assert_eq!(
+            defaults["maxFileBytes"].as_u64(),
+            Some(MAX_FILE_BYTES as u64)
+        );
+        assert_eq!(defaults["maxFiles"].as_u64(), Some(MAX_TREE_FILES as u64));
+        assert_eq!(
+            defaults["maxPathBytes"].as_u64(),
+            Some(MAX_PATH_BYTES as u64)
+        );
+        assert_eq!(
+            defaults["maxSegmentBytes"].as_u64(),
+            Some(MAX_SEGMENT_BYTES as u64)
+        );
+        assert_eq!(
+            bounds["maxLogicalBytes"]["max"].as_u64(),
+            Some(MAX_TREE_BYTES)
+        );
     }
 
     #[test]

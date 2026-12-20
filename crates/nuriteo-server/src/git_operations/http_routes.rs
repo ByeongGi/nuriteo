@@ -887,6 +887,15 @@ fn map_error(error: GitHttpError, request_id: RequestId, path: &str) -> HttpErro
         | GitHttpError::CredentialUnavailable
         | GitHttpError::Unavailable => HttpError::service_unavailable(request_id, path),
         GitHttpError::TransferLimitExceeded => HttpError::payload_too_large(request_id, path),
+        GitHttpError::UnsupportedPath => HttpError::validation(
+            request_id,
+            path,
+            vec![FieldViolation::new(
+                "repository",
+                "UNSUPPORTED_PATH",
+                "The repository holds a path longer or deeper than a Project may hold.",
+            )],
+        ),
         GitHttpError::RateLimited => HttpError::rate_limited(request_id, path),
         GitHttpError::OperationTimeout => HttpError::operation_timeout(request_id, path),
         GitHttpError::CommitOutcomeUnknown => HttpError::commit_outcome_unknown(request_id, path),
@@ -1038,6 +1047,20 @@ mod tests {
                 map_error(error, RequestId::generate(), REPOSITORY_IMPORTS).into_response();
             assert_eq!(response.status(), status, "{error:?}");
         }
+    }
+
+    #[tokio::test]
+    async fn unsupported_repository_paths_name_their_reason() {
+        let response = map_error(
+            GitHttpError::UnsupportedPath,
+            RequestId::generate(),
+            REPOSITORY_IMPORTS,
+        )
+        .into_response();
+        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        let body = to_bytes(response.into_body(), 16 * 1024).await.unwrap();
+        let problem: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(problem["errors"][0]["code"], "UNSUPPORTED_PATH");
     }
 
     #[tokio::test]

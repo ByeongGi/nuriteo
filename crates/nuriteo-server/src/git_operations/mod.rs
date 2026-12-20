@@ -242,6 +242,8 @@ pub enum GitExecutorError {
     /// The remote answered HTTP 429 or reported a rate limit.
     RateLimited,
     TransferLimitExceeded,
+    /// A file path is longer or deeper than a Project may hold.
+    UnsupportedPath,
     InvalidRemote,
     Unavailable,
 }
@@ -281,6 +283,9 @@ pub enum GitOperationError {
     ProviderUnavailable,
     CredentialUnavailable,
     TransferLimitExceeded,
+    /// The repository holds a path the Studio cannot open: too long, too deep
+    /// or not NFC.
+    UnsupportedPath,
     RateLimited,
     OperationTimeout,
     /// The remote accepted a push, but Nuriteo could not durably finalize its
@@ -315,6 +320,7 @@ const fn map_executor_error(error: GitExecutorError) -> GitOperationError {
         GitExecutorError::AuthenticationFailed => GitOperationError::AuthenticationFailed,
         GitExecutorError::NonFastForward => GitOperationError::NonFastForward,
         GitExecutorError::TransferLimitExceeded => GitOperationError::TransferLimitExceeded,
+        GitExecutorError::UnsupportedPath => GitOperationError::UnsupportedPath,
         GitExecutorError::InvalidRemote => GitOperationError::InvalidInput,
         GitExecutorError::NotFound => GitOperationError::NotFound,
         GitExecutorError::RateLimited => GitOperationError::RateLimited,
@@ -322,6 +328,17 @@ const fn map_executor_error(error: GitExecutorError) -> GitOperationError {
             GitOperationError::Unavailable
         }
     }
+}
+
+/// Refuses a fetched tree that would not make a Project the Studio opens,
+/// before its bundle is encoded or stored. Every Git path that writes a
+/// Working Head (open, import, pull) calls this first.
+fn ensure_openable(tree: &embedded::GitTreeSnapshot) -> Result<(), GitOperationError> {
+    crate::save::check_git_snapshot(tree).map_err(|rejection| match rejection {
+        crate::save::GitSnapshotRejection::TooLarge => GitOperationError::TransferLimitExceeded,
+        crate::save::GitSnapshotRejection::UnsupportedPath => GitOperationError::UnsupportedPath,
+        crate::save::GitSnapshotRejection::Invalid => GitOperationError::InvalidInput,
+    })
 }
 
 #[cfg(test)]
