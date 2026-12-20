@@ -40,6 +40,14 @@ export const NEXT_FIXTURE = path.join(FIXTURES_ROOT, "next-app");
 export const NEXT_DEFAULT_FIXTURE = path.join(FIXTURES_ROOT, "next-default-app");
 /** next-app's package.json once a user opted into Turbopack, for the registry of `test:next-turbopack-chrome`. */
 export const NEXT_TURBOPACK_FIXTURE = path.join(FIXTURES_ROOT, "next-app-turbopack");
+/** Each meta-framework's default starter, as its create tool writes it, for `frameworks.test.ts`. */
+export const FRAMEWORK_FIXTURES = {
+  astro: path.join(FIXTURES_ROOT, "astro-app"),
+  sveltekit: path.join(FIXTURES_ROOT, "sveltekit-app"),
+  nuxt: path.join(FIXTURES_ROOT, "nuxt-app"),
+  "react-router": path.join(FIXTURES_ROOT, "react-router-app"),
+  angular: path.join(FIXTURES_ROOT, "angular-app")
+} as const;
 
 /**
  * Every fixture with a tarballs.json, by directory name under tests/fixtures. `tree` fixtures are
@@ -50,6 +58,11 @@ const FIXTURES: readonly { readonly name: string; readonly tree: boolean; readon
   { name: "next-app", tree: false },
   { name: "next-default-app", tree: false },
   { name: "next-app-turbopack", tree: false },
+  { name: "astro-app", tree: false },
+  { name: "sveltekit-app", tree: false },
+  { name: "nuxt-app", tree: false },
+  { name: "react-router-app", tree: false },
+  { name: "angular-app", tree: false },
   { name: "vite-react-kernel", tree: true, sources: "vite-react" },
   { name: "vite-smallest", tree: true },
   { name: "node-esm-packages", tree: true },

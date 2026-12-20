@@ -104,5 +104,67 @@
     "id": "W6-framework-promotion",
     "status": "pass",
     "requiredSupported": ["vite-vue", "vite-svelte"]
+  },
+  "metaFrameworks": {
+    "runtime": "virtual-kernel",
+    "note": "Default starters run in the virtual kernel in Chrome: npm install, dev with one edit applied, build, and preview or start where the starter has one. Not yet part of the W6 promotion gate.",
+    "results": [
+      {
+        "id": "astro",
+        "grade": "kernel-verified",
+        "starter": "create-astro@5.3.3 --template basics",
+        "fixture": "tests/fixtures/astro-app",
+        "test": "pnpm test:astro-chrome",
+        "verified": ["install", "dev", "edit-reload", "build", "preview"],
+        "requiredSetup": ["lightningcss-wasm in dependencies: vite build minifies CSS with Lightning CSS, which has no wasm32 native package"],
+        "evidence": ["tests/fixtures/astro-app/package.json", "packages/browser-host/test/preview/frameworks.test.ts"]
+      },
+      {
+        "id": "sveltekit",
+        "grade": "kernel-verified",
+        "starter": "sv@1.11.0 create --template minimal --types ts",
+        "fixture": "tests/fixtures/sveltekit-app",
+        "test": "pnpm test:sveltekit-chrome",
+        "verified": ["install", "dev", "edit-hmr", "build", "preview"],
+        "requiredSetup": ["lightningcss-wasm in dependencies: vite build minifies CSS with Lightning CSS, which has no wasm32 native package"],
+        "evidence": ["tests/fixtures/sveltekit-app/package.json", "packages/browser-host/test/preview/frameworks.test.ts"]
+      },
+      {
+        "id": "nuxt",
+        "grade": "kernel-verified",
+        "starter": "create-nuxt@4.2.0 --template=minimal",
+        "fixture": "tests/fixtures/nuxt-app",
+        "test": "pnpm test:nuxt-chrome",
+        "verified": ["install", "dev", "edit-hmr", "build", "preview"],
+        "requiredSetup": [
+          "npm overrides alias esbuild to esbuild-wasm and rollup to @rollup/wasm-node: esbuild's install script rejects linux wasm32 and fails npm install",
+          "lightningcss-wasm in dependencies: vite build minifies CSS with Lightning CSS, which has no wasm32 native package"
+        ],
+        "evidence": ["tests/fixtures/nuxt-app/package.json", "packages/browser-host/test/preview/frameworks.test.ts"]
+      },
+      {
+        "id": "react-router",
+        "grade": "kernel-verified",
+        "starter": "create-react-router@8.5.5",
+        "fixture": "tests/fixtures/react-router-app",
+        "test": "pnpm test:react-router-chrome",
+        "verified": ["install", "dev", "edit-hmr", "build", "start"],
+        "requiredSetup": ["lightningcss-wasm in dependencies: vite build minifies CSS with Lightning CSS, which has no wasm32 native package"],
+        "evidence": ["tests/fixtures/react-router-app/package.json", "packages/browser-host/test/preview/frameworks.test.ts"]
+      },
+      {
+        "id": "angular",
+        "grade": "kernel-verified",
+        "starter": "@angular/cli@22.3.2 new --defaults",
+        "fixture": "tests/fixtures/angular-app",
+        "test": "pnpm test:angular-chrome",
+        "verified": ["install", "dev", "edit-hmr", "build"],
+        "requiredSetup": [
+          "npm overrides alias esbuild to esbuild-wasm and rollup to @rollup/wasm-node: esbuild's install script rejects linux wasm32 and fails npm install",
+          "NG_BUILD_PARALLEL_TS=0: parallel TypeScript moves MessagePorts to a Piscina worker blocked in Atomics.wait, which the engine cannot deliver to, so the build hangs at Building..."
+        ],
+        "evidence": ["tests/fixtures/angular-app/package.json", "packages/browser-host/test/preview/frameworks.test.ts"]
+      }
+    ]
   }
 }

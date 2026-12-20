@@ -71,3 +71,12 @@ So the engine has every primitive the kernel's channels and storage use. What st
 - Not tested: the kernel itself (`test:kernel-*-chrome`) has only been run in Chrome; third-party storage partitioning of the runtime frame on iOS; background tabs, which iOS suspends, stopping dev servers.
 
 Without the kernel, iOS and iPadOS Safari get the shipped runtime: the Studio opens, edits and previews a project in Playwright WebKit without page errors.
+
+## Meta-frameworks in the virtual kernel
+
+The default starters of Astro, SvelteKit, Nuxt, React Router v7 (the successor of Remix) and Angular install, run `dev` with an applied edit, and build inside the kernel (`pnpm test:<name>-chrome`, fixtures in `tests/fixtures/<name>-app`). Each needs some setup a project on a computer does not:
+
+- **Vite 8 builds need `lightningcss-wasm`** in the project's dependencies. `vite build` minifies CSS with Lightning CSS, whose native package has no `wasm32` build. Astro, SvelteKit, Nuxt and React Router builds fail with "lightningcss-wasm is not installed" without it.
+- **Nuxt and Angular need npm `overrides` aliases**: `"esbuild": "npm:esbuild-wasm@<version>"` and `"rollup": "npm:@rollup/wasm-node@<version>"`. Both depend on esbuild directly, and esbuild's install script exits with "Unsupported platform: linux wasm32 LE", which fails the whole `npm install` before the kernel can substitute the package.
+- **Angular needs `NG_BUILD_PARALLEL_TS=0`.** Parallel TypeScript compilation sends two `MessagePort`s to a Piscina worker that waits for tasks in `Atomics.wait`. A message that moves a port only travels through the browser engine, which a blocked worker never reads, so `ng build` and `ng serve` stop at "Building...". Messages that move only `ArrayBuffer`s reach such a worker.
+- **Next.js on Turbopack** still needs the community `@swissspidy/next-turbopack-wasi` build; its version must match Next's minor version.
