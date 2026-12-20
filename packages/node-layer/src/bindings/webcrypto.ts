@@ -1,11 +1,16 @@
-// internalBinding('crypto'), WebCrypto's secret-key jobs: HashJob, HmacJob, AESCipherJob, and
-// ChaCha20Poly1305CipherJob, as src/crypto/crypto_{hash,hmac,aes,chacha20_poly1305}.cc expose them to
-// lib/internal/crypto. Digests and HMAC run as crypto.ts runs them, the ciphers in OpenSSL (native/openssl.cc),
-// synchronously for kCryptoJobSync and on a later loop turn for kCryptoJobAsync. An async AES-CTR,
-// AES-CBC, or AES-GCM job over a large input runs in the engine's own SubtleCrypto instead (engineAes).
+// internalBinding('crypto'), WebCrypto's secret-key jobs: HashJob, TurboShakeJob, KangarooTwelveJob,
+// HmacJob, KmacJob, AESCipherJob, and ChaCha20Poly1305CipherJob, as Node v26.15.1's
+// src/crypto/crypto_{hash,turboshake,hmac,kmac,aes,chacha20_poly1305}.cc expose them to lib/internal/crypto.
+// Digests and HMAC run as crypto.ts runs them, TurboSHAKE and KangarooTwelve in crypto-turboshake.ts
+// (Node computes them itself too), the rest in OpenSSL (native/openssl.cc): synchronously for
+// kCryptoJobSync, on a later loop turn for kCryptoJobAsync and kCryptoJobWebCrypto (the second settling
+// a promise). An async or WebCrypto AES-CTR, AES-CBC, or AES-GCM job over a large input runs in the
+// engine's own SubtleCrypto instead (engineAes).
 import type { Runtime } from "../runtime.ts";
 import type { HostSubtle } from "../host.ts";
-import { JOB, runJob } from "./crypto-job.ts";
+import { throwJobFailure } from "./crypto-failure.ts";
+import { JOB, jobMode, runJob } from "./crypto-job.ts";
+import { kangarooTwelve, turboShakeDigest } from "./crypto-turboshake.ts";
 import type { KeyObjectHandleLike } from "./crypto-keys.ts";
 import { nodeError } from "./openssl.ts";
 import type { OpenSSL } from "./openssl.ts";
@@ -77,6 +82,8 @@ export type SecretKeyDeps = {
   /** A view's bytes. */
   readonly bytes: (source: unknown) => Uint8Array;
   readonly isBufferSource: (value: unknown) => boolean;
+  /** GetCShakeOptions: checks a functionName and a customization; true when either is given. */
+  readonly cshakeOptions: (functionName: unknown, customization: unknown) => boolean;
   /** A secret KeyObjectHandle or KeyObject's handle. */
   readonly handleOf: (value: unknown) => KeyObjectHandleLike | undefined;
 };
@@ -109,18 +116,61 @@ export function secretKeyMembers(rt: Runtime, openssl: OpenSSL, deps: SecretKeyD
     return bytes.slice();
   };
 
+  /** DeriveBitsJob<HashTraits>: (mode, algorithm, data, length in bits[, functionName, customization]). */
   class HashJob {
     ondone: unknown = undefined;
     readonly #mode: number;
     readonly #digest: (data: Uint8Array) => Uint8Array;
     readonly #data: Uint8Array;
-    constructor(mode: number, algorithm: string, data: unknown, length?: number) {
-      this.#mode = mode;
-      this.#digest = deps.digestJob(algorithm, length);
+    readonly #options: boolean;
+    constructor(mode: unknown, algorithm: string, data: unknown, ...rest: unknown[]) {
+      this.#mode = jobMode(mode);
+      this.#digest = deps.digestJob(algorithm, rest[0] as number | undefined);
       this.#data = sized(data, "data is too big");
+      this.#options = rest.length > 1 && deps.cshakeOptions(rest[1], rest[2]);
     }
     run(): unknown {
-      return runJob(rt, this, this.#mode, () => arrayBuffer(this.#digest(this.#data)));
+      return runJob(rt, this, this.#mode, () => {
+        // CShakeOptions::Initialize fails for any options below OpenSSL 4.0.
+        if (this.#options) throwJobFailure(openssl);
+        return arrayBuffer(this.#digest(this.#data));
+      });
+    }
+  }
+
+  /** DeriveBitsJob<TurboShakeTraits>: (mode, "TurboSHAKE128" or "TurboSHAKE256", domain separation, length in bytes, data). */
+  class TurboShakeJob {
+    ondone: unknown = undefined;
+    readonly #run: () => unknown;
+    constructor(mode: unknown, algorithm: unknown, domainSeparation: unknown, length: unknown, data: unknown) {
+      const jobKind = jobMode(mode);
+      check(algorithm === "TurboSHAKE128" || algorithm === "TurboSHAKE256", "TurboSHAKE variant");
+      check(isUint32(domainSeparation) && domainSeparation >= 0x01 && domainSeparation <= 0x7f, "TurboSHAKE domain separation");
+      check(isUint32(length), "TurboSHAKE output length");
+      const input = sized(data, "data is too big");
+      const bits = algorithm === "TurboSHAKE128" ? 128 : 256;
+      this.#run = () => runJob(rt, this, jobKind, () => turboShakeDigest(bits, input, domainSeparation, length).buffer);
+    }
+    run(): unknown {
+      return this.#run();
+    }
+  }
+
+  /** DeriveBitsJob<KangarooTwelveTraits>: (mode, "KT128" or "KT256", customization, length in bytes, data). */
+  class KangarooTwelveJob {
+    ondone: unknown = undefined;
+    readonly #run: () => unknown;
+    constructor(mode: unknown, algorithm: unknown, customization: unknown, length: unknown, data: unknown) {
+      const jobKind = jobMode(mode);
+      check(algorithm === "KT128" || algorithm === "KT256", "KangarooTwelve variant");
+      const custom = customization === undefined ? new Uint8Array(0) : sized(customization, "customization is too big");
+      check(isUint32(length), "KangarooTwelve output length");
+      const input = sized(data, "data is too big");
+      const bits = algorithm === "KT128" ? 128 : 256;
+      this.#run = () => runJob(rt, this, jobKind, () => kangarooTwelve(bits, input, custom, length).buffer);
+    }
+    run(): unknown {
+      return this.#run();
     }
   }
 
@@ -132,13 +182,14 @@ export function secretKeyMembers(rt: Runtime, openssl: OpenSSL, deps: SecretKeyD
     readonly #key: Uint8Array;
     readonly #data: Uint8Array;
     readonly #signature: Uint8Array | undefined;
-    constructor(mode: number, signMode: number, algorithm: string, handle: unknown, data: unknown, signature?: unknown) {
-      this.#mode = mode;
+    /** (mode, sign or verify, hash name, KeyObjectHandle, data[, signature]). */
+    constructor(mode: unknown, signMode: number, algorithm: string, handle: unknown, data: unknown, signature?: unknown) {
+      this.#mode = jobMode(mode);
       this.#sign = signMode === 0;
       this.#hmac = deps.hmacJob(algorithm);
       this.#key = secretOf(handle).slice();
-      this.#data = deps.bytes(data).slice();
-      this.#signature = signature === undefined ? undefined : deps.bytes(signature).slice();
+      this.#data = sized(data, "data is too big");
+      this.#signature = signature === undefined ? undefined : sized(signature, "signature is too big");
     }
     run(): unknown {
       return runJob(rt, this, this.#mode, () => {
@@ -156,7 +207,8 @@ export function secretKeyMembers(rt: Runtime, openssl: OpenSSL, deps: SecretKeyD
   class AESCipherJob {
     ondone: unknown = undefined;
     readonly #run: () => unknown;
-    constructor(mode: number, cipherMode: unknown, handle: unknown, data: unknown, variant: unknown, iv?: unknown, length?: unknown, additionalData?: unknown) {
+    constructor(mode: unknown, cipherMode: unknown, handle: unknown, data: unknown, variant: unknown, iv?: unknown, length?: unknown, additionalData?: unknown) {
+      const jobKind = jobMode(mode);
       const key = secretOf(handle).slice();
       const input = sized(data, "data is too large");
       check(isUint32(variant) && variant < 15, "AES variant");
@@ -177,7 +229,12 @@ export function secretKeyMembers(rt: Runtime, openssl: OpenSSL, deps: SecretKeyD
           if (deps.isBufferSource(additionalData)) aad = sized(additionalData, "additionalData is too big");
         }
       }
-      if (openssl.call("oc_aes_check", variant, ivBytes === undefined ? -1 : ivBytes.byteLength, bits) !== 0) openssl.fail();
+      // AESCipherTraits::AdditionalConfig takes a GCM IV of any non-empty length; oc_aes_check holds it
+      // to the cipher's IV length (12), so it checks such an IV as if it were 12 bytes.
+      const gcm = variant >= 6 && variant <= 8;
+      if (gcm && ivBytes !== undefined && ivBytes.byteLength === 0) throw nodeError("ERR_CRYPTO_INVALID_IV");
+      const checkedIv = ivBytes === undefined ? -1 : gcm ? Math.max(ivBytes.byteLength, 12) : ivBytes.byteLength;
+      if (openssl.call("oc_aes_check", variant, checkedIv, bits) !== 0) openssl.fail();
       const encrypt = cipherMode === CIPHER_ENCRYPT;
       const inOpenSSL = (): ArrayBuffer =>
         cipherResult(
@@ -201,7 +258,7 @@ export function secretKeyMembers(rt: Runtime, openssl: OpenSSL, deps: SecretKeyD
       const job: AesJob = { variant, encrypt, key, iv: ivBytes, bits, aad, input };
       // A failure in the engine (a bad tag or padding, a parameter it refuses) runs the job again in
       // OpenSSL, which fails or succeeds as Node does and gives the error Node gives.
-      this.#run = () => runJob(rt, this, mode, () => (mode === JOB.async ? engineAes(rt.host.subtle, job)?.catch(inOpenSSL) : undefined) ?? inOpenSSL());
+      this.#run = () => runJob(rt, this, jobKind, () => (jobKind !== JOB.sync ? engineAes(rt.host.subtle, job)?.catch(inOpenSSL) : undefined) ?? inOpenSSL());
     }
     run(): unknown {
       return this.#run();
@@ -212,7 +269,8 @@ export function secretKeyMembers(rt: Runtime, openssl: OpenSSL, deps: SecretKeyD
   class ChaCha20Poly1305CipherJob {
     ondone: unknown = undefined;
     readonly #run: () => unknown;
-    constructor(mode: number, cipherMode: unknown, handle: unknown, data: unknown, ...rest: unknown[]) {
+    constructor(mode: unknown, cipherMode: unknown, handle: unknown, data: unknown, ...rest: unknown[]) {
+      const jobKind = jobMode(mode);
       const key = secretOf(handle).slice();
       const input = sized(data, "data is too large");
       const iv = deps.bytes(rest[0]);
@@ -222,11 +280,9 @@ export function secretKeyMembers(rt: Runtime, openssl: OpenSSL, deps: SecretKeyD
       const aad = rest.length > 1 && deps.isBufferSource(rest[1]) ? sized(rest[1], "additional data is too large") : new Uint8Array(0);
       const encrypt = cipherMode === CIPHER_ENCRYPT ? 1 : 0;
       this.#run = () =>
-        runJob(rt, this, mode, () =>
+        runJob(rt, this, jobKind, () =>
           cipherResult(
-            openssl.scoped((a) =>
-              openssl.call("oc_chacha20_poly1305", encrypt, a.bytes(key), key.byteLength, a.bytes(ivCopy), a.bytes(aad), aad.byteLength, a.bytes(input), input.byteLength)
-            )
+            openssl.scoped((a) => openssl.call("oc_chacha20_poly1305", encrypt, a.bytes(key), key.byteLength, a.bytes(ivCopy), a.bytes(aad), aad.byteLength, a.bytes(input), input.byteLength))
           )
         );
     }
@@ -235,11 +291,12 @@ export function secretKeyMembers(rt: Runtime, openssl: OpenSSL, deps: SecretKeyD
     }
   }
 
-  /** KmacJob: (mode, signMode, handle, algorithm, customization, length in bytes, data, signature). */
+  /** DeriveBitsJob<KmacTraits>: (mode, signMode, handle, "KMAC128" or "KMAC256", customization, length in bits, data[, signature]). */
   class KmacJob {
     ondone: unknown = undefined;
     readonly #run: () => unknown;
-    constructor(mode: number, signMode: unknown, handle: unknown, algorithm: unknown, customization: unknown, length: unknown, data: unknown, signature?: unknown) {
+    constructor(mode: unknown, signMode: unknown, handle: unknown, algorithm: unknown, customization: unknown, length: unknown, data: unknown, signature?: unknown) {
+      const jobKind = jobMode(mode);
       const key = secretOf(handle).slice();
       check(algorithm === "KMAC128" || algorithm === "KMAC256", "KMAC variant");
       const custom = customization === undefined ? new Uint8Array(0) : sized(customization, "customization is too big");
@@ -247,17 +304,17 @@ export function secretKeyMembers(rt: Runtime, openssl: OpenSSL, deps: SecretKeyD
       const input = sized(data, "data is too big");
       const expected = signature === undefined ? new Uint8Array(0) : sized(signature, "signature is too big");
       this.#run = () =>
-        runJob(rt, this, mode, () => {
+        runJob(rt, this, jobKind, () => {
+          // KmacTraits::DeriveBits returns false, with no error of its own, for a length not in whole bytes.
+          if (length % 8 !== 0) throwJobFailure(openssl);
           const ok = openssl.scoped((a) =>
-            openssl.call("oc_kmac", algorithm === "KMAC256" ? 1 : 0, a.bytes(key), key.byteLength, a.bytes(custom), custom.byteLength, length, a.bytes(input), input.byteLength)
+            openssl.call("oc_kmac", algorithm === "KMAC256" ? 1 : 0, a.bytes(key), key.byteLength, a.bytes(custom), custom.byteLength, length / 8, a.bytes(input), input.byteLength)
           );
-          if (ok === 0) {
-            openssl.call("oc_job_failed", 0);
-            openssl.fail();
-          }
+          if (ok === 0) throwJobFailure(openssl);
           const mac = openssl.takeOut();
           if (signMode === 0) return mac.buffer;
-          let difference = mac.byteLength === expected.byteLength && mac.byteLength > 0 ? 0 : 1;
+          // KmacTraits::EncodeOutput: equal sizes, and equal bytes unless both are empty.
+          let difference = mac.byteLength === expected.byteLength ? 0 : 1;
           for (let i = 0; i < Math.min(mac.byteLength, expected.byteLength); i += 1) difference |= (mac[i] ?? 0) ^ (expected[i] ?? 0);
           return difference === 0;
         });
@@ -267,5 +324,5 @@ export function secretKeyMembers(rt: Runtime, openssl: OpenSSL, deps: SecretKeyD
     }
   }
 
-  return { HashJob, HmacJob, AESCipherJob, ChaCha20Poly1305CipherJob, KmacJob };
+  return { HashJob, TurboShakeJob, KangarooTwelveJob, HmacJob, AESCipherJob, ChaCha20Poly1305CipherJob, KmacJob };
 }

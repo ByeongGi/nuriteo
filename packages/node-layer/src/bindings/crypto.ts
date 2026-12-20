@@ -13,6 +13,7 @@ import { requireBuiltin } from "../runtime.ts";
 import { bytesOf, decodeBytes, encodeString } from "./buffer.ts";
 import { cipherMembers } from "./crypto-cipher.ts";
 import { kdfMembers } from "./crypto-kdf.ts";
+import { macMembers } from "./crypto-mac.ts";
 import { keyMembers } from "./crypto-keys.ts";
 import { signMembers } from "./crypto-sign.ts";
 import { codedError } from "./errors.ts";
@@ -22,7 +23,7 @@ import { tlsShared } from "./tls-native.ts";
 import { provideTlsX509 } from "./tls-wrap.ts";
 import { x509Members } from "./crypto-x509.ts";
 import { secretKeyMembers } from "./webcrypto.ts";
-import { resourceFor } from "./async-wrap.ts";
+import { jobMode, runJob } from "./crypto-job.ts";
 
 type Encoding = (typeof ENCODINGS)[number];
 
@@ -38,29 +39,23 @@ type DigestExports = {
   readonly oc_dg_hmac_free: (ctx: number) => void;
 };
 
-/** The values node_crypto.cc defines on the binding, as host Node v24.17.0 reports them. */
+/** The values node_crypto.cc defines on the binding, as host Node v26.15.1 reports them. */
 export const CRYPTO_BINDING_CONSTANTS: Readonly<Record<string, number>> = {
   kKeyVariantAES_CTR_128: 0, kKeyVariantAES_CTR_192: 1, kKeyVariantAES_CTR_256: 2, kKeyVariantAES_CBC_128: 3, kKeyVariantAES_CBC_192: 4,
   kKeyVariantAES_CBC_256: 5, kKeyVariantAES_GCM_128: 6, kKeyVariantAES_GCM_192: 7, kKeyVariantAES_GCM_256: 8, kKeyVariantAES_KW_128: 9,
   kKeyVariantAES_KW_192: 10, kKeyVariantAES_KW_256: 11, kKeyVariantAES_OCB_128: 12, kKeyVariantAES_OCB_192: 13, kKeyVariantAES_OCB_256: 14,
   kWebCryptoCipherEncrypt: 0, kWebCryptoCipherDecrypt: 1, OPENSSL_EC_NAMED_CURVE: 1, OPENSSL_EC_EXPLICIT_CURVE: 0,
   kWebCryptoKeyFormatRaw: 0, kWebCryptoKeyFormatPKCS8: 1, kWebCryptoKeyFormatSPKI: 2, kWebCryptoKeyFormatJWK: 3,
-  EVP_PKEY_ED25519: 1087, EVP_PKEY_ED448: 1088, EVP_PKEY_ML_DSA_44: 1457, EVP_PKEY_ML_DSA_65: 1458, EVP_PKEY_ML_DSA_87: 1459,
-  EVP_PKEY_ML_KEM_512: 1454, EVP_PKEY_ML_KEM_768: 1455, EVP_PKEY_ML_KEM_1024: 1456,
-  EVP_PKEY_SLH_DSA_SHA2_128F: 1461, EVP_PKEY_SLH_DSA_SHA2_128S: 1460, EVP_PKEY_SLH_DSA_SHA2_192F: 1463, EVP_PKEY_SLH_DSA_SHA2_192S: 1462,
-  EVP_PKEY_SLH_DSA_SHA2_256F: 1465, EVP_PKEY_SLH_DSA_SHA2_256S: 1464, EVP_PKEY_SLH_DSA_SHAKE_128F: 1467, EVP_PKEY_SLH_DSA_SHAKE_128S: 1466,
-  EVP_PKEY_SLH_DSA_SHAKE_192F: 1469, EVP_PKEY_SLH_DSA_SHAKE_192S: 1468, EVP_PKEY_SLH_DSA_SHAKE_256F: 1471, EVP_PKEY_SLH_DSA_SHAKE_256S: 1470,
-  EVP_PKEY_X25519: 1034, EVP_PKEY_X448: 1035, kKeyEncodingPKCS1: 0, kKeyEncodingPKCS8: 1, kKeyEncodingSPKI: 2, kKeyEncodingSEC1: 3,
-  kKeyFormatDER: 0, kKeyFormatPEM: 1, kKeyFormatJWK: 2, kKeyFormatRawPublic: 3, kKeyFormatRawPrivate: 4, kKeyFormatRawSeed: 5,
+  kKeyEncodingPKCS1: 0, kKeyEncodingPKCS8: 1, kKeyEncodingSPKI: 2, kKeyEncodingSEC1: 3,
+  kKeyFormatDER: 0, kKeyFormatPEM: 1, kKeyFormatJWK: 2, kKeyFormatRawPublic: 3, kKeyFormatRawPrivate: 4, kKeyFormatRawSeed: 5, kKeyFormatStore: 6,
   kKeyTypeSecret: 0, kKeyTypePublic: 1, kKeyTypePrivate: 2, kSigEncDER: 0, kSigEncP1363: 1,
   kKeyVariantRSA_SSA_PKCS1_v1_5: 0, kKeyVariantRSA_PSS: 1, kKeyVariantRSA_OAEP: 2, kSignJobModeSign: 0, kSignJobModeVerify: 1,
-  RSA_PKCS1_PSS_PADDING: 6, kCryptoJobAsync: 0, kCryptoJobSync: 1,
+  RSA_PKCS1_PSS_PADDING: 6, kCryptoJobAsync: 0, kCryptoJobSync: 1, kCryptoJobWebCrypto: 2,
   X509_CHECK_FLAG_ALWAYS_CHECK_SUBJECT: 1, X509_CHECK_FLAG_NEVER_CHECK_SUBJECT: 32, X509_CHECK_FLAG_NO_WILDCARDS: 2,
   X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS: 4, X509_CHECK_FLAG_MULTI_LABEL_WILDCARDS: 8, X509_CHECK_FLAG_SINGLE_LABEL_SUBDOMAINS: 16,
   kTypeArgon2d: 0, kTypeArgon2i: 1, kTypeArgon2id: 2, kKEMEncapsulate: 0, kKEMDecapsulate: 1
 };
 
-const JOB = { async: 0, sync: 1 } as const;
 /** Bytes per trip through wasm memory or the kernel's getrandom. */
 const CHUNK = 1 << 20;
 
@@ -197,6 +192,23 @@ export function cryptoBinding(rt: Runtime, native: Native): BindingObject {
     return md === 0 ? undefined : describe(md);
   };
 
+  /**
+   * GetCShakeOptions (crypto_util.cc): checks a functionName and a customization, each undefined or
+   * a buffer source of at most INT_MAX bytes without a NUL; true when either is given.
+   * CShakeOptions::Initialize then fails for any options below OpenSSL 4.0, which this OpenSSL (3.5) is.
+   */
+  const cshakeOptions = (...values: unknown[]): boolean => {
+    let given = false;
+    for (const value of values) {
+      if (value === undefined) continue;
+      const bytes = bufferBytes(value);
+      if (bytes.byteLength > 0x7fffffff) throw codedError(RangeError, "ERR_OUT_OF_RANGE", "digest option is too big");
+      if (bytes.includes(0)) throw codedError(TypeError, "ERR_INVALID_ARG_VALUE", "Digest options must not contain null bytes");
+      given = true;
+    }
+    return given;
+  };
+
   const newState = (digest: Digest): DigestState => {
     if (digest.zig !== undefined) {
       const handle = wasm.hash_new(digest.zig);
@@ -250,10 +262,15 @@ export function cryptoBinding(rt: Runtime, native: Native): BindingObject {
     readonly #length: number;
     #result: Uint8Array | undefined;
 
-    constructor(algorithm: unknown, xofLen: unknown, algorithmId: unknown, cache: unknown) {
+    /** new Hash(algorithm, xofLen, algorithmId, algorithmCache[, functionName, customization]). */
+    constructor(...args: unknown[]) {
+      check(args.length === 4 || args.length === 6, "Hash takes 4 or 6 arguments");
+      const [algorithm, xofLen, algorithmId, cache] = args;
+      if (xofLen !== undefined) check(isUint32(xofLen), "xofLen must be a uint32");
       const original = algorithm instanceof Hash ? algorithm : undefined;
       const digest = original === undefined ? lookup(algorithm, algorithmId, cache) : original.#digest;
-      if (xofLen !== undefined) check(isUint32(xofLen), "xofLen must be a uint32");
+      // Hash::HashInit with CShakeOptions: OpenSSL 3.5 has no cSHAKE, so options make it fail.
+      if (args.length === 6 && cshakeOptions(args[4], args[5])) throw new Error("Digest method not supported");
       if (digest === undefined) throw new Error("Digest method not supported");
       // Hash::HashInit: a length other than the digest's is an XOF's alone.
       let length = xofLen === undefined ? digest.length : digest.size;
@@ -339,41 +356,45 @@ export function cryptoBinding(rt: Runtime, native: Native): BindingObject {
     }
   };
 
+  /** IsImmutableBufferSource: an ArrayBuffer (or a view of one) made by transferToImmutable(). */
+  const isImmutable = (value: unknown): boolean => {
+    const buffer = isView(value) ? value.buffer : value;
+    return typeof buffer === "object" && buffer !== null && Reflect.get(buffer, "immutable") === true;
+  };
+  /** RandomBytesTraits::AdditionalConfig and RandomFillSync's checks: the bytes to fill. */
+  const fillTarget = (buffer: unknown, offset: unknown, size: unknown): Uint8Array => {
+    check(isBufferSource(buffer), "buffer must be an ArrayBuffer or ArrayBufferView");
+    check(isUint32(offset) && isUint32(size), "offset and size must be uint32");
+    if (isImmutable(buffer)) throw codedError(TypeError, "ERR_INVALID_ARG_VALUE", "The 'buf' argument must not be backed by an immutable ArrayBuffer");
+    const bytes = sourceBytes(buffer);
+    check(offset + size <= bytes.byteLength, "range out of bounds");
+    return bytes.subarray(offset, offset + size);
+  };
+
   class RandomBytesJob {
     ondone: unknown = undefined;
     readonly #mode: number;
     readonly #target: Uint8Array;
 
     constructor(mode: unknown, buffer: unknown, offset: unknown, size: unknown) {
-      check(mode === JOB.async || mode === JOB.sync, "mode must be kCryptoJobAsync or kCryptoJobSync");
-      check(isBufferSource(buffer), "buffer must be an ArrayBuffer or ArrayBufferView");
-      check(isUint32(offset) && isUint32(size), "offset and size must be uint32");
-      const bytes = sourceBytes(buffer);
-      check(offset + size <= bytes.byteLength, "range out of bounds");
-      this.#mode = mode;
-      this.#target = bytes.subarray(offset, offset + size);
+      this.#mode = jobMode(mode);
+      this.#target = fillTarget(buffer, offset, size);
     }
 
-    run(): [undefined, undefined] | undefined {
-      if (this.#mode === JOB.sync) {
+    run(): unknown {
+      return runJob(rt, this, this.#mode, () => {
         fillRandom(this.#target);
-        return [undefined, undefined];
-      }
-      const resource = resourceFor(this);
-      rt.loop.post(() => {
-        fillRandom(this.#target);
-        rt.loop.callback(resource, () => {
-          const ondone = this.ondone;
-          if (typeof ondone === "function") Reflect.apply(ondone, this, [undefined, undefined]);
-        });
+        return undefined;
       });
-      return undefined;
     }
   }
+
+  let fipsGeneration = 0n;
 
   const secretKeys = secretKeyMembers(rt, openssl, {
     handleOf: (value) => keys.handleOf(value),
     isBufferSource,
+    cshakeOptions,
     // HashTraits::AdditionalConfig, then DeriveBits.
     digestJob: (algorithm, lengthBits) => {
       const digest = digestByName(algorithm);
@@ -414,12 +435,26 @@ export function cryptoBinding(rt: Runtime, native: Native): BindingObject {
 
   const kdfs = kdfMembers(rt, openssl, {
     bufferBytes,
-    secretOf: secretOfKey
+    secretOf: secretOfKey,
+    isBufferSource
+  });
+  const macs = macMembers(openssl, {
+    bufferBytes,
+    isBufferSource,
+    secretOf: secretOfKey,
+    inputBytes,
+    encode: (bytes, encoding) => encodeOutput(bytes, parseEncoding(encoding, "buffer")),
+    hmac: (digest, key) => {
+      const hmac = new Hmac();
+      hmac.init(digest, key);
+      return { update: (bytes) => hmac.update(bytes, undefined), digest: () => hmac.digest() as Uint8Array };
+    },
+    hasDigest: (name) => digestByName(name) !== undefined
   });
   const signs = signMembers(rt, openssl, keys, { bufferBytes, inputBytes, toBuffer });
   const x509 = x509Members(openssl, keys, { bufferBytes, toBuffer });
   const tls = tlsShared(rt, native);
-  provideTlsX509(tls, { legacyOf: x509.legacyOf, certificate: (pointer, issuer) => new x509.X509Certificate(pointer, issuer as InstanceType<typeof x509.X509Certificate> | undefined) });
+  provideTlsX509(tls, { legacyOf: x509.legacyOf, derOf: x509.derOf, newCertificate: x509.newCertificate });
   /** crypto_spkac.cc: an empty input gives "", as does a challenge or key that cannot be read. */
   const spkacMembers = (): Record<string, unknown> => {
     const spkac = (which: number, input: unknown): Uint8Array | number | undefined => {
@@ -452,14 +487,20 @@ export function cryptoBinding(rt: Runtime, native: Native): BindingObject {
     ...tlsContextMembers(rt, tls, { bufferBytes, toBuffer }),
     ...keys.members,
     ...secretKeys,
+    ...macs,
     ...signs,
     ...x509.members,
     Hash,
     Hmac,
     RandomBytesJob,
+    /** crypto_random.cc's RandomFillSync: ncrypto::CSPRNG into the range, no job. */
+    randomFillSync(buffer: unknown, offset: unknown, size: unknown): void {
+      fillRandom(fillTarget(buffer, offset, size));
+    },
     oneShotDigest(...args: unknown[]): Uint8Array | string {
-      check(args.length === 7, "oneShotDigest takes 7 arguments");
+      check(args.length === 7 || args.length === 9, "oneShotDigest takes 7 or 9 arguments");
       const [algorithm, algorithmId, cache, input, outputEncoding, encodingId, length] = args;
+      const options = args.length === 9 && cshakeOptions(args[7], args[8]);
       const digest = lookup(algorithm, algorithmId, cache);
       if (digest === undefined) throw new Error(`Digest method ${String(algorithm)} is not supported`);
       const encoding = isUint32(encodingId) ? (ENCODINGS[encodingId] ?? "hex") : parseEncoding(outputEncoding, "hex");
@@ -469,7 +510,9 @@ export function cryptoBinding(rt: Runtime, native: Native): BindingObject {
         if (!digest.xof && length !== digest.size) throw new Error(`Output length ${length} is invalid for ${String(algorithm)}, which does not support XOF`);
         size = length;
       }
-      if (size === 0) return encodeOutput(new Uint8Array(0), encoding);
+      if (size === 0 && !options) return encodeOutput(new Uint8Array(0), encoding);
+      // CShakeOptions::Initialize: no cSHAKE below OpenSSL 4.0.
+      if (options) throw new Error("Digest options are not supported");
       return encodeOutput(digestOf(digest, typeof input === "string" ? encodeString(input, "utf8") : inputBytes(input, undefined), size), encoding);
     },
     getHashes: (): string[] => {
@@ -498,13 +541,23 @@ export function cryptoBinding(rt: Runtime, native: Native): BindingObject {
     secureBuffer: (size: unknown): Uint8Array => new Uint8Array(Number(size)),
     secureHeapUsed: (): bigint => 0n,
     getFipsCrypto: (): number => openssl.call("oc_fips_enabled"),
+    /** ncrypto::getFipsStateGeneration: a count of the FIPS mode changes, which lib/ keys its caches by. */
+    getFipsCryptoGeneration: (): bigint => fipsGeneration,
     setFipsCrypto(enable: unknown): void {
-      if (openssl.call("oc_set_fips", enable ? 1 : 0) === 0) openssl.fail();
+      const ok = openssl.call("oc_set_fips", enable ? 1 : 0);
+      fipsGeneration += 1n;
+      if (ok === 0) openssl.fail();
     },
+    /**
+     * SetupFipsIndicatorChannel: FIPS indicator events need --enable-fips-indicator-events and a FIPS
+     * provider's indicator callbacks; the layer's OpenSSL has no FIPS provider, so there are none.
+     */
+    setupFipsIndicatorChannel: (): void => {},
     ...spkacMembers(),
     // tls.js starts reading the system CA store at load; there is none to read yet.
     startLoadingCertificatesOffThread: (): void => {},
-    testFipsCrypto: (): boolean => false,
+    /** TestFipsCrypto: ncrypto::testFipsEnabled() ? 1 : 0; the layer's OpenSSL has no FIPS provider. */
+    testFipsCrypto: (): number => 0,
     /** SSLPointer::getSecurityLevel: the level a default SSL_CTX gets. */
     getOpenSSLSecLevelCrypto(): number {
       const level = openssl.call("oc_ssl_security_level");

@@ -21,8 +21,9 @@ import { TLS_BRIDGE_ISSUER, TLS_BRIDGE_PREAMBLE, tlsModeFor } from "../tls-bridg
 import { AsyncWrap } from "./async-wrap.ts";
 import { bytesOf, encodeString, encodingNamed } from "./buffer.ts";
 import { codedError } from "./errors.ts";
-import { STREAM_STATE, UV_EOF, streamContext } from "./stream-handle.ts";
-import type { StreamHandle, StreamRequest } from "./stream-handle.ts";
+import { STREAM_STATE, UV_EOF, jsWrite, streamContext } from "./stream-handle.ts";
+import { StreamHandle } from "./stream-handle.ts";
+import type { StreamRequest } from "./stream-handle.ts";
 import { tlsShared } from "./tls-native.ts";
 import type { TlsCallbacks, TlsShared } from "./tls-native.ts";
 
@@ -44,8 +45,10 @@ type Mode = "pending" | "real" | "bridge";
 export type TlsX509 = {
   /** X509ToObject's legacy object for an X509 the caller keeps. */
   readonly legacyOf: (pointer: number) => Record<string, unknown>;
-  /** A binding X509Certificate adopting `pointer`, with `issuer` as its getIssuerCert. */
-  readonly certificate: (pointer: number, issuer?: unknown) => unknown;
+  /** The DER of an X509 the caller keeps. */
+  readonly derOf: (pointer: number) => Uint8Array;
+  /** X509Certificate::New: a binding X509Certificate adopting `pointer`, its snapshot that and `issuers` (DER), each the previous one's issuer. */
+  readonly newCertificate: (pointer: number, issuers?: readonly Uint8Array[]) => unknown;
 };
 
 /** What the crypto binding hands tls_wrap: the X509Certificate class it made over the same instance. */
@@ -202,6 +205,14 @@ export function tlsWrapBinding(rt: Runtime, native: () => Native): BindingObject
   };
   const toBuffer = (bytes: Uint8Array): Uint8Array => new (FastBuffer())(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const later = (wrap: AsyncWrap, run: () => void): void => loop.post(() => loop.callback(wrap, run));
+  /**
+   * Callback scopes open while a socket's read is fed through TLS. In Node the parent's read reaches
+   * TLSWrap in C++, so each callback TLSWrap then makes is the outermost InternalCallbackScope and the
+   * nextTick queue drains after it (between the onread calls of one ClearOut, say); one made while
+   * guest code is on the stack does not drain it.
+   */
+  let feeding = 0;
+  let scopes = 0;
   const ownerSymbol = rt.perIsolateSymbols["owner_symbol"];
   const pskSymbol = rt.perIsolateSymbols["onpskexchange_symbol"];
   const useSystemCa = (): boolean => rt.config.options.get("--use-system-ca") === true;
@@ -336,7 +347,17 @@ export function tlsWrapBinding(rt: Runtime, native: () => Native): BindingObject
     #make(name: string | symbol, args: readonly unknown[]): unknown {
       const fn: unknown = Reflect.get(this, name);
       if (!isCallable(fn)) return undefined;
-      return runInFrame(AsyncWrap.frameOf(this), () => Reflect.apply(fn, this, args));
+      if (feeding === 0 || scopes > 0) return runInFrame(AsyncWrap.frameOf(this), () => Reflect.apply(fn, this, args));
+      let result: unknown;
+      scopes += 1;
+      try {
+        loop.callback(this, () => {
+          result = Reflect.apply(fn, this, args);
+        });
+      } finally {
+        scopes -= 1;
+      }
+      return result;
     }
 
     #setImmediate(run: () => void): void {
@@ -379,11 +400,12 @@ export function tlsWrapBinding(rt: Runtime, native: () => Native): BindingObject
       this.#userBuffer = bytesOf(buffer);
     }
 
-    writeBuffer(request: StreamRequest, data: ArrayBufferView): number {
-      return this.#write(request, [bytesOf(data)], () => this.#parent.writeBuffer(request, data));
+    // Node 26's StreamBase writes: lib/ passes null for a WriteWrap made here (see jsWrite).
+    writeBuffer(request: StreamRequest | null, data: ArrayBufferView): number | StreamRequest {
+      return jsWrite(state, request, (req) => this.#write(req, [bytesOf(data)], () => this.#parent.writeBuffer(req, data) as number));
     }
 
-    writev(request: StreamRequest, chunks: readonly unknown[], allBuffers: boolean): number {
+    writev(request: StreamRequest | null, chunks: readonly unknown[], allBuffers: boolean): number | StreamRequest {
       const parts: Uint8Array[] = [];
       if (allBuffers) {
         for (const chunk of chunks) if (ArrayBuffer.isView(chunk)) parts.push(bytesOf(chunk));
@@ -393,23 +415,23 @@ export function tlsWrapBinding(rt: Runtime, native: () => Native): BindingObject
           parts.push(ArrayBuffer.isView(chunk) ? bytesOf(chunk) : encodeString(String(chunk), encodingNamed(String(chunks[i + 1]))));
         }
       }
-      return this.#write(request, parts, () => this.#parent.writev(request, chunks, allBuffers));
+      return jsWrite(state, request, (req) => this.#write(req, parts, () => this.#parent.writev(req, chunks, allBuffers) as number));
     }
 
-    writeUtf8String(request: StreamRequest, value: string): number {
-      return this.#write(request, [encodeString(value, "utf8")], () => this.#parent.writeUtf8String(request, value));
+    writeUtf8String(request: StreamRequest | null, value: string): number | StreamRequest {
+      return jsWrite(state, request, (req) => this.#write(req, [encodeString(value, "utf8")], () => this.#parent.writeUtf8String(req, value) as number));
     }
 
-    writeLatin1String(request: StreamRequest, value: string): number {
-      return this.#write(request, [encodeString(value, "latin1")], () => this.#parent.writeLatin1String(request, value));
+    writeLatin1String(request: StreamRequest | null, value: string): number | StreamRequest {
+      return jsWrite(state, request, (req) => this.#write(req, [encodeString(value, "latin1")], () => this.#parent.writeLatin1String(req, value) as number));
     }
 
-    writeAsciiString(request: StreamRequest, value: string): number {
-      return this.#write(request, [encodeString(value, "ascii")], () => this.#parent.writeAsciiString(request, value));
+    writeAsciiString(request: StreamRequest | null, value: string): number | StreamRequest {
+      return jsWrite(state, request, (req) => this.#write(req, [encodeString(value, "ascii")], () => this.#parent.writeAsciiString(req, value) as number));
     }
 
-    writeUcs2String(request: StreamRequest, value: string): number {
-      return this.#write(request, [encodeString(value, "utf16le")], () => this.#parent.writeUcs2String(request, value));
+    writeUcs2String(request: StreamRequest | null, value: string): number | StreamRequest {
+      return jsWrite(state, request, (req) => this.#write(req, [encodeString(value, "utf16le")], () => this.#parent.writeUcs2String(req, value) as number));
     }
 
     /** StreamBase::Write over DoWrite, which TLSWrap always completes asynchronously. */
@@ -441,6 +463,17 @@ export function tlsWrapBinding(rt: Runtime, native: () => Native): BindingObject
     // --- The state machine (crypto_tls.cc) ---------------------------------------------------------
 
     #onParentRead(buffer: unknown): void {
+      // Only a read the loop delivers (a socket's) has no guest code below it.
+      const fromLoop = this.#parent instanceof StreamHandle;
+      if (fromLoop) feeding += 1;
+      try {
+        this.#feed(buffer);
+      } finally {
+        if (fromLoop) feeding -= 1;
+      }
+    }
+
+    #feed(buffer: unknown): void {
       const nread = state[STREAM_STATE.kReadBytesOrError] ?? 0;
       const offset = state[STREAM_STATE.kArrayBufferOffset] ?? 0;
       const mode = this.#decide();
@@ -524,7 +557,7 @@ export function tlsWrapBinding(rt: Runtime, native: () => Native): BindingObject
       });
       this.#writeSize = data.byteLength;
       const request = { oncomplete: (status: number) => this.#onStreamAfterWrite(status) };
-      const err = this.#parent.writeBuffer(request, toBuffer(data));
+      const err = this.#parent.writeBuffer(request, toBuffer(data)) as number;
       if (err !== 0) {
         this.#invokeQueued(err);
         return;
@@ -562,6 +595,8 @@ export function tlsWrapBinding(rt: Runtime, native: () => Native): BindingObject
     /** WriteWrap::Done, reported as ReportWritesToJSStreamListener does. */
     #done(request: StreamRequest, status: number, error?: string): void {
       const oncomplete = request.oncomplete;
+      // A WriteWrap lib/ has not been handed yet keeps the status for lib/ to replay.
+      if (!isCallable(oncomplete)) (request as { writeStatus?: unknown }).writeStatus = status;
       if (isCallable(oncomplete)) runInFrame(AsyncWrap.frameOf(this), () => Reflect.apply(oncomplete, request, [status, this, error]));
     }
 
@@ -967,6 +1002,8 @@ export function tlsWrapBinding(rt: Runtime, native: () => Native): BindingObject
         const kind = openssl.call("oc_tls_ephemeral_key", this.#ssl, size);
         if (kind === 1) Object.assign(info, { type: "DH", size: openssl.native.i32(size) });
         if (kind === 2) Object.assign(info, { type: "ECDH", name: latin1(openssl.takeOut()), size: openssl.native.i32(size) });
+        // Node 26: the negotiated group when the peer's key is none of those (X25519MLKEM768).
+        if (kind === 3) Object.assign(info, { type: "TLSGroup", name: latin1(openssl.takeOut()) });
       });
       return info;
     }
@@ -1066,6 +1103,11 @@ export function tlsWrapBinding(rt: Runtime, native: () => Native): BindingObject
       }
     }
 
+    /**
+     * X509Certificate::GetPeerCert: the peer's certificate (on a server, SSL_get_peer_certificate;
+     * on a client, the first of the peer chain) and, as its issuers, the rest of the chain as sent,
+     * all one snapshot, so each issuer is that snapshot's next entry.
+     */
     getPeerX509Certificate(): unknown {
       if (this.#mode === "bridge" || this.#ssl === 0) return undefined;
       const openssl = tls().openssl;
@@ -1074,9 +1116,27 @@ export function tlsWrapBinding(rt: Runtime, native: () => Native): BindingObject
       const view = new DataView(out.buffer, out.byteOffset, out.byteLength);
       const pointers = Array.from({ length: out.byteLength / 4 }, (_, i) => view.getUint32(i * 4, true));
       const x509 = this.#x509();
-      let issuer: unknown;
-      for (let i = pointers.length - 1; i >= 0; i -= 1) issuer = x509.certificate(pointers[i] ?? 0, issuer);
-      return issuer;
+      const [leaf, ...issuers] = pointers;
+      if (leaf === undefined) return undefined;
+      const ders = issuers.map((pointer) => {
+        try {
+          return x509.derOf(pointer);
+        } finally {
+          openssl.call("oc_x509_free", pointer);
+        }
+      });
+      return x509.newCertificate(leaf, ders);
+    }
+
+    /** HasPeerCertificate: whether SSL_get_peer_certificate has one (the peer chain's leaf, on a client). */
+    hasPeerCertificate(): boolean {
+      if (this.#mode === "bridge" || this.#ssl === 0) return false;
+      const openssl = tls().openssl;
+      if (openssl.call("oc_tls_peer_chain", this.#ssl, 1) === 0) return false;
+      const out = openssl.takeOut();
+      const view = new DataView(out.buffer, out.byteOffset, out.byteLength);
+      for (let i = 0; i + 4 <= out.byteLength - 1; i += 4) openssl.call("oc_x509_free", view.getUint32(i, true));
+      return true;
     }
 
     getCertificate(): Record<string, unknown> | null | undefined {
@@ -1094,7 +1154,7 @@ export function tlsWrapBinding(rt: Runtime, native: () => Native): BindingObject
     getX509Certificate(): unknown {
       if (this.#mode === "bridge" || this.#ssl === 0) return undefined;
       const pointer = tls().openssl.call("oc_tls_own_x509", this.#ssl);
-      return pointer === 0 ? undefined : this.#x509().certificate(pointer);
+      return pointer === 0 ? undefined : this.#x509().newCertificate(pointer);
     }
 
     #x509(): TlsX509 {
@@ -1140,6 +1200,7 @@ export function tlsWrapBinding(rt: Runtime, native: () => Native): BindingObject
         later(this, () => {
           const oncomplete = request.oncomplete;
           if (isCallable(oncomplete)) Reflect.apply(oncomplete, request, [status, this, undefined]);
+          else (request as { writeStatus?: unknown }).writeStatus = status;
         });
         return status;
       });
