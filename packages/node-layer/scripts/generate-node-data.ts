@@ -267,7 +267,20 @@ function zlibConstants(): Record<string, number> {
   ]);
   const start = zlibSource.indexOf("void DefineZlibConstants(");
   const body = zlibSource.slice(start, zlibSource.indexOf("\n}\n", start));
-  return Object.fromEntries([...body.matchAll(/NODE_DEFINE_CONSTANT\(\s*target,\s*(\w+)\s*\)/g)].map((m) => [m[1] ?? "", evaluateSymbol(m[1] ?? "", symbols)]));
+  // Node 26 defines the brotli decoder's codes by expanding decode.h's BROTLI_DECODER_ERROR_CODES_LIST
+  // with `V(PREFIX, NAME, CODE)` -> BROTLI_DECODER##PREFIX##NAME, in the list's order.
+  const decodeHeader = read("deps/brotli/c/include/brotli/decode.h");
+  const listStart = decodeHeader.indexOf("#define BROTLI_DECODER_ERROR_CODES_LIST(");
+  const list = decodeHeader.slice(listStart, decodeHeader.indexOf("\n\n", listStart));
+  const decoderCodes = [...list.matchAll(/BROTLI_ERROR_CODE\((\w+),\s*(\w+),\s*(-?\d+)\)/g)].map(
+    (m): [string, number] => [`BROTLI_DECODER${m[1] ?? ""}${m[2] ?? ""}`, Number(m[3])]
+  );
+  const entries: [string, number][] = [];
+  for (const m of body.matchAll(/NODE_DEFINE_CONSTANT\(\s*target,\s*(\w+)\s*\)|^\s*BROTLI_DECODER_ERROR_CODES_LIST\(\s*V\s*,/gm)) {
+    if (m[1] === undefined) entries.push(...decoderCodes);
+    else entries.push([m[1], evaluateSymbol(m[1], symbols)]);
+  }
+  return Object.fromEntries(entries);
 }
 
 // ---- uv error map

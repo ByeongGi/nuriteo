@@ -14,7 +14,10 @@ const SCOPES = /loop\.callback\(|later\(this|runInFrame\(|makeCallback\(/;
 const WINDOW = 6;
 /** Calls that need no scope of their own, by file and a fragment of the line. */
 const ALLOWED: readonly (readonly [string, string, string])[] = [
+  ["crypto-job.ts", "Reflect.apply(ondone, job, [error, result])", "settle runs only inside finish's loop.callback"],
   ["crypto-keys.ts", "Reflect.apply(callback, undefined, [NativeKeyObject])", "runs synchronously while lib/ builds its KeyObject classes"],
+  ["crypto-keys.ts", "Reflect.apply(callback, undefined, [NativeCryptoKey])", "runs synchronously while lib/ builds its CryptoKey classes"],
+  ["crypto-x509.ts", "Reflect.apply(callback, undefined, [X509Certificate])", "runs synchronously while lib/ builds its X509Certificate class"],
   ["stream-handle.ts", "Reflect.apply(onconnection, this, [status, client])", "#connection runs only inside loop.callback"],
   ["zlib.ts", "Reflect.apply(onerror, this, [error.message, error.err, error.code])", "emitError runs inside #afterWork's loop.callback, or synchronously in the guest's own write"]
 ];

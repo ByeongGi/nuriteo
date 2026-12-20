@@ -21,7 +21,7 @@ import { TLS_BRIDGE_ISSUER, TLS_BRIDGE_PREAMBLE, tlsModeFor } from "../tls-bridg
 import { AsyncWrap } from "./async-wrap.ts";
 import { bytesOf, encodeString, encodingNamed } from "./buffer.ts";
 import { codedError } from "./errors.ts";
-import { STREAM_STATE, UV_EOF, jsWrite, streamContext } from "./stream-handle.ts";
+import { IS_CLOSING, STREAM_STATE, UV_EOF, jsWrite, streamContext } from "./stream-handle.ts";
 import { StreamHandle } from "./stream-handle.ts";
 import type { StreamRequest } from "./stream-handle.ts";
 import { tlsShared } from "./tls-native.ts";
@@ -393,6 +393,15 @@ export function tlsWrapBinding(rt: Runtime, native: () => Native): BindingObject
 
     readStop(): number {
       return this.#parent.readStop();
+    }
+
+    /** TLSWrap::IsClosing: the underlying stream's StreamBase::IsClosing (uv_is_closing, or a JSStream's isClosing()). */
+    [IS_CLOSING](): boolean {
+      const parent = this.#parent as unknown as Record<PropertyKey, unknown>;
+      const own = parent[IS_CLOSING];
+      if (isCallable(own)) return Reflect.apply(own, parent, []) === true;
+      const js = parent["isClosing"];
+      return isCallable(js) ? Boolean(Reflect.apply(js, parent, [])) : false;
     }
 
     useUserBuffer(buffer: ArrayBufferView): void {
