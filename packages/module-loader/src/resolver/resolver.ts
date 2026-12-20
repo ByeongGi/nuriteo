@@ -287,6 +287,8 @@ export class Resolver {
     const scope = yield* this.packageScope(parentPath);
     if (scope !== null && (scope.name === entry.package || scope.name === entry.replacement.package)) return undefined;
     const original = yield* this.#installed(name, dirname(parentPath));
+    // An npm alias (`"esbuild": "npm:esbuild-wasm@..."`, often through `overrides`) installed the replacement under the original's name.
+    if (original?.name === entry.replacement.package) return undefined;
     const originalVersion = original?.version;
     const range = parseRange(entry.versions);
     if (originalVersion !== undefined && range !== null && !satisfies(originalVersion, range)) return undefined;

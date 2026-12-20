@@ -103,6 +103,18 @@ function filePath(outcome: ResolveOutcome): string {
 }
 
 {
+  // `"overrides": { "esbuild": "npm:esbuild-wasm@0.28.2" }` installs the replacement as node_modules/esbuild, with no esbuild-wasm beside it.
+  const root = project({ "main.js": "", "node_modules/esbuild/package.json": pkg("esbuild-wasm", "0.28.2"), "node_modules/esbuild/index.js": "" });
+  const resolver = new Resolver();
+  const parent = path.join(root, "main.js");
+  for (const mode of ["import", "require"] as const) {
+    assert.equal(filePath(resolver.resolveSync({ specifier: "esbuild", parent, mode }, hostFs)), path.join(root, "node_modules/esbuild/index.js"), `${mode} takes the aliased replacement as installed`);
+  }
+  check("substitution: a replacement installed under the original's name by an npm alias is used as it is");
+  fs.rmSync(root, { recursive: true });
+}
+
+{
   const root = project({ "main.js": "", "node_modules/p/package.json": JSON.stringify({ name: "p", exports: "./a.js" }), "node_modules/p/a.js": "", "node_modules/p/b.js": "" });
   const resolver = new Resolver();
   const parent = path.join(root, "main.js");

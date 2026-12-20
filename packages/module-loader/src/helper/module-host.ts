@@ -8,11 +8,12 @@ import { NODE_BUILTINS } from "../builtins/generated.ts";
 import { runAsync } from "../fs.ts";
 import type { Effect } from "../fs.ts";
 import type { AsyncFileStore } from "../kernel-fs.ts";
-import { pathToFileUrl } from "../paths.ts";
+import { dirname, pathToFileUrl } from "../paths.ts";
 import { extname, importFormat, requireFormat, startsWithWasmMagic } from "../resolver/format.ts";
 import type { FormatDecision } from "../resolver/format.ts";
 import type { ResolutionFailure } from "../resolver/errors.ts";
-import type { FsChange, Resolver, ResolveOutcome } from "../resolver/resolver.ts";
+import { Resolver } from "../resolver/resolver.ts";
+import type { FsChange, ResolveOutcome } from "../resolver/resolver.ts";
 import { renderEsm, scanEsm } from "../transform/esm.ts";
 import type { EsmScan, StaticSite, StaticTarget } from "../transform/esm.ts";
 import { rewriteDataModule } from "../transform/source-rewrite.ts";
@@ -101,6 +102,8 @@ export class ModuleHost {
   readonly served = new Map<string, number>();
   readonly #files: AsyncFileStore;
   readonly #resolver: Resolver;
+  /** A resolver per set of user conditions a process asked for, beside the default one. */
+  readonly #conditioned = new Map<string, Resolver>();
   readonly #rewriteSource: SourceRewrite | undefined;
   readonly #cache = new Map<string, CacheEntry>();
   readonly #requireScans = new Map<string, RequireScan>();
@@ -115,6 +118,19 @@ export class ModuleHost {
   /** Forwards a filesystem change to the resolver; cached outputs revalidate by identity on their own. */
   invalidate(change: FsChange): void {
     this.#resolver.invalidate(change);
+    for (const resolver of this.#conditioned.values()) resolver.invalidate(change);
+  }
+
+  /** The resolver for `conditions`; each one hears every change, so all share the default's generation. */
+  #resolverFor(conditions: readonly string[]): Resolver {
+    if (conditions.length === 0) return this.#resolver;
+    const key = conditions.join(",");
+    let resolver = this.#conditioned.get(key);
+    if (resolver === undefined) {
+      resolver = new Resolver({ userConditions: conditions, substitutions: this.#resolver.substitutions });
+      this.#conditioned.set(key, resolver);
+    }
+    return resolver;
   }
 
   get cacheBytes(): number {
@@ -154,7 +170,7 @@ export class ModuleHost {
         response = await this.#raw(target.path);
         break;
       case "module":
-        response = await this.#module(target.path, target.search);
+        response = await this.#module(target.path, target.search, target.conditions ?? []);
         break;
     }
     this.timings.servedBytes += response.body.byteLength;
@@ -188,8 +204,8 @@ export class ModuleHost {
     return true;
   }
 
-  async #module(path: string, search: string): Promise<ModuleResponse> {
-    const key = `${path}\0${search}`;
+  async #module(path: string, search: string, conditions: readonly string[]): Promise<ModuleResponse> {
+    const key = `${path}\0${search}\0${conditions.join(",")}`;
     const cached = this.#cache.get(key);
     if (cached !== undefined && (await this.#fresh(cached))) {
       this.timings.cacheHits += 1;
@@ -199,7 +215,7 @@ export class ModuleHost {
     }
     const generation = this.#resolver.generation;
     const inputs = new Map<string, string>();
-    const response = await this.#build(path, search, inputs);
+    const response = await this.#build(path, search, conditions, inputs);
     if (inputs.size > 0) this.#cache.set(key, { generation, inputs, response: { ...response, body: response.body.slice() } });
     return response;
   }
@@ -214,16 +230,16 @@ export class ModuleHost {
     return file.bytes;
   }
 
-  async #resolve(specifier: string, parent: string, mode: "import" | "require"): Promise<ResolveOutcome> {
+  async #resolve(specifier: string, parent: string, mode: "import" | "require", conditions: readonly string[] = []): Promise<ResolveOutcome> {
     const started = performance.now();
     try {
-      return await this.#resolver.resolveAsync({ specifier, parent, mode }, this.#files);
+      return await this.#resolverFor(conditions).resolveAsync({ specifier, parent, mode }, this.#files);
     } finally {
       this.timings.resolveMs += performance.now() - started;
     }
   }
 
-  async #build(path: string, search: string, inputs: Map<string, string>): Promise<ModuleResponse> {
+  async #build(path: string, search: string, conditions: readonly string[], inputs: Map<string, string>): Promise<ModuleResponse> {
     const bytes = await this.#read(path, inputs);
     if (bytes === null) {
       return javascript(unresolvedModule(failure("ERR_MODULE_NOT_FOUND", `Cannot find module '${path}'`)));
@@ -244,14 +260,14 @@ export class ModuleHost {
       case "commonjs":
       {
         const source = decoder.decode(bytes);
-        response = javascript(commonJsFacade(path, [...(await this.#commonJsNames(path, source, inputs, new Set()))], await this.#prelink(path, source)));
+        response = javascript(commonJsFacade(path, [...(await this.#commonJsNames(path, source, inputs, new Set()))], await this.#prelink(path, source, conditions)));
       }
         break;
       case "wasm":
-        response = await this.#wasm(path, bytes);
+        response = await this.#wasm(path, bytes, conditions);
         break;
       case "module":
-        response = await this.#esm(path, search, decoder.decode(bytes));
+        response = await this.#esm(path, search, conditions, decoder.decode(bytes));
         break;
     }
     this.timings.transformMs += performance.now() - started;
@@ -281,7 +297,7 @@ export class ModuleHost {
     }
   }
 
-  async #esm(path: string, search: string, original: string): Promise<ModuleResponse> {
+  async #esm(path: string, search: string, conditions: readonly string[], original: string): Promise<ModuleResponse> {
     // Rewritten first, so the lexer's offsets below are the rewritten source's.
     const source = (await this.#rewriteSource?.(original, path)) ?? original;
     const parsed = parseEsm(source, path);
@@ -290,14 +306,14 @@ export class ModuleHost {
     const scan: EsmScan = scanEsm(parsed.imports);
     // One at a time: the syscall client runs calls in order anyway, and this keeps phase timings exclusive.
     const targets: StaticTarget[] = [];
-    for (const site of scan.statics) targets.push(await this.#staticTarget(site, path));
-    return javascript(renderEsm(source, scan, targets, { path, url: moduleUrl({ kind: "module", path, search }), prelink: await this.#prelink(path, source) }));
+    for (const site of scan.statics) targets.push(await this.#staticTarget(site, path, conditions));
+    return javascript(renderEsm(source, scan, targets, { path, url: moduleUrl({ kind: "module", path, search, conditions }), prelink: await this.#prelink(path, source, conditions, true) }));
   }
 
-  async #staticTarget(site: StaticSite, parent: string): Promise<StaticTarget> {
-    const outcome = await this.#resolve(site.specifier, parent, "import");
+  async #staticTarget(site: StaticSite, parent: string, conditions: readonly string[]): Promise<StaticTarget> {
+    const outcome = await this.#resolve(site.specifier, parent, "import", conditions);
     if (!outcome.ok) return link({ kind: "unresolved", failure: outcome.failure });
-    const target = importTarget(outcome.resolution, site.attributes ?? [], site.phase);
+    const target = importTarget(outcome.resolution, site.attributes ?? [], site.phase, conditions);
     return target.kind === "url" ? { url: await rewriteDataModule(target.url, this.#rewriteSource), blankAttributes: target.blankAttributes } : link({ kind: "unresolved", failure: target.failure });
   }
 
@@ -307,24 +323,41 @@ export class ModuleHost {
    * files it requires, imports a prelink module first, which evaluates those ES modules before
    * this one runs and registers them for `require`. Side effects run earlier than in Node, and a
    * require that never runs still loads its module.
+   *
+   * An ES module's literal `require` of a module in its own package is left out. The scan also
+   * reads comments, and packages document themselves with `require('<own name>')` (parse5, and
+   * the copy of it Vite bundles): its entry statically imports the module being linked, so the
+   * prelink's `import()` of the entry waits on its own importer and the graph never evaluates.
+   * An ES module of a package that requires its own ES modules instead of importing them is rare.
    */
-  async #prelink(path: string, source: string): Promise<string | null> {
+  async #prelink(path: string, source: string, conditions: readonly string[], esm = false): Promise<string | null> {
     const modules = new Set<string>();
     const pending = [path];
     const seen = new Set(pending);
+    const ownPackage = esm ? await this.#packageDirectory(path) : null;
     for (let at = 0; at < pending.length; at += 1) {
       const file = pending[at] ?? "";
-      const scan = await this.#requireScan(file, at === 0 ? source : null);
+      const scan = await this.#requireScan(file, at === 0 ? source : null, conditions);
       if (scan === null) continue;
-      for (const module of scan.modules) if (module !== path) modules.add(module);
+      for (const module of scan.modules) {
+        if (module === path || (at === 0 && ownPackage !== null && module.startsWith(ownPackage))) continue;
+        modules.add(module);
+      }
       for (const next of scan.commonJs) if (!seen.has(next)) (seen.add(next), pending.push(next));
     }
     if (modules.size === 0) return null;
-    return moduleUrl({ kind: "prelink", urls: [...modules].sort().map((module) => moduleUrl({ kind: "module", path: module, search: "" })) });
+    return moduleUrl({ kind: "prelink", urls: [...modules].sort().map((module) => moduleUrl({ kind: "module", path: module, search: "", conditions })) });
   }
 
-  async #requireScan(path: string, known: string | null): Promise<RequireScan | null> {
-    const cached = this.#requireScans.get(path);
+  /** The directory of the package.json that scopes `path`, with a trailing slash, or null outside any. */
+  async #packageDirectory(path: string): Promise<string | null> {
+    const scope = await runAsync(this.#resolver.packageScope(path), this.#files);
+    return scope === null ? null : `${dirname(scope.pjsonPath)}/`;
+  }
+
+  async #requireScan(path: string, known: string | null, conditions: readonly string[]): Promise<RequireScan | null> {
+    const key = `${path}\0${conditions.join(",")}`;
+    const cached = this.#requireScans.get(key);
     if (cached !== undefined && cached.generation === this.#resolver.generation && (await this.#files.identity(path)) === cached.identity) return cached;
     const file = await this.#files.read(path);
     if (file === null) return null;
@@ -333,7 +366,7 @@ export class ModuleHost {
     const commonJs: string[] = [];
     if (source.includes("require")) {
       for (const match of source.matchAll(REQUIRE_LITERAL)) {
-        const outcome = await this.#resolve(match[2] ?? "", path, "require");
+        const outcome = await this.#resolve(match[2] ?? "", path, "require", conditions);
         if (!outcome.ok || outcome.resolution.kind !== "file") continue;
         const target = outcome.resolution.path;
         const kind = await this.#requiredFormat(target);
@@ -342,7 +375,7 @@ export class ModuleHost {
       }
     }
     const scan: RequireScan = { identity: file.identity, generation: this.#resolver.generation, modules, commonJs };
-    this.#requireScans.set(path, scan);
+    this.#requireScans.set(key, scan);
     return scan;
   }
 
@@ -378,11 +411,11 @@ export class ModuleHost {
     return names;
   }
 
-  async #wasm(path: string, bytes: Uint8Array): Promise<ModuleResponse> {
+  async #wasm(path: string, bytes: Uint8Array, conditions: readonly string[]): Promise<ModuleResponse> {
     const shape = readWasmInterface(bytes);
     const imports: { module: string; url: string }[] = [];
     for (const module of shape.importModules) {
-      const target = await this.#staticTarget({ specifier: module, start: 0, end: 0, statementEnd: 0, attributes: null, phase: null }, path);
+      const target = await this.#staticTarget({ specifier: module, start: 0, end: 0, statementEnd: 0, attributes: null, phase: null }, path, conditions);
       imports.push({ module, url: target.url });
     }
     return javascript(wasmFacade(moduleUrl({ kind: "raw", path }), imports, shape.exports));

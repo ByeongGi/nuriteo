@@ -60,7 +60,10 @@ export type RuntimeHooks = {
 
 export type RuntimeOptions = {
   readonly fs: SyncFs;
+  /** Resolves with `conditions` among its user conditions. */
   readonly resolver: Resolver;
+  /** The process's user conditions (`--conditions`), which the module service resolves the graph's static imports with. */
+  readonly conditions?: readonly string[];
   readonly commonJs: CommonJsLoader;
   /** Origin the virtual URLs are fetched from; the worker's own by default. */
   readonly origin?: string;
@@ -150,6 +153,7 @@ export class EsmRuntime implements EsmLoader {
   readonly #resolver: Resolver;
   readonly #commonJs: CommonJsLoader;
   readonly #origin: string;
+  readonly #conditions: readonly string[];
   readonly #onLoad: <T>(pending: Promise<T>) => Promise<T>;
   readonly #onEntryLinked: () => void;
   readonly #rewriteSource: SourceRewrite | undefined;
@@ -168,6 +172,7 @@ export class EsmRuntime implements EsmLoader {
     this.#resolver = options.resolver;
     this.#commonJs = options.commonJs;
     this.#origin = options.origin ?? globalThis.location.origin;
+    this.#conditions = options.conditions ?? [];
     this.#onLoad = options.onLoad ?? ((pending) => pending);
     this.#onEntryLinked = options.onEntryLinked ?? (() => undefined);
     this.#rewriteSource = options.rewriteSource;
@@ -281,7 +286,7 @@ export class EsmRuntime implements EsmLoader {
     if (!outcome.ok) throw toError(outcome.failure);
     const { resolution } = outcome;
     if (resolution.kind === "file" && resolution.search === "" && this.#adopted.has(resolution.path)) return this.#namespaces.get(resolution.path) ?? {};
-    const target = importTarget(resolution, attributes, null);
+    const target = importTarget(resolution, attributes, null, this.#conditions);
     if (target.kind === "failure") throw toError(target.failure);
     try {
       const url = new HostUrl(await rewriteDataModule(target.url, this.#rewriteSource), this.#origin).href;
@@ -308,7 +313,7 @@ export class EsmRuntime implements EsmLoader {
       const scan = scanEsm(parsed.imports);
       const targets = scan.statics.map((site): StaticTarget => {
         const outcome = this.resolve({ specifier: site.specifier, parent, mode: "import" });
-        const target = outcome.ok ? importTarget(outcome.resolution, site.attributes ?? [], site.phase) : ({ kind: "failure", failure: outcome.failure } as const);
+        const target = outcome.ok ? importTarget(outcome.resolution, site.attributes ?? [], site.phase, this.#conditions) : ({ kind: "failure", failure: outcome.failure } as const);
         const url = target.kind === "url" ? target.url : moduleUrl({ kind: "unresolved", failure: target.failure });
         return { url: url.startsWith("data:") ? url : new HostUrl(url, this.#origin).href, blankAttributes: target.kind === "url" && target.blankAttributes };
       });
@@ -335,7 +340,7 @@ export class EsmRuntime implements EsmLoader {
 
   async #runMain(filename: Filename): Promise<object> {
     try {
-      return await import(new HostUrl(moduleUrl({ kind: "module", path: filename, search: "" }), this.#origin).href);
+      return await import(new HostUrl(moduleUrl({ kind: "module", path: filename, search: "", conditions: this.#conditions }), this.#origin).href);
     } catch (error) {
       throw translateLinkError(error);
     }

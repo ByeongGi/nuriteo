@@ -177,6 +177,7 @@ export function installEsm(rt: Runtime): NodeEsm {
     },
     fs: syncKernelFs(rt.kernel.sys),
     resolver: new Resolver({ cwd: cwd(), userConditions: Array.isArray(conditions) ? conditions : [] }),
+    conditions: Array.isArray(conditions) ? conditions : [],
     origin: ORIGIN,
     commonJs: {
       requireFile: (filename) => Module._load(filename, null, false),

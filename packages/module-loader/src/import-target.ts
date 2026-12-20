@@ -20,7 +20,8 @@ function failed(code: ResolutionFailure["code"], message: string, errorClass: Re
   return { kind: "failure", failure: { code, message, errorClass } };
 }
 
-export function importTarget(resolution: Resolution, attributes: ImportAttributes, phase: "source" | "defer" | null): ImportTarget {
+/** `conditions` are the importing process's user conditions, which the target's own imports resolve with. */
+export function importTarget(resolution: Resolution, attributes: ImportAttributes, phase: "source" | "defer" | null, conditions: readonly string[] = []): ImportTarget {
   switch (resolution.kind) {
     case "builtin":
       return NODE_BUILTINS.exports[resolution.name] === undefined
@@ -42,7 +43,7 @@ export function importTarget(resolution: Resolution, attributes: ImportAttribute
       if (typedJson && !isJson) return failed("ERR_IMPORT_ATTRIBUTE_TYPE_INCOMPATIBLE", `Module "${href}" is not of type "json"`, "TypeError");
       if (isJson && !typedJson) return failed("ERR_IMPORT_ATTRIBUTE_MISSING", `Module "${href}" needs an import attribute of "type: json"`, "TypeError");
       if (phase === "source") return { kind: "url", url: moduleUrl({ kind: "raw", path: resolution.path }), blankAttributes: false };
-      return { kind: "url", url: moduleUrl({ kind: "module", path: resolution.path, search: resolution.search }), blankAttributes: isJson };
+      return { kind: "url", url: moduleUrl({ kind: "module", path: resolution.path, search: resolution.search, conditions }), blankAttributes: isJson };
     }
   }
 }
