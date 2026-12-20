@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "updatedAt": "2026-10-21",
   "runtimeProfile": "node-24-browser-native-p3",
-  "nodeVersion": "24.17.0",
+  "nodeVersion": "26.15.1",
   "scope": {
     "goal": "Reach WebContainers parity for browser-based JavaScript and TypeScript development workflows.",
     "included": [
