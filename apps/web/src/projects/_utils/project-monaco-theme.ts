@@ -56,7 +56,8 @@ export function defineProjectMonacoThemes(monaco: typeof Monaco): void {
       "editor.lineHighlightBackground": "#1B1D23",
       "editor.selectionBackground": "#3B425480",
       "editor.inactiveSelectionBackground": "#30364670",
-      "editorCursor.foreground": "#F8F8F2",
+      // A caret colour no token uses, so it stays visible among light text and over a selection.
+      "editorCursor.foreground": "#FFCC00",
       "editorLineNumber.foreground": "#858995",
       "editorLineNumber.activeForeground": "#D7DAE0",
       "editorGutter.background": "#15161B",
