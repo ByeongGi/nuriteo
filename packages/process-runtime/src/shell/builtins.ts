@@ -894,6 +894,26 @@ const jobsBuiltin: Builtin = (shell, args) => shell.jobCommand("jobs", args);
 const fg: Builtin = (shell, args) => shell.jobCommand("fg", args);
 const bg: Builtin = (shell, args) => shell.jobCommand("bg", args);
 
+/** `history [-c] [n]`: the interactive shell's history, numbered as bash prints it. */
+const historyBuiltin: Builtin = (shell, args) => {
+  const [first] = args;
+  if (first === "-c") {
+    shell.history?.clear();
+    return 0;
+  }
+  const entries = shell.history?.entries ?? [];
+  let from = 0;
+  if (first !== undefined) {
+    if (!/^\d+$/.test(first)) {
+      shell.error(`history: ${first}: numeric argument required`);
+      return 2;
+    }
+    from = Math.max(0, entries.length - Number(first));
+  }
+  shell.write(1, entries.slice(from).map((entry, index) => `${String(from + index + 1).padStart(5)}  ${entry}\n`).join(""));
+  return 0;
+};
+
 const SPECIAL: ReadonlyMap<string, Builtin> = new Map([
   [":", colon],
   [".", dot],
@@ -922,6 +942,7 @@ const REGULAR: ReadonlyMap<string, Builtin> = new Map([
   ["fg", fg],
   ["getopts", getopts],
   ["hash", hash],
+  ["history", historyBuiltin],
   ["jobs", jobsBuiltin],
   ["kill", kill],
   ["local", local],

@@ -237,6 +237,8 @@ export class Shell implements ExpandHost {
   #interruptMode: InterruptMode | undefined;
   /** Job control hooks, installed by the interactive front end. */
   jobs: JobControl | undefined;
+  /** The line editor's history, installed by the interactive front end for `history`. */
+  history: CommandHistory | undefined;
   /** The interactive shell is reading a command, not running one (bash's `interactive`). */
   readingCommand = false;
   /** The terminal hung up: whatever the SIGHUP unwound ends the shell. */
@@ -1560,6 +1562,13 @@ export interface JobControl {
   resetSignal(signal: number): void;
 }
 
+/** The interactive shell's command history: oldest first, as `history` numbers it. */
+export interface CommandHistory {
+  readonly entries: readonly string[];
+  /** `history -c`: forgets the entries and empties the history file. */
+  clear(): void;
+}
+
 class RedirectError extends Error {}
 
 /** How a waited-for process ended: its `$?`, and the signal that killed it, if one did. */
@@ -1702,6 +1711,8 @@ export type Serialized = {
   readonly interrupts: InterruptMode | undefined;
   /** An async list without job control: the child shell ignores SIGINT and SIGQUIT. */
   readonly async: boolean;
+  /** The interactive shell's history, so `history | grep x` lists it from a pipeline's subshell. */
+  readonly history?: readonly string[];
   readonly run: List;
 };
 
@@ -1727,6 +1738,7 @@ export function serializeState(shell: Shell, run: List, async = false): Serializ
     ignoredOnEntry: shell.ignoredOnEntry,
     interrupts,
     async: async && !state.options.monitor,
+    ...(shell.history === undefined ? {} : { history: shell.history.entries }),
     run
   };
 }

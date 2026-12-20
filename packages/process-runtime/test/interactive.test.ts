@@ -115,6 +115,43 @@ try {
   await expectOutput(/\r\nvia completion\r\n/);
   check("Tab completes a file name and a command name");
 
+  await writeFile(machine.shell, `${DIR}/package.json`, JSON.stringify({ scripts: { dev: "vite", "build:web": "vite build", "build:server": "tsc" } }));
+  await type("npm run d\t\x01echo \r");
+  await expectOutput(/\r\nnpm run dev\r\n/);
+  await type("pnpm bu\t\t");
+  await screen.until("build:server  build:web");
+  await type("\x15echo listed\r");
+  await expectOutput(/\r\nlisted\r\n/);
+  await type("mkdir -p sub/inner; echo made\r");
+  await expectOutput(/\r\nmade\r\n/);
+  await type("cd su\t\r");
+  await type("pwd\r");
+  await expectOutput(/\/sub\r\n/);
+  await type("cd ..; echo back\r");
+  await expectOutput(/\r\nback\r\n/);
+  check("Tab completes package scripts after npm run and pnpm, lists them on a second Tab, and ends directories with /");
+
+  await type("\x12listed\r");
+  await expectOutput(/\r\nlisted\r\n/);
+  await type("history 2\r");
+  await expectOutput(/\s\d+  echo listed\r\n\s+\d+  history 2\r\n/);
+  // Typed, recalled with ^R, and this line itself: a pipeline's subshell sees the history too.
+  await type("history | grep -c 'echo listed'\r");
+  await expectOutput(/\r\n3\r\n/);
+  await type("history -c\r");
+  await screen.until(prompt);
+  await type("history\r");
+  await expectOutput(/\r\n    1  history\r\n/);
+  check("^R finds an earlier line and Enter runs it; history lists numbered lines and -c forgets them");
+
+  await type("cat <<-EOF | tr a-z A-Z\r\x16\tfirst $(echo sub) `echo tick`\rEOF\r");
+  await expectOutput(/\r\nFIRST SUB TICK\r\n/);
+  await type("cat <<'EOF'\rkept $HOME\rEOF\r");
+  await expectOutput(/\r\nkept \$HOME\r\n/);
+  await type("echo one > out.txt; echo two >> out.txt; wc -l < out.txt; ls missing-file > err.txt 2>&1; cat err.txt\r");
+  await expectOutput(/\r\n2\r\n.*missing-file/);
+  check("heredocs (tab-stripped, quoted delimiter), command substitution, >>, < and 2>&1 on the terminal");
+
   await type("partial line\x03");
   await screen.until(prompt);
   await type("echo $?\r");

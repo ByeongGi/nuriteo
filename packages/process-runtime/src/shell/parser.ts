@@ -22,6 +22,11 @@ export type ParserOptions = {
   /** Looked up when a command name is read; the parser never changes it. */
   readonly aliases: ReadonlyMap<string, string>;
   readonly line?: number;
+  /**
+   * A here-document still open at the end of the source is Incomplete rather than ending there:
+   * the interactive shell then reads more lines (with PS2) until the delimiter, as bash does.
+   */
+  readonly heredocsContinue?: boolean;
 };
 
 type Token =
@@ -64,6 +69,7 @@ export class Parser {
   line: number;
   readonly #bash: boolean;
   readonly #aliases: ReadonlyMap<string, string>;
+  readonly #heredocsContinue: boolean;
   #pending: PendingHeredoc[] = [];
   #peeked: { readonly pos: number; readonly token: Token; readonly end: number; readonly endLine: number } | undefined;
   /** Aliases being expanded, each until the cursor passes the end of its text. */
@@ -75,6 +81,7 @@ export class Parser {
     this.#src = source;
     this.#bash = options.bash;
     this.#aliases = options.aliases;
+    this.#heredocsContinue = options.heredocsContinue ?? false;
     this.line = options.line ?? 1;
   }
 
@@ -502,7 +509,9 @@ export class Parser {
         }
         body += terminated ? `${lineText}\n` : lineText;
       }
-      if (body !== "\0done") heredoc.body = this.#heredocWord(body, heredoc.expand);
+      if (body === "\0done") continue;
+      if (this.#heredocsContinue) this.#incomplete(`here-document delimited by end-of-file (wanted \`${heredoc.delimiter}')`);
+      heredoc.body = this.#heredocWord(body, heredoc.expand);
     }
   }
 

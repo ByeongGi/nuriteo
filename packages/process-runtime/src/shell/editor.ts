@@ -62,6 +62,8 @@ export class LineEditor {
   #row = 0;
   #pending = new Uint8Array(0);
   #lastKeyTab = false;
+  /** A key ^R's search ended on, which the line then handles as typed (readline does the same). */
+  #unread: string | undefined;
 
   constructor(io: EditorIo) {
     this.#io = io;
@@ -197,6 +199,14 @@ export class LineEditor {
         case "\t":
           this.#tab();
           break;
+        case "\x16": {
+          // ^V: the next key goes in as typed, such as a Tab in a `<<-` heredoc line.
+          let literal = this.#key();
+          while (literal === undefined) literal = this.#key();
+          this.#chars.splice(this.#cursor, 0, ...literal);
+          this.#cursor += [...literal].length;
+          break;
+        }
         default:
           if (key.startsWith("\x1b") || [...key].some((char) => char < " ")) break;
           this.#chars.splice(this.#cursor, 0, ...key);
@@ -226,7 +236,10 @@ export class LineEditor {
     return at;
   }
 
-  /** ^R: incremental search back through history; Enter or an edit key accepts, ^G or ^C cancels. */
+  /**
+   * ^R: incremental search back through history; ^G or ^C cancels. Any other key accepts the match
+   * and then acts on the line, so Enter runs it and ^A or an arrow starts editing it.
+   */
   #search(): void {
     const original = this.#chars.join("");
     const prompt = this.#prompt;
@@ -250,6 +263,7 @@ export class LineEditor {
       else {
         this.#prompt = prompt;
         this.#set(found);
+        this.#unread = key;
         return;
       }
       for (let at = Math.min(from, this.history.length) - 1; at >= 0; at -= 1) {
@@ -328,6 +342,11 @@ export class LineEditor {
 
   /** The next key: one character, or a whole escape sequence. Undefined when a signal interrupted the read. */
   #key(): string | undefined {
+    const unread = this.#unread;
+    if (unread !== undefined) {
+      this.#unread = undefined;
+      return unread;
+    }
     for (;;) {
       const text = this.#decodable();
       if (text !== undefined) return text;

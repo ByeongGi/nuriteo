@@ -157,6 +157,10 @@ const raw = (name) => { for (let o = Object.getPrototypeOf(globalThis); o; o = O
   assert.deepEqual(await page.evaluate(() => window.__kernelJourney.kernel?.getState()), { status: "ready", notices: [] }, "no conflict: the server copy did not change");
   check("after a reload the kernel's files are still there and the unsaved edit is back in the editor");
 
+  mark = await type(page, "history | grep -c '^ *[0-9]*  npm --version$'");
+  await until(page, mark, /\r\n1\r\n/u);
+  check("the shell's history (~/.sh_history in the persisted file system) survives the reload");
+
   const second = await context.newPage();
   await second.goto(`${server.origin}/`);
   await studioReady(second);
