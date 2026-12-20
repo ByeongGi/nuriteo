@@ -8,6 +8,7 @@ import { StudioBootPanel } from "@/projects/studio/_components/studio-boot-panel
 import { StudioNavigationContext } from "@/projects/studio/_components/studio-navigation.ts";
 import { createEditorDraftState, createEditorTabs } from "@/projects/studio/_utils/editor-tabs.ts";
 import { initialStudioFile } from "@/projects/studio/_utils/explorer-files.ts";
+import { environmentRecord, loadStudioEnvironment } from "@/projects/studio/_utils/studio-environment.ts";
 import { projectContentErrorCode, projectTemplateLabel, resumeErrorMessage, runtimeErrorCode } from "@/projects/studio/_utils/studio-shell-labels.ts";
 import {
   EMPTY_RUNTIME_STATE,
@@ -40,6 +41,7 @@ export function bindStudioWorkspace(session: StudioShellSession): void {
     previewBridgeOperationRef,
     previewBridgeRef,
     previewConfiguration,
+    processEnvironmentRef,
     project,
     resumeProjectContentLoader,
     runtimeFeatureLoader,
@@ -111,11 +113,13 @@ export function bindStudioWorkspace(session: StudioShellSession): void {
           if (projectContentErrorCode(caught) === "RESUME_NOT_SAVED") return undefined;
           throw caught;
         });
+      const environmentPromise = loadStudioEnvironment(project, manifestAbort.signal);
       const [{ createRuntimeAdapter }, revision, savedContent] = await awaitWorkspaceStart(manifestAbort, {
         runtime: runtimePromise,
         revision: revisionPromise,
         content: savedContentPromise
       });
+      processEnvironmentRef.current = await environmentPromise;
       if (unmountedRef.current || workspaceStartOperationRef.current !== operation) return;
       const source = savedContent === undefined ? "template" : "saved";
       setResumeStatus(source === "saved" ? "검증 완료. 저장된 프로젝트를 여는 중…" : "저장본이 없어 시작 템플릿을 만드는 중…");
@@ -144,6 +148,7 @@ export function bindStudioWorkspace(session: StudioShellSession): void {
           memoryLimitBytes: RUNTIME_MEMORY_LIMIT_BYTES
         },
         devServerChangeDiagnostics: session.virtualKernel === undefined,
+        processEnvironment: () => environmentRecord(processEnvironmentRef.current),
         reportDiagnostic(diagnostic) {
           if (diagnostic.severity === "error") setError(diagnostic.message);
         }

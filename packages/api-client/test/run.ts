@@ -11,6 +11,7 @@ import "./integrations/notifications.test.ts";
 import "./auth/oidc.test.ts";
 import "./integrations/registries.test.ts";
 import "./access/organization.test.ts";
+import "./projects/environment.test.ts";
 import "./projects/project.test.ts";
 import "./projects/published-examples.test.ts";
 import "./projects/project-sharing.test.ts";

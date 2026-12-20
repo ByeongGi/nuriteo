@@ -707,7 +707,7 @@ pub(crate) fn map_project(e: ProjectHttpError) -> SaveHttpError {
         ProjectHttpError::AuditUnavailable | ProjectHttpError::Unavailable => {
             SaveHttpError::Unavailable
         }
-        ProjectHttpError::Internal => SaveHttpError::Internal,
+        ProjectHttpError::Internal | ProjectHttpError::LimitExceeded => SaveHttpError::Internal,
     }
 }
 

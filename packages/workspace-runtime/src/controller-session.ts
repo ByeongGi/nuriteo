@@ -267,6 +267,7 @@ export function bindPreviewControllerSession(scope: PreviewControllerScope): voi
       }
     }
 
+    workflow.processEnv = { ...scope.options.processEnvironment?.() };
     scope.state.workflow = workflow;
     scope.attachEditor(materialized.store, workflow);
     scope.setPhase(PHASES.templateLoaded);

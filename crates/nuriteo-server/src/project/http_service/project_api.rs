@@ -106,6 +106,7 @@ impl fmt::Display for ProjectHttpError {
             Self::RateLimited => "project API rate limit exceeded",
             Self::OperationTimeout => "project operation timed out",
             Self::CommitOutcomeUnknown => "project commit outcome is unknown",
+            Self::LimitExceeded => "project limit exceeded",
             Self::Internal => "project operation failed",
         })
     }
@@ -153,6 +154,7 @@ impl ProjectHttpService {
                 cookies,
                 cursor: CursorSigner::new(key),
                 content: None,
+                environment: None,
                 versions: ProjectVersionService::new(
                     pool.clone(),
                     ProjectVersionServicePolicy::new(policy.operation_timeout)

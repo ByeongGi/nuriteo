@@ -27,6 +27,7 @@ interface PreviewShellLifecycleOptions {
   runNode(cwd: string, args: string[], stdin?: string): Promise<ShellCommandResult>;
   runScript(name: string, args?: string[]): Promise<ShellCommandResult>;
   terminalProcessTable?: HostProcessTable | null;
+  getEnv?(): Readonly<Record<string, string>>;
 }
 
 type PreviewShellProcess = {
@@ -69,6 +70,7 @@ export function createPreviewShellLifecycle(
   const createShell = (terminalId: string): PreviewShellSession => createPreviewShellSession({
     getCwd: options.getCwd,
     getProject: options.getProject,
+    ...(options.getEnv ? { getEnv: options.getEnv } : {}),
     onChunk(chunk) {
       options.log(`[${chunk.stream}] ${chunk.data.replace(/\n$/, "")}`);
       outputListeners.get(terminalId)?.(chunk);

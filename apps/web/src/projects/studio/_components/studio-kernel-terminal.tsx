@@ -47,6 +47,7 @@ export function useStudioKernel(session: StudioShellSession): StudioKernel | und
         projectKey,
         runtimeOrigin: latest.current.virtualKernel?.runtimeOrigin,
         workspace: () => latest.current.adapterRef.current?.workspace,
+        environment: () => latest.current.processEnvironmentRef.current,
         onWorkspaceChanged: (changes) => {
           const current = latest.current;
           const adapter = current.adapterRef.current;

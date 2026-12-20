@@ -212,4 +212,9 @@ export interface PreviewWorkflowControllerOptions {
    * server never runs, so a deleted or renamed source must not ask to restart it.
    */
   devServerChangeDiagnostics?: boolean;
+  /**
+   * Project environment variables for the shell, scripts, `node` and the dev server. Read when a
+   * workflow or shell starts; the values live only in memory and are never written to the workspace.
+   */
+  processEnvironment?: () => Readonly<Record<string, string>>;
 }

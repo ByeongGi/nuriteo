@@ -555,6 +555,15 @@ pub(crate) fn map_error(error: ProjectHttpError, request_id: RequestId, path: &s
         ProjectHttpError::CommitOutcomeUnknown => {
             HttpError::commit_outcome_unknown(request_id, path)
         }
+        ProjectHttpError::LimitExceeded => HttpError::validation(
+            request_id,
+            path,
+            [FieldViolation::new(
+                "items",
+                "LIMIT_EXCEEDED",
+                "The project's limit would be exceeded.",
+            )],
+        ),
         ProjectHttpError::Internal => HttpError::internal(request_id, path),
     }
 }

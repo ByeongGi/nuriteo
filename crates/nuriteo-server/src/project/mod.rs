@@ -1,4 +1,5 @@
 mod access;
+pub mod environment;
 mod http_routes;
 mod http_service;
 mod model;

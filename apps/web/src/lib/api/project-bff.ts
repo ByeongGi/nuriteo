@@ -150,3 +150,24 @@ export function projectSaveSessionPath(
   const session = uuidPathSegment(sessionId);
   return session === undefined ? undefined : `${project}/save-sessions/${session}`;
 }
+
+const ENVIRONMENT_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/u;
+
+/** Body limits for environment writes: one 32 KiB value escaped, or a whole `.env` import. */
+export const ENVIRONMENT_VARIABLE_BODY_BYTES = 200 * 1024;
+export const ENVIRONMENT_IMPORT_BODY_BYTES = 512 * 1024;
+
+export function projectEnvironmentPath(
+  ownerType: string,
+  ownerId: string,
+  projectId: string,
+  suffix: "environment" | "environment/variables" | "environment/import" | "runtime-environment",
+  name?: string
+): `/api/v1/workspaces/${string}` | undefined {
+  const project = projectItemPath(ownerType, ownerId, projectId);
+  if (project === undefined) return undefined;
+  if (name === undefined) return `${project}/${suffix}`;
+  return suffix === "environment/variables" && ENVIRONMENT_NAME.test(name)
+    ? `${project}/${suffix}/${name}`
+    : undefined;
+}

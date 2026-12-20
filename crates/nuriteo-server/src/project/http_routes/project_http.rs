@@ -71,6 +71,11 @@ pub(crate) fn openapi_router(
         .routes(routes!(create_version, list_versions))
         .routes(routes!(list_recovery_checkpoints))
         .routes(routes!(promote_history, reconcile_history))
+        .routes(routes!(get_environment))
+        .routes(routes!(write_environment_variable))
+        .routes(routes!(delete_environment_variable))
+        .routes(routes!(import_environment))
+        .routes(routes!(get_runtime_environment))
 }
 
 #[utoipa::path(post, path = VERSIONS, tag = "project-versions",

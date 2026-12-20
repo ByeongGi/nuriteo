@@ -24,6 +24,8 @@ export interface PreviewShellHandlers {
   restartDev: (args?: string[]) => Promise<{ stdout: string; stderr: string; exitCode: number }>;
   onChunk?: (chunk: { stream: "stdout" | "stderr"; data: string }) => void;
   processCommands?: ShellCommandMap;
+  /** Project environment variables the shell starts with, read whenever a session is created. */
+  getEnv?: () => Readonly<Record<string, string>>;
 }
 
 export interface PreviewPackageInstallRequest {
@@ -125,6 +127,7 @@ export function createPreviewShellSession(handlers: PreviewShellHandlers): Previ
   let session = createTerminalSession({
     cwd,
     commands,
+    env: { ...handlers.getEnv?.() },
     ...projectFiles(handlers),
     onChunk(chunk) {
       handlers.onChunk?.({ stream: chunk.stream, data: chunk.data });
@@ -138,6 +141,7 @@ export function createPreviewShellSession(handlers: PreviewShellHandlers): Previ
       session = createTerminalSession({
         cwd,
         commands,
+        env: { ...handlers.getEnv?.() },
         ...projectFiles(handlers),
         onChunk(chunk) {
           handlers.onChunk?.({ stream: chunk.stream, data: chunk.data });

@@ -36,6 +36,7 @@ await import("./project/save-upload-bff.test.ts");
 await import("./project/history-ux.test.ts");
 await import("./project/project-sharing-bff.test.ts");
 await import("./project/project-sharing-ux.test.ts");
+await import("./project/environment-ux.test.ts");
 await import("./integrations/integration-ca-bff.test.ts");
 await import("./auth/mfa-ux.test.ts");
 await import("./auth/oidc-bff.test.ts");

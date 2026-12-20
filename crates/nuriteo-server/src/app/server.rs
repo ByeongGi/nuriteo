@@ -293,6 +293,13 @@ pub(crate) async fn run_server(
         }
     };
     let setup = SetupStatusService::production(pool.clone(), SetupStatusPolicy::default());
+    let keyring = match MasterKeyring::load(environment, files) {
+        Ok(keyring) => keyring,
+        Err(_) => {
+            close_pool(pool, close_timeout).await?;
+            return Err(ServeError::MfaConfiguration);
+        }
+    };
     let projects = match ProjectHttpService::production_with_content(
         pool.clone(),
         &global.public.external_url,
@@ -300,7 +307,9 @@ pub(crate) async fn run_server(
         SessionPolicy::default(),
         store.clone(),
         ContentServicePolicy::default(),
-    ) {
+    )
+    .and_then(|projects| projects.with_environment(keyring.clone()))
+    {
         Ok(projects) => projects,
         Err(_) => {
             close_pool(pool, close_timeout).await?;
@@ -335,13 +344,6 @@ pub(crate) async fn run_server(
         Err(_) => {
             close_pool(pool, close_timeout).await?;
             return Err(ServeError::TeamConfiguration);
-        }
-    };
-    let keyring = match MasterKeyring::load(environment, files) {
-        Ok(keyring) => keyring,
-        Err(_) => {
-            close_pool(pool, close_timeout).await?;
-            return Err(ServeError::MfaConfiguration);
         }
     };
     let (notification_worker, smtp_runtime_config) =

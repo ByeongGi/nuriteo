@@ -398,6 +398,10 @@ pub(crate) async fn serves_the_versioned_document_from_the_application_router() 
             "/api/v1/workspaces/{owner_type}/{owner_id}/projects/{project_id}/content",
             "/api/v1/workspaces/{owner_type}/{owner_id}/projects/{project_id}/content/{bundle_id}",
             "/api/v1/workspaces/{owner_type}/{owner_id}/projects/{project_id}/duplicates",
+            "/api/v1/workspaces/{owner_type}/{owner_id}/projects/{project_id}/environment",
+            "/api/v1/workspaces/{owner_type}/{owner_id}/projects/{project_id}/environment/import",
+            "/api/v1/workspaces/{owner_type}/{owner_id}/projects/{project_id}/environment/variables",
+            "/api/v1/workspaces/{owner_type}/{owner_id}/projects/{project_id}/environment/variables/{name}",
             "/api/v1/workspaces/{owner_type}/{owner_id}/projects/{project_id}/history/restore",
             "/api/v1/workspaces/{owner_type}/{owner_id}/projects/{project_id}/origin",
             "/api/v1/workspaces/{owner_type}/{owner_id}/projects/{project_id}/published-examples",
@@ -410,6 +414,7 @@ pub(crate) async fn serves_the_versioned_document_from_the_application_router() 
             "/api/v1/workspaces/{owner_type}/{owner_id}/projects/{project_id}/restore",
             "/api/v1/workspaces/{owner_type}/{owner_id}/projects/{project_id}/roles",
             "/api/v1/workspaces/{owner_type}/{owner_id}/projects/{project_id}/roles/{user_id}",
+            "/api/v1/workspaces/{owner_type}/{owner_id}/projects/{project_id}/runtime-environment",
             "/api/v1/workspaces/{owner_type}/{owner_id}/projects/{project_id}/save-sessions",
             "/api/v1/workspaces/{owner_type}/{owner_id}/projects/{project_id}/save-sessions/{session_id}",
             "/api/v1/workspaces/{owner_type}/{owner_id}/projects/{project_id}/save-sessions/{session_id}/complete",
@@ -793,4 +798,44 @@ pub(crate) fn project_content_download_is_declared_as_binary_octets() {
         response["content"].get("text/plain").is_none(),
         "Project Bundle bytes must never be modeled as text"
     );
+}
+
+#[test]
+pub(crate) fn project_environment_is_write_only_for_secrets_and_session_bound() {
+    let document = serde_json::to_value(openapi::document()).unwrap();
+    let base = "/api/v1/workspaces/{owner_type}/{owner_id}/projects/{project_id}";
+    for (path, method) in [
+        ("/environment", "get"),
+        ("/environment/variables", "post"),
+        ("/environment/variables/{name}", "delete"),
+        ("/environment/import", "post"),
+        ("/runtime-environment", "get"),
+    ] {
+        let operation = &document["paths"][format!("{base}{path}")][method];
+        assert_eq!(
+            operation["security"],
+            json!([{"projectSessionCookie": []}]),
+            "{method} {path}"
+        );
+    }
+    let schemas = &document["components"]["schemas"];
+    // The settings list carries no field a secret's value could travel in
+    // besides the plain-only `value`, and the runtime view is its own schema.
+    let listed = schemas["EnvironmentVariableView"]["properties"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect::<Vec<_>>();
+    assert_eq!(listed, ["kind", "name", "updatedAt", "value"]);
+    assert_eq!(
+        schemas["EnvironmentVariableKindView"]["enum"],
+        json!(["plain", "secret"])
+    );
+    let runtime = &document["paths"][format!("{base}/runtime-environment")]["get"];
+    assert_eq!(
+        runtime["responses"]["200"]["content"]["application/json"]["schema"]["$ref"],
+        "#/components/schemas/RuntimeEnvironmentView"
+    );
+    assert!(runtime["responses"].get("403").is_some());
 }
