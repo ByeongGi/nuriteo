@@ -297,11 +297,17 @@ export class Loop {
         this.#inTimers = false;
       }
     }
+    if (this.#stopped) return;
+    // RunTimers re-arms and refs the handle from the returned expiry before its InternalCallbackScope
+    // closes; the nextTick queue drains after that, so a timer a tick inserts (scheduleTimer,
+    // toggleTimerRef) wins over the expiry processTimers returned.
+    if (next !== 0) {
+      this.#timerRef = next > 0;
+      this.scheduleTimer(Math.abs(next) - this.updateTime());
+    } else {
+      this.#timerRef = false;
+    }
     this.#runTicksIfScheduled();
-    if (next === 0 || this.#stopped) return;
-    const due = Math.abs(next);
-    this.#timerRef = next > 0;
-    this.scheduleTimer(due - this.updateTime());
   }
 
   #ticksScheduled(): boolean {
