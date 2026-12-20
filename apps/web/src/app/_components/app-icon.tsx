@@ -11,6 +11,7 @@ export type AppIconName =
   | "email"
   | "exit"
   | "git"
+  | "help"
   | "home"
   | "invitation"
   | "maintenance"
@@ -46,6 +47,7 @@ const ICON_PATHS: Record<AppIconName, ReactNode> = {
   recovery: <><circle cx="5.5" cy="8" r="2.5" /><path d="M8 8h5.5M11.5 8v2M13.5 8v1" /></>,
   mfa: <><path d="M8 1.75 3 3.8v3.7c0 3.15 1.95 5.35 5 6.75 3.05-1.4 5-3.6 5-6.75V3.8Z" /><path d="m5.75 8 1.4 1.4L10.5 6" /></>,
   oidc: <><circle cx="5" cy="8" r="2.25" /><circle cx="11" cy="8" r="2.25" /><path d="M7.25 8h1.5M13.25 8h1.25" /></>,
+  help: <><circle cx="8" cy="8" r="5.75" /><path d="M6.4 6.3a1.65 1.65 0 1 1 2.35 1.5c-.5.24-.75.6-.75 1.1v.3M8 11.1v.1" /></>,
   git: <><circle cx="4" cy="4" r="1.5" /><circle cx="4" cy="12" r="1.5" /><circle cx="12" cy="4" r="1.5" /><path d="M5.5 4h5M4 5.5v5M10.5 4c0 5-6.5 2.5-6.5 6.5" /></>,
   registry: <><path d="m8 1.75 5.5 3.1v6.3L8 14.25l-5.5-3.1v-6.3z" /><path d="m2.8 4.7 5.2 3 5.2-3M8 7.7v6.1" /></>,
   smtp: <><rect x="2" y="3" width="12" height="10" rx="2" /><path d="m3 5 5 3.5L13 5M11 11.5l1.25 1.25L15 10" /></>,

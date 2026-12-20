@@ -46,6 +46,9 @@ export function AccountMenu({ displayName, email, themeMode }: Readonly<{
             <MenuLinkItem className={styles.item()} closeOnClick render={<Link href="/account/security" />}>
               <AppIcon name="account" /><span>계정 설정</span>
             </MenuLinkItem>
+            <MenuLinkItem className={styles.item()} closeOnClick render={<Link href="/help" />}>
+              <AppIcon name="help" /><span>도움말</span>
+            </MenuLinkItem>
             <MenuSeparator />
             <ThemeMenuGroup initialMode={themeMode} />
             <MenuSeparator />

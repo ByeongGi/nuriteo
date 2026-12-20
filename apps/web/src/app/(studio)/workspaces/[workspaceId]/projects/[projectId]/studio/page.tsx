@@ -30,7 +30,8 @@ export default async function WorkspaceProjectStudioPage({ params }: Props) {
 
   try {
     const { client, project, workspace } = await loadProjectContext(workspaceId, projectId);
-    const virtualKernel = await virtualKernelProps(async () => (await getCurrentUser(client)).data.user.id, project.data.id);
+    const userId = (await getCurrentUser(client)).data.user.id;
+    const virtualKernel = await virtualKernelProps(async () => userId, project.data.id);
 
     return (
       <ProjectStudioScreen
@@ -39,6 +40,7 @@ export default async function WorkspaceProjectStudioPage({ params }: Props) {
         previewConfiguration={previewOriginConfiguration()}
         project={project.data}
         projectEtag={project.etag}
+        userId={userId}
         workspaceLabel={workspace.displayLabel}
         workspaceScope={workspace.storageScopeId}
       />

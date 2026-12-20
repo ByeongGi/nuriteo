@@ -6,6 +6,10 @@ NURITEO는 GitHub 프로젝트나 템플릿을 브라우저에서 열고 설치,
 
 English guide: [README.md](./README.md).
 
+## 사용자 안내
+
+처음 쓰는 사람을 위한 안내는 [docs/user](./docs/user/README.md)에 있다. 시작하기, 프로젝트 만들기, Studio, 저장과 버전 기록, Git, 공유, 단축키, 문제 해결을 다룬다. 앱 안에서는 **도움말**(`/help`)에서 같은 내용을 볼 수 있다.
+
 ## 개발 시작
 
 요구 사항:

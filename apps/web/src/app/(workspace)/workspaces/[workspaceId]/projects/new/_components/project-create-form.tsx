@@ -25,8 +25,8 @@ const PENDING_LABELS = {
   uploading: "파일을 올리는 중…"
 } as const;
 
-export function ProjectCreateForm({ workspace }: Readonly<{ workspace: Workspace }>) {
-  const [source, setSource] = useState<ProjectSource>("template");
+export function ProjectCreateForm({ initialSource = "template", workspace }: Readonly<{ initialSource?: ProjectSource; workspace: Workspace }>) {
+  const [source, setSource] = useState<ProjectSource>(initialSource);
   const { create, createdHref, error, isPending, needsReconciliation, phase } = useProjectCreateForm(workspace);
   const listHref = `/workspaces/${encodeURIComponent(workspace.storageScopeId)}`;
   const reconcileAction = needsReconciliation ? <Link className={buttonVariants()} href={listHref}>프로젝트 목록에서 확인</Link> : undefined;
