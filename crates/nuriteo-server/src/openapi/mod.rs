@@ -9,6 +9,7 @@ use utoipa_swagger_ui::{Config, SwaggerUi};
 use crate::VERSION;
 use crate::access_token::{self, AccessTokenManagementService};
 use crate::admin::{self, AdminHttpService};
+use crate::ai::{self, AiHttpService};
 use crate::auth::{self, AuthService};
 use crate::git_operations::{self, GitHttpService};
 use crate::integration_ca::{self, IntegrationCaHttpService};
@@ -64,6 +65,7 @@ pub const DOCS_PATH: &str = "/api/docs";
         ,(name = "git", description = "User Git credentials and bounded Project remote operations")
         ,(name = "git-administration", description = "Instance-wide Git Provider administration")
         ,(name = "integration-ca-administration", description = "Custom CA candidate validation and activation for outbound integrations")
+        ,(name = "ai-assistant", description = "Instance AI assistant settings, streaming Project chat with proposed edits, and inline completion")
     ),
     servers((url = "/", description = "Current self-hosted instance"))
 )]
@@ -191,6 +193,7 @@ pub fn document() -> utoipa::openapi::OpenApi {
         PublishedExampleHttpService::unconfigured(),
         GitHttpService::unconfigured(),
         IntegrationCaHttpService::unconfigured(),
+        AiHttpService::unconfigured(),
     )
     .1
 }
@@ -421,6 +424,47 @@ pub(crate) fn router_with_integration_ca(
     git: GitHttpService,
     integration_ca: IntegrationCaHttpService,
 ) -> Router {
+    router_with_ai(
+        auth,
+        invitations,
+        organizations,
+        projects,
+        save,
+        setup,
+        admin,
+        teams,
+        mfa,
+        notifications,
+        access_tokens,
+        oidc,
+        registry,
+        published_examples,
+        git,
+        integration_ca,
+        AiHttpService::unconfigured(),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn router_with_ai(
+    auth: AuthService,
+    invitations: InvitationHttpService,
+    organizations: OrganizationHttpService,
+    projects: ProjectHttpService,
+    save: SaveHttpService,
+    setup: SetupStatusService,
+    admin: AdminHttpService,
+    teams: TeamHttpService,
+    mfa: MfaHttpService,
+    notifications: NotificationHttpService,
+    access_tokens: AccessTokenManagementService,
+    oidc: OidcHttpService,
+    registry: RegistryHttpService,
+    published_examples: PublishedExampleHttpService,
+    git: GitHttpService,
+    integration_ca: IntegrationCaHttpService,
+    ai: AiHttpService,
+) -> Router {
     let (api_routes, document) = openapi_parts(
         auth,
         invitations,
@@ -438,6 +482,7 @@ pub(crate) fn router_with_integration_ca(
         published_examples,
         git,
         integration_ca,
+        ai,
     );
     let config = Config::new([DOCUMENT_PATH]).validator_url("none");
     let docs = SwaggerUi::new(DOCS_PATH)
@@ -468,6 +513,7 @@ fn openapi_parts(
     published_examples: PublishedExampleHttpService,
     git: GitHttpService,
     integration_ca: IntegrationCaHttpService,
+    ai: AiHttpService,
 ) -> (Router, utoipa::openapi::OpenApi) {
     let (auth_routes, document) =
         workspace::openapi_router(auth::openapi_router(ApiDocument::openapi()))
@@ -523,6 +569,9 @@ fn openapi_parts(
     let (integration_ca_routes, document) = integration_ca::openapi_router(document)
         .with_state(integration_ca)
         .split_for_parts();
+    let (ai_routes, document) = ai::openapi_router(document)
+        .with_state(ai)
+        .split_for_parts();
     (
         auth_routes
             .merge(invitation_routes)
@@ -539,7 +588,8 @@ fn openapi_parts(
             .merge(registry_routes)
             .merge(published_example_routes)
             .merge(git_routes)
-            .merge(integration_ca_routes),
+            .merge(integration_ca_routes)
+            .merge(ai_routes),
         document,
     )
 }

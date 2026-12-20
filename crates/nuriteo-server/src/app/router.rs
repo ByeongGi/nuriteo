@@ -1,5 +1,6 @@
 use crate::access_token::AccessTokenManagementService;
 use crate::admin::AdminHttpService;
+use crate::ai::AiHttpService;
 use crate::auth::AuthService;
 use crate::git_operations::GitHttpService;
 use crate::health::HealthService;
@@ -432,8 +433,8 @@ pub(crate) fn build_router_with_integration_ca_service(
     git: GitHttpService,
     integration_ca: IntegrationCaHttpService,
 ) -> Router {
-    let enforcement = mfa.clone();
-    let api = openapi::router_with_integration_ca(
+    build_router_with_ai_service(
+        health,
         auth,
         invitations,
         organizations,
@@ -450,6 +451,50 @@ pub(crate) fn build_router_with_integration_ca_service(
         published_examples,
         git,
         integration_ca,
+        AiHttpService::unconfigured(),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn build_router_with_ai_service(
+    health: HealthService,
+    auth: AuthService,
+    invitations: InvitationHttpService,
+    organizations: OrganizationHttpService,
+    projects: ProjectHttpService,
+    save: SaveHttpService,
+    setup: SetupStatusService,
+    admin: AdminHttpService,
+    teams: TeamHttpService,
+    mfa: MfaHttpService,
+    notifications: NotificationHttpService,
+    access_tokens: AccessTokenManagementService,
+    oidc: OidcHttpService,
+    registry: RegistryHttpService,
+    published_examples: PublishedExampleHttpService,
+    git: GitHttpService,
+    integration_ca: IntegrationCaHttpService,
+    ai: AiHttpService,
+) -> Router {
+    let enforcement = mfa.clone();
+    let api = openapi::router_with_ai(
+        auth,
+        invitations,
+        organizations,
+        projects,
+        save,
+        setup,
+        admin,
+        teams,
+        mfa,
+        notifications,
+        access_tokens,
+        oidc,
+        registry,
+        published_examples,
+        git,
+        integration_ca,
+        ai,
     )
     .layer(middleware::from_fn(move |request, next| {
         enforce_mfa_deadline(enforcement.clone(), request, next)

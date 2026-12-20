@@ -4,7 +4,8 @@ mod shutdown;
 
 pub use crate::mfa::MfaHttpService;
 pub(crate) use router::{
-    apply_maintenance_gate, apply_metrics, build_router_with_integration_ca_service,
+    apply_maintenance_gate, apply_metrics, build_router_with_ai_service,
+    build_router_with_integration_ca_service,
 };
 pub use router::{
     build_router, build_router_with_admin_service, build_router_with_all_services,
