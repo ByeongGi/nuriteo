@@ -44,6 +44,7 @@ pub mod quota;
 pub mod registry_gateway;
 pub mod save;
 pub mod setup;
+pub mod site_deployment;
 pub mod smtp;
 mod storage_check;
 pub mod team;

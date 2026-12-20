@@ -235,6 +235,33 @@ impl QuotaService {
         }
     }
 
+    /// Admits `additional_bytes` of site deployment storage inside the
+    /// caller's transaction. The scope row stays locked until it commits, so
+    /// concurrent admissions and Save reservations see each other.
+    pub(crate) async fn admit_bytes_before_commit(
+        &self,
+        transaction: &mut Transaction<'_, Postgres>,
+        storage_scope_id: StorageScopeId,
+        fallback: EffectiveQuota,
+        additional_bytes: u64,
+    ) -> Result<QuotaProjection, QuotaServiceError> {
+        let fallback = fallback.validate()?;
+        let deadline = OperationDeadline::new(self.policy.operation_timeout);
+        lock_scope(transaction, storage_scope_id, deadline).await?;
+        let quota = if self.live_instance_defaults {
+            live_quota(transaction, storage_scope_id, fallback, deadline).await?
+        } else {
+            fallback
+        };
+        let projection = load_projection(transaction, storage_scope_id, quota, deadline).await?;
+        if let Some(available) = projection.available_bytes()
+            && additional_bytes > available
+        {
+            return Err(QuotaServiceError::QuotaExceeded);
+        }
+        Ok(projection)
+    }
+
     /// Admits a Save session inside its caller-owned transaction while
     /// preserving the service's authoritative live-policy source.
     pub(crate) async fn reserve_before_commit(
@@ -691,7 +718,11 @@ async fn load_projection(
                     FROM project_bundle_refs reference \
                     WHERE reference.storage_scope_id = $1::uuid \
                  ), used AS ( \
-                    SELECT COALESCE(SUM(bundle.physical_bytes), 0)::text AS bytes \
+                    SELECT (COALESCE(SUM(bundle.physical_bytes), 0) + ( \
+                        SELECT COALESCE(SUM(deployment.total_bytes), 0) \
+                        FROM site_deployments deployment \
+                        WHERE deployment.storage_scope_id = $1::uuid \
+                    ))::text AS bytes \
                     FROM live_bundles live JOIN bundles bundle ON bundle.id = live.bundle_id \
                  ), reserved AS ( \
                     SELECT COALESCE(SUM(reservation.reserved_bytes), 0)::text AS bytes \

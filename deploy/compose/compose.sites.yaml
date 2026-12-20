@@ -1,0 +1,11 @@
+# Turns on static site hosting (#24): deployed sites are served on <label>.<sites domain>.
+# Off unless this file is added:
+#   docker compose -f compose.yaml -f compose.sites.yaml up --detach
+# See README.md, "Static site hosting", for the domain, DNS, TLS and proxy steps.
+services:
+  core:
+    environment:
+      NURITEO_SITES_BASE_URL: ${NURITEO_SITES_BASE_URL:?set NURITEO_SITES_BASE_URL}
+  web:
+    environment:
+      NURITEO_SITES_BASE_URL: ${NURITEO_SITES_BASE_URL:?set NURITEO_SITES_BASE_URL}

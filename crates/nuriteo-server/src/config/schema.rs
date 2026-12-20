@@ -25,6 +25,7 @@ pub(super) const OTLP_CA: &str = "NURITEO_OTLP_CA";
 pub(super) const OTLP_CA_FILE: &str = "NURITEO_OTLP_CA_FILE";
 pub(super) const EXTERNAL_URL: &str = "NURITEO_EXTERNAL_URL";
 pub(super) const PREVIEW_BASE_DOMAIN: &str = "NURITEO_PREVIEW_BASE_DOMAIN";
+pub(super) const SITES_BASE_URL: &str = crate::site_deployment::SITES_BASE_URL;
 pub(super) const CLEANUP_BATCH_SIZE: &str = "NURITEO_CLEANUP_BATCH_SIZE";
 pub(super) const CLEANUP_CONCURRENCY: &str = "NURITEO_CLEANUP_CONCURRENCY";
 pub(super) const CLEANUP_MAX_ATTEMPTS: &str = "NURITEO_CLEANUP_MAX_ATTEMPTS";
@@ -176,6 +177,14 @@ pub const CONFIG_FIELDS: &[ConfigField] = &[
         None,
         "optional ASCII domain without scheme, port, wildcard, or trailing dot",
         "preview.baseDomain",
+    ),
+    field(
+        SITES_BASE_URL,
+        Some("public.sites_base_url"),
+        "URL",
+        None,
+        "optional origin whose wildcard subdomains serve deployed sites; a registrable domain separate from the application",
+        "sites.baseUrl",
     ),
     field(
         CLEANUP_BATCH_SIZE,
