@@ -1,4 +1,4 @@
-// The nghttp2 side of Node's src/node_http2.cc in C. Node's Http2Session owns an nghttp2_session,
+// The nghttp2 side of Node v26.15.1's src/node_http2.cc in C. Node's Http2Session owns an nghttp2_session,
 // sets the callbacks below, and turns each into a call on its JS objects; here the session state
 // that has to be read from nghttp2's structs is flattened into a u32 table, and each callback calls
 // the matching h2_js_* import, where packages/node-layer/src/bindings/http2.ts does what
@@ -31,7 +31,11 @@ IMPORT("read_data") int32_t h2_js_read_data(h2_t *h, int32_t id, size_t length, 
 /* src/node_http2.h PaddingStrategy. */
 enum { PADDING_STRATEGY_NONE, PADDING_STRATEGY_ALIGNED, PADDING_STRATEGY_MAX };
 
-/* src/node_http2_state.h Http2OptionsIndex. */
+/*
+ * src/node_http2_state.h Http2OptionsIndex, up to IDX_OPTIONS_STRICT_HTTP_FIELD_WHITESPACE_VALIDATION:
+ * the table h2_new reads ends with the flags there. Node 26's IDX_OPTIONS_CONNECTION_WINDOW_SIZE is
+ * not in it; the binding applies it with h2_set_local_window_size as the Http2Session constructor does.
+ */
 enum {
   IDX_OPTIONS_MAX_DEFLATE_DYNAMIC_TABLE_SIZE,
   IDX_OPTIONS_MAX_RESERVED_REMOTE_STREAMS,
@@ -69,6 +73,10 @@ struct h2 {
   double memory;
   int padding;
   uint32_t frames_sent;
+  /* Set by the binding once the session's i/o stream is closing (OnBeginFrame's IsClosing). */
+  int input_closing;
+  /* Whether OnBeginFrame stopped the current receive (receive_aborted_). */
+  int receive_aborted;
 };
 
 /* NgLibMemoryManager: each allocation carries its size, so the session can count what nghttp2 holds. */
@@ -112,6 +120,16 @@ static void *h2_realloc(void *pointer, size_t size, void *user) {
 /* GetFrameID: a push promise's headers belong to the promised stream. */
 static int32_t frame_id(const nghttp2_frame *frame) {
   return frame->hd.type == NGHTTP2_PUSH_PROMISE ? frame->push_promise.promised_stream_id : frame->hd.stream_id;
+}
+
+/* OnBeginFrame: once the socket is closing (a callback on a previous frame destroyed it), no more input is processed. */
+static int on_begin_frame(nghttp2_session *session, const nghttp2_frame_hd *hd, void *user) {
+  h2_t *h = user;
+  if (h->input_closing) {
+    h->receive_aborted = 1;
+    return NGHTTP2_ERR_CALLBACK_FAILURE;
+  }
+  return 0;
 }
 
 static int on_begin_headers(nghttp2_session *session, const nghttp2_frame *frame, void *user) {
@@ -270,6 +288,7 @@ EXPORT(h2_new) h2_t *h2_new(int32_t type, const uint32_t *options) {
     free(h);
     return NULL;
   }
+  nghttp2_session_callbacks_set_on_begin_frame_callback(callbacks, on_begin_frame);
   nghttp2_session_callbacks_set_on_begin_headers_callback(callbacks, on_begin_headers);
   nghttp2_session_callbacks_set_on_header_callback2(callbacks, on_header);
   nghttp2_session_callbacks_set_on_frame_recv_callback(callbacks, on_frame_recv);
@@ -308,6 +327,12 @@ EXPORT(h2_memory) double h2_memory(h2_t *h) { return h->memory; }
 EXPORT(h2_frames_sent) uint32_t h2_frames_sent(h2_t *h) { return h->frames_sent; }
 
 EXPORT(h2_mem_recv) int32_t h2_mem_recv(h2_t *h, const uint8_t *in, size_t len) { return (int32_t)nghttp2_session_mem_recv(h->session, in, len); }
+
+/** The session's i/o stream is closing (1) or not (0); OnBeginFrame then refuses further frames. */
+EXPORT(h2_set_input_closing) void h2_set_input_closing(h2_t *h, int32_t closing) { h->input_closing = closing != 0; }
+
+/** receive_aborted_: whether OnBeginFrame stopped a receive since the session was created. */
+EXPORT(h2_receive_aborted) int32_t h2_receive_aborted(h2_t *h) { return h->receive_aborted; }
 
 /* One chunk of what nghttp2 has to send; its address is in the frame table's F_SEND slot. */
 EXPORT(h2_mem_send) int32_t h2_mem_send(h2_t *h) {

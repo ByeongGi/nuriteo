@@ -64,9 +64,9 @@ function direct(module: WebAssembly.Module, input: Uint8Array): Sample {
     return Buffer.concat(parts);
   };
   const t0 = performance.now();
-  const gz = run(ZLIB_CONSTANTS["GZIP"] ?? 3, input, (ctx) => wasm.nz_zlib_init(ctx, -1, 15, 8, 0, 0, 0));
+  const gz = run(ZLIB_CONSTANTS["GZIP"] ?? 3, input, (ctx) => wasm.nz_zlib_init(ctx, -1, 15, 8, 0, 0, 0, 0));
   const t1 = performance.now();
-  const back = run(ZLIB_CONSTANTS["GUNZIP"] ?? 4, gz, (ctx) => wasm.nz_zlib_init(ctx, -1, 15, 8, 0, 0, 0));
+  const back = run(ZLIB_CONSTANTS["GUNZIP"] ?? 4, gz, (ctx) => wasm.nz_zlib_init(ctx, -1, 15, 8, 0, 0, 0, 0));
   const t2 = performance.now();
   // sha512 runs in OpenSSL's EVP (native/digest.cc), as the binding runs it.
   const dg = wasm as unknown as Record<string, (...args: number[]) => number>;

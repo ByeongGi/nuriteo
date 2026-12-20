@@ -80,7 +80,8 @@ function parseFileMode(value, name, def) {
   }
 
   validateUint32(value, name);
-  return value;
+  // Coerce -0 to +0.
+  return value + 0;
 }
 
 /**
@@ -313,7 +314,7 @@ const validateArray = hideStackFrames((value, name, minLength = 0) => {
     throw new ERR_INVALID_ARG_TYPE(name, 'Array', value);
   }
   if (value.length < minLength) {
-    const reason = `must be longer than ${minLength}`;
+    const reason = `must have a length of at least ${minLength}`;
     throw new ERR_INVALID_ARG_VALUE(name, value, reason);
   }
 });
@@ -437,7 +438,7 @@ const validatePort = hideStackFrames((port, name = 'Port', allowZero = true) => 
       (typeof port === 'string' && StringPrototypeTrim(port).length === 0) ||
       +port !== (+port >>> 0) ||
       port > 0xFFFF ||
-      (port === 0 && !allowZero)) {
+      (+port === 0 && !allowZero)) {
     throw new ERR_SOCKET_BAD_PORT(name, port, allowZero);
   }
   return port | 0;

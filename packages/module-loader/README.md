@@ -44,14 +44,14 @@ Line numbers never move. Only static import lines change width.
 7. A leading `#!` becomes `//`.
 8. Two lines are appended: hoisted helpers, a prelink import when the file reaches ES modules through literal `require` calls, the linked marker, a self import that registers the namespace for `require(esm)` (with the request's query, so it is the same instance), and `//# sourceURL=file://<realpath>`.
 9. A CommonJS file is served as a facade: `default` and `"module.exports"` are `module.exports`, and each name `cjs-module-lexer` finds, following re-exports, is the property's value after the file runs through the shared `require`.
-10. A built-in is served as a facade whose names come from `src/builtins/generated.ts`, written by `scripts/generate-builtins.ts` from Node v24.17.0.
+10. A built-in is served as a facade whose names come from `src/builtins/generated.ts`, written by `scripts/generate-builtins.ts` from Node v26.15.1.
 11. A `.wasm` file is instantiated as Node 24 instantiates it for `import`: each import module is linked as an ES module and each export is a named export.
 
 A file's format follows Node 24: `.mjs`, `.cjs`, `.json`, `.wasm` by extension; `.js` and extensionless files by the package `type`, then by syntax detection with `es-module-lexer`. Outputs are cached by file identity (device, inode, size, change times) and resolver generation.
 
 ## Resolver
 
-`new Resolver(options)` ports Node v24.17.0's ESM and CommonJS resolution, error codes and messages included. Run it with `resolveSync(request, fs)` or `resolveAsync(request, fs)`.
+`new Resolver(options)` ports Node v26.15.1's ESM and CommonJS resolution, error codes and messages included. Run it with `resolveSync(request, fs)` or `resolveAsync(request, fs)`.
 
 | Option | Default |
 |---|---|

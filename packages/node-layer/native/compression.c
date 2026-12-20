@@ -1,6 +1,6 @@
-// The compression contexts of Node v24.17.0's src/node_zlib.cc (ZlibContext, BrotliEncoderContext,
-// BrotliDecoderContext, ZstdCompressContext, ZstdDecompressContext) in C, over the same zlib,
-// brotli, and zstd sources Node bundles. The JS-facing stream (write scheduling, callbacks, buffer
+// The compression contexts of Node v26.15.1's src/node_zlib.cc (ZlibContext, BrotliEncoderContext,
+// BrotliDecoderContext, ZstdCompressContext, ZstdDecompressContext) and its crc32c in C, over the
+// same zlib, brotli, and zstd sources Node bundles. The JS-facing stream (write scheduling, callbacks, buffer
 // bounds) is in src/bindings/zlib.ts.
 //
 // Copyright Joyent, Inc. and other Node contributors. MIT license; see third_party/node/LICENSE.
@@ -54,9 +54,21 @@ typedef struct {
   int level, window_bits, mem_level, strategy, flush, err;
   unsigned gzip_id_bytes_read;
   int zlib_init_done;
+  int auto_detect;
+  int reject_garbage_after_end;
+  // A gzip or zlib-wrapped deflate member is complete once deflate() has returned Z_STREAM_END;
+  // output_emitted is whether the current one has written any bytes (ZlibContext's flags).
+  int stream_complete;
+  int output_emitted;
   unsigned char* dictionary;
   uint32_t dictionary_len;
 } zlib_ctx;
+
+/** The last successful brotli parameters (RecordBrotliParam), replayed by a reset. */
+typedef struct {
+  int key;
+  uint32_t value;
+} brotli_param;
 
 typedef struct {
   const uint8_t* next_in;
@@ -72,6 +84,8 @@ typedef struct {
   char error_string[64];
   uint8_t* dictionary;
   uint32_t dictionary_len;
+  brotli_param* params;
+  uint32_t params_len;
 } brotli_ctx;
 
 typedef struct {
@@ -84,6 +98,19 @@ typedef struct {
   ZSTD_ErrorCode error;
   const char* error_code_string;
   const char* error_string;
+  /* ZstdCompressContext: the bytes consumed against the pledge (has_consumed_src_size false when it
+   * is unknown), and whether the current frame has ended, is complete, and has written output. */
+  int has_consumed_src_size;
+  unsigned long long consumed_src_size;
+  int frame_ended;
+  int frame_complete;
+  int frame_output_emitted;
+  /* ZstdDecompressContext: where it is between frames. */
+  int decoding_frame_after_complete;
+  int reject_garbage_after_end;
+  int ignoring_trailing_input;
+  size_t frame_prefix_size;
+  uint8_t possible_frame_types;
 } zstd_ctx;
 
 typedef struct {
@@ -189,6 +216,8 @@ static void zlib_clear_dictionary(zlib_ctx* z) {
 static int zlib_init_zlib(ctx* c) {
   zlib_ctx* z = &c->u.z;
   if (z->zlib_init_done) return 0;
+  // If deflateInit2() fails with Z_VERSION_ERROR, msg remains uninitialized.
+  z->strm.msg = 0;
   switch (c->mode) {
     case DEFLATE:
     case GZIP:
@@ -214,7 +243,8 @@ static int zlib_init_zlib(ctx* c) {
   return 1;
 }
 
-static compression_error zlib_reset_stream(ctx* c) {
+/** ResetZStream. */
+static compression_error zlib_reset_zstream(ctx* c) {
   zlib_ctx* z = &c->u.z;
   if (zlib_init_zlib(c) && z->err != Z_OK) return zlib_error_for_message(z, "Failed to init stream before reset");
   z->err = Z_OK;
@@ -227,13 +257,30 @@ static compression_error zlib_reset_stream(ctx* c) {
     case INFLATE:
     case INFLATERAW:
     case GUNZIP:
+    case UNZIP:
       z->err = inflateReset(&z->strm);
       break;
     default:
       break;
   }
   if (z->err != Z_OK) return zlib_error_for_message(z, "Failed to reset stream");
+  z->stream_complete = 1;
+  z->output_emitted = 0;
   return zlib_set_dictionary(c);
+}
+
+/** ResetStream: refused once an incomplete gzip member has written its header; unzip detects again. */
+static compression_error zlib_reset_stream(ctx* c) {
+  zlib_ctx* z = &c->u.z;
+  if (c->mode == GZIP && !z->stream_complete && z->output_emitted) {
+    return make_error("Cannot reset a gzip stream with an incomplete member; end the stream or start a new gzip compressor",
+                      "ERR_ZLIB_INCOMPLETE_FRAME", Z_STREAM_ERROR);
+  }
+  if (z->auto_detect) {
+    c->mode = UNZIP;
+    z->gzip_id_bytes_read = 0;
+  }
+  return zlib_reset_zstream(c);
 }
 
 static void zlib_work(ctx* c) {
@@ -243,9 +290,18 @@ static void zlib_work(ctx* c) {
   switch (c->mode) {
     case DEFLATE:
     case GZIP:
-    case DEFLATERAW:
+    case DEFLATERAW: {
+      const unsigned out_before = z->strm.avail_out;
       z->err = deflate(&z->strm, z->flush);
+      if (out_before > z->strm.avail_out) z->output_emitted = 1;
+      if (z->err == Z_STREAM_END) {
+        z->stream_complete = 1;
+        z->output_emitted = 0;
+      } else if (z->err == Z_OK || z->err == Z_BUF_ERROR) {
+        z->stream_complete = 0;
+      }
       break;
+    }
     case UNZIP:
       if (z->strm.avail_in > 0) next_expected_header_byte = z->strm.next_in;
       switch (z->gzip_id_bytes_read) {
@@ -285,8 +341,9 @@ static void zlib_work(ctx* c) {
           z->err = Z_NEED_DICT;
         }
       }
-      while (z->strm.avail_in > 0 && c->mode == GUNZIP && z->err == Z_STREAM_END && z->strm.next_in[0] != 0x00) {
-        zlib_reset_stream(c);
+      while (z->strm.avail_in > 0 && c->mode == GUNZIP && z->err == Z_STREAM_END && !z->reject_garbage_after_end &&
+             z->strm.next_in[0] != 0x00) {
+        zlib_reset_zstream(c);
         z->err = inflate(&z->strm, z->flush);
       }
       break;
@@ -331,8 +388,10 @@ static void zlib_close(ctx* c) {
 
 /* BrotliEncoderContext and BrotliDecoderContext */
 
-static compression_error brotli_init(ctx* c, const uint8_t* dictionary, uint32_t dictionary_len) {
+/** Init: a new instance with `dictionary` (taken), forgetting the parameters set before. */
+static compression_error brotli_init(ctx* c, uint8_t* dictionary, uint32_t dictionary_len) {
   brotli_ctx* b = &c->u.b;
+  b->params_len = 0;
   if (c->mode == BROTLI_ENCODE) {
     if (b->prepared != 0) BrotliEncoderDestroyPreparedDictionary(b->prepared);
     b->prepared = 0;
@@ -343,7 +402,7 @@ static compression_error brotli_init(ctx* c, const uint8_t* dictionary, uint32_t
     b->dec = BrotliDecoderCreateInstance(0, 0, 0);
   }
   free(b->dictionary);
-  b->dictionary = copy_bytes(dictionary, dictionary_len);
+  b->dictionary = dictionary;
   b->dictionary_len = dictionary_len;
   if (c->mode == BROTLI_ENCODE ? b->enc == 0 : b->dec == 0) {
     return make_error("Could not initialize Brotli instance", "ERR_ZLIB_INITIALIZATION_FAILED", -1);
@@ -395,7 +454,30 @@ static compression_error brotli_set_param(ctx* c, int key, uint32_t value) {
   BROTLI_BOOL ok = c->mode == BROTLI_ENCODE ? BrotliEncoderSetParameter(b->enc, (BrotliEncoderParameter)key, value)
                                             : BrotliDecoderSetParameter(b->dec, (BrotliDecoderParameter)key, value);
   if (!ok) return make_error("Setting parameter failed", "ERR_BROTLI_PARAM_SET_FAILED", -1);
+  // RecordBrotliParam.
+  for (uint32_t i = 0; i < b->params_len; i++) {
+    if (b->params[i].key == key) {
+      b->params[i].value = value;
+      return NO_ERROR;
+    }
+  }
+  b->params = realloc(b->params, (b->params_len + 1) * sizeof(brotli_param));
+  b->params[b->params_len].key = key;
+  b->params[b->params_len].value = value;
+  b->params_len++;
   return NO_ERROR;
+}
+
+/** ResetStream: a new instance with the same dictionary and the parameters set since Init. */
+static compression_error brotli_reset(ctx* c) {
+  brotli_ctx* b = &c->u.b;
+  uint32_t params_len = b->params_len;
+  brotli_param* params = params_len == 0 ? 0 : malloc(params_len * sizeof(brotli_param));
+  if (params_len != 0) memcpy(params, b->params, params_len * sizeof(brotli_param));
+  compression_error err = brotli_init(c, copy_bytes(b->dictionary, b->dictionary_len), b->dictionary_len);
+  for (uint32_t i = 0; err.code == 0 && i < params_len; i++) err = brotli_set_param(c, params[i].key, params[i].value);
+  free(params);
+  return err;
 }
 
 static void brotli_close(ctx* c) {
@@ -409,15 +491,41 @@ static void brotli_close(ctx* c) {
   free(b->dictionary);
   b->dictionary = 0;
   b->dictionary_len = 0;
+  free(b->params);
+  b->params = 0;
+  b->params_len = 0;
   c->mode = NONE;
 }
 
 /* ZstdCompressContext and ZstdDecompressContext */
 
-static compression_error zstd_init(ctx* c, unsigned long long pledged_src_size, const void* dictionary, uint32_t dictionary_len) {
+static void zstd_clear_error(zstd_ctx* s) {
+  s->error = ZSTD_error_no_error;
+  s->error_code_string = 0;
+  s->error_string = 0;
+}
+
+static void zstd_set_error(zstd_ctx* s, ZSTD_ErrorCode error) {
+  s->error = error;
+  s->error_code_string = zstd_strerror(error);
+  s->error_string = ZSTD_getErrorString(error);
+}
+
+static compression_error zstd_error_for(size_t result) {
+  const ZSTD_ErrorCode error = ZSTD_getErrorCode(result);
+  return make_error(ZSTD_getErrorString(error), zstd_strerror(error), (int)error);
+}
+
+static compression_error zstd_init(ctx* c, unsigned long long pledged_src_size, const void* dictionary, uint32_t dictionary_len,
+                                   int reject_garbage_after_end) {
   zstd_ctx* s = &c->u.s;
   if (c->mode == ZSTD_COMPRESS) {
     s->pledged_src_size = pledged_src_size;
+    s->frame_ended = 0;
+    s->frame_complete = 1;
+    s->frame_output_emitted = 0;
+    s->has_consumed_src_size = pledged_src_size != ZSTD_CONTENTSIZE_UNKNOWN;
+    s->consumed_src_size = 0;
     ZSTD_freeCCtx(s->cctx);
     s->cctx = ZSTD_createCCtx();
     if (s->cctx == 0) return make_error("Could not initialize zstd instance", "ERR_ZLIB_INITIALIZATION_FAILED", -1);
@@ -429,6 +537,12 @@ static compression_error zstd_init(ctx* c, unsigned long long pledged_src_size, 
     }
     return NO_ERROR;
   }
+  s->frame_complete = 0;
+  s->decoding_frame_after_complete = 0;
+  s->reject_garbage_after_end = reject_garbage_after_end;
+  s->ignoring_trailing_input = 0;
+  s->frame_prefix_size = 0;
+  s->possible_frame_types = 0;
   ZSTD_freeDCtx(s->dctx);
   s->dctx = ZSTD_createDCtx();
   if (s->dctx == 0) return make_error("Could not initialize zstd instance", "ERR_ZLIB_INITIALIZATION_FAILED", -1);
@@ -438,15 +552,131 @@ static compression_error zstd_init(ctx* c, unsigned long long pledged_src_size, 
   return NO_ERROR;
 }
 
-static void zstd_work(ctx* c) {
+/** ResetStream: ZSTD_reset_session_only, keeping the dictionary and parameters. */
+static compression_error zstd_reset(ctx* c) {
   zstd_ctx* s = &c->u.s;
-  size_t result = c->mode == ZSTD_COMPRESS ? ZSTD_compressStream2(s->cctx, &s->output, &s->input, (ZSTD_EndDirective)s->flush)
-                                           : ZSTD_decompressStream(s->dctx, &s->output, &s->input);
-  if (ZSTD_isError(result)) {
-    s->error = ZSTD_getErrorCode(result);
-    s->error_code_string = zstd_strerror(s->error);
-    s->error_string = ZSTD_getErrorString(s->error);
+  if (c->mode == ZSTD_COMPRESS) {
+    // Bytes already written out cannot be taken back: refuse when the incomplete frame has emitted some.
+    if (!s->frame_complete && s->frame_output_emitted) {
+      return make_error("Cannot reset a zstd stream with an incomplete frame; end the frame or discard the output produced so far",
+                        "ERR_ZLIB_INCOMPLETE_FRAME", ZSTD_error_stage_wrong);
+    }
+    size_t result = ZSTD_CCtx_reset(s->cctx, ZSTD_reset_session_only);
+    if (ZSTD_isError(result)) return zstd_error_for(result);
+    result = ZSTD_CCtx_setPledgedSrcSize(s->cctx, s->pledged_src_size);
+    if (ZSTD_isError(result)) return zstd_error_for(result);
+    s->has_consumed_src_size = s->pledged_src_size != ZSTD_CONTENTSIZE_UNKNOWN;
+    s->consumed_src_size = 0;
+    s->frame_ended = 0;
+    s->frame_complete = 1;
+    s->frame_output_emitted = 0;
+    zstd_clear_error(s);
+    return NO_ERROR;
   }
+  const size_t result = ZSTD_DCtx_reset(s->dctx, ZSTD_reset_session_only);
+  if (ZSTD_isError(result)) return zstd_error_for(result);
+  s->frame_complete = 0;
+  s->decoding_frame_after_complete = 0;
+  s->ignoring_trailing_input = 0;
+  s->frame_prefix_size = 0;
+  s->possible_frame_types = 0;
+  zstd_clear_error(s);
+  return NO_ERROR;
+}
+
+static void zstd_compress_work(zstd_ctx* s) {
+  // Ending an already ended frame would append an empty one.
+  if (s->frame_ended && s->input.size == 0) return;
+  // Zstd overrides a configured pledge when the first call uses ZSTD_e_end.
+  const size_t input_pos = s->input.pos;
+  const size_t remaining = ZSTD_compressStream2(s->cctx, &s->output, &s->input, (ZSTD_EndDirective)s->flush);
+  if (s->has_consumed_src_size) s->consumed_src_size += s->input.pos - input_pos;
+  s->frame_ended = remaining == 0 && s->flush == ZSTD_e_end;
+  if (s->output.pos > 0) s->frame_output_emitted = 1;
+  if (ZSTD_isError(remaining)) {
+    zstd_set_error(s, ZSTD_getErrorCode(remaining));
+    s->frame_complete = 0;
+  } else if (remaining == 0 && s->flush == ZSTD_e_end) {
+    s->frame_complete = 1;
+    s->frame_output_emitted = 0;
+    if (s->has_consumed_src_size) {
+      s->has_consumed_src_size = 0;
+      if (s->consumed_src_size != s->pledged_src_size) zstd_set_error(s, ZSTD_error_srcSize_wrong);
+    }
+  } else {
+    s->frame_complete = 0;
+  }
+}
+
+static void zstd_decompress_work(zstd_ctx* s) {
+  if (s->ignoring_trailing_input) return;
+  // The JS processing loop retries with an empty input buffer when the previous call filled the
+  // output buffer; that retry is not the start of a new, incomplete frame.
+  if (s->frame_complete && s->input.size == 0) return;
+  do {
+    if (s->frame_complete) {
+      s->decoding_frame_after_complete = 1;
+      s->frame_prefix_size = 0;
+      s->possible_frame_types = 3;
+    }
+    if (s->decoding_frame_after_complete && s->frame_prefix_size < 4) {
+      static const uint8_t zstd_magic[] = {0x28, 0xb5, 0x2f, 0xfd};
+      static const uint8_t skippable_magic[] = {0x50, 0x2a, 0x4d, 0x18};
+      const uint8_t* data = (const uint8_t*)s->input.src;
+      size_t input_prefix_offset = 0;
+      while (s->frame_prefix_size < 4 && s->input.pos + input_prefix_offset < s->input.size) {
+        const size_t index = s->frame_prefix_size;
+        const uint8_t byte = data[s->input.pos + input_prefix_offset];
+        if (byte != zstd_magic[index]) s->possible_frame_types &= (uint8_t)~1;
+        if ((index == 0 && (byte & 0xf0) != skippable_magic[0]) || (index != 0 && byte != skippable_magic[index])) {
+          s->possible_frame_types &= (uint8_t)~2;
+        }
+        s->frame_prefix_size++;
+        input_prefix_offset++;
+      }
+      if (s->possible_frame_types == 0) {
+        s->frame_complete = 1;
+        s->decoding_frame_after_complete = 0;
+        if (s->reject_garbage_after_end) {
+          s->error = ZSTD_error_GENERIC;
+          s->error_code_string = "ERR_TRAILING_JUNK_AFTER_STREAM_END";
+          s->error_string = "Trailing junk found after the end of the compressed stream";
+        } else {
+          s->ignoring_trailing_input = 1;
+        }
+        return;
+      }
+    }
+    const size_t ret = ZSTD_decompressStream(s->dctx, &s->output, &s->input);
+    if (ZSTD_isError(ret)) {
+      s->frame_complete = 0;
+      zstd_set_error(s, ZSTD_getErrorCode(ret));
+      return;
+    }
+    s->frame_complete = ret == 0;
+    if (s->frame_complete) s->decoding_frame_after_complete = 0;
+  } while (s->frame_complete && s->input.pos < s->input.size && s->output.pos < s->output.size);
+}
+
+static void zstd_work(ctx* c) {
+  if (c->mode == ZSTD_COMPRESS) zstd_compress_work(&c->u.s);
+  else zstd_decompress_work(&c->u.s);
+}
+
+static compression_error zstd_error_info(const ctx* c) {
+  const zstd_ctx* s = &c->u.s;
+  if (s->error != ZSTD_error_no_error) return make_error(s->error_string, s->error_code_string, (int)s->error);
+  if (c->mode != ZSTD_DECOMPRESS) return NO_ERROR;
+  if (s->flush == ZSTD_e_end && !s->frame_complete && s->input.pos == s->input.size && s->output.pos < s->output.size) {
+    if (s->decoding_frame_after_complete && s->frame_prefix_size < 4) {
+      if (s->reject_garbage_after_end) {
+        return make_error("Trailing junk found after the end of the compressed stream", "ERR_TRAILING_JUNK_AFTER_STREAM_END", -1);
+      }
+      return NO_ERROR;
+    }
+    return make_error("unexpected end of file", "Z_BUF_ERROR", Z_BUF_ERROR);
+  }
+  return NO_ERROR;
 }
 
 static compression_error zstd_set_param(ctx* c, int key, int value) {
@@ -485,19 +715,25 @@ EXPORT("nz_create") ctx* nz_create(int32_t mode) {
   ctx* c = calloc(1, sizeof(ctx));
   c->mode = (enum node_zlib_mode)mode;
   c->kind = kind_of(c->mode);
+  if (c->kind == DEFLATE) c->u.z.auto_detect = c->mode == UNZIP;
   if (c->kind == BROTLI_ENCODE) c->u.b.last_dec_result = BROTLI_DECODER_RESULT_SUCCESS;
   return c;
 }
 
+/** Init; `reject_garbage_after_end` is init's optional eighth argument (0 when not given). */
 EXPORT("nz_zlib_init")
-void nz_zlib_init(ctx* c, int32_t level, int32_t window_bits, int32_t mem_level, int32_t strategy, const uint8_t* dictionary, uint32_t dictionary_len) {
+void nz_zlib_init(ctx* c, int32_t level, int32_t window_bits, int32_t mem_level, int32_t strategy, const uint8_t* dictionary, uint32_t dictionary_len,
+                  int32_t reject_garbage_after_end) {
   zlib_ctx* z = &c->u.z;
   z->level = level;
   z->window_bits = window_bits;
   z->mem_level = mem_level;
   z->strategy = strategy;
+  z->reject_garbage_after_end = reject_garbage_after_end != 0;
   z->flush = Z_NO_FLUSH;
   z->err = Z_OK;
+  z->stream_complete = 1;
+  z->output_emitted = 0;
   if (c->mode == GZIP || c->mode == GUNZIP) z->window_bits += 16;
   if (c->mode == UNZIP) z->window_bits += 32;
   if (c->mode == DEFLATERAW || c->mode == INFLATERAW) z->window_bits *= -1;
@@ -515,17 +751,19 @@ EXPORT("nz_zlib_params") int nz_zlib_params(ctx* c, int32_t level, int32_t strat
 }
 
 EXPORT("nz_brotli_init") int nz_brotli_init(ctx* c, const uint8_t* dictionary, uint32_t dictionary_len, compression_error* error) {
-  return report(brotli_init(c, dictionary, dictionary_len), error);
+  return report(brotli_init(c, copy_bytes(dictionary, dictionary_len), dictionary_len), error);
 }
 
 EXPORT("nz_brotli_set_param") int nz_brotli_set_param(ctx* c, int32_t key, uint32_t value, compression_error* error) {
   return report(brotli_set_param(c, key, value), error);
 }
 
+/** Init; `reject_garbage_after_end` is init's optional sixth argument (0 when not given). */
 EXPORT("nz_zstd_init")
-int nz_zstd_init(ctx* c, double pledged_src_size, const uint8_t* dictionary, uint32_t dictionary_len, compression_error* error) {
+int nz_zstd_init(ctx* c, double pledged_src_size, const uint8_t* dictionary, uint32_t dictionary_len, compression_error* error,
+                 int32_t reject_garbage_after_end) {
   unsigned long long pledged = pledged_src_size < 0 ? ZSTD_CONTENTSIZE_UNKNOWN : (unsigned long long)pledged_src_size;
-  return report(zstd_init(c, pledged, dictionary, dictionary_len), error);
+  return report(zstd_init(c, pledged, dictionary, dictionary_len, reject_garbage_after_end != 0), error);
 }
 
 EXPORT("nz_zstd_set_param") int nz_zstd_set_param(ctx* c, int32_t key, int32_t value, compression_error* error) {
@@ -587,19 +825,15 @@ EXPORT("nz_avail_out") uint32_t nz_avail_out(const ctx* c) {
 EXPORT("nz_error") int nz_error(const ctx* c, compression_error* error) {
   switch (c->kind) {
     case BROTLI_ENCODE: return report(brotli_error_info(c), error);
-    case ZSTD_COMPRESS: {
-      const zstd_ctx* s = &c->u.s;
-      if (s->error == ZSTD_error_no_error) return report(NO_ERROR, error);
-      return report(make_error(s->error_string, s->error_code_string, (int)s->error), error);
-    }
+    case ZSTD_COMPRESS: return report(zstd_error_info(c), error);
     default: return report(zlib_error_info(c), error);
   }
 }
 
 EXPORT("nz_reset") int nz_reset(ctx* c, compression_error* error) {
   switch (c->kind) {
-    case BROTLI_ENCODE: return report(brotli_init(c, 0, 0), error);
-    case ZSTD_COMPRESS: return report(zstd_init(c, c->u.s.pledged_src_size, 0, 0), error);
+    case BROTLI_ENCODE: return report(brotli_reset(c), error);
+    case ZSTD_COMPRESS: return report(zstd_reset(c), error);
     default: return report(zlib_reset_stream(c), error);
   }
 }
@@ -619,6 +853,21 @@ EXPORT("nz_destroy") void nz_destroy(ctx* c) {
 
 EXPORT("nz_crc32") uint32_t nz_crc32(uint32_t value, const uint8_t* data, uint32_t len) {
   return (uint32_t)crc32(value, data, len);
+}
+
+/** crc32c (CRC-32C, Castagnoli, as absl::ExtendCrc32c computes it): `value` extended over the bytes. */
+EXPORT("nz_crc32c") uint32_t nz_crc32c(uint32_t value, const uint8_t* data, uint32_t len) {
+  static uint32_t table[256];
+  if (table[1] == 0) {
+    for (uint32_t i = 0; i < 256; i++) {
+      uint32_t crc = i;
+      for (int bit = 0; bit < 8; bit++) crc = (crc >> 1) ^ (0x82f63b78u & (0u - (crc & 1)));
+      table[i] = crc;
+    }
+  }
+  uint32_t crc = ~value;
+  for (uint32_t i = 0; i < len; i++) crc = table[(crc ^ data[i]) & 0xff] ^ (crc >> 8);
+  return ~crc;
 }
 
 EXPORT("nz_zlib_version") const char* nz_zlib_version(void) { return ZLIB_VERSION; }

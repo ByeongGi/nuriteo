@@ -16,7 +16,7 @@ const hostRoot = fs.mkdtempSync(path.join(os.tmpdir(), "node-layer-host-"));
 const LAYER_EXPECTATIONS: Readonly<Record<string, (run: GuestRun) => void>> = {
   "process-identity": (run) => {
     const lines = run.stdout.split("\n");
-    assert.equal(lines[0], "linux wasm32 v24.17.0 24.17.0 false string", "identity per design 5.1");
+    assert.equal(lines[0], "linux wasm32 v26.15.1 26.15.1 false string", "identity per design 5.1");
     assert.equal(lines[1], `3 ${NODE_PATH} extra-arg ${NODE_PATH} node`, "execPath is the image the kernel ran; argv0 is as spawned");
     assert.match(lines[2] ?? "", /^\/workspace\/process-identity \/home\/user number true node node$/);
     assert.equal(lines[3], "wasm32 true bigint true true", "built with an inspector no debugger is attached to (inspector.url() is undefined)");
@@ -32,7 +32,7 @@ const LAYER_EXPECTATIONS: Readonly<Record<string, (run: GuestRun) => void>> = {
   },
   "promise-hooks": (run) => assert.equal(run.stdout, "enabled and disabled saw none\n", "promise hooks register; the engine reports no promise events"),
   "microtask-drain-divergence": (run) => assert.equal(run.stdout, "after tickCallback,micro,t1,p1,t2,i1,i2,ip1\n", "the documented ordering divergence"),
-  "fs-watch": (run) => assert.equal(run.stdout, "rename a\nclosed\n", "Node 24.17.0 on Linux prints this"),
+  "fs-watch": (run) => assert.equal(run.stdout, "rename a\nclosed\n", "Node 26.15.1 on Linux prints this"),
   "fs-linux-errors": (run) =>
     assert.equal(run.stdout, "EISDIR -21 unlink\nENOTEMPTY -39 rmdir\nENOTDIR -20 scandir\nEISDIR -21 open\n11 64 16384 17\n", "Linux errno and flags from the syscall table")
 };

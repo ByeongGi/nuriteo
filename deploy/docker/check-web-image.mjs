@@ -21,14 +21,14 @@ function validateDockerfile(source) {
   const fromInstructions = instructions.filter((line) => line.startsWith("FROM "));
 
   assert.deepEqual(fromInstructions, [
-    "FROM docker.io/library/node:24.17.0-bookworm-slim@sha256:862263c612aa437e3037674b85419622a9d93bff80aa1eee5398dfe686375532 AS dependencies",
+    "FROM docker.io/library/node:26.15.1-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214 AS dependencies",
     "FROM dependencies AS builder",
     "FROM docker.io/library/rust:1.97.1-slim-bookworm@sha256:2775a09d208ff0d7c1f50490c45b62db929e87ba1dcbc3f2132ac71a704bcdd3 AS kernel-wasm",
     "FROM dependencies AS builder-virtual-kernel",
     "FROM builder AS web-build-0",
     "FROM builder-virtual-kernel AS web-build-1",
     "FROM web-build-${NURITEO_VIRTUAL_KERNEL} AS web-build",
-    "FROM gcr.io/distroless/nodejs24-debian13:nonroot@sha256:55de7e48a8414e7aff825207c0b3c0f7db3b10133efc50d748560c27c9053be1 AS runtime"
+    "FROM gcr.io/distroless/nodejs26-debian13:nonroot@sha256:1999add58ac3e8267655ac284abb7a518edd4bc39c2d41fa77beb50844421661 AS runtime"
   ]);
   // The kernel build is opt-in: the default build argument selects the plain builder unchanged.
   assert(instructions.includes("ARG NURITEO_VIRTUAL_KERNEL=0"), "the virtual kernel build argument must default to 0");
@@ -189,7 +189,7 @@ function validateBuildContext() {
 
 function verifyDriftDetection() {
   const mutations = [
-    dockerfile.replace("@sha256:862263c612aa437e3037674b85419622a9d93bff80aa1eee5398dfe686375532", ""),
+    dockerfile.replace("@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214", ""),
     dockerfile.replace("/workspace/apps/web/.next/static", "/workspace/apps/web/.next/cache"),
     dockerfile.replace("USER 65532:65532", "USER root"),
     dockerfile.replace("ARG NURITEO_VIRTUAL_KERNEL=0", "ARG NURITEO_VIRTUAL_KERNEL=1"),

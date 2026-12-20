@@ -62,7 +62,7 @@ const pick = (name, keys) => Object.fromEntries(keys.map((k) => [k, internalBind
 process.stdout.write(JSON.stringify({
   options: internalBinding('options').getCLIOptionsValues(),
   util: internalBinding('util').constants,
-  stream: pick('stream_wrap', ['kReadBytesOrError', 'kArrayBufferOffset', 'kBytesWritten', 'kLastWriteWasAsync']),
+  stream: pick('stream_wrap', ['kReadBytesOrError', 'kArrayBufferOffset', 'kBytesWritten', 'kLastWriteWasAsync', 'kLastWriteErr']),
   reject: internalBinding('task_queue').promiseRejectEvents,
   milestones: Object.fromEntries(${JSON.stringify(PERFORMANCE_MILESTONES.map((name) => `NODE_PERFORMANCE_MILESTONE_${name}`))}.map((k) => [k, internalBinding('performance').constants[k]])),
   zlib: require('zlib').constants,
@@ -115,8 +115,8 @@ if (host["version"] !== NODE_VERSIONS.node) {
   );
   ok(`${Object.keys(http2Constants).length} http2 constants parsed from node_http2.h, node_http_common.h, and nghttp2.h, and the binding's buffers, match host Node`);
 
-  // The host binary is built with OpenSSL, ICU, the inspector, SQLite, and Amaro; this layer is not.
-  const buildDependent = /^--(inspect|debug|cpu-prof|heap-prof|experimental-(network|worker|storage)-inspection|experimental-inspector|openssl|use-(bundled|openssl|system)-ca|tls-|secure-heap|enable-fips|force-fips|icu-data-dir|experimental-sqlite|experimental-quic|strip-types|experimental-transform-types)/;
+  // The host binary is built with OpenSSL, ICU, the inspector, SQLite, FFI, and Amaro; this layer is not.
+  const buildDependent = /^--(inspect|debug|cpu-prof|heap-prof|experimental-(network|worker|storage)-inspection|experimental-inspector|openssl|use-(bundled|openssl|system)-ca|tls-|secure-heap|enable-fips|force-fips|icu-data-dir|experimental-sqlite|experimental-webstorage|experimental-ffi|allow-ffi|experimental-quic|strip-types|experimental-transform-types)/;
   const invocationDependent = new Set(["--eval", "[has_eval_string]", "--expose-internals", "--warnings"]);
   const ours = new Map(CLI_OPTIONS.map((option) => [option.name, option]));
   const differences: string[] = [];

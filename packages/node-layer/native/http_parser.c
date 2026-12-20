@@ -1,7 +1,8 @@
-// The parser state of Node's src/node_http_parser.cc in C, over llhttp. Node's C++ Parser keeps
-// header and URL slices, copies them into an 8 KB slab when they outlive one execute(), flushes
-// headers to JS every 32 pairs, and enforces the header size limit; this file does the same and
-// calls into JS (the hp_js_* imports) exactly where node_http_parser.cc calls a JS function.
+// The parser state of Node v26.15.1's src/node_http_parser.cc in C, over llhttp. Node's C++ Parser
+// keeps header and URL slices, copies them into an 8 KB slab when they outlive one execute(), flushes
+// headers to JS every 32 pairs, enforces the header size and header pair limits, buffers body spans
+// up to 64 KB, and refuses data from a re-entered execute(); this file does the same and calls into
+// JS (the hp_js_* imports) exactly where node_http_parser.cc calls a JS function.
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -11,6 +12,7 @@
 #define MAX_FIELDS 32
 #define SLAB_SIZE 8192
 #define MAX_CHUNK_EXTENSIONS 16384
+#define MAX_BUFFERED_BODY_SIZE (64 * 1024)
 
 #define IMPORT(name) __attribute__((import_module("http_parser"), import_name(name)))
 
@@ -67,6 +69,19 @@ struct hp {
   uint64_t header_nread;
   uint64_t chunk_extensions_nread;
   uint64_t max_header_size;
+  /* The buffer execute() is parsing (current_buffer_data_ and current_buffer_len_). */
+  const char *current_buffer_data;
+  size_t current_buffer_len;
+  /* Body spans not yet given to JS: in the caller's buffer, or copied into body_buf. */
+  const char *pending_body;
+  size_t pending_body_len;
+  char *body_buf;
+  size_t body_buf_len;
+  /* TrackHeaderPair: pairs seen in this request's headers, and the parser object's maxHeaderPairs as
+   * hp_set_max_header_pairs last set it, read once a message as Node reads the property (-1 unread). */
+  size_t header_pairs;
+  double max_header_pairs;
+  double max_header_pairs_property;
 };
 
 static char *slab_alloc(hp_t *h, size_t size) {
@@ -156,6 +171,51 @@ static int track_header(hp_t *h, size_t length) {
 
 static hp_t *owner(llhttp_t *p) { return (hp_t *)p; }
 
+/* IsInCurrentBuffer: a nested execute() that stopped in the middle of a span leaves llhttp pointing
+ * into that call's buffer; data callbacks only ever see the buffer being executed. */
+static int in_current_buffer(hp_t *h, const char *at, size_t length) {
+  const uintptr_t begin = (uintptr_t)h->current_buffer_data;
+  const uintptr_t pos = (uintptr_t)at;
+  return pos >= begin && pos - begin <= h->current_buffer_len && length <= h->current_buffer_len - (pos - begin);
+}
+
+#define CHECK_CURRENT_BUFFER(h, p, at, length)                                                  \
+  if (!in_current_buffer(h, at, length)) {                                                      \
+    llhttp_set_error_reason(p, "HPE_REENTRANT_EXECUTE:Parser re-entered in the middle of data"); \
+    return HPE_USER;                                                                            \
+  }
+
+/* FlushBody: the pending body spans to JS as one buffer; 0 when the callback threw. */
+static int flush_body(hp_t *h) {
+  if (h->pending_body_len == 0) return 1;
+  const char *data = h->body_buf_len != 0 ? h->body_buf : h->pending_body;
+  size_t length = h->pending_body_len;
+  h->pending_body_len = 0;
+  if (h->got_exception) {
+    h->body_buf_len = 0;
+    return 1;
+  }
+  hp_js_body(h, data, length);
+  h->body_buf_len = 0;
+  if (h->table[T_JS_STATUS] == JS_THREW) {
+    h->got_exception = 1;
+    return 0;
+  }
+  return 1;
+}
+
+/* TrackHeaderPair: requests past maxHeaderPairs (when it is positive) overflow. */
+static int track_header_pair(hp_t *h) {
+  if (h->parser.type != HTTP_REQUEST) return 0;
+  h->header_pairs += 2;
+  if (h->max_header_pairs < 0) h->max_header_pairs = h->max_header_pairs_property > 0 ? h->max_header_pairs_property : 0;
+  if (h->max_header_pairs > 0 && (double)h->header_pairs > h->max_header_pairs) {
+    llhttp_set_error_reason(&h->parser, "HPE_HEADER_OVERFLOW:Header overflow");
+    return HPE_USER;
+  }
+  return 0;
+}
+
 static int on_message_begin(llhttp_t *p) {
   hp_t *h = owner(p);
   if (h->is_being_freed) return 0;
@@ -171,6 +231,7 @@ static int on_message_begin(llhttp_t *p) {
 static int on_url(llhttp_t *p, const char *at, size_t length) {
   hp_t *h = owner(p);
   if (h->is_being_freed) return 0;
+  CHECK_CURRENT_BUFFER(h, p, at, length)
   int rv = track_header(h, length);
   if (rv != 0) return rv;
   span_update(h, &h->url, at, length);
@@ -180,6 +241,7 @@ static int on_url(llhttp_t *p, const char *at, size_t length) {
 static int on_status(llhttp_t *p, const char *at, size_t length) {
   hp_t *h = owner(p);
   if (h->is_being_freed) return 0;
+  CHECK_CURRENT_BUFFER(h, p, at, length)
   int rv = track_header(h, length);
   if (rv != 0) return rv;
   span_update(h, &h->status, at, length);
@@ -189,9 +251,12 @@ static int on_status(llhttp_t *p, const char *at, size_t length) {
 static int on_header_field(llhttp_t *p, const char *at, size_t length) {
   hp_t *h = owner(p);
   if (h->is_being_freed) return 0;
+  CHECK_CURRENT_BUFFER(h, p, at, length)
   int rv = track_header(h, length);
   if (rv != 0) return rv;
   if (h->num_fields == h->num_values) {
+    rv = track_header_pair(h);
+    if (rv != 0) return rv;
     h->num_fields++;
     if (h->num_fields == MAX_FIELDS) {
       flush(h);
@@ -207,6 +272,7 @@ static int on_header_field(llhttp_t *p, const char *at, size_t length) {
 static int on_header_value(llhttp_t *p, const char *at, size_t length) {
   hp_t *h = owner(p);
   if (h->is_being_freed) return 0;
+  CHECK_CURRENT_BUFFER(h, p, at, length)
   int rv = track_header(h, length);
   if (rv != 0) return rv;
   if (h->num_values != h->num_fields) {
@@ -238,6 +304,8 @@ static int on_headers_complete(llhttp_t *p) {
     h->have_flushed = 1;
   }
   h->num_fields = h->num_values = 0;
+  h->header_pairs = 0;
+  h->max_header_pairs = -1;
   if (h->table[T_JS_STATUS] == JS_THREW) {
     h->got_exception = 1;
     return -1;
@@ -247,20 +315,34 @@ static int on_headers_complete(llhttp_t *p) {
 
 static int on_body(llhttp_t *p, const char *at, size_t length) {
   hp_t *h = owner(p);
-  if (h->is_being_freed || length == 0) return 0;
-  hp_js_body(h, at, length);
-  if (h->table[T_JS_STATUS] == JS_THREW) {
-    h->got_exception = 1;
+  if (h->is_being_freed) return 0;
+  CHECK_CURRENT_BUFFER(h, p, at, length)
+  if (length == 0) return 0;
+  if (h->pending_body_len + length > MAX_BUFFERED_BODY_SIZE && !flush_body(h)) {
     llhttp_set_error_reason(p, "HPE_JS_EXCEPTION:JS Exception");
     return HPE_USER;
   }
+  if (h->pending_body_len == 0) {
+    h->pending_body = at;
+  } else {
+    if (h->body_buf_len == 0) {
+      if (h->body_buf == NULL) h->body_buf = malloc(MAX_BUFFERED_BODY_SIZE);
+      memcpy(h->body_buf, h->pending_body, h->pending_body_len);
+      h->body_buf_len = h->pending_body_len;
+    }
+    memcpy(h->body_buf + h->body_buf_len, at, length);
+    h->body_buf_len += length;
+  }
+  h->pending_body_len += length;
   return 0;
 }
 
 static int on_message_complete(llhttp_t *p) {
   hp_t *h = owner(p);
   if (h->is_being_freed) return 0;
+  if (!flush_body(h)) return -1;
   if (h->num_fields) flush(h);
+  h->header_pairs = 0;
   hp_js_message_complete(h);
   if (h->table[T_JS_STATUS] == JS_THREW) {
     h->got_exception = 1;
@@ -270,9 +352,9 @@ static int on_message_complete(llhttp_t *p) {
 }
 
 static int on_chunk_extension(llhttp_t *p, const char *at, size_t length) {
-  (void)at;
   hp_t *h = owner(p);
   if (h->is_being_freed) return 0;
+  CHECK_CURRENT_BUFFER(h, p, at, length)
   h->chunk_extensions_nread += length;
   if (h->chunk_extensions_nread > MAX_CHUNK_EXTENSIONS) {
     llhttp_set_error_reason(p, "HPE_CHUNK_EXTENSIONS_OVERFLOW:Chunk extensions overflow");
@@ -326,8 +408,12 @@ static void reset_spans(hp_t *h) {
 
 void hp_destroy(hp_t *h) {
   reset_spans(h);
+  free(h->body_buf);
   free(h);
 }
+
+/** The parser object's maxHeaderPairs, which TrackHeaderPair reads; 0 or less for no limit. */
+void hp_set_max_header_pairs(hp_t *h, double value) { h->max_header_pairs_property = value; }
 
 static const struct {
   uint32_t flag;
@@ -343,6 +429,7 @@ static const struct {
     {1 << 7, llhttp_set_lenient_optional_crlf_after_chunk},
     {1 << 8, llhttp_set_lenient_optional_cr_before_lf},
     {1 << 9, llhttp_set_lenient_spaces_after_chunk_size},
+    {1 << 10, llhttp_set_lenient_header_value_relaxed},
 };
 
 void hp_init(hp_t *h, int32_t type, double max_header_size, uint32_t lenient) {
@@ -358,10 +445,17 @@ void hp_init(hp_t *h, int32_t type, double max_header_size, uint32_t lenient) {
   h->got_exception = 0;
   h->is_being_freed = 0;
   h->max_header_size = (uint64_t)max_header_size;
+  h->header_pairs = 0;
+  h->max_header_pairs = -1;
 }
 
 /* Parser::Execute up to building the JS result: llhttp's errno, with bytes read in T_NREAD. */
 int32_t hp_execute(hp_t *h, const char *data, size_t length) {
+  // A callback can run JS that executes the parser again; the caller's buffer is restored after.
+  const char *const outer_data = h->current_buffer_data;
+  const size_t outer_len = h->current_buffer_len;
+  h->current_buffer_data = data;
+  h->current_buffer_len = length;
   h->got_exception = 0;
   llhttp_errno_t err;
   if (data == NULL) {
@@ -373,6 +467,8 @@ int32_t hp_execute(hp_t *h, const char *data, size_t length) {
     for (size_t i = 0; i < h->num_fields; i++) span_save(h, &h->fields[i]);
     for (size_t i = 0; i < h->num_values; i++) span_save(h, &h->values[i]);
   }
+  // Deliver buffered body spans while `data` is still alive.
+  flush_body(h);
   size_t nread = length;
   if (err != HPE_OK) {
     nread = (size_t)(llhttp_get_error_pos(&h->parser) - data);
@@ -383,6 +479,8 @@ int32_t hp_execute(hp_t *h, const char *data, size_t length) {
   }
   h->table[T_NREAD] = (uint32_t)nread;
   h->table[T_UPGRADE] = h->parser.upgrade;
+  h->current_buffer_data = outer_data;
+  h->current_buffer_len = outer_len;
   return h->got_exception ? -1 : (int32_t)err;
 }
 

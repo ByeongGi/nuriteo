@@ -1,5 +1,5 @@
 /**
- * The real npm CLI (Node v24.17.0's npm 11.13.0, unmodified) in Chrome, through the kernel's fetch
+ * The real npm CLI (Node v26.15.1's npm 11.21.3, unmodified) in Chrome, through the kernel's fetch
  * relay and the TLS bridge, against a local HTTPS registry serving real tarballs: no internet.
  * npm runs from the user's PATH through the shell, installs, lists, runs an installed bin with npx,
  * reinstalls with `npm ci`, and uninstalls; a registry the policy does not allow gets a clear 403.
@@ -51,8 +51,8 @@ try {
   await page.evaluate((dir) => window.vk.mkdirs(dir), APP);
   const version = await sh("npm --version && npx --version");
   ok(version, "npm and npx from PATH");
-  assert.equal(version.stdout, "11.13.0\n11.13.0\n");
-  check(`npm ${version.stdout.split("\n")[0]} from Node v24.17.0, ${installed.files} files unpacked into ~/.local in ${installed.ms.toFixed(0)} ms, runs from PATH through the shell`);
+  assert.equal(version.stdout, "11.21.3\n11.21.3\n");
+  check(`npm ${version.stdout.split("\n")[0]} from Node v26.15.1, ${installed.files} files unpacked into ~/.local in ${installed.ms.toFixed(0)} ms, runs from PATH through the shell`);
 
   await page.evaluate(([file, text]) => window.vk.write(file, text), [`${APP}/package.json`, JSON.stringify({ name: "app", version: "1.0.0", private: true, dependencies: { debug: "^4.4.0", semver: "^7.7.0" } }, null, 2)] as const);
   await page.evaluate(([file, text]) => window.vk.write(file, text), [`${APP}/.npmrc`, `registry=${registry.url}\n`] as const);

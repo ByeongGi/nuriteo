@@ -1,6 +1,7 @@
 // Bindings that glue Node's bootstrap to the engine: builtins, errors, symbols, types, util,
 // async_wrap, task_queue, timers, and the small configuration bindings.
 import { asyncContextFrame } from "../async-context.ts";
+import { parseNodeOptionsEnvVar } from "../cli.ts";
 import { isCallable } from "../builtins.ts";
 import { SYSCALL_FLAGS } from "../../../protocol/src/syscall-abi.ts";
 import { readIntOption } from "../../../protocol/src/sys/index.ts";
@@ -17,7 +18,8 @@ import type { CliOptionValue } from "../generated/node-data.ts";
 import type { BindingObject } from "../registry.ts";
 import type { Runtime } from "../runtime.ts";
 import { requireBuiltin } from "../runtime.ts";
-import { histogramClass } from "./histogram.ts";
+import { codedError } from "./errors.ts";
+import { histogramClasses } from "./histogram.ts";
 
 /** src/node_util.h `PropertyFilter` bits and promise states, src/node_errors.h, src/env.h. */
 export const UTIL_CONSTANTS = {
@@ -99,6 +101,10 @@ export function symbolsBinding(rt: Runtime): BindingObject {
   return { ...rt.perIsolateSymbols };
 }
 
+/** Taken when the worker loads, before guest code can replace it. */
+const promiseThen = Promise.prototype.then;
+const ignore = (): void => {};
+
 const tag = (value: unknown): string => Object.prototype.toString.call(value);
 
 /** True when `getter` accepts `value` as its receiver: the engine's own brand check. */
@@ -174,16 +180,23 @@ export function utilBinding(rt: Runtime): BindingObject {
     },
     getCallerLocation: () => undefined,
     getCallSites: () => [],
-    defineLazyProperties(target: object, id: string, keys: readonly string[], enumerable = true) {
+    /**
+     * `source` is a module id whose named export `key` each property is, or (Node 26) a map from
+     * each key to a module id whose whole exports object the property is.
+     */
+    defineLazyProperties(target: object, source: string | Readonly<Record<string, string>>, keys: readonly string[], enumerable = true) {
       for (const key of keys) {
         let value: unknown;
         let loaded = false;
+        const wholeModule = typeof source !== "string";
+        const id = wholeModule ? String(source[key]) : source;
         Object.defineProperty(target, key, {
           enumerable,
           configurable: true,
           get() {
             if (!loaded) {
-              value = Reflect.get(Object(requireBuiltin(rt, id)), key);
+              const exports = requireBuiltin(rt, id);
+              value = wholeModule ? exports : Reflect.get(Object(exports), key);
               loaded = true;
             }
             return value;
@@ -217,6 +230,18 @@ export function utilBinding(rt: Runtime): BindingObject {
     // Promise state, proxy targets, and iterator contents live inside the engine.
     getPromiseDetails: () => [UTIL_CONSTANTS.kPending],
     getProxyDetails: () => undefined,
+    // Node 26: the engine's own SharedArrayBuffer.prototype.growable getter, which lib/ calls on a buffer.
+    getSharedArrayBufferGrowable: Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, "growable")?.get,
+    /**
+     * Node 26 MarkPromiseAsHandled: the promise counts as handled, so its rejection is never
+     * reported. JS marks a promise handled by giving it a reaction; for one already reported, the
+     * engine's rejectionHandled reaches promiseRejectCallback as kPromiseHandlerAddedAfterReject,
+     * which Node calls by hand.
+     */
+    markPromiseAsHandled(promise: unknown) {
+      if (!(promise instanceof Promise)) throw new TypeError("markPromiseAsHandled: not a Promise");
+      Reflect.apply(promiseThen, promise, [undefined, ignore]);
+    },
     previewEntries: (_object: unknown, isIterator?: boolean) => (isIterator === true ? [[], false] : []),
     getExternalValue: () => 0n,
     sleep(ms: number) {
@@ -284,6 +309,8 @@ const ASYNC_CONSTANTS = {
   kCheck: 6,
   kStackLength: 7,
   kUsesExecutionAsyncResource: 8,
+  // Node 26: how many native callback scopes skipped the id stack (lazily pushed); never any here.
+  kLazyScopes: 9,
   kExecutionAsyncId: 0,
   kTriggerAsyncId: 1,
   kAsyncIdCounter: 2,
@@ -292,7 +319,7 @@ const ASYNC_CONSTANTS = {
 
 /** async_wrap over src/async_wrap.cc's field layout; the stack grows here when JS overflows it. */
 export function asyncWrapBinding(rt: Runtime): BindingObject {
-  const hookFields = new Uint32Array(9);
+  const hookFields = new Uint32Array(10);
   /** lib/'s `nativeHooks`; `destroy` is emitDestroyNative. */
   let nativeHooks: { readonly destroy?: (asyncId: number) => void } = {};
   /**
@@ -354,6 +381,9 @@ export function asyncWrapBinding(rt: Runtime): BindingObject {
       return offset > 0;
     },
     executionAsyncResource: (index: number) => resources[index],
+    // Node 26 LazyExecutionAsyncResource: the innermost scope that skipped the stack at that depth.
+    // Every callback scope here pushes its ids, so kLazyScopes stays 0 and there is none.
+    lazyExecutionAsyncResource: () => undefined,
     clearAsyncIdStack() {
       hookFields[ASYNC_CONSTANTS.kStackLength] = 0;
       idFields[ASYNC_CONSTANTS.kExecutionAsyncId] = 0;
@@ -376,9 +406,7 @@ export function asyncWrapBinding(rt: Runtime): BindingObject {
 /** src/node_task_queue.cc `PromiseRejectEvent`. */
 export const PROMISE_REJECT_EVENTS = {
   kPromiseRejectWithNoHandler: 0,
-  kPromiseHandlerAddedAfterReject: 1,
-  kPromiseRejectAfterResolved: 2,
-  kPromiseResolveAfterResolved: 3
+  kPromiseHandlerAddedAfterReject: 1
 } as const;
 
 export function taskQueueBinding(rt: Runtime): BindingObject {
@@ -420,7 +448,11 @@ export function traceEventsBinding(): BindingObject {
     setTraceCategoryStateUpdateHandler() {},
     getCategoryEnabledBuffer: () => new Uint8Array(1),
     getEnabledCategories: () => "",
-    setLevel() {}
+    setLevel() {},
+    // No tracing agent: a build without one (config.hasTracing is false). Node 26's usePerfetto is
+    // whether V8 traces through Perfetto, false in Node's own builds.
+    hasAgent: () => false,
+    usePerfetto: false
   };
 }
 
@@ -457,7 +489,7 @@ const TYPE_CODE: Record<string, number> = {
 /** Values as GetCLIOptionsValues serializes them: booleans also get their `--no-` form. */
 /**
  * node_options.h's tls_cipher_list default, DEFAULT_CIPHER_LIST_CORE (src/node_constants.h), which
- * the option table generator cannot evaluate. Value from host Node v24.17.0.
+ * the option table generator cannot evaluate. Value from host Node v26.15.1.
  */
 const TLS_CIPHER_LIST_DEFAULT =
   "TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_GCM_SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-AES256-GCM-SHA384:DHE-RSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-SHA256:DHE-RSA-AES128-SHA256:ECDHE-RSA-AES256-SHA384:DHE-RSA-AES256-SHA384:ECDHE-RSA-AES256-SHA256:DHE-RSA-AES256-SHA256:HIGH:!aNULL:!eNULL:!EXPORT:!DES:!RC4:!MD5:!PSK:!SRP:!CAMELLIA";
@@ -481,6 +513,12 @@ function optionValues(overrides: ReadonlyMap<string, CliOptionValue>): Record<st
 export function optionsBinding(rt: Runtime): BindingObject {
   return {
     envSettings: { kAllowedInEnvvar: 0, kDisallowedInEnvvar: 1 },
+    /** Node 26 ParseNodeOptionsEnvVarBinding: the words, or the first error thrown as a plain Error. */
+    parseNodeOptionsEnvVar(value: unknown): string[] {
+      const { words, error } = parseNodeOptionsEnvVar(String(value));
+      if (error !== undefined) throw new Error(error);
+      return words;
+    },
     types: OPTION_TYPES,
     getCLIOptionsValues: () => optionValues(rt.config.options),
     getCLIOptionsInfo: () => ({
@@ -537,6 +575,7 @@ export function performanceBinding(rt: Runtime, startNow: number): BindingObject
   const constants: Record<string, number> = {
     NODE_PERFORMANCE_GC_MAJOR: 4,
     NODE_PERFORMANCE_GC_MINOR: 1,
+    NODE_PERFORMANCE_GC_MINOR_MARK_SWEEP: 2,
     NODE_PERFORMANCE_GC_INCREMENTAL: 8,
     NODE_PERFORMANCE_GC_WEAKCB: 16,
     NODE_PERFORMANCE_GC_FLAGS_NO: 0,
@@ -550,6 +589,8 @@ export function performanceBinding(rt: Runtime, startNow: number): BindingObject
   PERFORMANCE_MILESTONES.forEach((name, i) => (constants[`NODE_PERFORMANCE_MILESTONE_${name}`] = i));
   PERFORMANCE_ENTRY_TYPES.forEach((name, i) => (constants[`NODE_PERFORMANCE_ENTRY_TYPE_${name}`] = i));
   const observerCounts = new Uint32Array(PERFORMANCE_ENTRY_TYPES.length);
+  const uvMetricsBuffer = new Float64Array(3);
+  const uvMetricsBigIntBuffer = new BigUint64Array(3);
   let observerCallback: unknown;
   performanceEntriesOf.set(rt, {
     observed: (type) => (observerCounts[PERFORMANCE_ENTRY_TYPES.indexOf(type)] ?? 0) > 0,
@@ -573,12 +614,18 @@ export function performanceBinding(rt: Runtime, startNow: number): BindingObject
     setupObservers(callback: unknown) {
       observerCallback = callback;
     },
-    installGarbageCollectionTracking() {},
-    removeGarbageCollectionTracking() {},
+    // Node 26 reconciles GC tracking with the observer counts in one call; the engine reports no GC here.
+    updateGarbageCollectionTracking() {},
     notify() {},
     loopIdleTime: () => 0,
-    uvMetricsInfo: () => [0, 0, 0],
-    Histogram: histogramClass(() => BigInt(Math.round(hrtimeNs(clock.now()))))
+    // Node 26 UvMetricsInfo fills these with loop_count, events, events_waiting; the layer's loop keeps none.
+    uvMetricsBuffer,
+    uvMetricsBigIntBuffer,
+    uvMetricsInfo() {
+      uvMetricsBuffer.fill(0);
+      uvMetricsBigIntBuffer.fill(0n);
+    },
+    ...histogramClasses(() => BigInt(Math.round(hrtimeNs(clock.now()))))
   };
 }
 
@@ -608,8 +655,27 @@ export function asyncContextFrameBinding(): BindingObject {
   };
 }
 
+/**
+ * src/node_diagnostics_channel.cc. No native module here links a channel, so linkNativeChannel never
+ * calls back, no channel gets an index, and the status notifications have no callback to reach.
+ */
 export function diagnosticsChannelBinding(): BindingObject {
-  return { subscribers: new Uint32Array(1024), getOrCreateChannelIndex: () => 0, linkNativeChannel() {} };
+  return { subscribers: new Uint32Array(1024), linkNativeChannel() {}, notifyChannelActive() {}, notifyChannelInactive() {} };
+}
+
+/**
+ * src/permission/permission.cc without --permission, which the layer does not run: every scope is
+ * granted, and Node 26's drop() has no permission node to narrow. An empty reference is still refused.
+ */
+export function permissionBinding(): BindingObject {
+  return {
+    has: () => true,
+    drop(_scope: unknown, reference?: unknown) {
+      if (reference === undefined || reference === null) return;
+      const length = typeof reference === "string" ? new TextEncoder().encode(reference).byteLength : ArrayBuffer.isView(reference) ? reference.byteLength : String(reference).length;
+      if (length === 0) throw codedError(TypeError, "ERR_INVALID_ARG_VALUE", 'The "reference" argument must not be empty');
+    }
+  };
 }
 
 export function credentialsBinding(rt: Runtime): BindingObject {

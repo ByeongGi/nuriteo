@@ -266,7 +266,7 @@ const { promisify } = require('node:util');
   ok(`dns: registry.test is ${v4.address} and ${(names["v6"] as { address: string }).address}; reverse lookups name it again`);
 
   const basic = await guest(`${GET}
-get('https://registry.test/small', { headers: { 'npm-command': 'install', 'user-agent': 'npm/11.13.0 node/v24.17.0 linux wasm32', authorization: 'Bearer secret', accept: 'application/vnd.npm.install-v1+json; q=1.0, application/json; q=0.8, */*', 'if-none-match': '"x"', cookie: 'a=b', 'npm-session': 'abc' } })
+get('https://registry.test/small', { headers: { 'npm-command': 'install', 'user-agent': 'npm/11.21.3 node/v26.15.1 linux wasm32', authorization: 'Bearer secret', accept: 'application/vnd.npm.install-v1+json; q=1.0, application/json; q=0.8, */*', 'if-none-match': '"x"', cookie: 'a=b', 'npm-session': 'abc' } })
   .then((r) => console.log(JSON.stringify({ ...r, body: r.body.toString() })));`);
   assert.equal(basic["status"], 200);
   assert.equal(basic["message"], "OK");
@@ -283,7 +283,7 @@ get('https://registry.test/small', { headers: { 'npm-command': 'install', 'user-
   assert.match(tls.cert.subjectaltname, /^DNS:registry\.test, IP Address:198\.1[89]\./);
   const sent = seen.headers.get("/small") ?? {};
   for (const name of ["npm-command", "user-agent", "authorization", "if-none-match", "cookie", "npm-session"]) {
-    if (name === "user-agent") assert.notEqual(sent[name], "npm/11.13.0 node/v24.17.0 linux wasm32", "the guest's user-agent is not forwarded");
+    if (name === "user-agent") assert.notEqual(sent[name], "npm/11.21.3 node/v26.15.1 linux wasm32", "the guest's user-agent is not forwarded");
     else assert.equal(sent[name], undefined, `${name} is not forwarded`);
   }
   assert.equal(sent["accept"], "application/vnd.npm.install-v1+json; q=1.0, application/json; q=0.8, */*", "accept is forwarded");

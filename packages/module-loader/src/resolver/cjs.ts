@@ -1,5 +1,5 @@
 /**
- * CommonJS resolution (`require.resolve`), ported from Node v24.17.0
+ * CommonJS resolution (`require.resolve`), ported from Node v26.15.1
  * `lib/internal/modules/cjs/loader.js` (MIT, Copyright Node.js contributors; see
  * ../../NOTICE.md): `Module._resolveFilename`, `_resolveLookupPaths`, `_findPath`,
  * `_nodeModulePaths`, `trySelf`, `resolveExports`, `tryPackage`. `--preserve-symlinks`,
@@ -67,7 +67,8 @@ function* trySelf(state: ResolverState, parentPath: string | undefined, request:
   try {
     return yield* finalizeEsmResolution(state, yield* packageExportsResolve(state, pathToFileUrl(pkg.pjsonPath), expansion, pkg, pathToFileUrl(parentPath), conditions), parentPath);
   } catch (error) {
-    if (error instanceof ResolutionError && error.code === "ERR_MODULE_NOT_FOUND") throw errors.cjsEsmNotFound(request);
+    // Node 26 resolveExpansion: the message names the subpath ("./missing"), not the request.
+    if (error instanceof ResolutionError && error.code === "ERR_MODULE_NOT_FOUND") throw errors.cjsEsmNotFound(expansion);
     throw error;
   }
 }

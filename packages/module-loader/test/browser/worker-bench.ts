@@ -1,5 +1,5 @@
 /**
- * worker_threads and Rolldown's wasm binding in Chrome against host Node 24.17.0, alternating
+ * worker_threads and Rolldown's wasm binding in Chrome against host Node 26.15.1, alternating
  * sides each round: `new Worker` to its first message, a 1,000-message ping-pong, loading the
  * binding (cold: the first load in a fresh page; warm: later loads), and `vite build` of the
  * smallest project end to end. Prints median and range per measure.

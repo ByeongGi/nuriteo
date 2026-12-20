@@ -106,12 +106,26 @@ struct SecureCtx {
   unsigned char ticket_key_name[16];
   unsigned char ticket_key_hmac[16];
   unsigned char ticket_key_aes[16];
+  /** has_own_ca_ and has_own_crl_, which UseSecureContext reads. */
+  bool has_own_ca = false;
+  bool has_own_crl = false;
+  /** SetCertificateCompression's preferences and pre-compressed certificates, for SNI switches. */
+  int cert_comp_prefs[TLSEXT_comp_cert_limit] = {};
+  size_t cert_comp_prefs_len = 0;
+  struct CompressedCertData {
+    int algorithm;
+    std::vector<unsigned char> data;
+    size_t orig_length;
+  };
+  std::vector<CompressedCertData> compressed_certs;
 
   void Reset() {
     ctx.reset();
     cert.reset();
     issuer.reset();
     own_cert_store_cache = nullptr;
+    has_own_ca = false;
+    has_own_crl = false;
   }
 
   X509_STORE* GetCertStoreOwnedByThisSecureContext() {
@@ -345,6 +359,28 @@ int SetCACerts(Tls* w, SecureCtx* sc) {
   return 1;
 }
 
+/**
+ * TLSWrap::UseSecureContext: a context without a certificate keeps the current one; its own `ca`
+ * still replaces the trust store. A context with none of certificate, `ca`, or `crl` changes
+ * nothing, or fails when `require_credentials`. A `crl`-only context's store (the root store's
+ * copy with the CRLs) replaces the trust store here, where Node adds the CRLs to the current one.
+ */
+bool UseSecureContext(Tls* w, SecureCtx* sc, bool require_credentials) {
+  const bool has_cert = SSL_CTX_get0_certificate(sc->ctx.get()) != nullptr;
+  if (!has_cert && !sc->has_own_ca && !sc->has_own_crl) return !require_credentials;
+  if (has_cert && !w->ssl.setSniContext(sc->ctx)) return false;
+  return SetCACerts(w, sc) == 1;
+}
+
+/** CertCbDone: setSniContext does not carry pre-compressed certificates, so the connection gets the context's. */
+void ApplyCertCompression(Tls* w, SecureCtx* sc) {
+  if (sc->cert_comp_prefs_len == 0) return;
+  SSL_set1_cert_comp_preference(w->ssl.get(), sc->cert_comp_prefs, sc->cert_comp_prefs_len);
+  for (const auto& cc : sc->compressed_certs) {
+    SSL_set1_compressed_cert(w->ssl.get(), cc.algorithm, const_cast<unsigned char*>(cc.data.data()), cc.data.size(), cc.orig_length);
+  }
+}
+
 }  // namespace
 
 // --- Root store exports ---------------------------------------------------------------------------
@@ -557,6 +593,9 @@ EXPORT(oc_sc_init) int oc_sc_init(SecureCtx* sc, const char* method_name, int mi
     return 0;
   }
   SSL_CTX_set_tlsext_ticket_key_cb(sc->ctx.get(), TicketCompatibilityCallback);
+  // OpenSSL prefers every compression algorithm it was built with; certificate compression
+  // (RFC 8879) is opt-in, through setCertificateCompression.
+  SSL_CTX_set1_cert_comp_preference(sc->ctx.get(), nullptr, 0);
   return 1;
 }
 
@@ -614,6 +653,48 @@ EXPORT(oc_sc_add_ca) void oc_sc_add_ca(SecureCtx* sc, const char* data, size_t l
     X509_STORE_add_cert(sc->GetCertStoreOwnedByThisSecureContext(), x509);
     SSL_CTX_add_client_CA(sc->ctx.get(), x509);
   }
+  sc->has_own_ca = true;
+}
+
+/** UseOwnCA: an explicit empty `ca` list still makes the context's trust store its own. */
+EXPORT(oc_sc_use_own_ca) void oc_sc_use_own_ca(SecureCtx* sc) { sc->has_own_ca = true; }
+
+/**
+ * SetCertificateCompression: `packed` is the count, then up to three TLSEXT_comp_cert_* ids a byte
+ * each. 1, or 0 after recording the error. The binding has checked the protocol range.
+ */
+EXPORT(oc_sc_set_cert_compression) int oc_sc_set_cert_compression(SecureCtx* sc, uint32_t packed) {
+  constexpr size_t kMaxCompAlgs = TLSEXT_comp_cert_limit - 1;
+  const size_t len = packed & 0xff;
+  if (len == 0 || len > kMaxCompAlgs) {
+    glue::ThrowNode("ERR_INVALID_ARG_VALUE", "certificateCompression must specify fewer than " + std::to_string(kMaxCompAlgs) + " algorithms");
+    return 0;
+  }
+  int algs[kMaxCompAlgs];
+  for (size_t i = 0; i < len; i++) algs[i] = static_cast<int>((packed >> (8 * (i + 1))) & 0xff);
+  if (!SSL_CTX_set1_cert_comp_preference(sc->ctx.get(), algs, len)) {
+    glue::ThrowNode("ERR_CRYPTO_OPERATION_FAILED", "Failed to set certificate compression preference");
+    return 0;
+  }
+  // No certificate loaded, or compression that does not help, is not an error.
+  SSL_CTX_compress_certs(sc->ctx.get(), 0);
+  memcpy(sc->cert_comp_prefs, algs, sizeof(int) * len);
+  sc->cert_comp_prefs_len = len;
+  sc->compressed_certs.clear();
+  for (size_t i = 0; i < len; i++) {
+    unsigned char* data = nullptr;
+    size_t orig_len = 0;
+    const size_t comp_len = SSL_CTX_get1_compressed_cert(sc->ctx.get(), algs[i], &data, &orig_len);
+    ncrypto::DataPointer comp(data, comp_len);
+    if (comp_len > 0 && data != nullptr) sc->compressed_certs.push_back({algs[i], std::vector<unsigned char>(data, data + comp_len), orig_len});
+  }
+  ERR_clear_error();
+  return 1;
+}
+
+/** GetCertificateCompressionAlgorithms: 1 zlib, 2 brotli, 4 zstd, for each BIO filter this OpenSSL has. */
+EXPORT(oc_cert_comp_algorithms) int oc_cert_comp_algorithms() {
+  return (BIO_f_zlib() != nullptr ? 1 : 0) | (BIO_f_brotli() != nullptr ? 2 : 0) | (BIO_f_zstd() != nullptr ? 4 : 0);
 }
 
 EXPORT(oc_sc_add_crl) int oc_sc_add_crl(SecureCtx* sc, const char* data, size_t len) {
@@ -628,6 +709,7 @@ EXPORT(oc_sc_add_crl) int oc_sc_add_crl(SecureCtx* sc, const char* data, size_t 
   X509_STORE* cert_store = sc->GetCertStoreOwnedByThisSecureContext();
   X509_STORE_add_crl(cert_store, crl.get());
   X509_STORE_set_flags(cert_store, X509_V_FLAG_CRL_CHECK | X509_V_FLAG_CRL_CHECK_ALL);
+  sc->has_own_crl = true;
   return 1;
 }
 
@@ -687,12 +769,11 @@ EXPORT(oc_sc_set_dh_param) int oc_sc_set_dh_param(SecureCtx* sc, int automatic, 
   {
     BIOPointer bio(LoadBIO(data, len));
     if (!bio) return 1;
-    dh.reset(PEM_read_bio_DHparams(bio.get(), nullptr, nullptr, nullptr));
+    EVPKeyPointer params(PEM_read_bio_Parameters(bio.get(), nullptr));
+    if (params && params.isA(ncrypto::KeyAlgorithm::DH)) dh.reset(params.release());
   }
   if (!dh) return 1;
-  const BIGNUM* p;
-  DH_get0_pqg(dh.get(), &p, nullptr, nullptr);
-  const int size = BignumPointer::GetBitCount(p);
+  const int size = dh.getPrimeBits();
   int result = 1;
   if (size < 1024) {
     glue::ThrowNode("ERR_INVALID_ARG_VALUE", "DH parameter is less than 1024 bits");
@@ -700,10 +781,12 @@ EXPORT(oc_sc_set_dh_param) int oc_sc_set_dh_param(SecureCtx* sc, int automatic, 
   } else if (size < 2048) {
     result = 2;
   }
-  if (!SSL_CTX_set_tmp_dh(sc->ctx.get(), dh.get())) {
+  EVPKeyPointer dh_pkey(dh.release());
+  if (!SSL_CTX_set0_tmp_dh_pkey(sc->ctx.get(), dh_pkey.get())) {
     glue::ThrowNode("ERR_CRYPTO_OPERATION_FAILED", "Error setting temp DH parameter");
     return 0;
   }
+  dh_pkey.release();
   return result;
 }
 
@@ -1073,26 +1156,38 @@ EXPORT(oc_tls_cipher) int oc_tls_cipher(Tls* w) {
 
 EXPORT(oc_tls_protocol) const char* oc_tls_protocol(Tls* w) { return SSL_get_version(w->ssl.get()); }
 
-/** GetEphemeralKey (clients): kind (0 none, 1 DH, 2 ECDH), size, and the curve name in oc_out. */
+/**
+ * GetEphemeralKey (clients): kind (0 none, 1 DH, 2 ECDH, 3 TLSGroup), size (1 and 2), and the curve
+ * or group name (2 and 3) in oc_out. TLSGroup is the negotiated group when the peer's temporary key
+ * is none of those (a hybrid group such as X25519MLKEM768).
+ */
 EXPORT(oc_tls_ephemeral_key) int oc_tls_ephemeral_key(Tls* w, int* size) {
-  EVPKeyPointer key = w->ssl.getPeerTempKey();
-  if (!key) return 0;
-  int kid = key.id();
-  switch (kid) {
-    case EVP_PKEY_DH:
+  if (EVPKeyPointer key = w->ssl.getPeerTempKey()) {
+    const auto* algorithm = key.getAlgorithm();
+    if (algorithm == &ncrypto::KeyAlgorithm::DH) {
       *size = key.bits();
       return 1;
-    case EVP_PKEY_EC:
-    case EVP_PKEY_X25519:
-    case EVP_PKEY_X448: {
-      const char* curve_name = kid == EVP_PKEY_EC ? OBJ_nid2sn(ncrypto::ECKeyPointer::GetGroupName(key)) : OBJ_nid2sn(kid);
-      glue::SetOut(std::string(curve_name == nullptr ? "" : curve_name));
-      *size = key.bits();
-      return 2;
     }
-    default:
-      return 0;
+    if (algorithm == &ncrypto::KeyAlgorithm::EC || algorithm == &ncrypto::KeyAlgorithm::X25519 || algorithm == &ncrypto::KeyAlgorithm::X448) {
+      const char* curve_name = nullptr;
+      if (algorithm == &ncrypto::KeyAlgorithm::EC) {
+        const int nid = ncrypto::Ec::GetCurveId(key);
+        if (nid != NID_undef) curve_name = OBJ_nid2sn(nid);
+      } else {
+        curve_name = algorithm->name();
+      }
+      if (curve_name != nullptr) {
+        glue::SetOut(std::string(curve_name));
+        *size = key.bits();
+        return 2;
+      }
+    }
   }
+  if (auto name = w->ssl.getNegotiatedGroup()) {
+    glue::SetOut(std::string(*name));
+    return 3;
+  }
+  return 0;
 }
 
 /** GetFinished (0) or GetPeerFinished (1): 1 with the bytes in oc_out, 0 for none. */
@@ -1200,25 +1295,26 @@ EXPORT(oc_tls_cert_cb_info) int oc_tls_cert_cb_info(Tls* w) {
 }
 
 /**
- * SetKeyCert (what 0) and CertCbDone (what 1) switching to another context's certificate, key, and
- * CAs: 1, or 0 after recording ThrowCryptoError(err, "SetKeyCert" or "CertCbDone"). CertCbDone, as
- * Node's, fails only when the certificate was set and the CAs were not.
+ * SetKeyCert (what 0, UseSecureContext requiring credentials) and CertCbDone (what 1, not requiring
+ * them, then the context's certificate compression): 1, or 0 after recording
+ * ThrowCryptoError(err, "SetKeyCert" or "CertCbDone").
  */
 EXPORT(oc_tls_use_context) int oc_tls_use_context(Tls* w, SecureCtx* sc, int what) {
-  const bool failed = what == 0 ? (!w->ssl.setSniContext(sc->ctx) || !SetCACerts(w, sc)) : (w->ssl.setSniContext(sc->ctx) && !SetCACerts(w, sc));
-  if (failed) {
+  if (!UseSecureContext(w, sc, what == 0)) {
     unsigned long err = ERR_get_error();
     glue::ThrowCrypto(static_cast<uint32_t>(err), what == 0 ? "SetKeyCert" : "CertCbDone");
     return 0;
   }
+  if (what == 1) ApplyCertCompression(w, sc);
   return 1;
 }
 
-/** SelectSNIContextCallback's switch: the SSL moves to `sc`'s SSL_CTX. */
+/** SelectSNIContextCallback's switch: the SSL moves to `sc`'s SSL_CTX, with its certificate compression. */
 EXPORT(oc_tls_switch_context) void oc_tls_switch_context(Tls* w, SecureCtx* sc) {
   ConfigureSecureContext(sc);
   SSL_set_SSL_CTX(w->ssl.get(), sc->ctx.get());
   SetCACerts(w, sc);
+  ApplyCertCompression(w, sc);
 }
 
 EXPORT(oc_tls_enable_psk) void oc_tls_enable_psk(Tls* w) {
@@ -1285,25 +1381,26 @@ EXPORT(oc_tls_peer_chain) int oc_tls_peer_chain(Tls* w, int abbreviated) {
 }
 
 /**
- * GetPeerX509Certificate (X509Certificate::GetPeerCert and X509Certificate::New): the certificate,
- * then the rest of the peer's chain, as X509 references in oc_out; 0 for none. As in Node, this
- * takes the certificates out of the SSL's peer chain stack, so a second call finds it empty.
+ * GetPeerX509Certificate (Node 26's X509Certificate::GetPeerCert): the certificate, then copies of
+ * its issuers from the peer chain, as X509 references in oc_out; 0 for none. The peer chain belongs
+ * to the SSL session and is left as it is; on a client its first entry is the certificate itself.
  */
 EXPORT(oc_tls_peer_x509) int oc_tls_peer_x509(Tls* w) {
   ClearErrorOnReturn clear_error_on_return;
+  const STACK_OF(X509)* ssl_certs = SSL_get_peer_cert_chain(w->ssl.get());
+  int issuers_start = 0;
   X509Pointer cert;
   if (w->is_server) cert = X509Pointer::PeerFrom(w->ssl);
-  STACK_OF(X509)* ssl_certs = SSL_get_peer_cert_chain(w->ssl.get());
   if (!cert && (ssl_certs == nullptr || sk_X509_num(ssl_certs) == 0)) return 0;
   if (!cert) {
-    cert.reset(sk_X509_value(ssl_certs, 0));
-    sk_X509_delete(ssl_certs, 0);
+    const X509* leaf = sk_X509_value(ssl_certs, 0);
+    if (leaf != nullptr) cert = X509View(leaf).clone();
+    issuers_start = 1;
   }
+  if (!cert) return 0;
   std::vector<X509*> chain{cert.release()};
-  while (ssl_certs != nullptr && sk_X509_num(ssl_certs) > 0) {
-    chain.push_back(X509_dup(sk_X509_value(ssl_certs, 0)));
-    sk_X509_delete(ssl_certs, 0);
-  }
+  const int count = ssl_certs == nullptr ? 0 : sk_X509_num(ssl_certs);
+  for (int i = issuers_start; i < count; i++) chain.push_back(X509_dup(sk_X509_value(ssl_certs, i)));
   std::string out;
   for (X509* x : chain) {
     uint32_t value = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(x));

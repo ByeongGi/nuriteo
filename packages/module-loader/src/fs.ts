@@ -19,16 +19,23 @@ export type FsReply =
   | { readonly op: "stat"; readonly kind: EntryKind | null }
   | { readonly op: "lstat"; readonly kind: LinkKind | null }
   | { readonly op: "readlink"; readonly target: string | null }
-  | { readonly op: "readText"; readonly text: string | null };
+  | { readonly op: "readText"; readonly text: string | null | ReadFailure };
 
 export type Effect<T> = Generator<FsRequest, T, FsReply>;
 
-/** A missing path, or one the process cannot reach, is `null`; the resolver treats both as absent, as Node does. */
+/** A file that exists but could not be read: the errno's name (`ELOOP`) and number. */
+export type ReadFailure = { readonly code: string; readonly errno: number };
+
+/**
+ * A missing path, or one the process cannot reach, is `null`; the resolver treats both as absent, as Node does.
+ * `readText` is narrower, as Node 26's package.json reader is: only ENOENT, ENOTDIR and EISDIR (or a path
+ * that is not a regular file) are absent, and any other failure is a ReadFailure.
+ */
 export type SyncFs = {
   stat(path: string): EntryKind | null;
   lstat(path: string): LinkKind | null;
   readlink(path: string): string | null;
-  readText(path: string): string | null;
+  readText(path: string): string | null | ReadFailure;
 };
 
 export type AsyncFs = { readonly [K in keyof SyncFs]: (path: string) => Promise<ReturnType<SyncFs[K]>> };
@@ -57,7 +64,7 @@ export function* readlink(path: string): Effect<string | null> {
   return reply.target;
 }
 
-export function* readText(path: string): Effect<string | null> {
+export function* readText(path: string): Effect<string | null | ReadFailure> {
   const reply = yield { op: "readText", path };
   if (reply.op !== "readText") throw new FsReplyMismatch("readText", reply.op);
   return reply.text;

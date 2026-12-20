@@ -1,5 +1,5 @@
 {
-  "nodeVersion": "24.17.0",
+  "nodeVersion": "26.15.1",
   "runtimeProfile": "node-24-browser-native-p3",
   "bindings": {
     "fs": {

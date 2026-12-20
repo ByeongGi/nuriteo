@@ -2,22 +2,22 @@
 const {
   ObjectDefineProperties,
 } = primordials;
-const { ERR_INVALID_ARG_VALUE } = require('internal/errors').codes;
 const { hasInspector } = internalBinding('config');
 const { getOptionValue } = require('internal/options');
-const { emitExperimentalWarning } = require('internal/util');
 const { kConstructorKey, Storage } = internalBinding('webstorage');
 const { getValidatedPath } = require('internal/fs/utils');
 const kInMemoryPath = ':memory:';
-
-emitExperimentalWarning('Web Storage');
 
 module.exports = { Storage };
 
 let lazyLocalStorage;
 let lazySessionStorage;
 let lazyInspectorStorage;
+let localStorageWarned = false;
 
+// Check at load time if localStorage file is provided to determine enumerability.
+// If not provided, localStorage is non-enumerable to avoid breaking {...globalThis}.
+const localStorageLocation = getOptionValue('--localstorage-file');
 const experimentalStorageInspection =
   hasInspector && getOptionValue('--experimental-storage-inspection');
 
@@ -33,25 +33,27 @@ ObjectDefineProperties(module.exports, {
   localStorage: {
     __proto__: null,
     configurable: true,
-    enumerable: true,
+    enumerable: localStorageLocation !== '',
     get() {
       if (lazyLocalStorage === undefined) {
-        const location = getOptionValue('--localstorage-file');
-
-        if (location === '') {
-          throw new ERR_INVALID_ARG_VALUE('--localstorage-file',
-                                          location,
-                                          'is an invalid localStorage location');
+        if (localStorageLocation === '') {
+          if (!localStorageWarned) {
+            localStorageWarned = true;
+            process.emitWarning(
+              'localStorage is not available because --localstorage-file was not provided.',
+              'ExperimentalWarning',
+            );
+          }
+          return undefined;
         }
 
         if (experimentalStorageInspection) {
           const { InspectorLocalStorage } = getInspectorStorage();
-          lazyLocalStorage = new InspectorLocalStorage(kConstructorKey, getValidatedPath(location), true);
+          lazyLocalStorage = new InspectorLocalStorage(kConstructorKey, getValidatedPath(localStorageLocation), true);
         } else {
-          lazyLocalStorage = new Storage(kConstructorKey, getValidatedPath(location));
+          lazyLocalStorage = new Storage(kConstructorKey, getValidatedPath(localStorageLocation));
         }
       }
-
       return lazyLocalStorage;
     },
   },

@@ -293,6 +293,10 @@ export function httpParserClasses(native: Native, environment: ParserEnvironment
       running = this;
       this.#current = data;
       this.#takeThrown();
+      // Node 26 TrackHeaderPair reads the parser object's maxHeaderPairs once a request message (a
+      // number, else 0); hand native the property as it stands, which it reads at the first pair.
+      const maxHeaderPairs: unknown = (this.self as { maxHeaderPairs?: unknown }).maxHeaderPairs;
+      wasm.hp_set_max_header_pairs(this.pointer, typeof maxHeaderPairs === "number" ? maxHeaderPairs : 0);
       let errno: number;
       try {
         errno = wasm.hp_execute(this.pointer, pointer, length);

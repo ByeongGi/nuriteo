@@ -1,11 +1,20 @@
 'use strict';
-const { expectWarning } = require('../common');
+const common = require('../common');
 const fs = require('fs');
 const assert = require('assert');
 
 // Check if the two constants accepted by chmod() on Windows are defined.
 assert.notStrictEqual(fs.constants.S_IRUSR, undefined);
 assert.notStrictEqual(fs.constants.S_IWUSR, undefined);
+
+// O_SYNC, O_DSYNC and O_DIRECT have no POSIX macro on Windows, but libuv
+// honors them via FILE_FLAG_WRITE_THROUGH / FILE_FLAG_NO_BUFFERING, so they
+// are exposed under their portable names with libuv's flag values.
+if (common.isWindows) {
+  assert.strictEqual(fs.constants.O_SYNC, 0x08000000);
+  assert.strictEqual(fs.constants.O_DSYNC, 0x04000000);
+  assert.strictEqual(fs.constants.O_DIRECT, 0x02000000);
+}
 
 // Check null prototype.
 assert.strictEqual(Object.getPrototypeOf(fs.constants), null);
@@ -35,6 +44,10 @@ const knownFsConstantNames = [
   'O_CREAT',
   'O_EXCL',
   'UV_FS_O_FILEMAP',
+  'UV_FS_O_TEMPORARY',
+  'UV_FS_O_SHORT_LIVED',
+  'UV_FS_O_SEQUENTIAL',
+  'UV_FS_O_RANDOM',
   'O_NOCTTY',
   'O_TRUNC',
   'O_APPEND',
@@ -75,22 +88,3 @@ const unknownFsConstantNames = fsConstantNames.filter((constant) => {
   return !knownFsConstantNames.includes(constant);
 });
 assert.deepStrictEqual(unknownFsConstantNames, [], `Unknown fs.constants: ${unknownFsConstantNames.join(', ')}`);
-
-// Check for runtime deprecation warning, there should be no setter
-const { F_OK, R_OK, W_OK, X_OK } = fs.constants;
-
-assert.throws(() => { fs.F_OK = 'overwritten'; }, { name: 'TypeError' });
-assert.throws(() => { fs.R_OK = 'overwritten'; }, { name: 'TypeError' });
-assert.throws(() => { fs.W_OK = 'overwritten'; }, { name: 'TypeError' });
-assert.throws(() => { fs.X_OK = 'overwritten'; }, { name: 'TypeError' });
-
-expectWarning(
-  'DeprecationWarning',
-  'fs.F_OK is deprecated, use fs.constants.F_OK instead',
-  'DEP0176'
-);
-
-assert.strictEqual(fs.F_OK, F_OK);
-assert.strictEqual(fs.R_OK, R_OK);
-assert.strictEqual(fs.W_OK, W_OK);
-assert.strictEqual(fs.X_OK, X_OK);

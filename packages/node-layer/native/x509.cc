@@ -1,11 +1,17 @@
 // src/crypto/crypto_x509.cc below V8, for src/bindings/crypto-x509.ts: X509Certificate's accessors
 // over an X509 the binding holds by pointer, and X509ToObject's legacy object as a glue::Record.
 // GetPeerCert's chain walk (crypto_common.cc) is here too, for tls_wrap.
+#include <arpa/inet.h>
+
 #include <algorithm>
+#include <array>
 #include <cinttypes>
 #include <cstring>
+#include <limits>
 #include <string>
 #include <vector>
+
+#include <openssl/pkcs12.h>
 
 #include "glue.h"
 
@@ -53,7 +59,10 @@ void NameField(Record& r, const X509Name& name) {
   std::vector<std::pair<std::string, std::vector<std::string>>> entries;
   if (name) {
     for (auto entry : name) {
-      auto [key, value] = entry;
+      // An entry OpenSSL cannot inspect (Node throws there) and a value without a UTF-8 form are left out.
+      if (!entry.has_value() || !entry->value.has_value()) continue;
+      const auto& key = entry->key;
+      const auto& value = *entry->value;
       auto found = std::find_if(entries.begin(), entries.end(), [&](const auto& item) { return item.first == key; });
       if (found == entries.end()) entries.push_back({key, {value}});
       else found->second.push_back(value);
@@ -107,7 +116,14 @@ void LegacyObject(Record& r, const X509View& cert) {
   r.utf8("issuer");
   NameField(r, cert.getIssuerName());
   r.utf8("subjectaltname");
-  BioField(r, cert.getSubjectAltName());
+  {
+    // GetSubjectAltNameString's kReturnLegacySentinel: a present SAN that cannot be formatted is
+    // "DNS:", so hostname verification cannot fall back to the common name.
+    bool has_extension = false;
+    auto san = cert.getSubjectAltName(&has_extension);
+    if (!san && has_extension) r.utf8("DNS:");
+    else BioField(r, san);
+  }
   r.utf8("infoAccess");
   BioField(r, cert.getInfoAccess());
   r.utf8("ca");
@@ -125,15 +141,21 @@ void LegacyObject(Record& r, const X509View& cert) {
     modulus = Record();
     BioField(modulus, BIOPointer::New(pub_key.n));
     exponent = Record();
-    auto bio = BIOPointer::NewMem();
-    BIO_printf(bio.get(), "0x%" PRIx64, static_cast<uint64_t>(BignumPointer::GetWord(pub_key.e)));
-    BioField(exponent, bio);
+    // GetExponentString: "0x" and BN_print.
+    if (pub_key.e == nullptr) {
+      exponent.undefined();
+    } else {
+      ncrypto::MarkPopErrorOnReturn mark_pop_error_on_return;
+      auto bio = BIOPointer::NewMem();
+      if (!BIOPointer::WriteAll(bio, "0x") || BN_print(bio.get(), pub_key.e) != 1) exponent.undefined();
+      else BioField(exponent, bio);
+    }
+    // GetPubKey: Rsa::derPublicKey.
     pubkey = Record();
-    int size = i2d_RSA_PUBKEY(rsa, nullptr);
-    std::string der(size > 0 ? size : 0, '\0');
-    auto* p = reinterpret_cast<unsigned char*>(der.data());
-    i2d_RSA_PUBKEY(rsa, &p);
-    pubkey.buffer(der.data(), der.size());
+    auto der = rsa.derPublicKey();
+    BUF_MEM* der_mem = der ? static_cast<BUF_MEM*>(der) : nullptr;
+    if (der_mem == nullptr) pubkey.buffer("", 0);
+    else pubkey.buffer(der_mem->data, der_mem->length);
     bits = Record();
     bits.int32(BignumPointer::GetBitCount(pub_key.n));
     return true;
@@ -141,11 +163,11 @@ void LegacyObject(Record& r, const X509View& cert) {
   cert.ifEc([&](const ncrypto::Ec& ec) {
     const auto group = ec.getGroup();
     pubkey = Record();
-    const auto point = ECKeyPointer::GetPublicKey(ec);
+    const auto point = ec.getPublicKey();
     if (point == nullptr) {
       pubkey.undefined();
     } else {
-      point_conversion_form_t form = EC_KEY_get_conv_form(ec);
+      point_conversion_form_t form = ec.getPointConversionForm();
       size_t len = EC_POINT_point2oct(group, point, form, nullptr, 0, nullptr);
       std::string out(len, '\0');
       len = EC_POINT_point2oct(group, point, form, reinterpret_cast<unsigned char*>(out.data()), len, nullptr);
@@ -231,7 +253,8 @@ EXPORT(oc_x509_parse) X509* oc_x509_parse(const unsigned char* data, size_t len)
 EXPORT(oc_x509_free) void oc_x509_free(X509* cert) { X509_free(cert); }
 
 /**
- * The string or bytes accessors: 1 with the value in oc_out, 0 for undefined. Strings are
+ * The string or bytes accessors: 1 with the value in oc_out, 0 for undefined, -1 after recording an
+ * error (a subjectAltName that cannot be formatted). Strings are
  * UTF-8 except the fingerprints, which are one-byte, as crypto_x509.cc makes them.
  */
 EXPORT(oc_x509_text) int oc_x509_text(const X509* cert, int which) {
@@ -239,8 +262,16 @@ EXPORT(oc_x509_text) int oc_x509_text(const X509* cert, int which) {
   switch (which) {
     case kSubject:
       return BioOut(view.getSubject()) ? 1 : 0;
-    case kSubjectAltName:
-      return BioOut(view.getSubjectAltName()) ? 1 : 0;
+    case kSubjectAltName: {
+      // GetSubjectAltNameString: absent is undefined; present but unformattable throws.
+      bool has_extension = false;
+      auto san = view.getSubjectAltName(&has_extension);
+      if (!san && has_extension) {
+        glue::ThrowNode("ERR_CRYPTO_OPERATION_FAILED", "Failed to format subject alternative name");
+        return -1;
+      }
+      return BioOut(san) ? 1 : 0;
+    }
     case kIssuer:
       return BioOut(view.getIssuer()) ? 1 : 0;
     case kInfoAccess:
@@ -288,7 +319,8 @@ EXPORT(oc_x509_text) int oc_x509_text(const X509* cert, int which) {
 /** validFromDate and validToDate: seconds since the epoch. */
 EXPORT(oc_x509_time) double oc_x509_time(const X509* cert, int to) {
   X509View view(cert);
-  return static_cast<double>(to ? view.getValidToTime() : view.getValidFromTime());
+  const auto time = to ? view.getValidToTime() : view.getValidFromTime();
+  return time.has_value() ? static_cast<double>(time.value()) : std::numeric_limits<double>::quiet_NaN();
 }
 
 /** keyUsage: 1 with the OIDs NUL-separated in oc_out, 0 for undefined. */
@@ -347,9 +379,22 @@ EXPORT(oc_x509_check) int oc_x509_check(const X509* cert, int which, const char*
     case 1:
       match = view.checkEmail(text, flags);
       break;
-    default:
-      match = view.checkIp(text, flags);
+    default: {
+      // CheckIP: a literal IPv4 or IPv6 address (uv_inet_pton), without a zone.
+      std::array<unsigned char, 16> address{};
+      size_t length = 0;
+      if (text.find('\0') != std::string_view::npos || text.find('%') != std::string_view::npos) {
+        match = X509View::CheckMatch::INVALID_NAME;
+      } else if (inet_pton(AF_INET, owned.c_str(), address.data()) == 1) {
+        length = 4;
+      } else if (inet_pton(AF_INET6, owned.c_str(), address.data()) == 1) {
+        length = 16;
+      } else {
+        match = X509View::CheckMatch::INVALID_NAME;
+      }
+      if (length != 0) match = view.checkIp({.data = address.data(), .len = length}, flags);
       break;
+    }
   }
   switch (match) {
     case X509View::CheckMatch::MATCH:
@@ -378,4 +423,68 @@ EXPORT(oc_x509_legacy) int oc_x509_legacy(const X509* cert) {
 EXPORT(oc_x509_ref) X509* oc_x509_ref(X509* cert) {
   X509_up_ref(cert);
   return cert;
+}
+
+/**
+ * crypto_pkcs12.cc's ParsePKCS12 (over ParsePKCS12Bundle): 1 with oc_out holding u32s: the private
+ * KeyData (0 for none), the X509 (0 for none), then one up-referenced X509 per further certificate.
+ * 0 after recording ParsePKCS12's error. `pass_len` < 0 is no passphrase; the binding has rejected
+ * a passphrase containing NUL.
+ */
+EXPORT(oc_pkcs12_parse) int oc_pkcs12_parse(const char* data, size_t len, const char* pass, int pass_len) {
+  using PKCS12Pointer = ncrypto::DeleteFnPtr<PKCS12, PKCS12_free>;
+  BIOPointer bio = BIOPointer::NewSecMem();
+  if (bio && len > 0 && BIO_write(bio.get(), data, static_cast<int>(len)) != static_cast<int>(len)) bio.reset();
+  if (!bio) {
+    glue::ThrowNode("ERR_CRYPTO_OPERATION_FAILED", "Unable to read PKCS#12 data");
+    return 0;
+  }
+  std::string pass_storage;
+  if (pass_len >= 0) pass_storage.assign(pass_len > 0 ? pass : "", static_cast<size_t>(pass_len));
+  if (pass_len >= 0 && pass_storage.find('\0') != std::string::npos) {
+    glue::ThrowNode("ERR_INVALID_ARG_VALUE", "passphrase must not contain null bytes");
+    return 0;
+  }
+  const char* passphrase = pass_len >= 0 ? pass_storage.c_str() : nullptr;
+
+  ncrypto::ClearErrorOnReturn clear_error_on_return;
+  PKCS12* p12_ptr = nullptr;
+  if (!d2i_PKCS12_bio(bio.get(), &p12_ptr) || p12_ptr == nullptr) {
+    glue::ThrowNode("ERR_CRYPTO_OPERATION_FAILED", "Input is not a valid PKCS#12 structure");
+    return 0;
+  }
+  PKCS12Pointer p12(p12_ptr);
+  EVP_PKEY* pkey_ptr = nullptr;
+  X509* cert_ptr = nullptr;
+  STACK_OF(X509)* ca_ptr = nullptr;
+  if (!PKCS12_parse(p12.get(), passphrase, &pkey_ptr, &cert_ptr, &ca_ptr)) {
+    const unsigned long err = ERR_get_error();  // NOLINT(runtime/int)
+    if (ERR_GET_REASON(err) == ERR_R_UNSUPPORTED) {
+      glue::ThrowNode("ERR_CRYPTO_UNSUPPORTED_OPERATION", "PKCS#12 bundle uses an unsupported algorithm; it may require the OpenSSL legacy provider");
+      return 0;
+    }
+    ERR_clear_error();  // ParsePKCS12Bundle's ClearErrorOnReturn has run when ParsePKCS12 throws.
+    glue::ThrowCrypto(static_cast<uint32_t>(err), "Unable to parse PKCS#12 data");
+    return 0;
+  }
+  ncrypto::EVPKeyPointer key(pkey_ptr);
+  X509Pointer cert(cert_ptr);
+  ncrypto::StackOfX509 ca(ca_ptr);
+
+  std::vector<uint32_t> out;
+  out.push_back(key ? static_cast<uint32_t>(reinterpret_cast<uintptr_t>(glue::NewKey(glue::kKeyTypePrivate, std::move(key)))) : 0);
+  out.push_back(static_cast<uint32_t>(reinterpret_cast<uintptr_t>(cert.release())));
+  const int ca_count = ca ? sk_X509_num(ca.get()) : 0;
+  for (int i = 0; i < ca_count; i++) {
+    X509* x = sk_X509_value(ca.get(), i);
+    if (x == nullptr) continue;
+    X509_up_ref(x);
+    out.push_back(static_cast<uint32_t>(reinterpret_cast<uintptr_t>(x)));
+  }
+  std::string bytes;
+  for (uint32_t value : out) {
+    for (int i = 0; i < 4; i++) bytes.push_back(static_cast<char>((value >> (8 * i)) & 0xff));
+  }
+  glue::SetOut(bytes);
+  return 1;
 }

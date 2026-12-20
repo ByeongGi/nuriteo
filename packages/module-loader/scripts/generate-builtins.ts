@@ -9,14 +9,14 @@
  * host, run it in the official Node image:
  *
  *   node packages/module-loader/scripts/generate-builtins.ts [--check]
- *   podman run --rm -v "$PWD:/w" -w /w docker.io/library/node:24.17.0 node packages/module-loader/scripts/generate-builtins.ts
+ *   podman run --rm -v "$PWD:/w" -w /w docker.io/library/node:26.15.1 node packages/module-loader/scripts/generate-builtins.ts
  */
 import fs from "node:fs";
 import { builtinModules, createRequire, isBuiltin } from "node:module";
 
-const VENDORED_NODE = "v24.17.0";
+const VENDORED_NODE = "v26.15.1";
 const OUT = new URL("../src/builtins/generated.ts", import.meta.url);
-const SCHEME_ONLY_CANDIDATES = ["sea", "sqlite", "test", "test/reporters"];
+const SCHEME_ONLY_CANDIDATES = ["ffi", "sea", "sqlite", "test", "test/reporters"];
 
 if (process.version !== VENDORED_NODE) {
   throw new Error(`run with Node ${VENDORED_NODE}, the version the Node layer vendors; this is ${process.version}`);

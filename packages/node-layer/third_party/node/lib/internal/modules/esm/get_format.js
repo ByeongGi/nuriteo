@@ -10,7 +10,6 @@ const {
 } = primordials;
 const { getOptionValue } = require('internal/options');
 const { getValidatedPath } = require('internal/fs/utils');
-const fsBindings = internalBinding('fs');
 const { internal: internalConstants } = internalBinding('constants');
 
 const extensionFormatMap = {
@@ -47,6 +46,13 @@ function mimeToFormat(mime) {
   ) { return 'module'; }
   if (mime === 'application/json') { return 'json'; }
   if (mime === 'application/wasm') { return 'wasm'; }
+  if (
+    getOptionValue('--experimental-import-text') &&
+    RegExpPrototypeExec(
+      /^\s*text\/plain\s*(;\s*charset=utf-?8\s*)?$/i,
+      mime,
+    ) !== null
+  ) { return 'text'; }
   return null;
 }
 
@@ -59,7 +65,8 @@ function mimeToFormat(mime) {
  */
 function getFormatOfExtensionlessFile(url) {
   const path = getValidatedPath(url);
-  switch (fsBindings.getFormatOfExtensionlessFile(path)) {
+  const { loaderMethods } = require('internal/modules/helpers');
+  switch (loaderMethods.getFormatOfExtensionlessFile(path)) {
     case internalConstants.EXTENSIONLESS_FORMAT_WASM:
       return 'wasm';
     default:
@@ -97,7 +104,7 @@ function detectModuleFormat(source, url) {
  */
 function getDataProtocolModuleFormat(parsed) {
   const { 1: mime } = RegExpPrototypeExec(
-    /^([^/]+\/[^;,]+)(?:[^,]*?)(;base64)?,/,
+    /^([^/]+\/[^;,]+)(?:;[^,]*)?,/,
     parsed.pathname,
   ) || [ null, null, null ];
 
@@ -142,9 +149,17 @@ function underNodeModules(url) {
 }
 
 let typelessPackageJsonFilesWarnedAbout;
-function warnTypelessPackageJsonFile(pjsonPath, url) {
+/**
+ * Called for a module with a package.json without a `type` field (or none at all) and ESM syntax.
+ * Warns about the missing `type` field so that the user can avoid the performance penalty of detection.
+ * @param {URL} url
+ */
+function warnIfTypelessPackageJsonFile(url) {
+  if (underNodeModules(url)) { return; }
+  const { pjsonPath, exists } = getPackageScopeConfig(url);
+  if (!exists) { return; }
   typelessPackageJsonFilesWarnedAbout ??= new SafeSet();
-  if (!underNodeModules(url) && !typelessPackageJsonFilesWarnedAbout.has(pjsonPath)) {
+  if (!typelessPackageJsonFilesWarnedAbout.has(pjsonPath)) {
     const warning = `Module type of ${url} is not specified and it doesn't parse as CommonJS.\n` +
       'Reparsing as ES module because module syntax was detected. This incurs a performance overhead.\n' +
       `To eliminate this warning, add "type": "module" to ${pjsonPath}.`;
@@ -166,7 +181,7 @@ function getFileProtocolModuleFormat(url, context = { __proto__: null }, ignoreE
   const ext = extname(url);
 
   if (ext === '.js') {
-    const { type: packageType, pjsonPath, exists: foundPackageJson } = getPackageScopeConfig(url);
+    const packageType = getPackageType(url);
     if (packageType !== 'none') {
       return packageType;
     }
@@ -176,15 +191,13 @@ function getFileProtocolModuleFormat(url, context = { __proto__: null }, ignoreE
     // but this gets called again from `defaultLoad`/`defaultLoadSync`.
     // For ambiguous files (.js, no type field) we return undefined from `resolve` and re-run the check in `load`.
     const format = detectModuleFormat(source, url);
-    if (format === 'module' && foundPackageJson) {
-      // This module has a .js extension, a package.json with no `type` field, and ESM syntax.
-      // Warn about the missing `type` field so that the user can avoid the performance penalty of detection.
-      warnTypelessPackageJsonFile(pjsonPath, url);
+    if (format === 'module') {
+      warnIfTypelessPackageJsonFile(url);
     }
     return format;
   }
   if (ext === '.ts' && getOptionValue('--strip-types')) {
-    const { type: packageType, pjsonPath, exists: foundPackageJson } = getPackageScopeConfig(url);
+    const packageType = getPackageType(url);
     if (packageType !== 'none') {
       return `${packageType}-typescript`;
     }
@@ -199,10 +212,8 @@ function getFileProtocolModuleFormat(url, context = { __proto__: null }, ignoreE
     const parsedSource = stripTypeScriptModuleTypes(stringifiedSource, fileURLToPath(url));
     const detectedFormat = detectModuleFormat(parsedSource, url);
     const format = `${detectedFormat}-typescript`;
-    if (format === 'module-typescript' && foundPackageJson) {
-      // This module has a .js extension, a package.json with no `type` field, and ESM syntax.
-      // Warn about the missing `type` field so that the user can avoid the performance penalty of detection.
-      warnTypelessPackageJsonFile(pjsonPath, url);
+    if (format === 'module-typescript') {
+      warnIfTypelessPackageJsonFile(url);
     }
     return format;
   }
@@ -236,12 +247,22 @@ function getFileProtocolModuleFormat(url, context = { __proto__: null }, ignoreE
   throw new ERR_UNKNOWN_FILE_EXTENSION(ext, filepath);
 }
 
+// If the caller explicitly requests text format via import attributes, honor it regardless of file extension.
+function isExperimentalTextImport(importAttributes) {
+  return getOptionValue('--experimental-import-text') &&
+    importAttributes?.type === 'text';
+}
+
 /**
  * @param {URL} url
- * @param {{parentURL: string}} context
+ * @param {{parentURL: string, importAttributes?: Record<string, string>}} context
  * @returns {Promise<string> | string | undefined} only works when enabled
  */
 function defaultGetFormatWithoutErrors(url, context) {
+  if (isExperimentalTextImport(context?.importAttributes)) {
+    return 'text';
+  }
+
   const protocol = url.protocol;
   if (!ObjectPrototypeHasOwnProperty(protocolHandlers, protocol)) {
     return null;
@@ -251,10 +272,14 @@ function defaultGetFormatWithoutErrors(url, context) {
 
 /**
  * @param {URL} url
- * @param {{parentURL: string}} context
+ * @param {{parentURL: string, importAttributes?: Record<string, string>}} context
  * @returns {Promise<string> | string | undefined} only works when enabled
  */
 function defaultGetFormat(url, context) {
+  if (isExperimentalTextImport(context?.importAttributes)) {
+    return 'text';
+  }
+
   const protocol = url.protocol;
   if (!ObjectPrototypeHasOwnProperty(protocolHandlers, protocol)) {
     return null;

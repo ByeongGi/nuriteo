@@ -39,6 +39,7 @@ const NODE_ERRORS: Readonly<Record<string, readonly [ErrorClass, string]>> = {
   ERR_CRYPTO_INVALID_KEYLEN: [RangeError, "Invalid key length"],
   ERR_CRYPTO_INVALID_KEYPAIR: [RangeError, "Invalid key pair"],
   ERR_CRYPTO_INVALID_KEYTYPE: [RangeError, "Invalid key type"],
+  ERR_CRYPTO_INVALID_MAC: [TypeError, ""],
   ERR_CRYPTO_INVALID_MESSAGELEN: [RangeError, "Invalid message length"],
   ERR_CRYPTO_INVALID_SCRYPT_PARAMS: [RangeError, "Invalid scrypt params"],
   ERR_CRYPTO_INVALID_STATE: [Error, "Invalid state"],

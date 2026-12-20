@@ -405,7 +405,7 @@ JS는 실행 중에 끊을 수 없다. 그래서 시그널은 두 지점에서 �
 
 #### 8.5.1 Node의 `lib/`를 그대로 쓴다
 
-`packages/node-layer/third_party/node`는 Node v24.17.0의 `lib/` 전체(파일 2525개)를 고치지 않고 담는다(`third_party/node/PROVENANCE.md`의 "Patches: none"). `scripts/build-lib.ts`가 이를 표 하나(`lib-table.ts`)로 묶고, 커널 호스트가 이 표를 `SharedArrayBuffer`로 모든 프로세스에 나눈다. 원본은 컴파일할 때만 디코딩하고, 부팅 때는 Node가 부팅에 싣는 내장 모듈만 싣는다.
+`packages/node-layer/third_party/node`는 Node v26.15.1의 `lib/` 전체(파일 2662개)를 고치지 않고 담는다(`third_party/node/PROVENANCE.md`의 "Patches: none"). `scripts/build-lib.ts`가 이를 표 하나(`lib-table.ts`)로 묶고, 커널 호스트가 이 표를 `SharedArrayBuffer`로 모든 프로세스에 나눈다. 원본은 컴파일할 때만 디코딩하고, 부팅 때는 Node가 부팅에 싣는 내장 모듈만 싣는다.
 
 이 길은 P3 실험으로 골랐다. Node v24.17.0의 `lib/`가 직접 쓴 바인딩 약 940줄 위에서 Chrome 워커에 떴고, 모듈 170개, 약 8만 줄이 돌았다. 부트스트랩, `stream`, `fs`, `net`, 실제 `http` 서버와 클라이언트, CommonJS 로더가 동작했다. Node API를 직접 다시 쓰는 길과 비교해 일의 양이 바인딩 구현으로 줄고, 동작이 Node와 같다.
 
@@ -422,7 +422,7 @@ JS는 실행 중에 끊을 수 없다. 그래서 시그널은 두 지점에서 �
 
 #### 8.5.3 `node-native.wasm`
 
-`packages/node-layer/native/node-native.wasm`(4,514,350바이트)은 Node v24.17.0 타르볼의 C 소스를 고치지 않고 Zig 0.16.0으로 `wasm32-wasi`에 빌드한 것이다(`native/PROVENANCE.md`). zlib(Chromium의 1.3.1 판, SIMD 없음), brotli, zstd, llhttp 9.4.2, nghttp2 1.69.0, OpenSSL 3.5.7(어셈블리 없는 `linux-elf` 구성, 스레드 없음, QUIC 없음), `ncrypto`, Node의 루트 인증서 목록이 들어 있다. 그 위의 접착 코드(`compression.c`, `http_parser.c`, `http2.c`, `crypto.zig`, `openssl.cc`, `x509.cc`, `tls.cc`, `pqc.cc`, `digest.cc`)는 Node의 `src/*.cc`에서 V8 아래 부분을 옮긴 것이다. `node packages/node-layer/scripts/build-native.ts --check`는 다시 빌드해 바이트가 다르면 실패한다. 빌드 경로는 매핑되어 산출물에 호스트 경로가 없다.
+`packages/node-layer/native/node-native.wasm`(4,596,487바이트)은 Node v26.15.1 타르볼의 C 소스를 고치지 않고 Zig 0.16.0으로 `wasm32-wasi`에 빌드한 것이다(`native/PROVENANCE.md`). zlib(Chromium의 1.4 판, SIMD 없음), brotli, zstd, llhttp 9.5.0, nghttp2 1.71.0, OpenSSL 3.5.10(어셈블리 없는 `linux-elf` 구성, 스레드 없음, QUIC 없음), `ncrypto`, Node의 루트 인증서 목록이 들어 있다. 그 위의 접착 코드(`compression.c`, `http_parser.c`, `http2.c`, `crypto.zig`, `openssl.cc`, `x509.cc`, `tls.cc`, `pqc.cc`, `digest.cc`)는 Node의 `src/*.cc`에서 V8 아래 부분을 옮긴 것이다. `node packages/node-layer/scripts/build-native.ts --check`는 다시 빌드해 바이트가 다르면 실패한다. 빌드 경로는 매핑되어 산출물에 호스트 경로가 없다.
 
 - **런타임마다 인스턴스 하나다.** wasm32 메모리 하나는 크기와 상관없이 렌더러의 주소 공간을 약 8 GiB 예약한다. 그래서 바인딩마다 인스턴스를 만들지 않고, 런타임의 모든 바인딩이 처음 필요할 때 만든 인스턴스 하나를 나눈다(`src/native.ts`). 모듈 컴파일은 페이지마다 한 번이다.
 - **필요할 때만 만든다.** 인스턴스는 그것이 필요한 첫 바인딩이 만든다. `node:http2`를 불러오기만 하는 것(undici가 그렇다)도 세션을 처음 만들 때까지 만들지 않는다.
@@ -433,7 +433,7 @@ JS는 실행 중에 끊을 수 없다. 그래서 시그널은 두 지점에서 �
 모듈 해석과 로드는 Node의 코드를 따르고, ES 모듈의 연결은 브라우저가 한다. 세부는 `packages/module-loader/README.md`에 있다.
 
 - 게스트 워커가 `import("/__vfs/<실제 경로>")`를 부른다. 모듈 서비스 워커가 요청을 도우미 워커(`ModuleHost`)에 넘기고, 도우미가 커널에서 파일을 읽고 가져오기를 해석하고 소스를 바꿔 답한다. 바꾸는 것은 지정자(가상 URL로), `import.meta`, 계산된 `import()`(실행 시 해석 함수로)이고, CommonJS 파일은 ESM 겉모습으로 낸다. 줄 번호는 움직이지 않는다.
-- 해석기 `Resolver`는 Node v24.17.0의 ESM과 CommonJS 해석을 오류 코드까지 옮긴 것이다. 서비스 워커가 아니라 도우미 워커에서 돈다. 서비스 워커는 언제든 재시작할 수 있으므로 모든 로드는 URL과 파일 시스템의 순수 함수여야 하고, 같은 요청은 같은 바이트를 받는다.
+- 해석기 `Resolver`는 Node v26.15.1의 ESM과 CommonJS 해석을 오류 코드까지 옮긴 것이다. 서비스 워커가 아니라 도우미 워커에서 돈다. 서비스 워커는 언제든 재시작할 수 있으므로 모든 로드는 URL과 파일 시스템의 순수 함수여야 하고, 같은 요청은 같은 바이트를 받는다.
 - 순환 가져오기, 살아 있는 바인딩, 최상위 `await`이 호스트 Node와 같은 결과를 냈다(P4, Chrome 158). 실제 Vite 8의 진입 그래프가 이 방식으로 연결된다.
 - **아직 가져오지 않은 ES 모듈의 `require()`.** Node는 그 그래프를 동기로 평가하지만 브라우저는 모듈을 비동기로만 연결한다. 그래서 계층이 acorn으로 모듈을 함수 본문으로 바꿔 직접 평가한다(`src/require-esm.ts`). 안쪽 스코프가 같은 이름을 선언한 가져오기는 시작할 때 한 번 복사된다. 이렇게 평가된 모듈을 나중에 브라우저가 정적 `import`로 연결하면 두 번째 인스턴스가 된다.
 - **네이티브 애드온.** `.node` 파일의 `require()`는 `ERR_DLOPEN_FAILED`를 던진다. napi-rs 로더는 이를 잡고 wasm 경로로 넘어간다. 대체표에 없는 네이티브 패키지는 원인을 말하는 오류로 끝난다(8.6절).
@@ -446,7 +446,7 @@ Chrome에는 `AsyncContext`도, 그것을 켜는 플래그도 없다. 엔진이 
 2. **`await`.** 게스트 소스의 `await x`를 `__vkA(await(__vkv=x,__vkf=__vkF(),__vkv),__vkf,__vkv=__vkf=void 0)`로 바꾼다. 컨텍스트 프레임은 피연산자를 평가한 뒤에 읽으므로 호출된 함수 안의 `enterWith`가 V8처럼 호출자에게 이어진다. 거절된 `await`이 떨어지는 `catch`와 `finally`, `for await`의 암묵적 대기, `await using`의 해제도 컨텍스트 프레임을 되돌린다. 바꾸는 자리는 경로마다 하나다. CommonJS, `vm`, `new Function`과 `AsyncFunction`, 직접 `eval`의 문자열 리터럴, `require(esm)`은 계층이, 브라우저가 연결하는 ES 모듈은 모듈 도우미가, `--input-type=module`과 `data:` 모듈은 `EsmRuntime`이 바꾼다. `import()`가 평가하는 모듈은 맨 앞의 `__vk_rt.enter()`로 그 호출의 컨텍스트 프레임에서 시작한다(1행만 16열 밀린다). 이미 바뀐 소스는 다시 바꾸지 않는다.
 3. **바인딩 콜백.** 바인딩이 게스트를 부르는 길은 `Loop.callback(resource, fn)` 하나이고, 자원(`bindings/async-wrap.ts`의 `AsyncWrap`)이 만들어질 때의 컨텍스트 프레임에서 부른다. Node의 `MakeCallback`과 같다.
 
-바꾸기 계획(삽입 위치 목록)은 내용 해시를 키로 `/home/user/.cache/nuriteo/await-plans`에 남겨 다른 프로세스와 다음 세션이 다시 파싱하지 않는다(`src/await-store.ts`). 키마다 칸 후보가 넷이다. 칸이 하나이던 때는 TypeScript의 `typescript.js`(6 MB, 파싱 약 185 ms)가 다른 소스와 한 칸을 다투어 프로세스마다 다시 파싱됐다. 모듈 도우미는 같은 계획을 자기 출처의 IndexedDB에 둔다. Node의 `lib/`는 바꾸지 않는다. 호스트 Node 24.17.0을 기준으로 한 시나리오(`packages/node-layer/test/async-context-scenarios/`)가 바이트 단위로 같다.
+바꾸기 계획(삽입 위치 목록)은 내용 해시를 키로 `/home/user/.cache/nuriteo/await-plans`에 남겨 다른 프로세스와 다음 세션이 다시 파싱하지 않는다(`src/await-store.ts`). 키마다 칸 후보가 넷이다. 칸이 하나이던 때는 TypeScript의 `typescript.js`(6 MB, 파싱 약 185 ms)가 다른 소스와 한 칸을 다투어 프로세스마다 다시 파싱됐다. 모듈 도우미는 같은 계획을 자기 출처의 IndexedDB에 둔다. Node의 `lib/`는 바꾸지 않는다. 호스트 Node 26.15.1을 기준으로 한 시나리오(`packages/node-layer/test/async-context-scenarios/`)가 바이트 단위로 같다.
 
 남은 차이는 14절에 있다.
 
@@ -462,7 +462,7 @@ Chrome에는 `AsyncContext`도, 그것을 켜는 플래그도 없다. 엔진이 
 | `KeyObjectHandle`, 키 쌍 생성 작업 | RSA, RSA-PSS, EC(OpenSSL의 모든 곡선), Ed25519, Ed448, X25519, X448, DSA, DH. PEM, DER, PKCS#1, PKCS#8(암호화 포함), SPKI, SEC1, JWK, 원시 키 | 차등, 호스트 Node와 양방향 교차 검증 |
 | `Sign`, `Verify`, `SignJob`, `publicEncrypt` 등, `ECDH`, `DiffieHellman`, `DHBitsJob`, `ECDHBitsJob` | OpenSSL | 차등, 교차 검증, `jose`와 `jsonwebtoken` |
 | `AESCipherJob`, `ChaCha20Poly1305CipherJob`, `RSACipherJob`, `KmacJob`, `RSAKeyExportJob`, `ECKeyExportJob` | OpenSSL. 다만 4 KiB 이상의 비동기 AES-CTR, AES-CBC, AES-GCM(128비트와 256비트 키)은 엔진의 SubtleCrypto가 한다(`bindings/webcrypto.ts`의 `ENGINE_AES_MIN_BYTES`). 결과는 비트 단위로 같고, 엔진이 거부하면 OpenSSL로 다시 돌려 Node의 오류를 낸다 | Node의 `test-webcrypto-*`, 문턱 주변 24개 크기의 차등 시나리오 |
-| ML-DSA, ML-KEM, SLH-DSA(키, 서명, `KEMEncapsulateJob`, `KEMDecapsulateJob`, WebCrypto) | OpenSSL과 `native/pqc.cc`. WebCrypto의 SLH-DSA는 Node 24.17.0에도 없다 | 차등, 교차 검증, Node의 PQC 테스트 |
+| ML-DSA, ML-KEM, SLH-DSA(키, 서명, `KEMEncapsulateJob`, `KEMDecapsulateJob`, WebCrypto) | OpenSSL과 `native/pqc.cc`. WebCrypto의 SLH-DSA는 Node 26.15.1에도 없다 | 차등, 교차 검증, Node의 PQC 테스트 |
 | `parseX509`, `X509Certificate` | OpenSSL과 `native/x509.cc` | Node의 `test/fixtures/keys` 인증서와 키로 차등, `test-crypto-x509.js` |
 | `SecureContext`, 루트 저장소, `getSSLCiphers` | OpenSSL과 `native/tls.cc`. 루트 저장소는 Node의 `src/node_root_certs.h`를 그대로 넣었다. `NODE_EXTRA_CA_CERTS`와 `--use-system-ca`는 게스트의 파일을 읽는다. 저장소는 실제 TLS 연결이 처음 필요로 할 때 만든다 | 차등, Node의 `test-tls-*` |
 | `setEngine`, `setEngineKey`, `setClientCertEngine` | API는 있으나 wasm에는 공유 객체를 읽을 길이 없어 어떤 엔진도 읽히지 않는다. 오류는 OpenSSL의 것이다 | 차등 |
@@ -497,7 +497,7 @@ npm은 요청마다 `tls.connect`로 TLS 소켓을 연다(npm 11 소스). Node�
 
 #### 8.5.8 HTTP/2
 
-`internalBinding('http2')`는 Node가 쓰는 nghttp2 1.69.0 위에 있다. `native/http2.c`가 `src/node_http2.cc`의 nghttp2 쪽이고, `bindings/http2.ts`가 나머지를 메서드 단위로 같은 순서로 옮긴다. 그래서 선 위의 바이트가 호스트 Node와 같다. 손으로 쓴 HTTP/2 상대(원시 프레임, 리터럴 HPACK)가 받은 프레임이 양쪽에서 같다(`test/net/http2.test.ts`의 `http2-wire-*`).
+`internalBinding('http2')`는 Node가 쓰는 nghttp2 1.71.0 위에 있다. `native/http2.c`가 `src/node_http2.cc`의 nghttp2 쪽이고, `bindings/http2.ts`가 나머지를 메서드 단위로 같은 순서로 옮긴다. 그래서 선 위의 바이트가 호스트 Node와 같다. 손으로 쓴 HTTP/2 상대(원시 프레임, 리터럴 HPACK)가 받은 프레임이 양쪽에서 같다(`test/net/http2.test.ts`의 `http2-wire-*`).
 
 - 세션은 `onread`와 `writev`만 있는 아무 스트림 핸들이나 소비한다. TCP, `js_stream`(일반 Duplex), 실제 TLS를 하는 `tls_wrap` 위에서 고치지 않고 돈다.
 - 콜백은 `MakeCallback`의 규칙을 따른다. 콜백 범위 밖이면 `Loop.callback`으로 부르고 매번 틱을 비운다. 바인딩 메서드 안이면 자원의 컨텍스트 프레임에서 부르고, 예외는 바깥 호출이 돌아갈 때 던진다.
@@ -516,7 +516,7 @@ Node 프로세스는 자기 환경에 없으면 다음 변수로 시작한다(`s
 
 묶음기 결정은 프로세스가 시작하는 한 곳에서 그 프로세스의 `argv`와 환경으로 내린다. 사용자가 Turbopack을 명시하면(Next CLI의 `--turbopack`이나 `--turbo`, 또는 `TURBOPACK`, `IS_TURBOPACK_TEST`) 기본값을 빼고, 커뮤니티 패키지 `@swissspidy/next-turbopack-wasi`(Turbopack의 WASI 빌드)를 `__INTERNAL_CUSTOM_TURBOPACK_BINDINGS`로 지정한다. Rspack 변수(`NEXT_RSPACK`)도 기본값을 뺀다. 기본값의 값이 `kernel-default`이므로 사용자가 직접 넣은 `IS_WEBPACK_TEST`와 구별되고, 그 값은 건드리지 않는다. Next가 Turbopack을 고른 뒤 넣는 `TURBOPACK`을 개발 서버와 빌드 워커가 물려받으므로 자식도 같은 묶음기를 쓴다. 패키지가 없으면 Next를 시작하기 전에 설치할 한 줄을 알리고 1로 끝난다. 패키지의 Next 마이너 판이 다르면 거부한다. Next 시험이 각 명령이 어느 묶음기를 썼는지 단언하므로, Next가 이 변수들을 읽지 않게 바뀌면 시험이 실패한다.
 
-**npm의 자리.** 게스트에는 Node v24.17.0 배포판의 npm 11.13.0이 들어간다(`src/npm-image.ts`). 프로세스가 uid 1000으로 돌아 `/usr`에 쓸 수 없으므로 npm은 `/home/user/.local/lib/node_modules/npm`에 풀리고 `~/.local/bin`에 `npm`, `npx` 링크가 놓인다. npm의 내장 설정 파일이 `prefix=/home/user/.local`, `audit=false`, `update-notifier=false`를 정한다. 제품은 `PATH` 앞에 `~/.local/bin`을 넣는다.
+**npm의 자리.** 게스트에는 Node v26.15.1 배포판의 npm 11.21.3이 들어간다(`src/npm-image.ts`). 프로세스가 uid 1000으로 돌아 `/usr`에 쓸 수 없으므로 npm은 `/home/user/.local/lib/node_modules/npm`에 풀리고 `~/.local/bin`에 `npm`, `npx` 링크가 놓인다. npm의 내장 설정 파일이 `prefix=/home/user/.local`, `audit=false`, `update-notifier=false`를 정한다. 제품은 `PATH` 앞에 `~/.local/bin`을 넣는다.
 
 #### 8.5.10 엔진의 한계
 

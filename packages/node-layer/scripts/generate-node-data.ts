@@ -10,11 +10,12 @@ const nodeRoot = path.join(packageRoot, "third_party/node");
 const tablePath = path.resolve(packageRoot, "../protocol/syscalls.json");
 const outPath = path.join(packageRoot, "src/generated/node-data.ts");
 
-/** The build this layer presents itself as: no OpenSSL, inspector, SQLite, or ICU; POSIX. */
+/** The build this layer presents itself as: no OpenSSL, inspector, SQLite, FFI, or ICU; POSIX. */
 const BUILD_MACROS: ReadonlyMap<string, number> = new Map([
   ["HAVE_OPENSSL", 0],
   ["HAVE_INSPECTOR", 0],
   ["HAVE_SQLITE", 0],
+  ["HAVE_FFI", 0],
   ["NODE_HAVE_I18N_SUPPORT", 0],
   ["HAVE_AMARO", 0],
   ["NODE_USE_V8_PLATFORM", 1],
@@ -35,9 +36,17 @@ const BUILD_MACROS: ReadonlyMap<string, number> = new Map([
  * (node-native.wasm), so --openssl-config, --tls-cipher-list, --use-system-ca, --secure-heap and
  * the rest exist and parse as in host Node. Only node_options.{h,cc} see these.
  */
-const OPTION_MACROS: ReadonlyMap<string, number> = new Map([...BUILD_MACROS, ["HAVE_OPENSSL", 1], ["OPENSSL_VERSION_MAJOR", 3]]);
-
 const read = (rel: string): string => fs.readFileSync(path.join(nodeRoot, rel), "utf8");
+
+/** MAJOR and MINOR of the bundled OpenSSL (deps/openssl/openssl/VERSION.dat), which node-native.wasm builds. */
+const bundledOpenssl = new Map([...read("deps/openssl/openssl/VERSION.dat").matchAll(/^(MAJOR|MINOR)=(\d+)$/gm)].map(([, key = "", value = ""]) => [key, Number(value)]));
+
+const OPTION_MACROS: ReadonlyMap<string, number> = new Map([
+  ...BUILD_MACROS,
+  ["HAVE_OPENSSL", 1],
+  ["OPENSSL_VERSION_MAJOR", bundledOpenssl.get("MAJOR") ?? 0],
+  ["OPENSSL_VERSION_MINOR", bundledOpenssl.get("MINOR") ?? 0]
+]);
 
 /** C source without comments; string literals are kept whole. */
 const stripComments = (source: string): string =>
@@ -111,6 +120,12 @@ function preprocess(source: string, isDefined: (name: string) => boolean, macros
     const expr = condition
       .replace(/\/\/.*$|\/\*.*?\*\//g, "")
       .replace(/defined\s*\(?\s*(\w+)\s*\)?/g, (_m, name: string) => (macroDefined(name) ? "1" : "0"))
+      // ncrypto.h's OPENSSL_VERSION_PREREQ(maj, min): the OpenSSL in use is at least maj.min.
+      .replace(/\bOPENSSL_VERSION_PREREQ\s*\(\s*(\d+)\s*,\s*(\d+)\s*\)/g, (_m, major: string, minor: string) => {
+        const have = macros.get("OPENSSL_VERSION_MAJOR") ?? 0;
+        const haveMinor = macros.get("OPENSSL_VERSION_MINOR") ?? 0;
+        return have > Number(major) || (have === Number(major) && haveMinor >= Number(minor)) ? "1" : "0";
+      })
       .replace(/\b[A-Za-z_]\w*\b/g, (name) => String(macros.get(name) ?? 0))
       .replace(/(\d+)L\b/g, "$1");
     if (!/^[\d\s()!&|<>=+\-*xa-fA-F]*$/.test(expr)) throw new Error(`cannot evaluate #if ${condition}`);
@@ -163,7 +178,7 @@ function preprocess(source: string, isDefined: (name: string) => boolean, macros
 // ---- constants binding
 
 const uvHeaders = cDefines(read("deps/uv/include/uv.h") + read("deps/uv/include/uv/unix.h"));
-const nodeHeaders = cDefines(read("src/node_constants.h") + read("src/tracing/trace_event_common.h"));
+const nodeHeaders = cDefines(read("src/node_constants.h") + read("src/tracing/trace_event_legacy.h"));
 
 function constantValue(name: string, local: ReadonlyMap<string, string>): number | undefined {
   const alias = local.get(name);
@@ -252,7 +267,20 @@ function zlibConstants(): Record<string, number> {
   ]);
   const start = zlibSource.indexOf("void DefineZlibConstants(");
   const body = zlibSource.slice(start, zlibSource.indexOf("\n}\n", start));
-  return Object.fromEntries([...body.matchAll(/NODE_DEFINE_CONSTANT\(\s*target,\s*(\w+)\s*\)/g)].map((m) => [m[1] ?? "", evaluateSymbol(m[1] ?? "", symbols)]));
+  // Node 26 defines the brotli decoder's codes by expanding decode.h's BROTLI_DECODER_ERROR_CODES_LIST
+  // with `V(PREFIX, NAME, CODE)` -> BROTLI_DECODER##PREFIX##NAME, in the list's order.
+  const decodeHeader = read("deps/brotli/c/include/brotli/decode.h");
+  const listStart = decodeHeader.indexOf("#define BROTLI_DECODER_ERROR_CODES_LIST(");
+  const list = decodeHeader.slice(listStart, decodeHeader.indexOf("\n\n", listStart));
+  const decoderCodes = [...list.matchAll(/BROTLI_ERROR_CODE\((\w+),\s*(\w+),\s*(-?\d+)\)/g)].map(
+    (m): [string, number] => [`BROTLI_DECODER${m[1] ?? ""}${m[2] ?? ""}`, Number(m[3])]
+  );
+  const entries: [string, number][] = [];
+  for (const m of body.matchAll(/NODE_DEFINE_CONSTANT\(\s*target,\s*(\w+)\s*\)|^\s*BROTLI_DECODER_ERROR_CODES_LIST\(\s*V\s*,/gm)) {
+    if (m[1] === undefined) entries.push(...decoderCodes);
+    else entries.push([m[1], evaluateSymbol(m[1], symbols)]);
+  }
+  return Object.fromEntries(entries);
 }
 
 // ---- uv error map
@@ -320,12 +348,24 @@ function splitArgs(text: string): string[] {
 function optionMembers(): Map<string, { type: string; init: string | undefined; statics: Map<string, string> }> {
   const header = preprocess(stripComments(read("src/node_options.h")), () => false, OPTION_MACROS).join("\n");
   const members = new Map<string, { type: string; init: string | undefined; statics: Map<string, string> }>();
+  // File-level `#define NAME true|false|<number>` (EXPERIMENTALS_DEFAULT_VALUE) that defaults may name.
+  const defines = new Map<string, string>();
+  for (const d of header.matchAll(/^#\s*define\s+(\w+)\s+(true|false|-?\d+)\s*$/gm)) {
+    defines.set(d[1] ?? "", d[2] === "true" ? "1" : d[2] === "false" ? "0" : (d[2] ?? ""));
+  }
   for (const cls of header.matchAll(/^class (\w+) : public Options \{([\s\S]*?)^\};/gm)) {
     const [, className, body = ""] = cls;
-    const statics = new Map<string, string>();
-    for (const s of body.matchAll(/static const \w+ (\w+) = ([^;]+);/g)) statics.set(s[1] ?? "", s[2] ?? "");
+    const statics = new Map<string, string>(defines);
+    for (const s of body.matchAll(/static (?:const|constexpr) \w+ (\w+)\s*=\s*([^;]+);/g)) {
+      const value = (s[2] ?? "").trim();
+      statics.set(s[1] ?? "", value === "true" ? "1" : value === "false" ? "0" : value);
+    }
     for (const m of body.matchAll(/^\s+(bool|std::string|std::vector<std::string>|int64_t|uint64_t|HostPort)\s+(\w+)\s*(?:=\s*([^;]+)|(\{[^;]*\}))?;/gm)) {
       members.set(`${className}::${m[2] ?? ""}`, { type: m[1] ?? "", init: m[3] ?? m[4], statics });
+    }
+    // Node 26 declares most booleans as 1-bit fields: DEFINE_BOOL_FIELD(name) [= init];
+    for (const m of body.matchAll(/^\s+DEFINE_BOOL_FIELD\((\w+)\)\s*(?:=\s*([^;]+))?;/gm)) {
+      members.set(`${className}::${m[1] ?? ""}`, { type: "bool", init: m[2]?.trim(), statics });
     }
   }
   return members;
@@ -375,12 +415,23 @@ const TYPE_OF: Record<string, OptionType> = {
 
 const ENV_SETTINGS: Record<string, number> = { kAllowedInEnvvar: 0, kDisallowedInEnvvar: 1 };
 
+/** The options class (`DebugOptions`, ...) of the `XOptionsParser::XOptionsParser(` constructor last opened before `index`. */
+function parserClassAt(source: string, index: number): string {
+  let found: string | undefined;
+  for (const ctor of source.matchAll(/\b(\w+)OptionsParser::\1OptionsParser\(/g)) {
+    if (ctor.index > index) break;
+    found = `${ctor[1] ?? ""}Options`;
+  }
+  if (found === undefined) throw new Error(`no options parser constructor before offset ${index}`);
+  return found;
+}
+
 function cliOptions(): { options: OptionInfo[]; aliases: [string, string[]][] } {
   const members = optionMembers();
   const source = preprocess(stripComments(read("src/node_options.cc")), () => false, OPTION_MACROS).join("\n");
   const options = new Map<string, OptionInfo>();
   const aliases: [string, string[]][] = [];
-  for (const call of source.matchAll(/\b(AddOption|AddAlias)\(((?:[^;])*?)\);/g)) {
+  for (const call of source.matchAll(/\b(AddOption|AddAlias)\(((?:"(?:[^"\\]|\\.)*"|[^;"])*?)\);/g)) {
     const args = splitArgs(call[2] ?? "");
     if (call[1] === "AddAlias") {
       const [from = "", to = ""] = args;
@@ -397,7 +448,9 @@ function cliOptions(): { options: OptionInfo[]; aliases: [string, string[]][] } 
       options.set(name, { ...base, type: field.startsWith("V8Option") ? "v8" : "noop", value: undefined });
       continue;
     }
-    const member = /&(\w+::\w+)/.exec(field)?.[1];
+    // BOOL_FIELD(name) names a bit-field of the options class whose parser constructor encloses the call.
+    const bitField = /^BOOL_FIELD\((\w+)\)$/.exec(field)?.[1];
+    const member = bitField === undefined ? /&(\w+::\w+)/.exec(field)?.[1] : `${parserClassAt(source, call.index)}::${bitField}`;
     const decl = member === undefined ? undefined : members.get(member);
     if (decl === undefined) throw new Error(`${name}: no member for ${field}`);
     const type = TYPE_OF[decl.type];

@@ -19,6 +19,7 @@ import {
   mksnapshotBinding,
   optionsBinding,
   performanceBinding,
+  permissionBinding,
   symbolsBinding,
   taskQueueBinding,
   timersBinding,
@@ -37,7 +38,7 @@ import { messagingBinding } from "./messaging.ts";
 import { contextifyBinding, moduleWrapBinding, modulesBinding } from "./modules.ts";
 import type { ResourceProbe } from "./process.ts";
 import { constantsBinding, heapStatisticsMembers, osBinding, processMethodsBinding, reportBinding, signalWrapBinding, uvBinding } from "./process.ts";
-import { serdesBinding } from "./serdes.ts";
+import { ipcSerdesBinding, serdesBinding } from "./serdes.ts";
 import { streamBindings } from "./stream.ts";
 import { streamPipeBinding } from "./stream-pipe.ts";
 import { tcpBinding } from "./tcp.ts";
@@ -128,7 +129,7 @@ export function bindingSpecs(rt: Runtime, hooks: BindingHooks): ReadonlyMap<stri
     ["pipe_wrap", implemented(() => stream().pipe_wrap)],
     ["tty_wrap", implemented(() => stream().tty_wrap)],
     ["signal_wrap", implemented(() => signalWrapBinding(rt))],
-    ["permission", implemented(() => ({ has: () => true }))],
+    ["permission", implemented(permissionBinding)],
     ["wasm_web_api", implemented(() => ({ setImplementation() {} }))],
     ["report", implemented(() => reportBinding(rt))],
     ["inspector", { kind: "implemented", create: inspectorBinding, gaps: LATER.inspector }],
@@ -150,8 +151,22 @@ export function bindingSpecs(rt: Runtime, hooks: BindingHooks): ReadonlyMap<stri
     ["http2", implemented(() => http2Binding(rt, native))],
     ["quic", stub(LATER.quic)],
     ["serdes", implemented(() => serdesBinding((id) => requireBuiltin(rt, id)))],
+    ["ipc_serdes", implemented(() => ipcSerdesBinding(serdesBinding((id) => requireBuiltin(rt, id)), (id) => requireBuiltin(rt, id)))],
     ["heap_utils", stub(LATER.engine)],
-    ["v8", stub(LATER.engine, () => ({ cachedDataVersionTag: () => 0, setFlagsFromString() {}, setHeapSnapshotNearHeapLimit() {}, ...heapStatisticsMembers(hooks.probe) }))],
+    [
+      "v8",
+      stub(LATER.engine, () => ({
+        cachedDataVersionTag: () => 0,
+        setFlagsFromString() {},
+        setHeapSnapshotNearHeapLimit() {},
+        ...heapStatisticsMembers(hooks.probe),
+        // node_v8.cc's v8::HeapProfiler::SamplingFlags, which Node 26's heap profile options use.
+        kSamplingNoFlags: 0,
+        kSamplingForceGC: 1,
+        kSamplingIncludeObjectsCollectedByMajorGC: 2,
+        kSamplingIncludeObjectsCollectedByMinorGC: 4
+      }))
+    ],
     ["internal_only_v8", stub(LATER.engine)],
     ["profiler", stub(LATER.inspector)],
     ["watchdog", stub(LATER.engine)],
@@ -160,7 +175,8 @@ export function bindingSpecs(rt: Runtime, hooks: BindingHooks): ReadonlyMap<stri
     ["locks", stub(LATER.worker, () => ({ LOCK_MODE_SHARED: "shared", LOCK_MODE_EXCLUSIVE: "exclusive", LOCK_STOLEN_ERROR: "LOCK_STOLEN" }))],
     ["url_pattern", stub(LATER.unsupported)],
     ["icu", stub(LATER.unsupported)],
-    ["sea", stub(LATER.unsupported, () => ({ isSea: () => false, isExperimentalSeaWarningNeeded: () => false }))],
+    // Not a single executable: Node 26's VFS probes answer false, and mainCodePath is left unset.
+    ["sea", stub(LATER.unsupported, () => ({ isSea: () => false, isExperimentalSeaWarningNeeded: () => false, isVfsEnabled: () => false, isVfsArchiveEnabled: () => false }))],
     ["webstorage", stub(LATER.unsupported)],
     ["wasi", implemented(() => wasiBinding(rt))],
     ["sqlite", stub(LATER.unsupported)]

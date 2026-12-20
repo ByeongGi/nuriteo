@@ -1,6 +1,6 @@
 /**
  * Real npm against registry.npmjs.org, in Chrome and on the host, alternating, for one dependency
- * set: each round installs on the host (Node 24.17.0's npm with --os=linux --cpu=wasm32, the
+ * set: each round installs on the host (Node 26.15.1's npm with --os=linux --cpu=wasm32, the
  * guest's platform) and then in the guest, and compares the node_modules trees (paths, kinds,
  * modes, bytes, link targets) and package-lock.json. Local only: it uses the internet.
  *

@@ -57,6 +57,37 @@ function setValue(options: Map<string, CliOptionValue>, option: CliOption, value
   }
 }
 
+/**
+ * node_options.cc ParseNodeOptionsEnvVar, as Node 26's options.parseNodeOptionsEnvVar exposes it:
+ * a space outside quotes ends a word, a double quote toggles quoting without starting one, and a
+ * backslash inside quotes takes the next character. The error is the first one Node reports.
+ */
+export function parseNodeOptionsEnvVar(text: string): { readonly words: string[]; readonly error: string | undefined } {
+  const words: string[] = [];
+  let inString = false;
+  let startNew = true;
+  for (let at = 0; at < text.length; at += 1) {
+    let char = text[at] ?? "";
+    if (char === "\\" && inString) {
+      if (at + 1 === text.length) return { words, error: "invalid value for NODE_OPTIONS (invalid escape)\n" };
+      char = text[(at += 1)] ?? "";
+    } else if (char === " " && !inString) {
+      startNew = true;
+      continue;
+    } else if (char === '"') {
+      inString = !inString;
+      continue;
+    }
+    if (startNew) {
+      words.push(char);
+      startNew = false;
+    } else {
+      words[words.length - 1] += char;
+    }
+  }
+  return { words, error: inString ? "invalid value for NODE_OPTIONS (unterminated string)\n" : undefined };
+}
+
 /** NODE_OPTIONS as node_options.cc splits it: on spaces, with double quotes and backslash escapes. */
 export function splitNodeOptions(text: string): string[] {
   const words: string[] = [];

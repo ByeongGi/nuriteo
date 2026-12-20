@@ -28,11 +28,16 @@ const latin1 = (bytes: Uint8Array): string => {
 const isInt32 = (value: unknown): value is number => typeof value === "number" && Number.isInteger(value) && value >= -0x80000000 && value <= 0x7fffffff;
 
 /** src/crypto/crypto_context.h's ticket key indices, which SecureContext carries as constants. */
+/** TLS1_3_VERSION. */
+const TLS1_3_VERSION = 0x304;
+
 const TICKET_KEY = { kTicketKeyReturnIndex: 0, kTicketKeyHMACIndex: 1, kTicketKeyAESIndex: 2, kTicketKeyNameIndex: 3, kTicketKeyIVIndex: 4 } as const;
 
 export function tlsContextMembers(rt: Runtime, tls: TlsShared, deps: TlsContextDeps): BindingObject {
   const { openssl } = tls;
   const native = openssl.native;
+  /** Whether node-native.wasm has an export (the ones Node 26's certificate compression needs are newer). */
+  const hasExport = (name: string): boolean => typeof (native.exports as unknown as Record<string, unknown>)[name] === "function";
   const finalizer = new FinalizationRegistry<number>((pointer) => openssl.call("oc_sc_free", pointer));
 
   /** ByteSource::FromStringOrBuffer for LoadBIO: undefined for a value LoadBIO does not load. */
@@ -236,6 +241,15 @@ export function tlsContextMembers(rt: Runtime, tls: TlsShared, deps: TlsContextD
       openssl.scoped((a) => openssl.call("oc_sc_add_ca", this.#pointer, ...withBytes(a, bytes)));
     }
 
+    /**
+     * UseOwnCA: an explicit empty `ca` list, so the context's trust store is its own (empty) one and
+     * not the default context's. This context never fell back (roots come only from addRootCerts);
+     * the native mark (has_own_ca_, read by UseSecureContext for SNI contexts) is set when present.
+     */
+    useOwnCA(): void {
+      if (hasExport("oc_sc_use_own_ca")) openssl.call("oc_sc_use_own_ca", this.#pointer);
+    }
+
     setAllowPartialTrustChain(): void {
       this.#flushRoots();
       openssl.call("oc_sc_allow_partial_trust_chain", this.#pointer);
@@ -328,6 +342,22 @@ export function tlsContextMembers(rt: Runtime, tls: TlsShared, deps: TlsContextD
       openssl.call("oc_sc_close", this.#pointer);
     }
 
+    /**
+     * SetCertificateCompression: `packed` is the count, then up to three TLSEXT_comp_cert_* ids (zlib 1,
+     * brotli 2, zstd 3) a byte each. Only for a context whose protocol range reaches TLS 1.3.
+     */
+    setCertificateCompression(packed: unknown): void {
+      check(typeof packed === "number" && Number.isInteger(packed) && packed >= 0 && packed <= 0xffffffff, "setCertificateCompression takes a uint32");
+      const maxProto = openssl.call("oc_sc_get_proto", this.#pointer, 1);
+      if (maxProto !== 0 && maxProto < TLS1_3_VERSION) {
+        throw codedError(TypeError, "ERR_INVALID_ARG_VALUE", "certificateCompression requires a TLS protocol range that includes TLSv1.3");
+      }
+      if (!hasExport("oc_sc_set_cert_compression")) {
+        throw codedError(Error, "ERR_CRYPTO_UNSUPPORTED_OPERATION", "Certificate compression is not supported by this OpenSSL build");
+      }
+      if (openssl.call("oc_sc_set_cert_compression", this.#pointer, packed >>> 0) === 0) openssl.fail();
+    }
+
     loadPKCS12(pfx?: unknown, passphrase?: unknown): void {
       if (arguments.length < 1) throw codedError(TypeError, "ERR_MISSING_ARGS", "PFX certificate argument is mandatory");
       // The CA certificates it holds go into the context's own copy of the root store.
@@ -407,6 +437,12 @@ export function tlsContextMembers(rt: Runtime, tls: TlsShared, deps: TlsContextD
 
   return {
     SecureContext,
+    /** GetCertificateCompressionAlgorithms: the TLSEXT_comp_cert_* methods this OpenSSL has, by name. */
+    getCertificateCompressionAlgorithms(): string[] {
+      if (!hasExport("oc_cert_comp_algorithms")) return [];
+      const mask = openssl.call("oc_cert_comp_algorithms");
+      return (["zlib", "brotli", "zstd"] as const).filter((_, i) => (mask & (1 << i)) !== 0);
+    },
     getSSLCiphers(): string[] {
       if (openssl.call("oc_ssl_ciphers") === 0) openssl.fail();
       return latin1(openssl.takeOut()).split("\0").slice(0, -1);

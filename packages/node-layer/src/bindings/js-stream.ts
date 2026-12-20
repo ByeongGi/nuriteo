@@ -10,7 +10,7 @@ import type { Runtime } from "../runtime.ts";
 import { requireBuiltin } from "../runtime.ts";
 import { AsyncWrap, asResource } from "./async-wrap.ts";
 import { bytesOf, encodeString, encodingNamed } from "./buffer.ts";
-import { STREAM_STATE, UV_EOF, streamContext } from "./stream-handle.ts";
+import { STREAM_STATE, UV_EOF, completionOf, jsWrite, streamContext } from "./stream-handle.ts";
 import type { StreamRequest } from "./stream-handle.ts";
 
 export function jsStreamBinding(rt: Runtime): BindingObject {
@@ -68,11 +68,11 @@ export function jsStreamBinding(rt: Runtime): BindingObject {
 
     useUserBuffer(): void {}
 
-    writeBuffer(request: StreamRequest, data: ArrayBufferView): number {
-      return this.#write(request, [bytesOf(data)]);
+    writeBuffer(request: StreamRequest | null, data: ArrayBufferView): number | StreamRequest {
+      return jsWrite(state, request, (req) => this.#write(req, [bytesOf(data)]));
     }
 
-    writev(request: StreamRequest, chunks: readonly unknown[], allBuffers: boolean): number {
+    writev(request: StreamRequest | null, chunks: readonly unknown[], allBuffers: boolean): number | StreamRequest {
       const parts: Uint8Array[] = [];
       if (allBuffers) {
         for (const chunk of chunks) if (ArrayBuffer.isView(chunk)) parts.push(bytesOf(chunk));
@@ -82,23 +82,23 @@ export function jsStreamBinding(rt: Runtime): BindingObject {
           parts.push(ArrayBuffer.isView(chunk) ? bytesOf(chunk) : encodeString(String(chunk), encodingNamed(String(chunks[i + 1]))));
         }
       }
-      return this.#write(request, parts);
+      return jsWrite(state, request, (req) => this.#write(req, parts));
     }
 
-    writeUtf8String(request: StreamRequest, value: string): number {
-      return this.#write(request, [encodeString(value, "utf8")]);
+    writeUtf8String(request: StreamRequest | null, value: string): number | StreamRequest {
+      return jsWrite(state, request, (req) => this.#write(req, [encodeString(value, "utf8")]));
     }
 
-    writeLatin1String(request: StreamRequest, value: string): number {
-      return this.#write(request, [encodeString(value, "latin1")]);
+    writeLatin1String(request: StreamRequest | null, value: string): number | StreamRequest {
+      return jsWrite(state, request, (req) => this.#write(req, [encodeString(value, "latin1")]));
     }
 
-    writeAsciiString(request: StreamRequest, value: string): number {
-      return this.#write(request, [encodeString(value, "ascii")]);
+    writeAsciiString(request: StreamRequest | null, value: string): number | StreamRequest {
+      return jsWrite(state, request, (req) => this.#write(req, [encodeString(value, "ascii")]));
     }
 
-    writeUcs2String(request: StreamRequest, value: string): number {
-      return this.#write(request, [encodeString(value, "utf16le")]);
+    writeUcs2String(request: StreamRequest | null, value: string): number | StreamRequest {
+      return jsWrite(state, request, (req) => this.#write(req, [encodeString(value, "utf16le")]));
     }
 
     /** StreamBase::Write over DoWrite: always asynchronous, finished by finishWrite(). */
@@ -122,9 +122,9 @@ export function jsStreamBinding(rt: Runtime): BindingObject {
     /** ReqWrap::Done: oncomplete(status, handle, undefined), in the request's frame. */
     #finish(request: unknown, status: unknown): void {
       if (typeof request !== "object" || request === null) return;
-      const oncomplete = Reflect.get(request, "oncomplete");
-      if (!isCallable(oncomplete)) return;
-      loop.callback(asResource(request) ?? this, () => Reflect.apply(oncomplete, request, [Number(status) | 0, this, undefined]));
+      const code = Number(status) | 0;
+      const oncomplete = completionOf(request as StreamRequest, code);
+      if (oncomplete !== undefined) loop.callback(asResource(request) ?? this, () => Reflect.apply(oncomplete, request, [code, this, undefined]));
     }
 
     /** EmitAlloc and EmitRead: the bytes arrive as a fresh ArrayBuffer at offset 0. */

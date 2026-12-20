@@ -10,7 +10,7 @@ import { BindingNotImplementedError } from "../registry.ts";
 import type { Runtime } from "../runtime.ts";
 import { negativeErrno } from "./process.ts";
 import type { StreamRequest } from "./stream-handle.ts";
-import { STREAM_STATE, StreamHandle, streamContext, uvResult } from "./stream-handle.ts";
+import { STREAM_STATE, StreamHandle, WriteWrap, streamContext, uvResult } from "./stream-handle.ts";
 import { AsyncWrap } from "./async-wrap.ts";
 
 const { at: AT, fcntl: F, open: O, socket: SO, termios: T } = SYSCALL_FLAGS;
@@ -25,11 +25,9 @@ function fitsSunPath(name: string): boolean {
 
 export { STREAM_STATE };
 
-class WriteWrap extends AsyncWrap {
-  oncomplete: unknown = undefined;
-  handle: unknown = undefined;
-  error: unknown = undefined;
-}
+/** uv_tty_mode_t as tty_wrap.cc exports it (UV_TTY_MODE_RAW, 1, is not exported). */
+const TTY_MODE = { UV_TTY_MODE_NORMAL: 0, UV_TTY_MODE_IO: 2, UV_TTY_MODE_RAW_VT: 3 } as const;
+const UV_TTY_MODE_RAW = 1;
 
 class ShutdownWrap extends AsyncWrap {
   oncomplete: unknown = undefined;
@@ -80,7 +78,7 @@ export function streamBindings(rt: Runtime): { stream_wrap: BindingObject; pipe_
     setPendingInstances(): void {}
 
     /** On an IPC channel lib passes a handle to send with the message; that needs SCM_RIGHTS, which this layer does not send yet. */
-    override writeUtf8String(request: StreamRequest, value: string, sendHandle?: unknown): number {
+    override writeUtf8String(request: StreamRequest | null, value: string, sendHandle?: unknown): number | StreamRequest {
       if (sendHandle !== undefined && sendHandle !== null) {
         throw new BindingNotImplementedError("pipe_wrap", "writeUtf8String with a handle", "sending a handle over IPC needs SCM_RIGHTS in the layer; the kernel has it");
       }
@@ -136,32 +134,54 @@ export function streamBindings(rt: Runtime): { stream_wrap: BindingObject; pipe_
       });
     }
 
-    /** uv_tty_set_mode: raw is cfmakeraw's flags with VMIN 1, VTIME 0; normal restores the saved termios. */
-    setRawMode(raw: boolean): number {
-      return negativeErrno(() => {
-        const current = sys.ioctl(this.fd, "TCGETS");
-        saved ??= { fd: this.fd, termios: current.slice() };
-        if (!raw) {
-          sys.ioctl(this.fd, "TCSETSW", saved.termios);
+    /** uv_tty_t's mode (UV_TTY_MODE_*), and the termios this handle had before it left normal mode. */
+    #mode: number = TTY_MODE.UV_TTY_MODE_NORMAL;
+    #original: Uint8Array | undefined;
+
+    /**
+     * uv_tty_set_mode (libuv unix/tty.c), which Node 26 lib/ calls with a UV_TTY_MODE_*: raw (and
+     * raw-vt, the same on POSIX) is the saved termios without BRKINT ICRNL INPCK ISTRIP IXON, ECHO
+     * ICANON IEXTEN ISIG, with ONLCR and CS8, VMIN 1 and VTIME 0; io is cfmakeraw of it; normal
+     * restores it. A mode the handle is in already is no change.
+     */
+    setRawMode(requested: unknown): number {
+      let mode = Number(requested) | 0;
+      if (mode === TTY_MODE.UV_TTY_MODE_RAW_VT) mode = UV_TTY_MODE_RAW;
+      if (mode === this.#mode) return 0;
+      if (mode !== TTY_MODE.UV_TTY_MODE_NORMAL && mode !== UV_TTY_MODE_RAW && mode !== TTY_MODE.UV_TTY_MODE_IO) return -ERRNO.EINVAL;
+      const err = negativeErrno(() => {
+        if (this.#mode === TTY_MODE.UV_TTY_MODE_NORMAL) {
+          this.#original = sys.ioctl(this.fd, "TCGETS").slice();
+          saved ??= { fd: this.fd, termios: this.#original.slice() };
+        }
+        const original = this.#original ?? sys.ioctl(this.fd, "TCGETS");
+        if (mode === TTY_MODE.UV_TTY_MODE_NORMAL) {
+          sys.ioctl(this.fd, "TCSETSW", original);
           return;
         }
-        const termios = Termios.decode(current);
+        const termios = Termios.decode(original);
         const cc = termios.c_cc.slice();
         cc[T.VMIN] = 1;
         cc[T.VTIME] = 0;
-        sys.ioctl(
-          this.fd,
-          "TCSETSW",
-          Termios.encode({
-            ...termios,
-            c_iflag: termios.c_iflag & ~(T.BRKINT | T.ICRNL | T.INPCK | T.ISTRIP | T.IXON),
-            c_oflag: termios.c_oflag | T.ONLCR,
-            c_cflag: termios.c_cflag | T.CS8,
-            c_lflag: termios.c_lflag & ~(T.ECHO | T.ICANON | T.IEXTEN | T.ISIG),
-            c_cc: cc
-          })
-        );
+        const raw =
+          mode === UV_TTY_MODE_RAW
+            ? {
+                c_iflag: termios.c_iflag & ~(T.BRKINT | T.ICRNL | T.INPCK | T.ISTRIP | T.IXON),
+                c_oflag: termios.c_oflag | T.ONLCR,
+                c_cflag: termios.c_cflag | T.CS8,
+                c_lflag: termios.c_lflag & ~(T.ECHO | T.ICANON | T.IEXTEN | T.ISIG)
+              }
+            : {
+                // uv__tty_make_raw, cfmakeraw's flags; CS8 is all of Linux's CSIZE, PARENB is 0o400.
+                c_iflag: termios.c_iflag & ~(T.IGNBRK | T.BRKINT | T.PARMRK | T.ISTRIP | T.INLCR | T.IGNCR | T.ICRNL | T.IXON),
+                c_oflag: termios.c_oflag & ~T.OPOST,
+                c_cflag: (termios.c_cflag & ~(T.CS8 | 0o400)) | T.CS8,
+                c_lflag: termios.c_lflag & ~(T.ECHO | T.ECHONL | T.ICANON | T.ISIG | T.IEXTEN)
+              };
+        sys.ioctl(this.fd, "TCSETSW", Termios.encode({ ...termios, ...raw, c_cc: cc }));
       });
+      if (err === 0) this.#mode = mode;
+      return err;
     }
   }
 
@@ -203,6 +223,6 @@ export function streamBindings(rt: Runtime): { stream_wrap: BindingObject; pipe_
       PipeConnectWrap: class PipeConnectWrap extends AsyncWrap {},
       constants: { SOCKET: 0, SERVER: 1, IPC: 2, UV_READABLE: 1, UV_WRITABLE: 2 }
     },
-    tty_wrap: { isTTY: (fd: number) => isTerminal(fd), TTY }
+    tty_wrap: { isTTY: (fd: number) => isTerminal(fd), TTY, ...TTY_MODE }
   };
 }

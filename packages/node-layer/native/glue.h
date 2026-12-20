@@ -15,7 +15,48 @@ namespace glue {
 
 using ncrypto::BignumPointer;
 using ncrypto::DataPointer;
+using ncrypto::EVPKeyCtxPointer;
 using ncrypto::EVPKeyPointer;
+using ncrypto::KeyAlgorithm;
+
+// OpenSSL 3.5's evp.h names the ML-DSA and SLH-DSA key types but not ML-KEM's.
+#ifndef EVP_PKEY_ML_KEM_512
+#define EVP_PKEY_ML_KEM_512 NID_ML_KEM_512
+#define EVP_PKEY_ML_KEM_768 NID_ML_KEM_768
+#define EVP_PKEY_ML_KEM_1024 NID_ML_KEM_1024
+#endif
+
+/**
+ * The key's EVP_PKEY_get_id (NID_undef for none), the key ids the binding works with. A
+ * provider-only key (an imported ML-DSA, ML-KEM, or SLH-DSA one) has id -1; its type name's NID
+ * (short name, then long name) stands in.
+ */
+inline int KeyId(const EVPKeyPointer& pkey) {
+  if (!pkey) return NID_undef;
+  const int id = EVP_PKEY_get_id(pkey.get());
+  if (id != -1) return id;
+  const char* name = EVP_PKEY_get0_type_name(pkey.get());
+  if (name == nullptr) return id;
+  int nid = OBJ_sn2nid(name);
+  if (nid == NID_undef) nid = OBJ_ln2nid(name);
+  return nid == NID_undef ? id : nid;
+}
+
+/** The ncrypto KeyAlgorithm for a key id, by its long name and then its short name; null if none. */
+inline const KeyAlgorithm* AlgorithmFromId(int id) {
+  if (id == NID_undef) return nullptr;
+  if (const auto* algorithm = KeyAlgorithm::FromName(OBJ_nid2ln(id))) return algorithm;
+  return KeyAlgorithm::FromName(OBJ_nid2sn(id));
+}
+
+/** A key generation context for a key id. */
+inline EVPKeyCtxPointer CtxFromId(int id) { return EVPKeyCtxPointer(EVP_PKEY_CTX_new_id(id, nullptr)); }
+
+/** KeyAlgorithm::isOneShot for the key's algorithm (EdDSA, ML-DSA, SLH-DSA). */
+inline bool IsOneShot(const EVPKeyPointer& pkey) {
+  const auto* algorithm = pkey.getAlgorithm();
+  return algorithm != nullptr && algorithm->isOneShot();
+}
 
 /** The output buffer (oc_out_*), which the binding copies out before the next call. */
 void SetOut(DataPointer&& data);
@@ -127,14 +168,12 @@ class Record {
   std::string text_;
 };
 
-/** pqc.cc: which post-quantum family a key id (EVPKeyPointer::id) is. */
+/** pqc.cc: which post-quantum family a key id (KeyId) is. */
 bool IsMlDsaId(int id);
 bool IsMlKemId(int id);
 bool IsSlhDsaId(int id);
 bool IsPqcId(int id);
 /** pqc.cc: RawSeed into oc_out; false after recording the error. */
 bool RawSeedToOut(const KeyData* key);
-/** pqc.cc: ExportJwkMlDsaKey into `props`; false after recording the error. */
-bool ExportJwkMlDsa(const KeyData* key, Props& props);
 
 }  // namespace glue

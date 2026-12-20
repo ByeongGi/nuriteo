@@ -1,4 +1,4 @@
-// fs.watch and fs.watchFile on the node layer, compared line by line with Node 24.17.0 on Linux.
+// fs.watch and fs.watchFile on the node layer, compared line by line with Node 26.15.1 on Linux.
 // `node fs-watch.test.ts --emit <dir>` writes the scripts so they can be rerun in a Linux container.
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -148,8 +148,8 @@ process.on('exit', (code) => console.log('exit ' + code));
 const SCRIPTS: Readonly<Record<string, string>> = { "main.js": MAIN, "lifetime.js": LIFETIME };
 
 /**
- * Output of the scripts under the node:24.17.0 image (linux/aarch64) in podman, identical over
- * three runs: `podman run --rm --network none -v <emitted>:/src:ro node:24.17.0 sh -c
+ * Output of the scripts under the node:26.15.1 image (linux/aarch64) in podman, identical over
+ * three runs: `podman run --rm --network none -v <emitted>:/src:ro node:26.15.1 sh -c
  * 'mkdir /w && cp /src/*.js /w && cd /w && node main.js && node lifetime.js'`.
  */
 const LINUX: Readonly<Record<string, string>> = {
@@ -174,7 +174,7 @@ dir rmdir self: rename e, rename e
 two watchers, first closes second: first rename x, first change x
 two watchers, after close: first rename y, first change y
 recursive mkdir: rename n
-recursive nested create: rename n/x
+recursive nested create: rename n/x, change n/x
 recursive nested append: change n/x
 recursive nested unlink: rename n/x
 watch missing: ENOENT | -2 | watch | missing-path | missing-path | ENOENT: no such file or directory, watch 'missing-path'
@@ -210,7 +210,7 @@ if (emitAt >= 0) {
       assert.equal(run.stderr, "", `${name} wrote nothing to stderr`);
       assert.equal(run.code, 0, `${name} exit code`);
       assert.deepEqual(run.stdout.split("\n"), (LINUX[name] ?? "").split("\n"), `${name} matches Node on Linux event by event`);
-      console.log(`  ok ${name} matches Node 24.17.0 on Linux`);
+      console.log(`  ok ${name} matches Node 26.15.1 on Linux`);
     }
   } finally {
     await session.close();

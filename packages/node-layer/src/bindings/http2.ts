@@ -16,7 +16,7 @@ import { requireBuiltin } from "../runtime.ts";
 import { AsyncWrap, asResource } from "./async-wrap.ts";
 import { performanceEntries } from "./core.ts";
 import { bytesOf, encodeString, encodingNamed } from "./buffer.ts";
-import { STREAM_STATE, UV_EOF, streamContext } from "./stream-handle.ts";
+import { IS_CLOSING, STREAM_STATE, UV_EOF, completionOf, jsWrite, streamContext } from "./stream-handle.ts";
 import type { StreamRequest } from "./stream-handle.ts";
 import { PIPE_SINK } from "./stream-pipe.ts";
 import type { PipeSink } from "./stream-pipe.ts";
@@ -84,7 +84,11 @@ const NGHTTP2_SESSION_SERVER = 0;
 
 /** node_http2_state.h: Http2SettingsIndex, and Http2OptionsIndex for what the JS side applies. */
 const IDX_SETTINGS_COUNT = 7;
-const IDX_OPTIONS = { MAX_HEADER_LIST_PAIRS: 5, MAX_OUTSTANDING_PINGS: 6, MAX_OUTSTANDING_SETTINGS: 7, MAX_SESSION_MEMORY: 8, FLAGS: 13 } as const;
+const IDX_OPTIONS = { MAX_HEADER_LIST_PAIRS: 5, MAX_OUTSTANDING_PINGS: 6, MAX_OUTSTANDING_SETTINGS: 7, MAX_SESSION_MEMORY: 8, CONNECTION_WINDOW_SIZE: 13, FLAGS: 14 } as const;
+/** http2.c's Http2OptionsIndex predates Node 26's CONNECTION_WINDOW_SIZE: its FLAGS is index 13. */
+const NATIVE_IDX_OPTIONS_FLAGS = 13;
+/** node_http2.h kDefaultConnectionWindowSize. */
+const DEFAULT_CONNECTION_WINDOW_SIZE = 65535;
 /** HTTP2_SETTINGS(V): the order SETTINGS entries go on the wire, as [settings index, nghttp2 settings id]. */
 const SETTINGS_ORDER: readonly (readonly [number, number])[] = [
   [0, 1], // HEADER_TABLE_SIZE
@@ -110,6 +114,8 @@ const STREAM_SIZE = 576;
 const PING_SIZE = 96;
 const SETTINGS_SIZE = 192;
 const SESSION_SIZE = 1024;
+/** kHttp2SessionDataChunkOverhead: what node_http2.h charges for each DATA chunk's Buffer view on top of its bytes. */
+const DATA_CHUNK_OVERHEAD = 128;
 
 type Exports = Native["exports"] & Readonly<Record<string, (...args: number[]) => number>>;
 
@@ -313,9 +319,8 @@ export function http2Binding(rt: Runtime, nativeOf: () => Native): BindingObject
 
   /** WriteWrap::Done: the request's oncomplete with (status, stream handle, undefined). */
   const writeDone = (request: StreamRequest, status: number, handle: AsyncWrap): void => {
-    const oncomplete = request.oncomplete;
-    if (!isCallable(oncomplete)) return;
-    makeCallback(asResource(request) ?? handle, () => Reflect.apply(oncomplete, request, [status, handle, undefined]));
+    const oncomplete = completionOf(request, status);
+    if (oncomplete !== undefined) makeCallback(asResource(request) ?? handle, () => Reflect.apply(oncomplete, request, [status, handle, undefined]));
   };
 
   /** The request a session's own socket writes complete through. */
@@ -430,12 +435,13 @@ export function http2Binding(rt: Runtime, nativeOf: () => Native): BindingObject
     #sending = false;
     #writeInProgress = false;
     #readingStopped = false;
-    #receivePaused = false;
     #gracefulClose = false;
     #goawayInitiated = false;
     #internalGoawaySent = false;
-    #pendingInput: Uint8Array | undefined;
-    #pendingOffset = 0;
+    /** is_receiving(): inside nghttp2_session_mem_recv. */
+    #receiving = false;
+    /** set_close_pending(): a Close() made while receiving, finished once mem_recv returns. */
+    #pendingClose: { readonly code: number; readonly socketClosed: boolean } | undefined;
     #customRecvError: string | undefined;
     #outgoing: Outgoing[] = [];
     #outgoingLength = 0;
@@ -444,6 +450,8 @@ export function http2Binding(rt: Runtime, nativeOf: () => Native): BindingObject
     #rejectedStreams = 0;
     #chunksSent = 0;
     #memory = 0;
+    /** inbound_queued_data_memory_: DATA handed to JS that the application has not consumed yet. */
+    #inboundQueued = 0;
     readonly #maxSessionMemory: number;
     readonly #maxHeaderPairs: number;
     readonly #maxPings: number;
@@ -467,11 +475,16 @@ export function http2Binding(rt: Runtime, nativeOf: () => Native): BindingObject
       const extra = settingsBuffer[IDX_SETTINGS_COUNT + 1] ?? 0;
       for (let i = 0; i < extra; i += 1) this.#remoteCustom.push({ id: ((settingsBuffer[IDX_SETTINGS_COUNT + 2 + i * 2] ?? 0) & 0xffff) | (1 << 16), value: 0 });
       const { native } = nativeHere();
-      const options = native.alloc(optionsBuffer.byteLength);
-      new Uint32Array(native.exports.memory.buffer, options, optionsBuffer.length).set(optionsBuffer);
+      const options = native.alloc((NATIVE_IDX_OPTIONS_FLAGS + 1) * 4);
+      const nativeOptions = new Uint32Array(native.exports.memory.buffer, options, NATIVE_IDX_OPTIONS_FLAGS + 1);
+      nativeOptions.set(optionsBuffer.subarray(0, NATIVE_IDX_OPTIONS_FLAGS));
+      nativeOptions[NATIVE_IDX_OPTIONS_FLAGS] = flags & ~(1 << IDX_OPTIONS.CONNECTION_WINDOW_SIZE);
       this.#h = wasmCall("h2_new", this.#type, options);
       native.exports.nz_free(options);
       if (this.#h === 0) throw new RangeError("node-native.wasm could not create an HTTP/2 session");
+      // Node 26's Http2Session constructor: the connection's local window is set before anything is
+      // advertised, from options.connectionWindowSize or 65535, as nghttp2_session_set_local_window_size.
+      wasmCall("h2_set_local_window_size", this.#h, option(IDX_OPTIONS.CONNECTION_WINDOW_SIZE, DEFAULT_CONNECTION_WINDOW_SIZE) | 0);
       this.#input = new NativeBuffer(native);
       sessions.set(this.#h, this);
       finalizer.register(this, this.#h, this);
@@ -483,6 +496,11 @@ export function http2Binding(rt: Runtime, nativeOf: () => Native): BindingObject
 
     get type(): number {
       return this.#type;
+    }
+
+    /** is_receiving(): Node 26 defers stream cleanup and RST_STREAM sends made inside mem_recv. */
+    get receiving(): boolean {
+      return this.#receiving;
     }
 
     get inScope(): boolean {
@@ -518,6 +536,20 @@ export function http2Binding(rt: Runtime, nativeOf: () => Native): BindingObject
       this.#memory += amount;
     }
 
+    /** OnDataChunkReceived's charge: DATA held in JS counts against maxSessionMemory until consumed. */
+    chargeInbound(amount: number): void {
+      this.#memory += amount;
+      this.#inboundQueued += amount;
+    }
+
+    /** DecrementCurrentSessionMemory + DecrementInboundQueuedDataMemory, then MaybeStartReading. */
+    releaseInbound(amount: number): void {
+      if (amount === 0) return;
+      this.#memory -= amount;
+      this.#inboundQueued -= amount;
+      this.#maybeStartReading();
+    }
+
     /** Http2Scope: a write is scheduled when the outermost scope ends, if nghttp2 has anything to send. */
     h2scope<T>(fn: () => T): T {
       if (this.#inScope || this.#writeScheduled) return fn();
@@ -542,6 +574,10 @@ export function http2Binding(rt: Runtime, nativeOf: () => Native): BindingObject
       return this.#pendingRst.includes(id);
     }
 
+    removePendingRst(id: number): void {
+      this.#pendingRst = this.#pendingRst.filter((pending) => pending !== id);
+    }
+
     addPendingRst(id: number): void {
       this.#pendingRst.push(id);
     }
@@ -558,6 +594,11 @@ export function http2Binding(rt: Runtime, nativeOf: () => Native): BindingObject
       if (stream !== undefined) {
         this.#streams.delete(id);
         this.#memory -= STREAM_SIZE;
+        // Node 26 RemoveStream: the stream's unconsumed inbound DATA is released, which may let reading resume.
+        const inbound = stream.dropInbound();
+        this.#memory -= inbound;
+        this.#inboundQueued -= inbound;
+        this.#maybeStartReading();
       }
       return stream;
     }
@@ -768,10 +809,19 @@ export function http2Binding(rt: Runtime, nativeOf: () => Native): BindingObject
       }
     }
 
-    /** Http2Session::Close. */
+    /** Http2Session::Close: Node 26 does not flush GOAWAY from inside mem_recv's callbacks. */
     close(code: number, socketClosed: boolean): void {
       if (this.#closing) return;
       this.#closing = true;
+      if (this.#receiving) {
+        this.#pendingClose = { code, socketClosed };
+        return;
+      }
+      this.#finishClose(code, socketClosed);
+    }
+
+    /** Http2Session::FinishClose. */
+    #finishClose(code: number, socketClosed: boolean): void {
       const socket = this.#socket;
       if (socket !== undefined) {
         this.#readingStopped = true;
@@ -832,7 +882,11 @@ export function http2Binding(rt: Runtime, nativeOf: () => Native): BindingObject
     }
 
     #callJs(fn: Function, receiver: AsyncWrap, args: readonly unknown[]): unknown {
-      return makeCallback(receiver, () => Reflect.apply(fn, receiver, args));
+      try {
+        return makeCallback(receiver, () => Reflect.apply(fn, receiver, args));
+      } finally {
+        if (this.#receiving) this.#syncInputClosing();
+      }
     }
 
     // ---- reading from the socket
@@ -856,59 +910,98 @@ export function http2Binding(rt: Runtime, nativeOf: () => Native): BindingObject
       makeCallback(asResource(handle) ?? this, () => Reflect.apply(onread, handle, [buffer]));
     }
 
-    /** Http2Session::OnStreamRead. */
+    /**
+     * StreamBase::IsClosing of the socket: a LibuvStreamWrap's uv_is_closing ([IS_CLOSING]), or what a
+     * JSStream's lib/-installed isClosing() answers (JSStream::IsClosing calls it). Other kinds say no.
+     */
+    #socketClosing(): boolean {
+      const socket = this.#socket;
+      if (socket === undefined) return true;
+      const own = (socket as { [IS_CLOSING]?: unknown })[IS_CLOSING];
+      if (isCallable(own)) return Reflect.apply(own, socket, []) === true;
+      const js = (socket as { isClosing?: unknown }).isClosing;
+      if (isCallable(js)) return Boolean(Reflect.apply(js, socket, []));
+      return false;
+    }
+
+    /** Native's OnBeginFrame asks this before each frame; refreshed whenever JS may have closed the socket. */
+    #syncInputClosing(): void {
+      if (this.#h !== 0) wasmCall("h2_set_input_closing", this.#h, this.#socketClosing() ? 1 : 0);
+    }
+
+    /** Http2Session::OnStreamRead: Node 26 always consumes the whole chunk, so no input is left over. */
     #onStreamRead(bytes: Uint8Array): void {
+      if (this.#h !== 0 && wasmCall("h2_receive_aborted", this.#h) !== 0) return;
+      if (this.#socketClosing()) return;
       this.h2scope(() => {
         this.stats.dataReceived += bytes.byteLength;
-        if (this.#pendingInput !== undefined && this.#pendingOffset < this.#pendingInput.byteLength) {
-          const rest = this.#pendingInput.subarray(this.#pendingOffset);
-          const joined = new Uint8Array(rest.byteLength + bytes.byteLength);
-          joined.set(rest);
-          joined.set(bytes, rest.byteLength);
-          this.#memory -= this.#pendingInput.byteLength;
-          this.#pendingInput = joined;
-        } else {
-          this.#pendingInput = bytes;
-        }
-        this.#pendingOffset = 0;
-        this.#memory += this.#pendingInput.byteLength;
-        this.#consumeData();
+        this.#memory += bytes.byteLength;
+        this.#consumeData(bytes);
         this.#maybeStopReading();
       });
     }
 
     /** ConsumeHTTP2Data. */
-    #consumeData(): void {
-      const input = this.#pendingInput;
-      if (input === undefined) return;
-      const rest = input.subarray(this.#pendingOffset);
-      this.#receivePaused = false;
+    #consumeData(input: Uint8Array): void {
       this.#customRecvError = undefined;
       let ret: number;
-      if (this.#h === 0) {
-        ret = rest.byteLength;
-      } else {
-        const { native } = nativeHere();
-        const pointer = native.copyIn(this.#input, rest.byteLength === 0 ? new Uint8Array(1) : rest);
-        ret = wasmCall("h2_mem_recv", this.#h, pointer, rest.byteLength);
+      this.#receiving = true;
+      try {
+        if (this.#h === 0) {
+          ret = input.byteLength;
+        } else {
+          const { native } = nativeHere();
+          const pointer = native.copyIn(this.#input, input.byteLength === 0 ? new Uint8Array(1) : input);
+          this.#syncInputClosing();
+          ret = wasmCall("h2_mem_recv", this.#h, pointer, input.byteLength);
+        }
+      } finally {
+        this.#receiving = false;
       }
-      if (this.#receivePaused && ret > 0) {
-        this.#pendingOffset += ret;
-      } else {
-        this.#memory -= input.byteLength;
-        this.#pendingInput = undefined;
-        this.#pendingOffset = 0;
-        if (ret >= 0 && !this.isDestroyed()) this.sendPendingData();
+      this.#memory -= input.byteLength;
+      // Node 26 MaybeFinishPendingClose: a Close() made during mem_recv finishes before flushing,
+      // so GOAWAY is not written after pending RST_STREAM frames.
+      const pending = this.#pendingClose;
+      if (pending !== undefined && !this.#destroyed) {
+        this.#pendingClose = undefined;
+        this.#finishClose(pending.code, pending.socketClosed);
       }
+      // OnBeginFrame found the socket closing: no more input is processed, nothing is sent.
+      if (this.#h !== 0 && wasmCall("h2_receive_aborted", this.#h) !== 0) return;
+      if (ret >= 0 && !this.isDestroyed()) this.sendPendingData();
       if (ret < 0) this.#callJs(callbacks().error, this, [ret, this.#customRecvError ?? null]);
     }
 
+    /**
+     * Node 26 IsFlushingBeforeClose: during a graceful close, once nghttp2 no longer wants to read,
+     * reading pauses until the frames still queued (its own GOAWAY) are written.
+     */
+    #flushingBeforeClose(): boolean {
+      if (!this.#gracefulClose || this.#h === 0) return false;
+      return wasmCall("h2_want_read", this.#h) === 0 && (wasmCall("h2_want_write", this.#h) !== 0 || this.#writeInProgress);
+    }
+
+    /**
+     * Node 26 MaybeStopReading: only while flushing before a graceful close, or while unconsumed
+     * inbound DATA reaches maxSessionMemory. Reading no longer stops just because nghttp2 does not
+     * want to read or a write is in flight: the session must still notice the peer closing.
+     */
     #maybeStopReading(): void {
       if (this.#readingStopped || this.#closing || this.#socket === undefined) return;
-      const wantRead = this.with(0, (h) => wasmCall("h2_want_read", h));
-      if (wantRead === 0 || this.#writeInProgress) {
+      if (this.#flushingBeforeClose() || this.#inboundQueued >= this.#maxSessionMemory) {
         this.#readingStopped = true;
         this.#socket.readStop();
+      }
+    }
+
+    /** Node 26 MaybeStartReading: resume once not flushing, no write is in flight, and inbound DATA fits the budget. */
+    #maybeStartReading(): void {
+      const socket = this.#socket;
+      if (socket === undefined) return;
+      if (!this.#readingStopped || this.#closing || this.isDestroyed()) return;
+      if (!this.#flushingBeforeClose() && !this.#writeInProgress && this.#inboundQueued < this.#maxSessionMemory) {
+        this.#readingStopped = false;
+        socket.readStart();
       }
     }
 
@@ -1005,11 +1098,7 @@ export function http2Binding(rt: Runtime, nativeOf: () => Native): BindingObject
       this.#maybeNotifyGracefulCloseComplete();
       this.#writeInProgress = false;
       this.#clearOutgoing(status);
-      const socket = this.#socket;
-      if (this.#readingStopped && !this.#writeInProgress && this.with(0, (h) => wasmCall("h2_want_read", h)) !== 0 && socket !== undefined) {
-        this.#readingStopped = false;
-        socket.readStart();
-      }
+      this.#maybeStartReading();
       if (this.isDestroyed()) {
         this.#callOwn("ondone");
         if (this.#socket !== undefined) {
@@ -1018,7 +1107,6 @@ export function http2Binding(rt: Runtime, nativeOf: () => Native): BindingObject
         }
         return;
       }
-      if (this.#pendingOffset > 0) this.#consumeData();
       if (!this.#writeScheduled && !this.isDestroyed()) this.#maybeScheduleWrite();
     }
 
@@ -1209,13 +1297,15 @@ export function http2Binding(rt: Runtime, nativeOf: () => Native): BindingObject
       const chunk = new Uint8Array(length);
       chunk.set(view(data, length));
       stream.receivedBytes += length;
+      // Node 26 keeps the chunk charged to the session until JS consumes it (Http2Stream::ConsumeInbound).
+      this.chargeInbound(stream.queueInbound(length));
       stream.emitRead(length, chunk.buffer, 0);
+      this.#syncInputClosing();
+      // JS may have destroyed the stream from inside onread; stop delivering.
+      if (stream.isDestroyed()) return 0;
       stream.consumeOrDefer(length);
       if (this.#outgoingLength > 4096 || stream.availableOutbound > 4096) this.sendPendingData();
-      if (this.#writeInProgress) {
-        this.#receivePaused = true;
-        return NG.ERR_PAUSE;
-      }
+      // Node 26 no longer pauses nghttp2 while a write is in flight: each read chunk is consumed whole.
       return 0;
     }
 
@@ -1290,6 +1380,10 @@ export function http2Binding(rt: Runtime, nativeOf: () => Native): BindingObject
     #headers: string[] = [];
     #sensitive: string[] = [];
     #headersLength = 0;
+    /** inbound_consumed_data_, inbound_data_chunks_ and inbound_consumed_data_memory_: DATA JS has not consumed. */
+    #inboundUnconsumed = 0;
+    #inboundChunks: number[] = [];
+    #inboundMemory = 0;
     readonly #maxHeaderPairs: number;
     readonly #maxHeaderLength: number;
     /** A StreamPipe writing into this stream (respondWithFile), told when nghttp2 wants more. */
@@ -1468,11 +1562,11 @@ export function http2Binding(rt: Runtime, nativeOf: () => Native): BindingObject
 
     useUserBuffer(): void {}
 
-    writeBuffer(request: StreamRequest, data: ArrayBufferView): number {
-      return this.#write(request, [bytesOf(data)]);
+    writeBuffer(request: StreamRequest | null, data: ArrayBufferView): number | StreamRequest {
+      return jsWrite(streamBaseState, request, (req) => this.#write(req, [bytesOf(data)]));
     }
 
-    writev(request: StreamRequest, chunks: readonly unknown[], allBuffers: boolean): number {
+    writev(request: StreamRequest | null, chunks: readonly unknown[], allBuffers: boolean): number | StreamRequest {
       const parts: Uint8Array[] = [];
       if (allBuffers) {
         for (const chunk of chunks) if (ArrayBuffer.isView(chunk)) parts.push(bytesOf(chunk));
@@ -1482,23 +1576,23 @@ export function http2Binding(rt: Runtime, nativeOf: () => Native): BindingObject
           parts.push(ArrayBuffer.isView(chunk) ? bytesOf(chunk) : encodeString(String(chunk), encodingNamed(String(chunks[i + 1]))));
         }
       }
-      return this.#write(request, parts);
+      return jsWrite(streamBaseState, request, (req) => this.#write(req, parts));
     }
 
-    writeUtf8String(request: StreamRequest, value: string): number {
-      return this.#write(request, [encodeString(value, "utf8")]);
+    writeUtf8String(request: StreamRequest | null, value: string): number | StreamRequest {
+      return jsWrite(streamBaseState, request, (req) => this.#write(req, [encodeString(value, "utf8")]));
     }
 
-    writeLatin1String(request: StreamRequest, value: string): number {
-      return this.#write(request, [encodeString(value, "latin1")]);
+    writeLatin1String(request: StreamRequest | null, value: string): number | StreamRequest {
+      return jsWrite(streamBaseState, request, (req) => this.#write(req, [encodeString(value, "latin1")]));
     }
 
-    writeAsciiString(request: StreamRequest, value: string): number {
-      return this.#write(request, [encodeString(value, "ascii")]);
+    writeAsciiString(request: StreamRequest | null, value: string): number | StreamRequest {
+      return jsWrite(streamBaseState, request, (req) => this.#write(req, [encodeString(value, "ascii")]));
     }
 
-    writeUcs2String(request: StreamRequest, value: string): number {
-      return this.#write(request, [encodeString(value, "utf16le")]);
+    writeUcs2String(request: StreamRequest | null, value: string): number | StreamRequest {
+      return jsWrite(streamBaseState, request, (req) => this.#write(req, [encodeString(value, "utf16le")]));
     }
 
     // ---- the stream's state, as node_http2.cc keeps it
@@ -1543,10 +1637,24 @@ export function http2Binding(rt: Runtime, nativeOf: () => Native): BindingObject
     }
 
     /** Http2Stream::Destroy: queued writes are cancelled on the next turn, once nothing else can reach them. */
+    /**
+     * Http2Stream::Destroy: marked destroyed at once, so DATA stops reaching JS. Node 26 defers the
+     * rest while nghttp2 is receiving: flushing RST_STREAM would close the stream before queued
+     * response DATA goes out, and removing it would hide it from the send callbacks.
+     */
     #destroy(): void {
       if (this.#destroyed) return;
-      if (this.#session.hasPendingRst(this.#id)) this.flushRstStream();
       this.#destroyed = true;
+      if (this.#session.receiving) {
+        setImmediate(() => scope(() => this.#completeDestroyCleanup()));
+        return;
+      }
+      this.#completeDestroyCleanup();
+    }
+
+    /** Http2Stream::CompleteDestroyCleanup. */
+    #completeDestroyCleanup(): void {
+      if (this.#session.hasPendingRst(this.#id)) this.flushRstStream();
       const pipe = this.#pipe;
       this.#pipe = undefined;
       pipe?.destroyed();
@@ -1620,6 +1728,53 @@ export function http2Binding(rt: Runtime, nativeOf: () => Native): BindingObject
     }
 
     /** Data handed to JS is acknowledged now if JS is reading, else when it starts. */
+    /** OnDataChunkReceived's bookkeeping for one chunk handed to JS; returns the memory it charges. */
+    queueInbound(length: number): number {
+      const memory = length + DATA_CHUNK_OVERHEAD;
+      this.#inboundUnconsumed += length;
+      this.#inboundChunks.push(length);
+      this.#inboundMemory += memory;
+      return memory;
+    }
+
+    /** RemoveStream's release: forgets the unconsumed chunks and returns the memory they held. */
+    dropInbound(): number {
+      const memory = this.#inboundMemory;
+      this.#inboundUnconsumed = 0;
+      this.#inboundChunks = [];
+      this.#inboundMemory = 0;
+      this.#inboundPaused = 0;
+      return memory;
+    }
+
+    /**
+     * Node 26 Http2Stream::ConsumeInbound(remaining): JS still queues `remaining` bytes, so what it
+     * took since the last call (whole chunks also free their overhead) leaves the session's memory.
+     */
+    consumeInbound(value: unknown): void {
+      if (this.#destroyed || this.#session.isDestroyed()) return;
+      if (typeof value !== "number") throw new TypeError("http2: consumeInbound expects a number (CHECK(args[0]->IsNumber()))");
+      if (!Number.isFinite(value) || value < 0 || Math.floor(value) !== value || value > Number.MAX_SAFE_INTEGER) return;
+      if (value >= this.#inboundUnconsumed) return;
+      const consumed = this.#inboundUnconsumed - value;
+      let memory = consumed;
+      let toConsume = consumed;
+      while (toConsume > 0) {
+        const chunk = this.#inboundChunks[0];
+        if (chunk === undefined) throw new Error("http2: consumeInbound past the chunks handed to JS");
+        if (toConsume < chunk) {
+          this.#inboundChunks[0] = chunk - toConsume;
+          break;
+        }
+        toConsume -= chunk;
+        this.#inboundChunks.shift();
+        memory += DATA_CHUNK_OVERHEAD;
+      }
+      this.#inboundUnconsumed = value;
+      this.#inboundMemory -= memory;
+      this.#session.releaseInbound(memory);
+    }
+
     consumeOrDefer(length: number): void {
       if (this.#isReading()) this.#session.with(0, (h) => wasmCall("h2_consume_stream", h, this.#id, length));
       else this.#inboundPaused += length;
@@ -1628,8 +1783,19 @@ export function http2Binding(rt: Runtime, nativeOf: () => Native): BindingObject
     /** SubmitRstStream: data already queued goes out first, unless a send is under way. */
     submitRstStream(code: number): void {
       this.#code = code;
+      // Node 26: no nghttp2_session_mem_send while nghttp2 is receiving; sending could free state mem_recv still uses.
+      if (this.#session.receiving && this.#available === 0) {
+        if (code === NG.CANCEL) this.#session.addPendingRst(this.#id);
+        else this.flushRstStream();
+        return;
+      }
       if (this.#session.inScope && code === NG.CANCEL) {
         this.#session.addPendingRst(this.#id);
+        return;
+      }
+      // Node 26: a REFUSED_STREAM inside nghttp2's callbacks does not force pending data out either.
+      if (this.#session.inScope && code === NG.REFUSED_STREAM) {
+        this.flushRstStream();
         return;
       }
       if (this.#session.sendPendingData() !== 0) {
@@ -1639,8 +1805,9 @@ export function http2Binding(rt: Runtime, nativeOf: () => Native): BindingObject
       this.flushRstStream();
     }
 
+    /** FlushRstStream: Node 26 sends it for a destroyed stream too (Destroy marks it first), and drops it from the pending list. */
     flushRstStream(): void {
-      if (this.#destroyed) return;
+      this.#session.removePendingRst(this.#id);
       this.#session.h2scope(() => this.#session.with(0, (h) => wasmCall("h2_submit_rst_stream", h, this.#id, this.#code)));
     }
 

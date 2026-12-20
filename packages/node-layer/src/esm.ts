@@ -244,7 +244,7 @@ export function installEsm(rt: Runtime): NodeEsm {
   };
   const cascaded = {
     kSourcePhase: 1,
-    kEvaluationPhase: 2,
+    kEvaluationPhase: 3,
     import(specifier: unknown, parentURL: unknown, attributes: unknown, _phase: unknown, isEntryPoint: unknown): Promise<object> {
       if (isEntryPoint === true) {
         startingEntry = String(specifier);
@@ -255,6 +255,14 @@ export function installEsm(rt: Runtime): NodeEsm {
         }
       }
       return loader.importModule(String(specifier), parentOf(parentURL), { with: attributes ?? {} });
+    },
+    /**
+     * Node 26's run_main loads the entry point through this and evaluates it synchronously when it
+     * can. This loader evaluates asynchronously, so it always hands back a job: run_main then runs it
+     * through runEntryPointWithESMLoader, as Node does for an entry point with top-level await.
+     */
+    importForEntryPoint(url: string): { run: (isEntryPoint?: boolean) => Promise<object> } {
+      return { run: () => cascaded.import(url, undefined, undefined, cascaded.kEvaluationPhase, true) };
     },
     eval(source: string, url: string): Promise<object> {
       return loader.evalModule(source, fileUrlPath(url));

@@ -144,6 +144,7 @@ const {
   buildNgHeaderString,
   getAuthority,
   getDefaultSettings,
+  getQueuedDataSize,
   getSessionState,
   getSettings,
   getStreamState,
@@ -153,6 +154,8 @@ const {
   kStrictSingleValueFields,
   kSocket,
   kRequest,
+  kConsumeInbound,
+  kIncomplete,
   kProtocol,
   kProxySocket,
   MAX_ADDITIONAL_SETTINGS,
@@ -238,6 +241,8 @@ function debugSessionObj(session, message, ...args) {
 const kMaxFrameSize = (2 ** 24) - 1;
 const kMaxInt = (2 ** 32) - 1;
 const kMaxInitialWindowSize = (2 ** 31) - 1;  // HTTP/2 spec maximum
+// A connection window of 0 stalls the connection
+const kMinConnectionWindowSize = 1;
 const kMaxStreams = (2 ** 32) - 1;
 const kMaxALTSVC = (2 ** 14) - 2;
 
@@ -340,6 +345,7 @@ const STREAM_FLAGS_HEADERS_SENT = 0x4;
 const STREAM_FLAGS_HEAD_REQUEST = 0x8;
 const STREAM_FLAGS_ABORTED = 0x10;
 const STREAM_FLAGS_HAS_TRAILERS = 0x20;
+const STREAM_FLAGS_RST_DEFERRED = 0x40;
 
 const SESSION_FLAGS_PENDING = 0x0;
 const SESSION_FLAGS_READY = 0x1;
@@ -351,6 +357,15 @@ function emit(self, ...args) {
   ReflectApply(self.emit, self, args);
 }
 
+function emitStream(session, stream, headers, flags, rawHeaders) {
+  if (session[kSocket]?.destroyed) {
+    stream.on('error', () => {});
+    stream.destroy();
+    return;
+  }
+  session.emit('stream', stream, headers, flags, rawHeaders);
+}
+
 // Called when a new block of headers has been received for a given
 // stream. The stream may or may not be new. If the stream is new,
 // create the associated Http2Stream instance and emit the 'stream'
@@ -358,8 +373,15 @@ function emit(self, ...args) {
 // the block of headers on.
 function onSessionHeaders(handle, id, cat, flags, headers, sensitiveHeaders) {
   const session = this[kOwner];
-  if (session.destroyed)
+  // Session may have been destroyed mid-receive (e.g. session.destroy() from a
+  // 'stream' handler drained via nextTick inside MakeCallback while nghttp2 is
+  // still walking the receive buffer). Tear down the C++ stream so subsequent
+  // DATA frames do not call CallJSOnreadMethod with a missing onread.
+  if (session.destroyed) {
+    handle.rstStream(NGHTTP2_REFUSED_STREAM);
+    handle.destroy();
     return;
+  }
 
   const type = session[kType];
   session[kUpdateTimer]();
@@ -428,7 +450,7 @@ function onSessionHeaders(handle, id, cat, flags, headers, sensitiveHeaders) {
     }
     if (endOfStream)
       stream[kState].endAfterHeaders = true;
-    process.nextTick(emit, session, 'stream', stream, obj, flags, headers);
+    process.nextTick(emitStream, session, stream, obj, flags, headers);
   } else {
     let event;
     const status = obj[HTTP2_HEADER_STATUS];
@@ -470,7 +492,11 @@ function onSessionHeaders(handle, id, cat, flags, headers, sensitiveHeaders) {
     }
   }
   if (endOfStream) {
-    stream.push(null);
+    const reqAsync = stream[kRequestAsyncResource];
+    if (reqAsync)
+      reqAsync.runInAsyncScope(() => stream.push(null));
+    else
+      stream.push(null);
   }
 }
 
@@ -591,7 +617,7 @@ function onPing(payload) {
 // point, close them. If there is an open fd for file send, close that also.
 // At this point the underlying node::http2:Http2Stream handle is no
 // longer usable so destroy it also.
-function onStreamClose(code) {
+function onStreamClose(code, peerReset) {
   const stream = this[kOwner];
   if (!stream || stream.destroyed)
     return false;
@@ -605,13 +631,17 @@ function onStreamClose(code) {
     closeStream(stream, code, kNoRstStream);
 
   stream[kState].fd = -1;
+  // nghttp2 has already closed the stream, a deferred RST_STREAM is moot.
+  stream[kState].flags &= ~STREAM_FLAGS_RST_DEFERRED;
+
   // Defer destroy we actually emit end.
   if (!stream.readable || code !== NGHTTP2_NO_ERROR) {
     // If errored or ended, we can destroy immediately.
     stream.destroy();
   } else {
-    // Wait for end to destroy.
-    stream.on('end', stream[kMaybeDestroy]);
+    // Preserve buffered reads after a clean reset, but do not wait for
+    // pending writes: the peer reset may prevent them from finishing.
+    stream.on('end', peerReset ? stream.destroy : stream[kMaybeDestroy]);
     // Push a null so the stream can end whenever the client consumes
     // it completely.
     stream.push(null);
@@ -845,6 +875,10 @@ function requestOnConnect(headersList, options) {
   }
 }
 
+function requestOnError(error) {
+  this.destroy(error);
+}
+
 // Validates that priority options are correct, specifically:
 // 1. options.weight must be a number
 // 2. options.parent must be a positive number
@@ -927,8 +961,8 @@ const proxySocketHandler = {
       case 'setTimeout':
       case 'ref':
       case 'unref':
-        return session[prop].bind(session);
       case 'destroy':
+        return session[prop].bind(session);
       case 'emit':
       case 'end':
       case 'pause':
@@ -961,9 +995,9 @@ const proxySocketHandler = {
       case 'setTimeout':
       case 'ref':
       case 'unref':
+      case 'destroy':
         session[prop] = value;
         return true;
-      case 'destroy':
       case 'emit':
       case 'end':
       case 'pause':
@@ -1160,7 +1194,7 @@ function setupHandle(socket, type, options) {
   process.nextTick(emit, this, 'connect', this, socket);
 }
 
-// Emits a close event followed by an error event if err is truthy. Used
+// Emits an error event followed by a close event if err is truthy. Used
 // by Http2Session.prototype.destroy()
 function emitClose(self, error) {
   if (error)
@@ -1224,12 +1258,18 @@ function closeSession(session, code, error) {
   debugSessionObj(session, 'start closing/destroying', error);
 
   const state = session[kState];
+
+  // Clear timeout and remove timeout listeners before marking the session
+  // destroyed: setTimeout() is a no-op once destroyed, so the idle timer
+  // would otherwise stay armed and retain the session.
+  session.setTimeout(0);
+  session.removeAllListeners('timeout');
+
   state.flags |= SESSION_FLAGS_DESTROYED;
   state.destroyCode = code;
 
-  // Clear timeout and remove timeout listeners.
-  session.setTimeout(0);
-  session.removeAllListeners('timeout');
+  const socket = session[kSocket];
+  const handle = session[kHandle];
 
   // Destroy any pending and open streams
   if (state.pendingStreams.size > 0 || state.streams.size > 0) {
@@ -1237,10 +1277,6 @@ function closeSession(session, code, error) {
     state.pendingStreams.forEach((stream) => stream.destroy(cancel));
     state.streams.forEach((stream) => stream.destroy(error));
   }
-
-  // Disassociate from the socket and server.
-  const socket = session[kSocket];
-  const handle = session[kHandle];
 
   // Destroy the handle if it exists at this point.
   if (handle !== undefined) {
@@ -1816,11 +1852,15 @@ class ClientHttp2Session extends Http2Session {
   request(headersParam, options) {
     debugSessionObj(this, 'initiating request');
 
-    if (this.destroyed)
-      throw new ERR_HTTP2_INVALID_SESSION();
-
-    if (this.closed)
-      throw new ERR_HTTP2_GOAWAY_SESSION();
+    // Keep argument validation synchronous, but defer session-state failures
+    // to the returned stream so request retries from stream callbacks do not
+    // throw before session lifecycle handlers run.
+    let requestError;
+    if (this.destroyed) {
+      requestError = new ERR_HTTP2_INVALID_SESSION();
+    } else if (this.closed) {
+      requestError = new ERR_HTTP2_GOAWAY_SESSION();
+    }
 
     this[kUpdateTimer]();
 
@@ -1906,19 +1946,24 @@ class ClientHttp2Session extends Http2Session {
       }
     }
 
-    const onConnect = reqAsync.bind(requestOnConnect.bind(stream, headersList, options));
-    if (this.connecting) {
-      if (this[kPendingRequestCalls] !== null) {
-        this[kPendingRequestCalls].push(onConnect);
-      } else {
-        this[kPendingRequestCalls] = [onConnect];
-        this.once('connect', () => {
-          this[kPendingRequestCalls].forEach((f) => f());
-          this[kPendingRequestCalls] = null;
-        });
-      }
+    if (requestError) {
+      process.nextTick(reqAsync.bind(requestOnError.bind(stream, requestError)));
     } else {
-      onConnect();
+      const onConnect = reqAsync.bind(
+        requestOnConnect.bind(stream, headersList, options));
+      if (this.connecting) {
+        if (this[kPendingRequestCalls] !== null) {
+          this[kPendingRequestCalls].push(onConnect);
+        } else {
+          this[kPendingRequestCalls] = [onConnect];
+          this.once('connect', () => {
+            this[kPendingRequestCalls].forEach((f) => f());
+            this[kPendingRequestCalls] = null;
+          });
+        }
+      } else {
+        onConnect();
+      }
     }
 
     if (onClientStreamCreatedChannel.hasSubscribers) {
@@ -1940,12 +1985,29 @@ function trackWriteState(stream, bytes) {
 }
 
 function streamOnResume() {
-  if (!this.destroyed)
-    this[kHandle].readStart();
+  if (this.destroyed) return;
+  this[kConsumeInbound]();
+  this[kHandle]?.readStart();
+}
+
+function onHttp2StreamRead(arrayBuffer) {
+  const stream = this[kOwner];
+  if (stream !== undefined) {
+    const nread = streamBaseState[kReadBytesOrError];
+    if (nread > 0) {
+      stream[kState].inboundDataUnreported += nread;
+    }
+  }
+
+  const result = onStreamRead.call(this, arrayBuffer);
+  if (stream !== undefined) {
+    stream[kConsumeInbound]();
+  }
+  return result;
 }
 
 function streamOnPause() {
-  if (!this.destroyed && !this.pending)
+  if (!this.destroyed && !this.pending && this[kHandle] !== undefined)
     this[kHandle].readStop();
 }
 
@@ -1979,12 +2041,53 @@ function shutdownWritable(callback) {
     return afterShutdown.call(req, 0);
 }
 
+// Completes one of the two halves of a dispatched write (the write callback
+// itself and the end-of-stream check); the stream machinery callback runs
+// once both have finished. The state lives on stream[kState] because only a
+// single write may be in flight at any given time.
+function finishWrite(stream) {
+  const state = stream[kState];
+  if (--state.writePending !== 0)
+    return;
+  const cb = state.writeCb;
+  state.writeCb = null;
+  const err = aggregateTwoErrors(state.endErr, state.writeErr);
+  state.writeErr = null;
+  state.endErr = null;
+  // writeGeneric does not destroy on error and
+  // we cannot enable autoDestroy,
+  // so make sure to destroy on error.
+  if (err) {
+    stream.destroy(err);
+  }
+  cb(err);
+}
+
+// Runs on the tick after a write was dispatched: if the write turned out to
+// be the last chunk of an ending writable, shut the writable side down right
+// away so the final DATA frame can include the END_STREAM flag.
+function endCheckNT(stream) {
+  const state = stream[kState];
+  if (state.writeErr ||
+      !stream._writableState.ending ||
+      stream._writableState.buffered.length ||
+      (state.flags & STREAM_FLAGS_HAS_TRAILERS)) {
+    finishWrite(stream);
+    return;
+  }
+  debugStreamObj(stream, 'shutting down writable on last write');
+  shutdownWritable.call(stream, (err) => {
+    state.endErr = err;
+    finishWrite(stream);
+  });
+}
+
 function finishSendTrailers(stream, headersList) {
   // The stream might be destroyed and in that case
   // there is nothing to do.
   // This can happen because finishSendTrailers is
   // scheduled via setImmediate.
-  if (stream.destroyed) {
+  if (stream.destroyed || stream[kHandle] === undefined) {
     return;
   }
 
@@ -2013,6 +2116,19 @@ function closeStream(stream, code, rstStreamStatus = kSubmitRstStream) {
 
   const { ending } = stream._writableState;
 
+  if (rstStreamStatus !== kNoRstStream) {
+    const finishFn = finishCloseStream.bind(stream, code);
+    if (!ending || stream.writableFinished || code !== NGHTTP2_NO_ERROR ||
+        rstStreamStatus === kForceRstStream) {
+      finishFn();
+    } else {
+      // Remember that the RST_STREAM is still owed, so that destroying the
+      // stream before 'finish' can submit it. See Http2Stream#_destroy().
+      state.flags |= STREAM_FLAGS_RST_DEFERRED;
+      stream.once('finish', finishCloseStream.bind(stream, code));
+    }
+  }
+
   if (!ending) {
     // If the writable side of the Http2Stream is still open, emit the
     // 'aborted' event and set the aborted flag.
@@ -2025,15 +2141,6 @@ function closeStream(stream, code, rstStreamStatus = kSubmitRstStream) {
     stream.end();
   }
 
-  if (rstStreamStatus !== kNoRstStream) {
-    const finishFn = finishCloseStream.bind(stream, code);
-    if (!ending || stream.writableFinished || code !== NGHTTP2_NO_ERROR ||
-        rstStreamStatus === kForceRstStream)
-      finishFn();
-    else
-      stream.once('finish', finishFn);
-  }
-
   if (type === NGHTTP2_SESSION_CLIENT) {
     if (onClientStreamCloseChannel.hasSubscribers) {
       onClientStreamCloseChannel.publish({ stream });
@@ -2044,6 +2151,7 @@ function closeStream(stream, code, rstStreamStatus = kSubmitRstStream) {
 }
 
 function finishCloseStream(code) {
+  this[kState].flags &= ~STREAM_FLAGS_RST_DEFERRED;
   const rstStreamFn = submitRstStream.bind(this, code);
   // If the handle has not yet been assigned, queue up the request to
   // ensure that the RST_STREAM frame is sent after the stream ID has
@@ -2081,11 +2189,18 @@ class Http2Stream extends Duplex {
 
     this[kState] = {
       didRead: false,
+      inboundDataUnreported: 0,
       flags: STREAM_FLAGS_PENDING,
       rstCode: NGHTTP2_NO_ERROR,
       writeQueueSize: 0,
       trailersReady: false,
       endAfterHeaders: false,
+      writeCb: null,
+      writeErr: null,
+      endErr: null,
+      writePending: 0,
+      shutdownWritableCalled: false,
+      fd: -1,
     };
 
     // Fields used by the compat API to avoid megamorphisms.
@@ -2119,7 +2234,7 @@ class Http2Stream extends Duplex {
     this[async_id_symbol] = handle.getAsyncId();
     handle[kOwner] = this;
     this[kHandle] = handle;
-    handle.onread = onStreamRead;
+    handle.onread = onHttp2StreamRead;
     this.uncork();
     this.emit('ready');
   }
@@ -2230,7 +2345,7 @@ class Http2Stream extends Duplex {
   // State information for the Http2Stream
   get state() {
     const id = this[kID];
-    if (this.destroyed || id === undefined)
+    if (this.destroyed || id === undefined || this[kHandle] === undefined)
       return {};
     return getStreamState(this[kHandle], id);
   }
@@ -2269,49 +2384,42 @@ class Http2Stream extends Duplex {
     if (this.destroyed)
       return;
 
+    // The stream was detached from its session, nothing can be written.
+    if (this[kHandle] === undefined)
+      return cb(new ERR_HTTP2_INVALID_STREAM());
+
     this[kUpdateTimer]();
     if (!this.headersSent)
       this[kProceed]();
 
-    let req;
+    // The stream machinery dispatches at most one _write()/_writev() at a
+    // time, so the coordination state between the write callback and the
+    // end-of-stream check below can live on the stream state instead of
+    // being captured by per-write closures.
+    const state = this[kState];
+    state.writeCb = cb;
+    state.writeErr = null;
+    state.endErr = null;
 
-    let waitingForWriteCallback = true;
-    let waitingForEndCheck = true;
-    let writeCallbackErr;
-    let endCheckCallbackErr;
-    const done = () => {
-      if (waitingForEndCheck || waitingForWriteCallback) return;
-      const err = aggregateTwoErrors(endCheckCallbackErr, writeCallbackErr);
-      // writeGeneric does not destroy on error and
-      // we cannot enable autoDestroy,
-      // so make sure to destroy on error.
-      if (err) {
-        this.destroy(err);
-      }
-      cb(err);
-    };
+    if (state.flags & STREAM_FLAGS_HAS_TRAILERS) {
+      // Trailers are pending, so the writable side cannot be shut down
+      // early anyway; there is no point in scheduling the end check.
+      state.writePending = 1;
+    } else {
+      state.writePending = 2;
+      // Shutdown write stream right after last chunk is sent
+      // so final DATA frame can include END_STREAM flag
+      process.nextTick(endCheckNT, this);
+    }
+
+    // This is invoked both as a method on the write req and as a plain
+    // call, so the stream has to be captured here.
     const writeCallback = (err) => {
-      waitingForWriteCallback = false;
-      writeCallbackErr = err;
-      done();
+      state.writeErr = err;
+      finishWrite(this);
     };
-    const endCheckCallback = (err) => {
-      waitingForEndCheck = false;
-      endCheckCallbackErr = err;
-      done();
-    };
-    // Shutdown write stream right after last chunk is sent
-    // so final DATA frame can include END_STREAM flag
-    process.nextTick(() => {
-      if (writeCallbackErr ||
-        !this._writableState.ending ||
-        this._writableState.buffered.length ||
-        (this[kState].flags & STREAM_FLAGS_HAS_TRAILERS))
-        return endCheckCallback();
-      debugStreamObj(this, 'shutting down writable on last write');
-      shutdownWritable.call(this, endCheckCallback);
-    });
 
+    let req;
     if (writev)
       req = writevGeneric(this, data, writeCallback);
     else
@@ -2364,6 +2472,30 @@ class Http2Stream extends Duplex {
     } else {
       this.once('ready', streamOnResume);
     }
+  }
+
+  read(n) {
+    const chunk = super.read(n);
+    if (chunk !== null)
+      this[kConsumeInbound]();
+    return chunk;
+  }
+
+  [kConsumeInbound]() {
+    if (this.destroyed) return;
+
+    const state = this[kState];
+    let remaining = getQueuedDataSize(this);
+    const request = this[kRequest];
+    if (request !== null && request !== undefined && !request.destroyed) {
+      remaining += getQueuedDataSize(request);
+    }
+    if (remaining >= state.inboundDataUnreported) {
+      return;
+    }
+
+    this[kHandle]?.consumeInbound(remaining);
+    state.inboundDataUnreported = remaining;
   }
 
   sendTrailers(headers) {
@@ -2460,8 +2592,24 @@ class Http2Stream extends Duplex {
     }
     const hasHandle = handle !== undefined;
 
-    if (!this.closed)
+    if (!this.closed) {
       closeStream(this, code, hasHandle ? kForceRstStream : kNoRstStream);
+    } else if (state.flags & STREAM_FLAGS_RST_DEFERRED) {
+      // close() deferred the RST_STREAM until 'finish', which will never be
+      // emitted now. Submit it here, otherwise nghttp2 keeps the stream open
+      // with a data provider that no longer has a stream to read from.
+      state.flags &= ~STREAM_FLAGS_RST_DEFERRED;
+      if (hasHandle)
+        handle.rstStream(code);
+    }
+
+    // If the peer never sent END_STREAM, the readable side was torn down
+    // before reaching EOF, so the incoming message is incomplete. _destroy()
+    // always ends the readable below, so record it here for the compat layer
+    // (onStreamCloseRequest). Doing it in one place covers remote reset,
+    // local close, and unexpected session teardown alike.
+    if (!this._readableState.ended)
+      this[kIncomplete] = true;
     this.push(null);
 
     if (hasHandle) {
@@ -2507,6 +2655,15 @@ class Http2Stream extends Duplex {
         });
       }
     }
+
+    // A write in flight may never get its native completion callback once the
+    // stream tears down; settle it so the Writable can clean up.
+    if (state.writeCb !== null) {
+      const writeCb = state.writeCb;
+      state.writeCb = null;
+      state.writePending = 0;
+      writeCb(err);
+    }
     callback(err);
   }
   // The Http2Stream can be destroyed if it has closed and if the readable
@@ -2524,15 +2681,18 @@ class Http2Stream extends Duplex {
       }
 
       // We've submitted a response from our server session, have not attempted
-      // to process any incoming data, and have no trailers. This means we can
-      // attempt to gracefully close the session.
+      // to process any incoming data, and have no trailers. If the client may
+      // still be sending a request body, gracefully close the stream to stop it.
+      // If the request already ended with its headers, there is nothing to stop,
+      // and closing early could reset the stream before END_STREAM is sent.
       const state = this[kState];
       if (this.headersSent &&
           this[kSession] &&
           this[kSession][kType] === NGHTTP2_SESSION_SERVER &&
           !(state.flags & STREAM_FLAGS_HAS_TRAILERS) &&
           !state.didRead &&
-          this.readableFlowing === null) {
+          this.readableFlowing === null &&
+          !this.endAfterHeaders) {
         // By using setImmediate we allow pushStreams to make it through
         // before the stream is officially closed. This prevents a bug
         // in most browsers where those pushStreams would be rejected.
@@ -2559,7 +2719,7 @@ function callTimeout(self, session) {
   // happens, meaning that if a write is ongoing it should never equal the
   // newly fetched, updated value.
   if (self[kState].writeQueueSize > 0) {
-    const handle = session[kHandle];
+    const handle = session?.[kHandle];
     const chunksSentSinceLastWrite = handle !== undefined ?
       handle.chunksSentSinceLastWrite : null;
     if (chunksSentSinceLastWrite !== null &&
@@ -2606,31 +2766,35 @@ function prepareResponseHeaders(stream, headersParam, options) {
 function prepareResponseHeadersObject(oldHeaders, options) {
   assertIsObject(oldHeaders, 'headers', ['Object', 'Array']);
   const headers = { __proto__: null };
+  let statusCode;
+  let hasDate = false;
 
   if (oldHeaders !== null && oldHeaders !== undefined) {
     // This loop is here for performance reason. Do not change.
+    // The :status and date fields are picked up while copying so they do
+    // not have to be looked up again on the null-prototype copy.
     for (const key in oldHeaders) {
       if (ObjectHasOwn(oldHeaders, key)) {
-        headers[key] = oldHeaders[key];
+        const value = oldHeaders[key];
+        headers[key] = value;
+        if (key === HTTP2_HEADER_STATUS)
+          statusCode = value;
+        else if (key === HTTP2_HEADER_DATE)
+          hasDate = value != null;
       }
     }
     headers[kSensitiveHeaders] = oldHeaders[kSensitiveHeaders];
   }
 
-  const statusCode =
-    headers[HTTP2_HEADER_STATUS] =
-      headers[HTTP2_HEADER_STATUS] | 0 || HTTP_STATUS_OK;
+  statusCode = headers[HTTP2_HEADER_STATUS] = statusCode | 0 || HTTP_STATUS_OK;
 
-  if (options.sendDate == null || options.sendDate) {
-    headers[HTTP2_HEADER_DATE] ??= utcDate();
+  if (!hasDate && (options.sendDate == null || options.sendDate)) {
+    headers[HTTP2_HEADER_DATE] = utcDate();
   }
 
   validatePreparedResponseHeaders(headers, statusCode);
 
-  return {
-    headers,
-    statusCode: headers[HTTP2_HEADER_STATUS],
-  };
+  return { headers, statusCode };
 }
 
 function prepareResponseHeadersArray(headers, options) {
@@ -2999,15 +3163,17 @@ class ServerHttp2Stream extends Http2Stream {
     const state = this[kState];
 
     assertIsObject(options, 'options');
-    options = { ...options };
+    // The options are only read, never mutated, so the user-provided object
+    // can be used directly instead of copying it.
+    options ??= kEmptyObject;
 
     debugStreamObj(this, 'initiating response');
     this[kUpdateTimer]();
 
-    options.endStream = !!options.endStream;
+    const endStream = !!options.endStream;
 
     let streamOptions = 0;
-    if (options.endStream)
+    if (endStream)
       streamOptions |= STREAM_OPTION_EMPTY_PAYLOAD;
 
     if (options.waitForTrailers) {
@@ -3025,12 +3191,11 @@ class ServerHttp2Stream extends Http2Stream {
 
     // Close the writable side if the endStream option is set or status
     // is one of known codes with no payload, or it's a head request
-    if (!!options.endStream ||
+    if (endStream ||
         statusCode === HTTP_STATUS_NO_CONTENT ||
         statusCode === HTTP_STATUS_RESET_CONTENT ||
         statusCode === HTTP_STATUS_NOT_MODIFIED ||
         this.headRequest === true) {
-      options.endStream = true;
       this.end();
     }
 
@@ -3234,6 +3399,7 @@ function handleHeaderContinue(headers) {
 }
 
 const setTimeoutValue = {
+  __proto__: null,
   configurable: true,
   enumerable: true,
   writable: true,
@@ -3343,18 +3509,37 @@ function connectionListener(socket) {
   this.emit('session', session);
 }
 
-function initializeOptions(options) {
-  assertIsObject(options, 'options');
-  options = { ...options };
-  assertIsObject(options.settings, 'options.settings');
-  options.settings = { ...options.settings };
-
+// Validates the session options that apply to both client and server sessions
+function validateSessionOptions(options) {
   assertIsArray(options.remoteCustomSettings, 'options.remoteCustomSettings');
   if (options.remoteCustomSettings) {
     options.remoteCustomSettings = [ ...options.remoteCustomSettings ];
     if (options.remoteCustomSettings.length > MAX_ADDITIONAL_SETTINGS)
       throw new ERR_HTTP2_TOO_MANY_CUSTOM_SETTINGS();
   }
+
+  if (options.strictSingleValueFields !== undefined) {
+    validateBoolean(
+      options.strictSingleValueFields,
+      'options.strictSingleValueFields',
+    );
+  } else {
+    options.strictSingleValueFields = true;
+  }
+
+  if (options.connectionWindowSize !== undefined) {
+    validateInt32(options.connectionWindowSize, 'options.connectionWindowSize',
+                  kMinConnectionWindowSize, kMaxInitialWindowSize);
+  }
+}
+
+function initializeOptions(options) {
+  assertIsObject(options, 'options');
+  options = { ...options };
+  assertIsObject(options.settings, 'options.settings');
+  options.settings = { ...options.settings };
+
+  validateSessionOptions(options);
 
   if (options.maxSessionInvalidFrames !== undefined)
     validateUint32(options.maxSessionInvalidFrames, 'options.maxSessionInvalidFrames');
@@ -3371,16 +3556,6 @@ function initializeOptions(options) {
   else
     // TODO(danbev): is this a good default value?
     options.unknownProtocolTimeout = 10000;
-
-  if (options.strictSingleValueFields !== undefined) {
-    validateBoolean(
-      options.strictSingleValueFields,
-      'options.strictSingleValueFields',
-    );
-  } else {
-    options.strictSingleValueFields = true;
-  }
-
 
   // Initialize http1Options bag for HTTP/1 fallback when allowHTTP1 is true.
   // This bag is passed to storeHTTPOptions() to configure HTTP/1 server
@@ -3564,14 +3739,48 @@ function setupCompat(ev) {
   }
 }
 
+// Releases the native handle of a stream that nghttp2 already closed and that
+// was left out of a destroyed session. The data it received is already in its
+// readable buffer, so it can still be read.
+function releaseDetachedStream(stream) {
+  const handle = stream[kHandle];
+  stream[kHandle] = undefined;
+  if (handle !== undefined)
+    handle.destroy();
+}
+
 function socketOnClose() {
   const session = this[kBoundSession];
   if (session !== undefined) {
     debugSessionObj(session, 'socket closed');
     const err = session.connecting ? new ERR_SOCKET_CLOSED() : null;
     const state = session[kState];
-    state.streams.forEach((stream) => stream.close(NGHTTP2_CANCEL));
+    const handle = session[kHandle];
     state.pendingStreams.forEach((stream) => stream.close(NGHTTP2_CANCEL));
+    if (err === null && session.closed && state.streams.size > 0 &&
+        handle !== undefined && !handle.hasPendingData()) {
+      // The session is closing gracefully and nghttp2 is done with it, so the
+      // remaining streams are already closed. Those that also received all
+      // of their data are taken out of the session, so that they stay
+      // readable without keeping the session alive, and the session is
+      // destroyed. The other streams are cancelled.
+      debugSessionObj(session, 'socket closed with streams left to drain');
+      const detached = [];
+      state.streams.forEach((stream) => {
+        if (stream.closed && stream._readableState.ended)
+          detached[detached.length] = stream;
+        else
+          stream.close(NGHTTP2_CANCEL);
+      });
+      for (let i = 0; i < detached.length; i++)
+        state.streams.delete(detached[i][kID]);
+      session.close();
+      closeSession(session, NGHTTP2_NO_ERROR, err);
+      for (let i = 0; i < detached.length; i++)
+        releaseDetachedStream(detached[i]);
+      return;
+    }
+    state.streams.forEach((stream) => stream.close(NGHTTP2_CANCEL));
     session.close();
     closeSession(session, NGHTTP2_NO_ERROR, err);
   }
@@ -3593,21 +3802,7 @@ function connect(authority, options, listener) {
     maxOriginSetSize = 128;
   }
 
-  assertIsArray(options.remoteCustomSettings, 'options.remoteCustomSettings');
-  if (options.remoteCustomSettings) {
-    options.remoteCustomSettings = [ ...options.remoteCustomSettings ];
-    if (options.remoteCustomSettings.length > MAX_ADDITIONAL_SETTINGS)
-      throw new ERR_HTTP2_TOO_MANY_CUSTOM_SETTINGS();
-  }
-
-  if (options.strictSingleValueFields !== undefined) {
-    validateBoolean(
-      options.strictSingleValueFields,
-      'options.strictSingleValueFields',
-    );
-  } else {
-    options.strictSingleValueFields = true;
-  }
+  validateSessionOptions(options);
 
   if (typeof authority === 'string')
     authority = new URL(authority);
@@ -3741,7 +3936,7 @@ function getUnpackedSettings(buf, options = kEmptyObject) {
   return settings;
 }
 
-function performServerHandshake(socket, options = {}) {
+function performServerHandshake(socket, options = kEmptyObject) {
   options = initializeOptions(options);
   return new ServerHttp2Session(options, socket, undefined);
 }

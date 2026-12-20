@@ -535,6 +535,8 @@ export function messagingBinding(rt: Runtime): BindingObject {
     }
   };
   Object.defineProperty(binding, "DOMException", { get: domException, enumerable: true });
+  // Node 26 CreatePerContextProperties: the per-context scripts' QuotaExceededError, a DOMException subclass.
+  Object.defineProperty(binding, "QuotaExceededError", { get: () => Reflect.get(rt.perContextExports, "QuotaExceededError"), enumerable: true });
   if (hub === undefined) {
     // A Node worker's own ports are not the engine's; MessagePort stays a class with nothing behind it.
     return Object.assign(binding, {

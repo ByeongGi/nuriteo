@@ -1,6 +1,6 @@
 export const NODE_PROFILE = Object.freeze({
   name: "node-24-browser-native-p3",
-  nodeVersion: "24.17.0",
+  nodeVersion: "26.15.1",
   abiVersion: 1,
   csp: Object.freeze({
     unsafeEval: false,

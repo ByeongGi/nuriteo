@@ -25,6 +25,9 @@ const { setTimeout, clearTimeout } = require('timers');
 const supportsRecursiveWatching = process.platform === 'win32' ||
   process.platform === 'darwin';
 
+const supportsDirectoryWatching = supportsRecursiveWatching ||
+  process.platform === 'linux';
+
 const isParentPath = (parentCandidate, childCandidate) => {
   const parent = resolve(parentCandidate);
   const child = resolve(childCandidate);
@@ -39,6 +42,7 @@ class FilesWatcher extends EventEmitter {
   #ownerDependencies = new SafeMap();
   #debounceOwners = new SafeSet();
   #debounceTimer;
+  #debounceTrigger;
   #debounce;
   #mode;
   #signal;
@@ -98,11 +102,13 @@ class FilesWatcher extends EventEmitter {
         this.#debounceOwners.add(owner);
       }
     }
+    this.#debounceTrigger = trigger;
     clearTimeout(this.#debounceTimer);
     this.#debounceTimer = setTimeout(() => {
       this.#debounceTimer = null;
-      this.emit('changed', { owners: this.#debounceOwners, eventType });
+      this.emit('changed', { owners: this.#debounceOwners, eventType, trigger: this.#debounceTrigger });
       this.#debounceOwners.clear();
+      this.#debounceTrigger = undefined;
     }, this.#debounce).unref();
   }
 
@@ -114,13 +120,15 @@ class FilesWatcher extends EventEmitter {
     if (this.#isPathWatched(path)) {
       return;
     }
-    const { allowMissing = false } = options;
+    // `watchEntries` tells that `path` is a directory whose entries are
+    // reported by name, as opposed to a single watched file.
+    const { allowMissing = false, watchEntries = recursive } = options;
 
     const watcher = watch(path, { recursive, signal: this.#signal, throwIfNoEntry: !allowMissing });
     watcher.on('change', (eventType, fileName) => {
       // `fileName` can be `null` if it cannot be determined. See
       // https://github.com/nodejs/node/pull/49891#issuecomment-1744673430.
-      this.#onChange(recursive ? resolve(path, fileName ?? '') : path, eventType);
+      this.#onChange(watchEntries ? resolve(path, fileName ?? '') : path, eventType);
     });
     this.#watchers.set(path, { handle: watcher, recursive });
     if (recursive) {
@@ -132,15 +140,21 @@ class FilesWatcher extends EventEmitter {
     if (!file) return;
     if (supportsRecursiveWatching) {
       this.watchPath(dirname(file), true, options);
+    } else if (supportsDirectoryWatching) {
+      // Watch the parent directory non-recursively rather than the file
+      // itself. A watch bound to the file's inode stops receiving events once
+      // the file is replaced via unlink+create or rename (atomic saves, Docker
+      // Compose watch, ...), so only the first replacement would be detected.
+      // Watching the directory keeps working across replacements, and unrelated
+      // siblings are discarded by the `filter` mode check in `#onChange`.
+      this.watchPath(dirname(file), false, { __proto__: null, ...options, watchEntries: true });
     } else {
-      // Having multiple FSWatcher's seems to be slower
-      // than a single recursive FSWatcher
       this.watchPath(file, false, options);
     }
     this.#filteredFiles.add(file);
     if (owner) {
       const owners = this.#dependencyOwners.get(file) ?? new SafeSet();
-      const dependencies = this.#ownerDependencies.get(file) ?? new SafeSet();
+      const dependencies = this.#ownerDependencies.get(owner) ?? new SafeSet();
       owners.add(owner);
       dependencies.add(file);
       this.#dependencyOwners.set(file, owners);
@@ -190,9 +204,12 @@ class FilesWatcher extends EventEmitter {
     owners.forEach((owner) => {
       this.#ownerDependencies.get(owner)?.forEach((dependency) => {
         this.#filteredFiles.delete(dependency);
-        this.#dependencyOwners.get(dependency)?.delete(owner);
-        if (this.#dependencyOwners.get(dependency)?.size === 0) {
-          this.#dependencyOwners.delete(dependency);
+        const dependencyOwners = this.#dependencyOwners.get(dependency);
+        if (dependencyOwners !== undefined) {
+          dependencyOwners.delete(owner);
+          if (dependencyOwners.size === 0) {
+            this.#dependencyOwners.delete(dependency);
+          }
         }
       });
       this.#filteredFiles.delete(owner);
@@ -204,6 +221,10 @@ class FilesWatcher extends EventEmitter {
     this.#filteredFiles.clear();
   }
   clear() {
+    clearTimeout(this.#debounceTimer);
+    this.#debounceTimer = null;
+    this.#debounceOwners.clear();
+    this.#debounceTrigger = undefined;
     this.#watchers.forEach(this.#unwatch);
     this.#watchers.clear();
     this.#filteredFiles.clear();

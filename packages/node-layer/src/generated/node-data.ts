@@ -2,17 +2,17 @@
 // scripts/linux-supplement.ts, and third_party/node. Do not edit by hand.
 
 export const NODE_VERSIONS = {
-  "node": "24.17.0",
-  "acorn": "8.16.0",
-  "openssl": "3.5.7",
+  "node": "26.15.1",
+  "acorn": "8.19.0",
+  "openssl": "3.5.10",
   "uv": "1.52.1",
-  "v8": "13.6.233.17",
-  "modules": "137"
+  "v8": "14.6.202.34",
+  "modules": "147"
 } as const;
 
 export const NODE_RELEASE = {
   "name": "node",
-  "lts": "Krypton"
+  "lts": "Lithium"
 } as const;
 
 export const PRIVATE_SYMBOLS = [
@@ -31,6 +31,10 @@ export const PRIVATE_SYMBOLS = [
   [
     "empty_context_frame_sentinel_symbol",
     "node:empty_context_frame_sentinel"
+  ],
+  [
+    "ffi_pointer_address_private_symbol",
+    "node:ffi:pointer_address"
   ],
   [
     "transfer_mode_private_symbol",
@@ -112,6 +116,22 @@ export const PER_ISOLATE_SYMBOLS = [
     "async_id_symbol"
   ],
   [
+    "ffi_sb_shared_buffer_symbol",
+    "ffi_sb_shared_buffer_symbol"
+  ],
+  [
+    "ffi_sb_invoke_slow_symbol",
+    "ffi_sb_invoke_slow_symbol"
+  ],
+  [
+    "ffi_sb_arguments_symbol",
+    "ffi_sb_arguments_symbol"
+  ],
+  [
+    "ffi_sb_return_symbol",
+    "ffi_sb_return_symbol"
+  ],
+  [
     "constructor_key_symbol",
     "constructor_key_symbol"
   ],
@@ -166,6 +186,10 @@ export const PER_ISOLATE_SYMBOLS = [
   [
     "builtin_source_text_module_hdo",
     "builtin_source_text_module_hdo"
+  ],
+  [
+    "embedder_module_hdo",
+    "embedder_module_hdo"
   ],
   [
     "source_text_module_default_hdo",
@@ -352,6 +376,10 @@ export const FS_CONSTANTS: Readonly<Record<string, number>> = {
   "O_CREAT": 64,
   "O_EXCL": 128,
   "UV_FS_O_FILEMAP": 0,
+  "UV_FS_O_TEMPORARY": 0,
+  "UV_FS_O_SHORT_LIVED": 0,
+  "UV_FS_O_SEQUENTIAL": 0,
+  "UV_FS_O_RANDOM": 0,
   "O_NOCTTY": 256,
   "O_TRUNC": 512,
   "O_APPEND": 1024,
@@ -385,11 +413,7 @@ export const FS_CONSTANTS: Readonly<Record<string, number>> = {
   "UV_FS_COPYFILE_FICLONE_FORCE": 4,
   "COPYFILE_FICLONE_FORCE": 4
 };
-export const CRYPTO_CONSTANTS: Readonly<Record<string, number>> = {
-  "RSA_PSS_SALTLEN_DIGEST": -1,
-  "RSA_PSS_SALTLEN_MAX_SIGN": -2,
-  "RSA_PSS_SALTLEN_AUTO": -2
-};
+export const CRYPTO_CONSTANTS: Readonly<Record<string, number>> = {};
 /** Infinity is spelled out: JSON has no literal for Z_MAX_CHUNK. */
 export const ZLIB_CONSTANTS: Readonly<Record<string, number>> = {
   "Z_NO_FLUSH": 0,
@@ -416,7 +440,7 @@ export const ZLIB_CONSTANTS: Readonly<Record<string, number>> = {
   "Z_RLE": 3,
   "Z_FIXED": 4,
   "Z_DEFAULT_STRATEGY": 0,
-  "ZLIB_VERNUM": 4880,
+  "ZLIB_VERNUM": 5120,
   "DEFLATE": 1,
   "INFLATE": 2,
   "GZIP": 3,
@@ -492,6 +516,8 @@ export const ZLIB_CONSTANTS: Readonly<Record<string, number>> = {
   "BROTLI_DECODER_ERROR_FORMAT_PADDING_1": -14,
   "BROTLI_DECODER_ERROR_FORMAT_PADDING_2": -15,
   "BROTLI_DECODER_ERROR_FORMAT_DISTANCE": -16,
+  "BROTLI_DECODER_ERROR_FORMAT_BLOCK_SWITCH": -17,
+  "BROTLI_DECODER_ERROR_COMPOUND_DICTIONARY": -18,
   "BROTLI_DECODER_ERROR_DICTIONARY_NOT_SET": -19,
   "BROTLI_DECODER_ERROR_INVALID_ARGUMENTS": -20,
   "BROTLI_DECODER_ERROR_ALLOC_CONTEXT_MODES": -21,
@@ -586,10 +612,7 @@ export const TRACE_CONSTANTS: Readonly<Record<string, number>> = {
   "TRACE_EVENT_PHASE_DELETE_OBJECT": 68,
   "TRACE_EVENT_PHASE_MEMORY_DUMP": 118,
   "TRACE_EVENT_PHASE_MARK": 82,
-  "TRACE_EVENT_PHASE_CLOCK_SYNC": 99,
-  "TRACE_EVENT_PHASE_ENTER_CONTEXT": 40,
-  "TRACE_EVENT_PHASE_LEAVE_CONTEXT": 41,
-  "TRACE_EVENT_PHASE_LINK_IDS": 61
+  "TRACE_EVENT_PHASE_CLOCK_SYNC": 99
 };
 export const INTERNAL_CONSTANTS: Readonly<Record<string, number>> = {
   "EXTENSIONLESS_FORMAT_JAVASCRIPT": 0,
@@ -892,8 +915,9 @@ export const ASYNC_PROVIDERS = [
   "HTTPINCOMINGMESSAGE",
   "HTTPCLIENTREQUEST",
   "LOCKS",
+  "DTLS_ENDPOINT",
+  "DTLS_SESSION",
   "JSSTREAM",
-  "JSUDPWRAP",
   "MESSAGEPORT",
   "PIPECONNECTWRAP",
   "PIPESERVERWRAP",
@@ -940,6 +964,7 @@ export const EXIT_CODES = {
   "kInvalidCommandLineArgument2": 12,
   "kUnsettledTopLevelAwait": 13,
   "kStartupSnapshotFailure": 14,
+  "kProcessTimeout": 124,
   "kAbort": 134
 } as const;
 
@@ -970,7 +995,8 @@ export const PERFORMANCE_ENTRY_TYPES = [
   "HTTP",
   "HTTP2",
   "NET",
-  "DNS"
+  "DNS",
+  "QUIC"
 ] as const;
 
 /** libuv's error map on Linux: name, code, message. */
@@ -1448,6 +1474,14 @@ export const CLI_OPTIONS: readonly CliOption[] = [
     "value": []
   },
   {
+    "name": "--allow-fs-vfs",
+    "helpText": "allow mounting a virtual file system when any permissions are set",
+    "envVarSettings": 0,
+    "defaultIsTrue": false,
+    "type": "boolean",
+    "value": false
+  },
+  {
     "name": "--allow-fs-write",
     "helpText": "allow permissions to write in the filesystem",
     "envVarSettings": 0,
@@ -1458,6 +1492,22 @@ export const CLI_OPTIONS: readonly CliOption[] = [
   {
     "name": "--allow-inspector",
     "helpText": "allow use of inspector when any permissions are set",
+    "envVarSettings": 0,
+    "defaultIsTrue": false,
+    "type": "boolean",
+    "value": false
+  },
+  {
+    "name": "--allow-net",
+    "helpText": "allow use of network when any permissions are set",
+    "envVarSettings": 0,
+    "defaultIsTrue": false,
+    "type": "boolean",
+    "value": false
+  },
+  {
+    "name": "--allow-openssl-store",
+    "helpText": "allow use of OpenSSL STORE loaders when any permissions are set",
     "envVarSettings": 0,
     "defaultIsTrue": false,
     "type": "boolean",
@@ -1486,6 +1536,70 @@ export const CLI_OPTIONS: readonly CliOption[] = [
     "defaultIsTrue": true,
     "type": "boolean",
     "value": true
+  },
+  {
+    "name": "--bench",
+    "helpText": "launch benchmark runner on startup",
+    "envVarSettings": 1,
+    "defaultIsTrue": false,
+    "type": "boolean",
+    "value": false
+  },
+  {
+    "name": "--bench-isolation",
+    "helpText": "configures the type of benchmark isolation used in the benchmark runner",
+    "envVarSettings": 0,
+    "defaultIsTrue": false,
+    "type": "string",
+    "value": "process"
+  },
+  {
+    "name": "--bench-name-pattern",
+    "helpText": "run benchmarks whose name matches this regular expression",
+    "envVarSettings": 0,
+    "defaultIsTrue": false,
+    "type": "string",
+    "value": ""
+  },
+  {
+    "name": "--bench-reporter",
+    "helpText": "report benchmark output using the given reporter",
+    "envVarSettings": 0,
+    "defaultIsTrue": false,
+    "type": "stringList",
+    "value": []
+  },
+  {
+    "name": "--bench-reporter-destination",
+    "helpText": "report the given benchmark reporter to the given destination",
+    "envVarSettings": 0,
+    "defaultIsTrue": false,
+    "type": "stringList",
+    "value": []
+  },
+  {
+    "name": "--bench-samples",
+    "helpText": "specify the number of measured benchmark samples",
+    "envVarSettings": 0,
+    "defaultIsTrue": false,
+    "type": "uinteger",
+    "value": 0
+  },
+  {
+    "name": "--bench-warmup",
+    "helpText": "specify the number of unreported benchmark warmup samples",
+    "envVarSettings": 0,
+    "defaultIsTrue": false,
+    "type": "uinteger",
+    "value": 0
+  },
+  {
+    "name": "--build-sea",
+    "helpText": "Build a Node.js single executable application",
+    "envVarSettings": 1,
+    "defaultIsTrue": false,
+    "type": "string",
+    "value": ""
   },
   {
     "name": "--build-snapshot",
@@ -1526,6 +1640,14 @@ export const CLI_OPTIONS: readonly CliOption[] = [
     "defaultIsTrue": false,
     "type": "stringList",
     "value": []
+  },
+  {
+    "name": "--config-file",
+    "helpText": "set config file path",
+    "envVarSettings": 1,
+    "defaultIsTrue": false,
+    "type": "string",
+    "value": ""
   },
   {
     "name": "--debug",
@@ -1630,6 +1752,14 @@ export const CLI_OPTIONS: readonly CliOption[] = [
     "value": false
   },
   {
+    "name": "--enable-fips-indicator-events",
+    "helpText": "publish FIPS indicator results to the crypto.fips.indicator diagnostics channel",
+    "envVarSettings": 0,
+    "defaultIsTrue": false,
+    "type": "boolean",
+    "value": false
+  },
+  {
     "name": "--enable-source-maps",
     "helpText": "Source Map V3 support for stack traces",
     "envVarSettings": 0,
@@ -1682,20 +1812,12 @@ export const CLI_OPTIONS: readonly CliOption[] = [
     "envVarSettings": 0,
     "defaultIsTrue": false,
     "type": "boolean",
-    "value": false
+    "value": true
   },
   {
-    "name": "--experimental-config-file",
-    "helpText": "set config file from supplied file",
-    "envVarSettings": 1,
-    "defaultIsTrue": false,
-    "type": "string",
-    "value": ""
-  },
-  {
-    "name": "--experimental-default-config-file",
-    "helpText": "set config file from default config file",
-    "envVarSettings": 1,
+    "name": "--experimental-bench",
+    "helpText": "experimental node:bench module and benchmark runner",
+    "envVarSettings": 0,
     "defaultIsTrue": false,
     "type": "boolean",
     "value": false
@@ -1707,6 +1829,13 @@ export const CLI_OPTIONS: readonly CliOption[] = [
     "defaultIsTrue": true,
     "type": "boolean",
     "value": true
+  },
+  {
+    "name": "--experimental-dtls",
+    "helpText": "",
+    "envVarSettings": 0,
+    "defaultIsTrue": false,
+    "type": "noop"
   },
   {
     "name": "--experimental-eventsource",
@@ -1754,6 +1883,14 @@ export const CLI_OPTIONS: readonly CliOption[] = [
     "value": false
   },
   {
+    "name": "--experimental-import-text",
+    "helpText": "experimental support for importing source as text with import attributes",
+    "envVarSettings": 0,
+    "defaultIsTrue": false,
+    "type": "boolean",
+    "value": false
+  },
+  {
     "name": "--experimental-json-modules",
     "helpText": "",
     "envVarSettings": 0,
@@ -1776,8 +1913,16 @@ export const CLI_OPTIONS: readonly CliOption[] = [
     "type": "noop"
   },
   {
+    "name": "--experimental-package-map",
+    "helpText": "use the specified file for package map resolution",
+    "envVarSettings": 0,
+    "defaultIsTrue": false,
+    "type": "string",
+    "value": ""
+  },
+  {
     "name": "--experimental-print-required-tla",
-    "helpText": "Print pending top-level await. If --require-module is true, evaluate asynchronous graphs loaded by `require()` but do not run the microtasks, in order to to find and print top-level await in the graph",
+    "helpText": "Print pending top-level await. If --require-module is true, evaluate asynchronous graphs loaded by `require()` but do not run the microtasks, in order to find and print top-level await in the graph",
     "envVarSettings": 0,
     "defaultIsTrue": false,
     "type": "boolean",
@@ -1846,6 +1991,22 @@ export const CLI_OPTIONS: readonly CliOption[] = [
     "value": false
   },
   {
+    "name": "--experimental-stream-iter",
+    "helpText": "experimental iterable streams API (node:stream/iter)",
+    "envVarSettings": 0,
+    "defaultIsTrue": false,
+    "type": "boolean",
+    "value": false
+  },
+  {
+    "name": "--experimental-strip-private-modules",
+    "helpText": "Type-stripping for TypeScript files under node_modules belonging to packages marked \"private\": true",
+    "envVarSettings": 0,
+    "defaultIsTrue": false,
+    "type": "boolean",
+    "value": false
+  },
+  {
     "name": "--experimental-test-coverage",
     "helpText": "enable code coverage in the test runner",
     "envVarSettings": 1,
@@ -1869,6 +2030,14 @@ export const CLI_OPTIONS: readonly CliOption[] = [
     "type": "noop"
   },
   {
+    "name": "--experimental-test-tag-filter",
+    "helpText": "run tests matching the given tag filter expression",
+    "envVarSettings": 1,
+    "defaultIsTrue": false,
+    "type": "stringList",
+    "value": []
+  },
+  {
     "name": "--experimental-top-level-await",
     "helpText": "",
     "envVarSettings": 0,
@@ -1876,8 +2045,8 @@ export const CLI_OPTIONS: readonly CliOption[] = [
     "type": "noop"
   },
   {
-    "name": "--experimental-transform-types",
-    "helpText": "enable transformation of TypeScript-onlysyntax into JavaScript code",
+    "name": "--experimental-vfs",
+    "helpText": "experimental node:vfs module",
     "envVarSettings": 0,
     "defaultIsTrue": false,
     "type": "boolean",
@@ -1904,6 +2073,14 @@ export const CLI_OPTIONS: readonly CliOption[] = [
     "envVarSettings": 0,
     "defaultIsTrue": false,
     "type": "noop"
+  },
+  {
+    "name": "--experimental-web-worker",
+    "helpText": "experimental Web Worker API",
+    "envVarSettings": 0,
+    "defaultIsTrue": false,
+    "type": "boolean",
+    "value": false
   },
   {
     "name": "--experimental-websocket",
@@ -1969,7 +2146,7 @@ export const CLI_OPTIONS: readonly CliOption[] = [
   },
   {
     "name": "--force-fips",
-    "helpText": "force FIPS crypto (cannot be disabled)",
+    "helpText": "force FIPS crypto (optional mode: provider or strict)",
     "envVarSettings": 0,
     "defaultIsTrue": false,
     "type": "boolean",
@@ -2200,7 +2377,7 @@ export const CLI_OPTIONS: readonly CliOption[] = [
     "envVarSettings": 0,
     "defaultIsTrue": false,
     "type": "uinteger",
-    "value": 250
+    "value": 500
   },
   {
     "name": "--node-memory-debug",
@@ -2286,6 +2463,14 @@ export const CLI_OPTIONS: readonly CliOption[] = [
     "value": false
   },
   {
+    "name": "--permission-audit",
+    "helpText": "enable audit only for the permission system",
+    "envVarSettings": 0,
+    "defaultIsTrue": false,
+    "type": "boolean",
+    "value": false
+  },
+  {
     "name": "--preserve-symlinks",
     "helpText": "preserve symbolic links when resolving",
     "envVarSettings": 0,
@@ -2308,6 +2493,14 @@ export const CLI_OPTIONS: readonly CliOption[] = [
     "defaultIsTrue": false,
     "type": "boolean",
     "value": false
+  },
+  {
+    "name": "--process-timeout",
+    "helpText": "print why the process is still running and exit with code 124 if it has not exited after the given duration (e.g. 30s)",
+    "envVarSettings": 1,
+    "defaultIsTrue": false,
+    "type": "string",
+    "value": ""
   },
   {
     "name": "--prof",
@@ -2376,6 +2569,14 @@ export const CLI_OPTIONS: readonly CliOption[] = [
     "name": "--report-on-fatalerror",
     "helpText": "generate diagnostic report on fatal (internal) errors",
     "envVarSettings": 0,
+    "defaultIsTrue": false,
+    "type": "boolean",
+    "value": false
+  },
+  {
+    "name": "--report-on-process-timeout",
+    "helpText": "generate diagnostic report when --process-timeout expires",
+    "envVarSettings": 1,
     "defaultIsTrue": false,
     "type": "boolean",
     "value": false
@@ -2525,12 +2726,28 @@ export const CLI_OPTIONS: readonly CliOption[] = [
     "value": []
   },
   {
+    "name": "--test-coverage-include-all",
+    "helpText": "include source files that were never loaded in the coverage report",
+    "envVarSettings": 0,
+    "defaultIsTrue": false,
+    "type": "boolean",
+    "value": false
+  },
+  {
     "name": "--test-coverage-lines",
     "helpText": "the line coverage minimum threshold",
     "envVarSettings": 0,
     "defaultIsTrue": false,
     "type": "uinteger",
     "value": 0
+  },
+  {
+    "name": "--test-forbid-only",
+    "helpText": "fail tests that use the 'only' option",
+    "envVarSettings": 0,
+    "defaultIsTrue": false,
+    "type": "boolean",
+    "value": false
   },
   {
     "name": "--test-force-exit",
@@ -2878,7 +3095,7 @@ export const CLI_OPTIONS: readonly CliOption[] = [
   },
   {
     "name": "--use-largepages",
-    "helpText": "Map the Node.js static code to large pages. Options are 'off' (the default value, meaning do not map), 'on' (map and ignore failure, reporting it to stderr), or 'silent' (map and silently ignore failure)",
+    "helpText": "This option is no longer supported and a no-op. It still accepts these values for compatibility: 'off' (default), 'on' (report a warning to stderr), or 'silent' (same as 'off').",
     "envVarSettings": 0,
     "defaultIsTrue": false,
     "type": "string",
@@ -2933,6 +3150,14 @@ export const CLI_OPTIONS: readonly CliOption[] = [
     "value": false
   },
   {
+    "name": "--vfs-load",
+    "helpText": "mount a directory or archive as a virtual file system and run the entry point and module resolution against it instead of the real file system (may be given once; requires --experimental-vfs)",
+    "envVarSettings": 1,
+    "defaultIsTrue": false,
+    "type": "string",
+    "value": ""
+  },
+  {
     "name": "--warnings",
     "helpText": "silence all process warnings",
     "envVarSettings": 0,
@@ -2973,9 +3198,49 @@ export const CLI_OPTIONS: readonly CliOption[] = [
     "value": false
   },
   {
-    "name": "--zero-fill-buffers",
-    "helpText": "automatically zero-fill all newly allocated Buffer and SlowBuffer instances",
+    "name": "--worker-snapshot",
+    "helpText": "start worker threads from the bootstrapped context in the built-in startup snapshot",
     "envVarSettings": 0,
+    "defaultIsTrue": true,
+    "type": "boolean",
+    "value": true
+  },
+  {
+    "name": "--zero-fill-buffers",
+    "helpText": "automatically zero-fill all newly allocated Buffer instances",
+    "envVarSettings": 0,
+    "defaultIsTrue": false,
+    "type": "boolean",
+    "value": false
+  },
+  {
+    "name": "[force_fips_crypto_policy]",
+    "helpText": "",
+    "envVarSettings": 0,
+    "defaultIsTrue": false,
+    "type": "string",
+    "value": "provider"
+  },
+  {
+    "name": "[has_bench_options]",
+    "helpText": "",
+    "envVarSettings": 1,
+    "defaultIsTrue": false,
+    "type": "boolean",
+    "value": false
+  },
+  {
+    "name": "[has_bench_samples]",
+    "helpText": "",
+    "envVarSettings": 1,
+    "defaultIsTrue": false,
+    "type": "boolean",
+    "value": false
+  },
+  {
+    "name": "[has_bench_warmup]",
+    "helpText": "",
+    "envVarSettings": 1,
     "defaultIsTrue": false,
     "type": "boolean",
     "value": false
@@ -3005,7 +3270,23 @@ export const CLI_OPTIONS: readonly CliOption[] = [
     "value": false
   },
   {
+    "name": "[sea_vfs_archive]",
+    "helpText": "",
+    "envVarSettings": 1,
+    "defaultIsTrue": false,
+    "type": "boolean",
+    "value": false
+  },
+  {
     "name": "[ssl_openssl_cert_store]",
+    "helpText": "",
+    "envVarSettings": 1,
+    "defaultIsTrue": false,
+    "type": "boolean",
+    "value": false
+  },
+  {
+    "name": "[vfs_load_set]",
     "helpText": "",
     "envVarSettings": 1,
     "defaultIsTrue": false,
@@ -3074,6 +3355,12 @@ export const CLI_ALIASES: readonly (readonly [string, readonly string[]])[] = [
     ]
   ],
   [
+    "--webstorage",
+    [
+      "--experimental-webstorage"
+    ]
+  ],
+  [
     "--loader",
     [
       "--experimental-loader"
@@ -3090,6 +3377,18 @@ export const CLI_ALIASES: readonly (readonly [string, readonly string[]])[] = [
     [
       "--prof-process",
       "--"
+    ]
+  ],
+  [
+    "--experimental-config-file",
+    [
+      "--config-file"
+    ]
+  ],
+  [
+    "--experimental-default-config-file",
+    [
+      "--config-file"
     ]
   ],
   [
@@ -3176,6 +3475,13 @@ export const CLI_ALIASES: readonly (readonly [string, readonly string[]])[] = [
     "--report-directory",
     [
       "--report-dir"
+    ]
+  ],
+  [
+    "--force-fips=",
+    [
+      "[force_fips_crypto_policy]",
+      "--force-fips"
     ]
   ]
 ];
