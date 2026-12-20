@@ -47,6 +47,9 @@ import type { VirtualKernelConfiguration } from "@/projects/studio/_components/s
 import type { StudioKernel } from "#src/runtime/kernel/studio-kernel.ts";
 import { StudioWorkspaceStart, bindStudioWorkspace } from "@/projects/studio/_components/studio-workspace-session.tsx";
 import { StudioTour } from "@/projects/studio/_components/studio-tour.tsx";
+import { StudioMobileTabBar } from "@/projects/studio/_components/studio-mobile-tabs.tsx";
+import { useStudioLayout, useVisualViewportStyle } from "@/projects/studio/_hooks/use-studio-layout.ts";
+import { isStudioEditorReadOnly, phonePaneFallback, phonePanesFor, type StudioMobilePane } from "@/projects/studio/_utils/studio-layout.ts";
 import type { StudioTourTarget } from "@/projects/studio/_utils/studio-tour.ts";
 import { UnsavedChangesGuard } from "#src/components/unsaved-changes-guard.tsx";
 import { useProjectContentSearch, useProjectFileSearch } from "@/projects/_hooks/use-project-file-search.ts";
@@ -185,6 +188,11 @@ export function ProjectIdeShell({ assetRevision, embed, onProjectCommit, onProje
   // The shell only renders in the browser (ssr: false), so the stored size can seed the first render.
   const [previewViewport, setPreviewViewport] = useState<PreviewViewport>(() => readPreviewViewport(workspaceScope, project.id));
   const [confirmingWorkspaceStop, setConfirmingWorkspaceStop] = useState(false);
+  const layout = useStudioLayout();
+  const isPhone = layout === "phone";
+  const [mobilePane, setMobilePane] = useState<StudioMobilePane>("editor");
+  const [isMobileEditing, setIsMobileEditing] = useState(false);
+  const viewportStyle = useVisualViewportStyle(layout !== "desktop");
 
   const hasWorkspace = workspace?.status === "ready";
   const hasIsolatedPreview = isolatedPreviewUrl !== undefined;
@@ -242,10 +250,24 @@ export function ProjectIdeShell({ assetRevision, embed, onProjectCommit, onProje
     globalThis.history.replaceState(globalThis.history.state, "", nextUrl);
   }, [bottomPanel, hasWorkspace, isTerminalOpen, selectedPath]);
 
+  // A phone shows one pane at a time, so the desktop panel toggles do not hide anything there.
   const css = useMemo(
-    () => ideStyles({ editorOpen: isEditorOpen, focus: isFocusMode, previewOpen: isPreviewOpen, sidebarOpen: isSidebarOpen }),
-    [isEditorOpen, isFocusMode, isPreviewOpen, isSidebarOpen]
+    () => ideStyles(isPhone
+      ? { editorOpen: true, focus: false, layout, pane: mobilePane, previewOpen: true, sidebarOpen: true }
+      : { editorOpen: isEditorOpen, focus: isFocusMode, layout, previewOpen: isPreviewOpen, sidebarOpen: isSidebarOpen }),
+    [isEditorOpen, isFocusMode, isPhone, isPreviewOpen, isSidebarOpen, layout, mobilePane]
   );
+  const showMobilePane = useCallback((pane: StudioMobilePane) => {
+    setMobilePane(pane);
+    if (pane === "terminal") setIsTerminalOpen(true);
+  }, []);
+  // An embed's view decides which panes a phone may show; keep the shown pane among them.
+  const phonePanes = phonePanesFor({ editorOpen: isEditorOpen, embedded: embed !== undefined, previewOpen: isPreviewOpen });
+  const allowedPhonePane = phonePaneFallback(mobilePane, phonePanes);
+  useEffect(() => {
+    if (isPhone && allowedPhonePane !== undefined) setMobilePane(allowedPhonePane);
+  }, [allowedPhonePane, isPhone]);
+  const editorReadOnly = isStudioEditorReadOnly({ canWrite: canWriteLocalDraft, isMobileEditing, layout });
   const workbenchLayout = workbenchLayoutClass({
     editorOpen: isEditorOpen,
     focusMode: isFocusMode,
@@ -280,6 +302,7 @@ export function ProjectIdeShell({ assetRevision, embed, onProjectCommit, onProje
     editorFormatRequestId,
     editorLineCount,
     editorPositionRequest,
+    editorReadOnly,
     editorStatus,
     editorTabs,
     editorTabsRef,
@@ -440,7 +463,12 @@ export function ProjectIdeShell({ assetRevision, embed, onProjectCommit, onProje
     isShortcutSheetOpen,
     setIsShortcutSheetOpen,
     previewViewport,
-    setPreviewViewport
+    setPreviewViewport,
+    isMobileEditing,
+    setIsMobileEditing,
+    layout,
+    mobilePane,
+    showMobilePane
   });
   useStudioEditorActions(session);
   useStudioPreview(session);
@@ -499,6 +527,7 @@ export function ProjectIdeShell({ assetRevision, embed, onProjectCommit, onProje
   const { deleteSelectedFile, stopWorkspace } = session;
   const showTourTarget = (target: StudioTourTarget) => {
     setIsFocusMode(false);
+    if (target === "files" || target === "editor" || target === "preview" || target === "terminal") setMobilePane(target);
     if (target === "files") {
       setSidebarPanel("files");
       setIsSidebarOpen(true);
@@ -511,7 +540,7 @@ export function ProjectIdeShell({ assetRevision, embed, onProjectCommit, onProje
   };
   const deletesDirectory = pendingDeletePath !== undefined && !workspace?.files.some((file) => file.path === pendingDeletePath);
   return (
-    <section className={css.shell()} aria-labelledby="project-ide-title">
+    <section className={css.shell()} aria-labelledby="project-ide-title" data-studio-layout={layout} style={viewportStyle}>
       <StudioShellHeader session={session} />
       <StudioCommandPalette session={session} />
       <StudioShortcutSheet session={session} />
@@ -521,7 +550,6 @@ export function ProjectIdeShell({ assetRevision, embed, onProjectCommit, onProje
       {hasWorkspace ? (
         <>
           <div className={css.workbench({ className: workbenchLayout })} ref={workbenchRef} style={workbenchStyle}>
-            {!isFocusMode && <p className={css.narrowNote()}>Studio는 데스크톱 Chrome에 맞춰져 있습니다. 좁은 화면에서는 아래로 스크롤해 편집기와 미리보기를 보세요.</p>}
             <StudioActivityBar session={session} />
             <StudioFileSidebar session={session} />
             <StudioEditorColumn session={session}>
@@ -535,6 +563,7 @@ export function ProjectIdeShell({ assetRevision, embed, onProjectCommit, onProje
             <StudioPreviewPanel session={session} />
           </div>
           <StudioStatusBar session={session} />
+          {isPhone && <StudioMobileTabBar session={session} />}
           <StudioTour onShowTarget={showTourTarget} />
         </>
       ) : <StudioWorkspaceStart session={session} />}

@@ -571,12 +571,15 @@ export function useStudioEditorActions(session: StudioShellSession): void {
       const maximumPreviewWidth = Math.max(320, workbenchWidth - sidebarWidth - 48 - 480);
       setPreviewWidth(Math.max(320, Math.min(maximumPreviewWidth, startWidth - delta)));
     };
+    // A touch drag the browser takes over (a scroll or a system gesture) ends with pointercancel.
     const stop = () => {
       globalThis.removeEventListener("pointermove", move);
       globalThis.removeEventListener("pointerup", stop);
+      globalThis.removeEventListener("pointercancel", stop);
     };
     globalThis.addEventListener("pointermove", move);
     globalThis.addEventListener("pointerup", stop, { once: true });
+    globalThis.addEventListener("pointercancel", stop, { once: true });
   }
 
   function beginBottomPanelResize(event: ReactPointerEvent<HTMLDivElement>): void {
@@ -584,12 +587,15 @@ export function useStudioEditorActions(session: StudioShellSession): void {
     const startY = event.clientY;
     const startHeight = bottomPanelHeight;
     const move = (moveEvent: PointerEvent) => setBottomPanelHeight(Math.max(120, Math.min(480, startHeight + startY - moveEvent.clientY)));
+    // A touch drag the browser takes over (a scroll or a system gesture) ends with pointercancel.
     const stop = () => {
       globalThis.removeEventListener("pointermove", move);
       globalThis.removeEventListener("pointerup", stop);
+      globalThis.removeEventListener("pointercancel", stop);
     };
     globalThis.addEventListener("pointermove", move);
     globalThis.addEventListener("pointerup", stop, { once: true });
+    globalThis.addEventListener("pointercancel", stop, { once: true });
   }
 
   async function saveSelectedFile() {

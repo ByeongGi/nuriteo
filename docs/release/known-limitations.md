@@ -13,7 +13,7 @@ Virtual kernel and runtime choice:
 These are outside the supported path:
 
 - arbitrary npm packages
-- mobile Safari
+- the virtual kernel on iOS and iPadOS Safari (see "Phones, tablets and iOS Safari")
 - Docker in the browser
 - direct TCP databases
 - native addons
@@ -37,3 +37,33 @@ The editor formats with Prettier and lints with ESLint in browser workers on the
 
 - Prettier uses the project's own Prettier 3 when the virtual kernel's `node_modules` holds one, and the bundled Prettier otherwise. Prettier 2 and Prettier plugins (for example `prettier-plugin-tailwindcss`) are not loaded. A config written as JavaScript is read only when it exports an object literal; TOML configs and shared config packages are reported instead of applied. Svelte and Astro files have no formatter: Prettier needs plugins for them, and it replaces Monaco's HTML formatter.
 - ESLint runs the bundled Linter, not the project's `eslint` from `node_modules`: the kernel offers interactive shells only, with no way to run a command and read its output. Projects that use ESLint (a config file or the `eslint` dependency) get the recommended core rules as warnings, plus the core-rule settings, `files` and `ignores` their config states literally. Imported shared configs, plugins and type-aware rules are not applied.
+
+## Phones, tablets and iOS Safari
+
+The Studio picks a layout from the screen (`apps/web/src/projects/studio/_utils/studio-layout.ts`):
+
+- Tablet (768px or wider with a touch pointer): the desktop panes, with controls at least 44px tall, wide splitter grips, long press for the file tree menu, and the Studio sized to the visual viewport while the on-screen keyboard is open. File tree rows are not draggable on touch screens; move a file with **이름 변경** instead.
+- Phone (narrower than 768px): one pane at a time under a bottom tab bar (파일, 편집, 미리보기, 터미널). Files open view-only (Monaco `readOnly` with `domReadOnly`, so a tap does not raise the keyboard) until the user turns on **편집**. Focus mode and the split editor are not offered.
+- Monaco on touch screens uses its textarea input path (`editContext: false`), turns off hover cards, drag-and-drop of selections, sticky scroll and the minimap, and on phones also the glyph margin and folding, and wraps lines.
+
+What is tested: `pnpm --filter @nuriteo/web test:studio-mobile-browser` runs the Studio on the shipped runtime in Chromium (Pixel 7, an 820px touch screen, desktop) and in Playwright's WebKit (iPhone 15, iPad portrait and landscape). `test:mobile-pages-browser` checks that sign-in, the project list, project settings, account settings and help do not scroll sideways at 375px and on iPhone 15. Playwright's WebKit is the macOS WebKit engine with a mobile viewport and user agent; it is not iOS Safari, and no real iPhone or iPad was used. Typing in Monaco with an iOS software keyboard, IME composition (Korean), and the xterm terminal with an iOS keyboard are not verified.
+
+What the virtual kernel needs, measured by `test:webkit-kernel-capabilities` (Playwright WebKit 26.6 vs Chromium, a cross-origin-isolated app page framing a runtime origin of another site with `allow="cross-origin-isolated"` and the Studio's sandbox):
+
+| Requirement | Chromium | Playwright WebKit |
+| --- | --- | --- |
+| `crossOriginIsolated` and `SharedArrayBuffer` in the runtime frame (COOP `same-origin`, COEP `require-corp`) | yes | yes |
+| `Atomics.wait` in a worker | yes | yes |
+| OPFS `createSyncAccessHandle` in a worker of the runtime frame | yes | yes with a profile on disk; an ephemeral (private) context fails `getDirectory()` with `UnknownError` |
+| Web Locks | yes | yes |
+| Service worker registered from the runtime frame | yes | yes |
+| Shared `WebAssembly.Memory` with a 4 GiB maximum, how many per page | 32 (probe limit) | 15 |
+| Shared `WebAssembly.Memory` with a 256 MiB maximum, how many per page | 64 (probe limit) | 64 (probe limit) |
+
+So the engine has every primitive the kernel's channels and storage use. What still keeps the kernel to desktop Chrome:
+
+- Address space. The kernel runs one wasm instance per process plus shared helpers, and Chrome reserves about 8 GiB per wasm memory (`docs/design/virtual-kernel.md`, "렌더러의 예약 한도"). WebKit stopped at 15 memories with a 4 GiB maximum on macOS; iOS gives a web content process far less virtual and physical memory and kills the tab when it goes over. An `npm install` plus a Vite or Next dev server has not been run on WebKit.
+- Storage. An ephemeral WebKit session had no OPFS in the probe; if Safari's private browsing behaves the same, the kernel cannot keep a project there. WebKit's tracking prevention also deletes script-written storage of a site the user has not visited for seven days, which would drop the kernel's `node_modules`.
+- Not tested: the kernel itself (`test:kernel-*-chrome`) has only been run in Chrome; third-party storage partitioning of the runtime frame on iOS; background tabs, which iOS suspends, stopping dev servers.
+
+Without the kernel, iOS and iPadOS Safari get the shipped runtime: the Studio opens, edits and previews a project in Playwright WebKit without page errors.

@@ -8,6 +8,7 @@ const STROKE_PATHS = {
   clear: <><circle cx="8" cy="8" r="5.5" /><path d="m4.25 4.25 7.5 7.5" /></>,
   command: <path d="M5.5 5.5h5v5h-5zM5.5 5.5V4a1.5 1.5 0 1 0-1.5 1.5zM10.5 5.5V4A1.5 1.5 0 1 1 12 5.5zM5.5 10.5V12A1.5 1.5 0 1 1 4 10.5zM10.5 10.5V12a1.5 1.5 0 1 0 1.5-1.5z" />,
   close: <path d="m4 4 8 8M12 4l-8 8" />,
+  code: <path d="M5.5 4.5 2 8l3.5 3.5M10.5 4.5 14 8l-3.5 3.5" />,
   download: <path d="M8 2.5v8M4.75 7.25 8 10.5l3.25-3.25M2.5 10.5v2a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-2" />,
   copy: <><rect x="5.5" y="5.5" width="8" height="8" rx="1.25" /><path d="M10.5 5.5v-2a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2" /></>,
   device: <><rect x="4.5" y="1.75" width="7" height="12.5" rx="1.25" /><path d="M7.25 11.75h1.5" /></>,
@@ -33,6 +34,7 @@ const STROKE_PATHS = {
   rotate: <><path d="M2.75 8a5.25 5.25 0 0 1 9-3.7L13 5.5" /><path d="M13 2.5v3h-3M13.25 8a5.25 5.25 0 0 1-9 3.7L3 10.5M3 13.5v-3h3" /></>,
   search: <><circle cx="7" cy="7" r="4.25" /><path d="m10.25 10.25 3.25 3.25" /></>,
   split: <><rect x="2" y="2.5" width="12" height="11" rx="1.5" /><path d="M8 2.5v11" /></>,
+  terminal: <><rect x="2" y="2.5" width="12" height="11" rx="1.5" /><path d="m4.75 6.25 2 1.75-2 1.75M8.5 10.25h2.75" /></>,
   trash: <path d="M2.5 4.5h11M6 4.5v-2h4v2M4 4.5l.6 9h6.8l.6-9M6.75 7v4M9.25 7v4" />,
   upload: <path d="M8 10.5v-8M4.75 5.75 8 2.5l3.25 3.25M2.5 10.5v2a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-2" />,
   warning: <path d="M8 2.5 14 13H2zM8 6.5V9.5M8 11.2v.1" />

@@ -6,6 +6,7 @@ import { Button } from "#src/components/ui/button.tsx";
 import { ProjectTerminalView } from "@/projects/_components/project-terminal-view.tsx";
 import { StudioIcon } from "@/projects/studio/_components/studio-icon.tsx";
 import { StudioIconButton } from "@/projects/studio/_components/studio-icon-button.tsx";
+import { studioSplitterStyles } from "@/projects/studio/_components/studio-ide-styles.ts";
 import { StudioKernelTerminal } from "@/projects/studio/_components/studio-kernel-terminal.tsx";
 import { closeEditorFile, forgetEditorDraft, openEditorFile, renameEditorDraft, renameEditorPath } from "@/projects/studio/_utils/editor-tabs.ts";
 import { MAX_TERMINAL_COMMAND_CHARS, type StudioShellSession } from "@/projects/studio/_utils/studio-shell-session.ts";
@@ -154,6 +155,7 @@ export function StudioTerminalDock({
     css,
     editorDiagnostics,
     isTerminalOpen,
+    layout,
     previewConsole,
     runCommand,
     runtime,
@@ -165,6 +167,7 @@ export function StudioTerminalDock({
     terminal
   } = session;
   if (!isTerminalOpen) return null;
+  const isPhone = layout === "phone";
   const panels = [
     { count: editorDiagnostics.length, id: "problems", label: "문제" },
     { count: previewConsole.length, id: "console", label: "콘솔" },
@@ -173,8 +176,8 @@ export function StudioTerminalDock({
     { count: runtime.processes.length, id: "processes", label: "프로세스" }
   ] as const;
   return (
-    <section className={css.terminal()} aria-label="하단 도구 패널" data-studio-tour="terminal" style={{ height: bottomPanelHeight }}>
-      <div className="absolute inset-x-0 top-[-0.25rem] z-20 h-2 cursor-row-resize touch-none" role="separator" aria-label="하단 패널 높이 조절" aria-orientation="horizontal" aria-valuemin={120} aria-valuemax={480} aria-valuenow={bottomPanelHeight} onPointerDown={beginBottomPanelResize} />
+    <section className={css.terminal()} aria-label="하단 도구 패널" data-studio-tour="terminal" style={isPhone ? undefined : { height: bottomPanelHeight }}>
+      {isPhone ? null : <div className={studioSplitterStyles({ edge: "top" })} role="separator" aria-label="하단 패널 높이 조절" aria-orientation="horizontal" aria-valuemin={120} aria-valuemax={480} aria-valuenow={bottomPanelHeight} onPointerDown={beginBottomPanelResize} />}
       <div className={css.terminalToolbar()}>
         <div className={css.terminalTabs()} role="toolbar" aria-label="하단 패널">
           {terminal.sessions.map((terminalSession) => <Button className={css.terminalTab()} key={terminalSession.id} type="button" size="sm" variant="ghost" aria-pressed={bottomPanel === "terminal" && terminal.activeSessionId === terminalSession.id} onClick={() => { terminal.setActiveSessionId(terminalSession.id); setBottomPanel("terminal"); }}>{terminalSession.name}</Button>)}
@@ -188,7 +191,7 @@ export function StudioTerminalDock({
             </>
           ) : null}
           {consoleActions}
-          <StudioIconButton icon="close" label="하단 패널 닫기" onClick={() => setIsTerminalOpen(false)} />
+          {isPhone ? null : <StudioIconButton icon="close" label="하단 패널 닫기" onClick={() => setIsTerminalOpen(false)} />}
         </div>
       </div>
       {bottomPanel === "problems" && (

@@ -10,7 +10,8 @@ import type { StudioConsoleEntry } from "@/projects/studio/_utils/preview-consol
 import { StudioIcon } from "@/projects/studio/_components/studio-icon.tsx";
 import { StudioIconButton } from "@/projects/studio/_components/studio-icon-button.tsx";
 import { PreviewStage, PreviewViewportBar, PreviewViewportToggle, usePreviewStageSize } from "@/projects/studio/_components/studio-preview-viewport.tsx";
-import { previewLayout } from "@/projects/studio/_utils/preview-viewport.ts";
+import { DEFAULT_PREVIEW_VIEWPORT, previewLayout } from "@/projects/studio/_utils/preview-viewport.ts";
+import { studioSplitterStyles } from "@/projects/studio/_components/studio-ide-styles.ts";
 import { previewConsoleLevelLabel, previewConsoleTone } from "@/projects/studio/_utils/studio-shell-labels.ts";
 import { PREVIEW_WINDOW_CLOSED_POLL_MS, PREVIEW_WINDOW_CONNECT_TIMEOUT_MS, type StudioShellSession } from "@/projects/studio/_utils/studio-shell-session.ts";
 import { createPreviewHistory, movePreviewHistory, normalizePreviewAddress, recordPreviewHistory } from "#src/runtime/preview-address.ts";
@@ -456,6 +457,8 @@ function KernelPreviewPlaceholder({ className, pane }: { readonly className: str
   }
 }
 
+const FIT_PREVIEW_VIEWPORT = { ...DEFAULT_PREVIEW_VIEWPORT, device: "fit" } as const;
+
 export function StudioPreviewPanel({ session }: { readonly session: StudioShellSession }) {
   const {
     attachPreviewFrame,
@@ -466,6 +469,7 @@ export function StudioPreviewPanel({ session }: { readonly session: StudioShellS
     isRunningPreview,
     isolatedPreviewUrl,
     kernelPreview,
+    layout: studioLayout,
     movePreview,
     openPreviewWindow,
     previewAddress,
@@ -490,11 +494,14 @@ export function StudioPreviewPanel({ session }: { readonly session: StudioShellS
   const runLabel = isRunningPreview ? "취소" : "실행";
   const restartLabel = isRunningPreview ? "취소" : "개발 서버 다시 실행";
   const [stageRef, stageSize] = usePreviewStageSize();
-  const layout = previewLayout(previewViewport, stageSize);
+  // A phone is already a phone-sized preview: it always fits the pane and has no size controls.
+  const isPhone = studioLayout === "phone";
+  const viewport = isPhone ? FIT_PREVIEW_VIEWPORT : previewViewport;
+  const layout = previewLayout(viewport, stageSize);
   const runButton = <Button className="min-h-8 px-2.5" aria-label={previewRunLabel} type="button" size="sm" onClick={toggleRunningPreview}>{isRunningPreview ? null : <StudioIcon name="play" />}{runLabel}</Button>;
   return (
     <section className={css.utility()} aria-label="미리보기 패널" data-studio-tour="preview">
-      <div className="absolute inset-y-0 left-[-0.25rem] z-20 w-2 cursor-col-resize touch-none max-[72rem]:hidden" role="separator" aria-label="미리보기 너비 조절" aria-orientation="vertical" aria-valuemin={320} aria-valuemax={720} aria-valuenow={previewWidth} onPointerDown={(event) => beginHorizontalResize("preview", event)} />
+      <div className={studioSplitterStyles({ edge: "left" })} role="separator" aria-label="미리보기 너비 조절" aria-orientation="vertical" aria-valuemin={320} aria-valuemax={720} aria-valuenow={previewWidth} onPointerDown={(event) => beginHorizontalResize("preview", event)} />
       <section className={css.preview()} aria-label="미리보기" data-preview-url={isolatedPreviewUrl}>
         <div className={css.previewToolbar()}>
           <div className={css.previewControls()}>
@@ -505,16 +512,16 @@ export function StudioPreviewPanel({ session }: { readonly session: StudioShellS
           <form className={css.previewAddress()} title={isolatedPreviewUrl ?? runtime.previewUrl ?? undefined} onSubmit={submitPreviewAddress}>
             <Input className={css.previewAddressInput()} aria-label="미리보기 주소" value={hasIsolatedPreview ? previewAddress : ""} disabled={!hasIsolatedPreview} spellCheck={false} autoCapitalize="off" autoCorrect="off" placeholder="실행하면 주소가 나옵니다" onFocus={() => { previewAddressEditingRef.current = true; }} onBlur={() => { previewAddressEditingRef.current = false; setPreviewAddress(previewHistory.entries[previewHistory.index] ?? "/"); }} onChange={(event) => setPreviewAddress(event.currentTarget.value)} />
           </form>
-          <PreviewViewportToggle session={session} />
+          {!isPhone && <PreviewViewportToggle session={session} />}
           {hasIsolatedPreview
             ? <StudioIconButton icon="external" label="미리보기를 새 탭에서 열기" onClick={openPreviewWindow} />
             : runButton}
-          <StudioIconButton icon="close" label="미리보기 닫기" onClick={() => setIsPreviewOpen(false)} />
+          {!isPhone && <StudioIconButton icon="close" label="미리보기 닫기" onClick={() => setIsPreviewOpen(false)} />}
         </div>
-        <PreviewViewportBar layout={layout} session={session} />
+        {!isPhone && <PreviewViewportBar layout={layout} session={session} />}
         {hasIsolatedPreview && (
           <div className={css.previewFrame()}>
-            <PreviewStage layout={layout} stageRef={stageRef} viewport={previewViewport}>
+            <PreviewStage layout={layout} stageRef={stageRef} viewport={viewport}>
               <iframe className="block size-full border-0 bg-white" ref={attachPreviewFrame} title={`${project.name} 미리보기`} src={isolatedPreviewUrl} sandbox="allow-scripts allow-same-origin" allow="cross-origin-isolated" referrerPolicy="no-referrer" />
             </PreviewStage>
             {kernelPreview?.pane.status === "restarting" && (

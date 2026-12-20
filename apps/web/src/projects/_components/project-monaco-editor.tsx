@@ -24,6 +24,7 @@ import type { EditorThemePreference } from "@/projects/_utils/project-editor-the
 import { defineProjectMonacoThemes, resolveProjectMonacoTheme } from "@/projects/_utils/project-monaco-theme.ts";
 import { configureMonacoTypeScript, disposeProjectMonacoWorkspace, monacoModelPath, syncProjectMonacoWorkspace } from "@/projects/_utils/project-monaco-workspace.ts";
 import type { RuntimeWorkspaceFile } from "#src/runtime/runtime-adapter.ts";
+import type { StudioLayout } from "@/projects/studio/_utils/studio-layout.ts";
 
 loader.config({ monaco });
 configureMonacoTypeScript();
@@ -40,6 +41,9 @@ const EDITOR_TAB_SIZE = 2;
 const MIN_LINE_NUMBER_CHARACTERS = 3;
 const MINIMAP_MAX_COLUMN = 80;
 const STICKY_SCROLL_MAX_LINES = 5;
+/** Scrollbars a finger can grab. */
+const TOUCH_SCROLLBAR_SIZE = 14;
+const PHONE_LINE_NUMBER_CHARACTERS = 2;
 
 if (typeof globalThis.Worker !== "undefined") {
   globalThis.MonacoEnvironment = {
@@ -64,6 +68,8 @@ if (typeof globalThis.Worker !== "undefined") {
 interface Props {
   readonly editorSettings?: EditorSettings | undefined;
   readonly formatRequestId?: number | undefined;
+  /** Tunes the editor for touch on `tablet` and `phone`. */
+  readonly layout?: StudioLayout | undefined;
   readonly path: string;
   readonly priorityPaths?: readonly string[] | undefined;
   readonly projectKey: string;
@@ -96,7 +102,7 @@ export interface EditorPositionRequest {
   readonly requestId: number;
 }
 
-export function ProjectMonacoEditor({ editorSettings = DEFAULT_EDITOR_SETTINGS, formatRequestId, onChange, onDiagnosticsChange, path, priorityPaths = [], projectKey, readOnly, readWorkspaceText, revealPosition, saveFormatterRef, themePreference, value, workspaceFiles }: Props) {
+export function ProjectMonacoEditor({ editorSettings = DEFAULT_EDITOR_SETTINGS, formatRequestId, layout = "desktop", onChange, onDiagnosticsChange, path, priorityPaths = [], projectKey, readOnly, readWorkspaceText, revealPosition, saveFormatterRef, themePreference, value, workspaceFiles }: Props) {
   const editorRef = useRef<Parameters<OnMount>[0] | null>(null);
   const mountedMonacoRef = useRef<Parameters<OnMount>[1] | null>(null);
   const hostRef = useRef<HTMLDivElement>(null);
@@ -218,8 +224,8 @@ export function ProjectMonacoEditor({ editorSettings = DEFAULT_EDITOR_SETTINGS, 
   }, [editorSettings.formatOnSave, mountedEditor, readOnly, saveFormatterRef]);
 
   useEffect(() => {
-    editorRef.current?.updateOptions(editorOptions(editorSettings, isCompact));
-  }, [editorSettings, isCompact]);
+    editorRef.current?.updateOptions(editorOptions(editorSettings, isCompact, layout));
+  }, [editorSettings, isCompact, layout]);
 
   useEffect(() => {
     unacknowledgedValuesRef.current = [];
@@ -265,7 +271,8 @@ export function ProjectMonacoEditor({ editorSettings = DEFAULT_EDITOR_SETTINGS, 
     const model = editor.getModel();
     if (model) trackToolingModel(model, projectKey, path);
     setMountedEditor(editor);
-    editor.focus();
+    // Focusing on a touch screen would raise the on-screen keyboard over the file just opened.
+    if (layout === "desktop") editor.focus();
   };
 
   return (
@@ -286,8 +293,10 @@ export function ProjectMonacoEditor({ editorSettings = DEFAULT_EDITOR_SETTINGS, 
         })))}
         onMount={onMount}
         options={{
-          ...editorOptions(editorSettings, isCompact),
+          ...editorOptions(editorSettings, isCompact, layout),
           ariaLabel: `${path} 편집기`,
+          // A read-only textarea keeps a tap from raising the on-screen keyboard.
+          domReadOnly: readOnly && layout !== "desktop",
           readOnly
         }}
         keepCurrentModel
@@ -299,7 +308,40 @@ export function ProjectMonacoEditor({ editorSettings = DEFAULT_EDITOR_SETTINGS, 
   );
 }
 
-function editorOptions(settings: EditorSettings, isCompact: boolean): monaco.editor.IStandaloneEditorConstructionOptions {
+function editorOptions(settings: EditorSettings, isCompact: boolean, layout: StudioLayout): monaco.editor.IStandaloneEditorConstructionOptions {
+  return {
+    ...desktopEditorOptions(settings, isCompact),
+    ...(layout === "desktop" ? {} : touchEditorOptions(layout))
+  };
+}
+
+/**
+ * Hover cards open on tap and cover the code, drag-and-drop of a selection fights with scrolling,
+ * and smooth caret and scroll animations lag behind a finger. A phone also gives up the gutter and
+ * soft-wraps, since it has no room to scroll sideways.
+ */
+function touchEditorOptions(layout: Exclude<StudioLayout, "desktop">): monaco.editor.IStandaloneEditorConstructionOptions {
+  const phone = layout === "phone";
+  return {
+    cursorSmoothCaretAnimation: "off",
+    dragAndDrop: false,
+    // The textarea input path is the one mobile keyboards and domReadOnly are known to work with.
+    editContext: false,
+    hover: { enabled: "off" },
+    minimap: { enabled: false },
+    scrollbar: { horizontalScrollbarSize: TOUCH_SCROLLBAR_SIZE, verticalScrollbarSize: TOUCH_SCROLLBAR_SIZE },
+    smoothScrolling: false,
+    stickyScroll: { enabled: false },
+    ...(phone ? {
+      folding: false,
+      glyphMargin: false,
+      lineNumbersMinChars: PHONE_LINE_NUMBER_CHARACTERS,
+      wordWrap: "on"
+    } : {})
+  };
+}
+
+function desktopEditorOptions(settings: EditorSettings, isCompact: boolean): monaco.editor.IStandaloneEditorConstructionOptions {
   return {
     accessibilitySupport: "auto",
     automaticLayout: true,

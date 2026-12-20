@@ -124,10 +124,12 @@ function StudioMenu({ session }: { readonly session: StudioShellSession }) {
           <MenuPopup className="w-60">
             {hasWorkspace && (
               <>
-                <MenuItem onClick={() => setIsFocusMode((current) => !current)}>
-                  <StudioIcon name="focus" />
-                  <span>{isFocusMode ? "집중 모드 끝내기" : "집중 모드"}</span>
-                </MenuItem>
+                {session.layout !== "phone" && (
+                  <MenuItem onClick={() => setIsFocusMode((current) => !current)}>
+                    <StudioIcon name="focus" />
+                    <span>{isFocusMode ? "집중 모드 끝내기" : "집중 모드"}</span>
+                  </MenuItem>
+                )}
                 <MenuItem onClick={() => openStudioPalette(session, ">")}>
                   <StudioIcon name="command" />
                   <span>명령 팔레트</span>
@@ -201,6 +203,7 @@ export function StudioShellHeader({ session }: { readonly session: StudioShellSe
     isServerSaving,
     isStarting,
     isTerminalOpen,
+    layout,
     previewRefreshFailed,
     project,
     projectEtag,
@@ -238,18 +241,23 @@ export function StudioShellHeader({ session }: { readonly session: StudioShellSe
         {hasWorkspace && (
           <>
             {canSave ? <StudioSaveStatus css={css} hasLocalOnlyChanges={hasUnpublishedChanges || hasUnsavedEditorChange} hasUnsavedEditorChange={hasUnsavedEditorChange} isSaving={isServerSaving} saveFailed={serverSaveFailure !== undefined} serverSaveStatus={serverSaveStatus} /> : <Badge size="sm" tone="neutral">저장되지 않는 사본</Badge>}
-            {embed !== undefined && !isFocusMode ? (
-              <Button className={css.panelToggle()} type="button" size="sm" variant="ghost" aria-label="편집기" aria-pressed={isEditorOpen} title="편집기" onClick={() => {
-                setIsEditorOpen((current) => !current);
-                if (isEditorOpen && !isPreviewOpen) setIsPreviewOpen(true);
-              }}><StudioIcon name="files" /><span className="max-[60rem]:hidden">편집기</span></Button>
-            ) : null}
-            {isFocusMode ? (
-              <Button className={css.panelToggle()} type="button" size="sm" onClick={() => setIsFocusMode(false)}><StudioIcon name="focus" />집중 모드 끝내기</Button>
-            ) : (
-              <Button className={css.panelToggle()} type="button" size="sm" variant="ghost" aria-label="미리보기 패널" aria-pressed={isPreviewOpen} title={`미리보기 패널 (${shortcutLabel("togglePreview")})`} onClick={() => togglePreview(session)}><StudioIcon name="panelRight" /><span className="max-[60rem]:hidden">미리보기</span></Button>
+            {/* A phone switches panes with the bottom tab bar instead of these toggles. */}
+            {layout !== "phone" && (
+              <>
+                {embed !== undefined && !isFocusMode ? (
+                  <Button className={css.panelToggle()} type="button" size="sm" variant="ghost" aria-label="편집기" aria-pressed={isEditorOpen} title="편집기" onClick={() => {
+                    setIsEditorOpen((current) => !current);
+                    if (isEditorOpen && !isPreviewOpen) setIsPreviewOpen(true);
+                  }}><StudioIcon name="files" /><span className="max-[60rem]:hidden">편집기</span></Button>
+                ) : null}
+                {isFocusMode ? (
+                  <Button className={css.panelToggle()} type="button" size="sm" onClick={() => setIsFocusMode(false)}><StudioIcon name="focus" />집중 모드 끝내기</Button>
+                ) : (
+                  <Button className={css.panelToggle()} type="button" size="sm" variant="ghost" aria-label="미리보기 패널" aria-pressed={isPreviewOpen} title={`미리보기 패널 (${shortcutLabel("togglePreview")})`} onClick={() => togglePreview(session)}><StudioIcon name="panelRight" /><span className="max-[60rem]:hidden">미리보기</span></Button>
+                )}
+                <Button className={css.panelToggle()} type="button" size="sm" variant="ghost" aria-label="하단 패널" aria-pressed={isTerminalOpen} title={`하단 패널 (${shortcutLabel("toggleTerminal")})`} onClick={() => setIsTerminalOpen((current) => !current)}><StudioIcon name="panelBottom" /><span className="max-[60rem]:hidden">하단 패널</span></Button>
+              </>
             )}
-            <Button className={css.panelToggle()} type="button" size="sm" variant="ghost" aria-label="하단 패널" aria-pressed={isTerminalOpen} title={`하단 패널 (${shortcutLabel("toggleTerminal")})`} onClick={() => setIsTerminalOpen((current) => !current)}><StudioIcon name="panelBottom" /><span className="max-[60rem]:hidden">하단 패널</span></Button>
             {canSave && <Button className={css.saveButton()} aria-label="서버에 저장" data-studio-tour="save" type="button" size="sm" variant="primary" disabled={isServerSaving || !projectEtag || !canWriteLocalDraft} onClick={() => void saveToServer()}>{isServerSaving ? "저장 중…" : "서버에 저장"}<kbd className="max-[48rem]:hidden">{shortcutLabel("saveToServer")}</kbd></Button>}
           </>
         )}

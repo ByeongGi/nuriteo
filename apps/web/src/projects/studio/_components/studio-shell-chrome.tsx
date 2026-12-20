@@ -13,8 +13,10 @@ import { ProjectFileTree } from "@/projects/_components/project-file-tree.tsx";
 import { carriesOsFiles, collectDroppedFiles } from "@/projects/_utils/dropped-files.ts";
 import { StudioFileUploadControls, useStudioFileUpload, type StudioFileUpload } from "@/projects/studio/_components/studio-file-upload.tsx";
 import { StudioIconButton } from "@/projects/studio/_components/studio-icon-button.tsx";
+import { StudioMobileEditToggle } from "@/projects/studio/_components/studio-mobile-tabs.tsx";
 import { StudioFileIcon, StudioIcon } from "@/projects/studio/_components/studio-icon.tsx";
 import { shortcutLabel } from "@/projects/studio/_utils/studio-shortcuts.ts";
+import { studioSplitterStyles } from "@/projects/studio/_components/studio-ide-styles.ts";
 import { FILE_LIST_BATCH_SIZE, type FileOperation, type StudioShellSession } from "@/projects/studio/_utils/studio-shell-session.ts";
 
 const NO_DIRECTORIES: readonly string[] = [];
@@ -132,7 +134,7 @@ function FileOperationForm({ operation, session }: Readonly<{ operation: FileOpe
 
 // Typing re-renders the whole shell, so the tree gets stable props and skips those renders.
 function SessionFileTree({ session, upload }: { readonly session: StudioShellSession; readonly upload: StudioFileUpload }) {
-  const { canWriteLocalDraft, editorDrafts, selectedPath, visibleFiles, workspace } = session;
+  const { canWriteLocalDraft, editorDrafts, layout, selectedPath, visibleFiles, workspace } = session;
   const sessionRef = useRef(session);
   sessionRef.current = session;
   const uploadRef = useRef(upload);
@@ -146,14 +148,20 @@ function SessionFileTree({ session, upload }: { readonly session: StudioShellSes
     copyExplorerPath: (path: string) => sessionRef.current.copyExplorerPath(path),
     moveExplorerPath: (from: string, targetDirectory: string) => sessionRef.current.moveExplorerPath(from, targetDirectory),
     openInSplit: (path: string) => sessionRef.current.openInSplit(path),
-    pinFile: (path: string) => sessionRef.current.selectFile(path, sessionRef.current.workspace, "pin"),
+    pinFile: (path: string) => {
+      sessionRef.current.selectFile(path, sessionRef.current.workspace, "pin");
+      sessionRef.current.showMobilePane("editor");
+    },
     requestDelete: (path: string) => sessionRef.current.requestDelete(path),
-    selectFile: (path: string) => sessionRef.current.selectFile(path)
+    selectFile: (path: string) => {
+      sessionRef.current.selectFile(path);
+      sessionRef.current.showMobilePane("editor");
+    }
   }));
   const { beginCreate, beginCreateDirectory, beginRename, copyExplorerPath, dropFiles, moveExplorerPath, openInSplit, pinFile, requestDelete, selectFile, uploadInDirectory } = handlers;
   const dirtyKey = [...editorDrafts.dirtyPaths].join("\n");
   const dirtyPaths = useMemo(() => new Set(dirtyKey.split("\n")), [dirtyKey]);
-  return <ProjectFileTree canWrite={canWriteLocalDraft} directories={workspace?.directories ?? NO_DIRECTORIES} dirtyPaths={dirtyPaths} files={visibleFiles} onCopyPath={copyExplorerPath} onCreateDirectory={beginCreateDirectory} onCreateInDirectory={beginCreate} onDelete={requestDelete} onDropFiles={dropFiles} onMove={moveExplorerPath} onOpenInSplit={openInSplit} onPin={pinFile} onRename={beginRename} onSelect={selectFile} onUploadInDirectory={uploadInDirectory} selectedPath={selectedPath} />;
+  return <ProjectFileTree canWrite={canWriteLocalDraft} touch={layout !== "desktop"} directories={workspace?.directories ?? NO_DIRECTORIES} dirtyPaths={dirtyPaths} files={visibleFiles} onCopyPath={copyExplorerPath} onCreateDirectory={beginCreateDirectory} onCreateInDirectory={beginCreate} onDelete={requestDelete} onDropFiles={dropFiles} onMove={moveExplorerPath} onOpenInSplit={openInSplit} onPin={pinFile} onRename={beginRename} onSelect={selectFile} onUploadInDirectory={uploadInDirectory} selectedPath={selectedPath} />;
 }
 
 function ProjectFilesPanel({ session }: { readonly session: StudioShellSession }) {
@@ -242,6 +250,7 @@ function CodeSearchPanel({ session }: { readonly session: StudioShellSession }) 
     setMatchFileCase,
     setReplaceQuery,
     setUseFileRegularExpression,
+    showMobilePane,
     totalContentSearchMatches,
     useFileRegularExpression
   } = session;
@@ -267,7 +276,7 @@ function CodeSearchPanel({ session }: { readonly session: StudioShellSession }) 
           <ul className={css.searchResults()}>
             {contentSearchMatches.map((match, index) => (
               <li key={`${match.path}:${match.line}:${match.column}:${index}`}>
-                <Button className={css.searchResult()} type="button" size="sm" variant="ghost" onClick={() => { selectFile(match.path); setEditorPositionRequest({ column: match.column, line: match.line, requestId: Date.now() }); }}>
+                <Button className={css.searchResult()} type="button" size="sm" variant="ghost" onClick={() => { selectFile(match.path); showMobilePane("editor"); setEditorPositionRequest({ column: match.column, line: match.line, requestId: Date.now() }); }}>
                   <strong>{match.path}</strong><small>{match.line}:{match.column}</small><span>{match.snippet || "빈 줄"}</span>
                 </Button>
               </li>
@@ -284,7 +293,7 @@ export function StudioFileSidebar({ session }: { readonly session: StudioShellSe
   const { beginHorizontalResize, css, sidebarPanel, sidebarWidth } = session;
   return (
     <nav className={css.files()} aria-label="프로젝트 파일" data-studio-tour="files">
-      <div className="absolute inset-y-0 right-[-0.25rem] z-20 w-2 cursor-col-resize touch-none max-[72rem]:hidden" role="separator" aria-label="파일 패널 너비 조절" aria-orientation="vertical" aria-valuemin={192} aria-valuemax={360} aria-valuenow={sidebarWidth} onPointerDown={(event) => beginHorizontalResize("files", event)} />
+      <div className={studioSplitterStyles({ edge: "right" })} role="separator" aria-label="파일 패널 너비 조절" aria-orientation="vertical" aria-valuemin={192} aria-valuemax={360} aria-valuenow={sidebarWidth} onPointerDown={(event) => beginHorizontalResize("files", event)} />
       {sidebarPanel === "search" ? <CodeSearchPanel session={session} /> : <ProjectFilesPanel session={session} />}
     </nav>
   );
@@ -313,7 +322,6 @@ function EditorTabs({ session }: { readonly session: StudioShellSession }) {
 
 export function StudioEditorColumn({ children, session }: { readonly children: ReactNode; readonly session: StudioShellSession }) {
   const {
-    canWriteLocalDraft,
     changeEditorThemePreference,
     closeAllFiles,
     closeSavedFiles,
@@ -326,7 +334,9 @@ export function StudioEditorColumn({ children, session }: { readonly children: R
     editorThemePreference,
     handlePrimaryEditorChange,
     handleSplitEditorChange,
+    editorReadOnly,
     isEditorSplit,
+    layout,
     openPaths,
     project,
     readWorkspaceText,
@@ -347,7 +357,7 @@ export function StudioEditorColumn({ children, session }: { readonly children: R
   const splitPane = isEditorSplit && splitPath ? (
     <div className={css.splitPane()}>
       <div className={css.splitPaneBar()}><span title={splitPath}>{splitPath}</span><StudioIconButton className={css.editorTabClose()} icon="close" label="분할 편집기 닫기" onClick={closeSplit} /></div>
-      <ProjectMonacoEditor editorSettings={editorSettings} path={splitPath} projectKey={projectKey} readOnly={!canWriteLocalDraft} themePreference={editorThemePreference} value={splitValue} onChange={handleSplitEditorChange} />
+      <ProjectMonacoEditor editorSettings={editorSettings} layout={layout} path={splitPath} projectKey={projectKey} readOnly={editorReadOnly} themePreference={editorThemePreference} value={splitValue} onChange={handleSplitEditorChange} />
     </div>
   ) : null;
   return (
@@ -355,9 +365,10 @@ export function StudioEditorColumn({ children, session }: { readonly children: R
       <section className={css.editor()} aria-label="텍스트 편집기" data-studio-tour="editor">
         <div className={css.editorTabs()}>
           <div className={css.editorTabList()} role="toolbar" aria-label="열린 파일"><EditorTabs session={session} /></div>
+          <StudioMobileEditToggle session={session} />
           <div className={css.editorActions()} role="group" aria-label="편집기 작업">
-            <StudioIconButton icon="format" label="문서 서식 정리" shortcut={shortcutLabel("formatDocument")} disabled={!selectedPath || !canWriteLocalDraft} onClick={() => setEditorFormatRequestId(Date.now())} />
-            <StudioIconButton icon="split" label={isEditorSplit ? "편집기 분할 닫기" : "편집기 분할"} shortcut={shortcutLabel("toggleSplit")} aria-pressed={isEditorSplit} disabled={!selectedPath} onClick={toggleSplit} />
+            <StudioIconButton icon="format" label="문서 서식 정리" shortcut={shortcutLabel("formatDocument")} disabled={!selectedPath || editorReadOnly} onClick={() => setEditorFormatRequestId(Date.now())} />
+            {layout !== "phone" && <StudioIconButton icon="split" label={isEditorSplit ? "편집기 분할 닫기" : "편집기 분할"} shortcut={shortcutLabel("toggleSplit")} aria-pressed={isEditorSplit} disabled={!selectedPath} onClick={toggleSplit} />}
             <MenuRoot>
               <MenuTrigger className={css.menuTrigger()} type="button" aria-label="편집기 작업 더 보기" title="편집기 설정"><StudioIcon name="more" /></MenuTrigger>
               <MenuPortal>
@@ -388,7 +399,7 @@ export function StudioEditorColumn({ children, session }: { readonly children: R
         {selectedPath ? (
           <div className={css.editorHost()}>
             <div className={css.editorPanes()} data-split={isEditorSplit}>
-              <ProjectMonacoEditor editorSettings={editorSettings} formatRequestId={editorFormatRequestId} path={selectedPath} priorityPaths={priorityPaths} projectKey={projectKey} readOnly={!canWriteLocalDraft} readWorkspaceText={readWorkspaceText} revealPosition={editorPositionRequest} saveFormatterRef={saveFormatterRef} themePreference={editorThemePreference} value={editorContent} workspaceFiles={workspace?.files} onDiagnosticsChange={setEditorDiagnostics} onChange={handlePrimaryEditorChange} />
+              <ProjectMonacoEditor editorSettings={editorSettings} formatRequestId={editorFormatRequestId} layout={layout} path={selectedPath} priorityPaths={priorityPaths} projectKey={projectKey} readOnly={editorReadOnly} readWorkspaceText={readWorkspaceText} revealPosition={editorPositionRequest} saveFormatterRef={saveFormatterRef} themePreference={editorThemePreference} value={editorContent} workspaceFiles={workspace?.files} onDiagnosticsChange={setEditorDiagnostics} onChange={handlePrimaryEditorChange} />
               {splitPane}
             </div>
           </div>
