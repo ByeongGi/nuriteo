@@ -34,6 +34,43 @@ try {
   assert.deepEqual(probe.serviceWorkers, []);
   assert.equal(probe.kernel, false);
   console.log("  ok flag off: the shipped terminal runs a command on the shipped runtime; only the shipped runtime's assets are requested; no kernel, kernel worker or module service worker");
+
+  /** Waits for the terminal's text to match; on timeout reports what it showed. */
+  const shows = async (pattern: RegExp, what: string): Promise<void> => {
+    await page.waitForFunction(([source, flags]) => new RegExp(source, flags).test(document.querySelector('[aria-label="Terminal 1 콘솔"]')?.textContent ?? ""), [pattern.source, pattern.flags] as const, { timeout: 60_000 }).catch(async (error: unknown) => {
+      throw new Error(`${what}: the terminal showed ${JSON.stringify(await page.getByRole("application", { name: "Terminal 1 콘솔" }).innerText())}`, { cause: error });
+    });
+  };
+  await page.keyboard.type("ech");
+  await page.keyboard.press("Tab");
+  await page.keyboard.type("tab-completed");
+  await page.keyboard.press("Enter");
+  await shows(/echo tab-completed[\s\S]*tab-completed/u, "Tab completes a command name");
+  await page.keyboard.type("cat <<EOF");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("heredoc $(echo substituted) `echo ticked`");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("EOF");
+  await page.keyboard.press("Enter");
+  await shows(/heredoc substituted ticked/u, "a here-document typed over three lines runs with its substitutions");
+  await page.keyboard.type("echo from-a-job &");
+  await page.keyboard.press("Enter");
+  await shows(/\[1\] 1000[\s\S]*from-a-job[\s\S]*Done/u, "a background job reports its start, its output and its end");
+  console.log("  ok flag off: Tab completion, a here-document with $(...) and backquotes, and a background job in the shipped terminal");
+
+  await page.reload();
+  await studioReady(page);
+  await openTerminal(page);
+  await view.waitFor();
+  await view.locator(".xterm-helper-textarea").focus();
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("Enter");
+  await shows(/heredoc substituted ticked/u, "Up recalls the multi-line here-document from the history kept across the reload");
+  await page.keyboard.type("history");
+  await page.keyboard.press("Enter");
+  await shows(/1 {2}echo shipped-terminal/u, "history lists the project's earlier commands");
+  console.log("  ok flag off: the project's history survives a reload; Up recalls a multi-line command and history lists it");
 } finally {
   await browser.close();
   await server.close();

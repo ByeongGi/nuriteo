@@ -30,6 +30,18 @@ assert.equal(controller.closeShell("terminal-one"), false);
 assert.deepEqual(controller.listShellProcesses(), []);
 assert.equal(controller.closeShell("terminal-two"), true);
 
+const historyRun = await controller.runShellCommand("history", "terminal-three", undefined, { history: ["ls", "pwd"] });
+assert.equal(historyRun.stdout, "    1  ls\n    2  pwd\n");
+assert.deepEqual(controller.completeShell("np", "terminal-three"), { replace: 2, candidates: ["npm "] });
+assert.equal(controller.shellInputContinues("echo 'open", "terminal-three"), true);
+const backgroundChunks = [];
+const background = await controller.runShellCommand("sh -c 'echo later' &", "terminal-three", (chunk) => backgroundChunks.push(chunk));
+assert.match(background.stderr, /^\[1\] \d+\n$/);
+await new Promise((resolve) => setTimeout(resolve, 10));
+assert.ok(backgroundChunks.some((chunk) => chunk.data === "later\n"), `a job writes to the terminal after its run returned: ${JSON.stringify(backgroundChunks)}`);
+assert.ok(backgroundChunks.some((chunk) => /\[1\]\+ {2}Done {2}sh -c 'echo later'/.test(chunk.data)));
+assert.equal(controller.closeShell("terminal-three"), true);
+
 const calls = [];
 const shell = createPreviewShellSession({
   getCwd: () => "/workspace/app",
@@ -75,6 +87,17 @@ assert.equal((await projectShell.run("cp App.tsx App.copy.tsx")).exitCode, 0);
 assert.equal(project.readText("src/App.copy.tsx"), project.readText("src/App.tsx"));
 assert.equal((await projectShell.run("printf 'created\\n' > generated.txt")).exitCode, 0);
 assert.equal(project.readText("src/generated.txt"), "created\n");
+assert.deepEqual(projectShell.complete("cat App.c"), { replace: 5, candidates: ["App.copy.tsx "] });
+assert.deepEqual(projectShell.complete("cat App"), { replace: 3, candidates: ["App.copy.tsx", "App.tsx"] });
+assert.deepEqual(projectShell.complete("gre"), { replace: 3, candidates: ["grep "] });
+assert.deepEqual(projectShell.complete("ls ../s"), { replace: 4, candidates: ["../src/"] });
+assert.equal(projectShell.continues("cat <<EOF > notes.txt"), true);
+assert.equal(projectShell.continues("cat <<EOF > notes.txt\nbody\nEOF"), false);
+assert.equal((await projectShell.run("cat <<EOF > notes.txt\nin $(pwd)\nEOF")).exitCode, 0);
+assert.equal((await projectShell.run("echo more >> notes.txt")).exitCode, 0);
+assert.equal(project.readText("src/notes.txt"), "in /workspace/app/src\nmore\n");
+assert.equal((await projectShell.run("cat < notes.txt | grep more")).stdout, "more\n");
+assert.equal((await projectShell.run("echo \"$(cat notes.txt | grep in)\"")).stdout, "in /workspace/app/src\n");
 assert.equal((await projectShell.run("ls ../../")).exitCode, 1);
 assert.equal((await projectShell.run("cd ../../")).exitCode, 1);
 assert.equal((await projectShell.run("pwd")).stdout, "/workspace/app/src\n");

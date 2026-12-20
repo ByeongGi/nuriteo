@@ -1,6 +1,7 @@
 
 
 
+import type { TerminalRunOptions } from "../../node-runtime/src/shell/index.ts";
 import type { PreviewWorkflowSnapshot } from "./controller-contracts.ts";
 
 
@@ -10,10 +11,11 @@ export function bindPreviewControllerCommands(scope: PreviewControllerScope): vo
   scope.runShellCommand = async function runShellCommand(
     command: string,
     terminalId?: string,
-    onOutput?: (chunk: { stream: "stdout" | "stderr"; data: string }) => void
+    onOutput?: (chunk: { stream: "stdout" | "stderr"; data: string }) => void,
+    options?: TerminalRunOptions
   ) {
     try {
-      return await scope.runShellCommandInSession(command, terminalId, onOutput);
+      return await scope.runShellCommandInSession(command, terminalId, onOutput, options);
     } finally {
       scope.syncProjectFilesToWorkflow();
     }

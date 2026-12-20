@@ -123,8 +123,22 @@ export interface RuntimeViewState {
   serverLogs: readonly string[];
 }
 
+/** Tab completion: how many characters before the cursor to replace, and the escaped candidates. */
+export interface RuntimeTerminalCompletion {
+  readonly replace: number;
+  readonly candidates: readonly string[];
+}
+
+export interface RuntimeTerminalRunOptions {
+  /** The terminal's command history, oldest first, for the shell's `history` builtin. */
+  readonly history?: readonly string[];
+}
+
 export interface RuntimeTerminalPort {
-  run(command: string, terminalId?: string, onOutput?: (chunk: { stream: "stdout" | "stderr"; data: string }) => void): Promise<RuntimeTerminalRunResult>;
+  run(command: string, terminalId?: string, onOutput?: (chunk: { stream: "stdout" | "stderr"; data: string }) => void, options?: RuntimeTerminalRunOptions): Promise<RuntimeTerminalRunResult>;
+  complete(before: string, terminalId?: string): RuntimeTerminalCompletion;
+  /** True when the shell needs more lines before the command can run (open quote, here-document, trailing |). */
+  continues(command: string, terminalId?: string): boolean;
   input(data: string, terminalId?: string): boolean;
   resize(cols: number, rows: number, terminalId?: string): void;
   signal(signal?: "SIGINT" | "SIGTERM" | "SIGKILL", terminalId?: string): boolean;
@@ -232,7 +246,9 @@ interface ProcessTableLike {
 interface ControllerLike {
   on: PreviewWorkflowController["on"];
   getSnapshot: PreviewWorkflowController["getSnapshot"];
-  runShellCommand(command: string, terminalId?: string, onOutput?: (chunk: { stream: "stdout" | "stderr"; data: string }) => void): Promise<unknown>;
+  runShellCommand(command: string, terminalId?: string, onOutput?: (chunk: { stream: "stdout" | "stderr"; data: string }) => void, options?: RuntimeTerminalRunOptions): Promise<unknown>;
+  completeShell?: PreviewWorkflowController["completeShell"];
+  shellInputContinues?: PreviewWorkflowController["shellInputContinues"];
   writeShellInput: PreviewWorkflowController["writeShellInput"];
   resizeShell: PreviewWorkflowController["resizeShell"];
   signalShell: PreviewWorkflowController["signalShell"];
@@ -300,13 +316,13 @@ export function createRuntimeAdapter(dependencies: RuntimeAdapterDependencies = 
   const workspace = workspaceBundle.port;
 
   const terminal: RuntimeTerminalPort = {
-    async run(command, terminalId, onOutput) {
+    async run(command, terminalId, onOutput, options) {
       const current = requireReady();
       const before = snapshotRuntimeFiles(current.controller.exportProjectFiles());
       let result: unknown;
       let changedFiles: RuntimeTerminalFileChange[] = [];
       try {
-        result = await current.controller.runShellCommand(command, terminalId, onOutput);
+        result = await current.controller.runShellCommand(command, terminalId, onOutput, options);
       } finally {
         changedFiles = diffRuntimeFiles(before, snapshotRuntimeFiles(current.controller.exportProjectFiles()));
         workspaceBundle.synchronize(current);
@@ -317,6 +333,12 @@ export function createRuntimeAdapter(dependencies: RuntimeAdapterDependencies = 
         return { ...result, changedFiles };
       }
       return { changedFiles, value: result };
+    },
+    complete(before, terminalId) {
+      return owned?.controller.completeShell?.(before, terminalId) ?? { replace: 0, candidates: [] };
+    },
+    continues(command, terminalId) {
+      return owned?.controller.shellInputContinues?.(command, terminalId) ?? false;
     },
     input(data, terminalId) {
       return requireReady().controller.writeShellInput(data, terminalId);

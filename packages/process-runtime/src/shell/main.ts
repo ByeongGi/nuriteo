@@ -142,6 +142,11 @@ async function childShell(context: ProgramContext, programs: () => Programs, fd:
   const shell = new Shell({ context, programs, builtins: builtinTable(payload.bash), state, arg0: payload.arg0, scriptName: payload.scriptName, bash: payload.bash, pid: payload.pid, ...(payload.lastBg === undefined ? {} : { lastBg: payload.lastBg }) });
   shell.status = payload.status;
   shell.lineno = payload.lineno;
+  if (payload.history !== undefined) {
+    // A copy: `history -c` in a subshell forgets nothing in the shell that started it, as in bash.
+    const entries = [...payload.history];
+    shell.history = { entries, clear: () => entries.splice(0) };
+  }
   for (const name of payload.ignored) {
     const signal = signalNumber(name);
     if (signal !== undefined && signal > 0) shell.markIgnored(signal);

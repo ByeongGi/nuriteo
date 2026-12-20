@@ -1,6 +1,6 @@
 {
   "schemaVersion": 4,
-  "updatedAt": "2026-09-27",
+  "updatedAt": "2026-12-21",
   "status": "partial",
   "runtimeModel": "browser-worker-rust-wasm-virtual-posix",
   "capabilities": {
@@ -9,7 +9,8 @@
     "streamingStdio": { "status": "supported", "semantics": "Allowlisted production Worker commands route stdin and stdout through Rust system-wasm PTY file descriptors, then stream bounded stdout/stderr chunks through HostProcessTable into preview xterm. WASI preview1 fd_read/fd_write accept an explicit bounded stdio adapter; package workflow commands remain direct workflow adapters." },
     "ptyLineDiscipline": { "status": "supported", "semantics": "Rust system-core VirtualPty provides bounded canonical/raw input, termios flags, local echo, backspace and line-kill editing, Ctrl-D EOF, Ctrl-C interrupt events, fd read/write and poll semantics." },
     "terminalResize": { "status": "supported", "semantics": "Resize is retained per session, applied through the Rust virtual ioctl path, dispatched as virtual SIGWINCH to the foreground process group, and reflected in BrowserProcess TTY metadata." },
-    "foregroundProcess": { "status": "partial", "semantics": "Rust system-core models session leaders, process groups, controlling terminals and foreground pgid routing; the product shell still permits one foreground command and does not expose background-job grammar or fg/bg/jobs." },
+    "foregroundProcess": { "status": "partial", "semantics": "Rust system-core models session leaders, process groups, controlling terminals and foreground pgid routing. The product shell runs one foreground command plus `cmd &` background jobs with jobs, fg, bg, kill %n and wait; a job's output keeps streaming to its terminal after the prompt returns. Without the virtual kernel a job is a promise, not a process, so ^Z cannot stop it and bg only reports that it already runs. With NURITEO_VIRTUAL_KERNEL=1 the kernel shell (sh -i) has full job control: ^Z stops the foreground process group, fg and bg continue it." },
+    "lineEditing": { "status": "supported", "semantics": "Both Studio shells edit the line in raw mode: Left/Right, Home/End, ^A ^E ^B ^F ^U ^K ^W, Alt+B/F/D, Up/Down and ^P/^N history, ^R reverse search, Tab completion of builtins, registry commands, programs on PATH, package.json scripts after npm run / pnpm / yarn / bun, and file paths (folders end in /), with the candidates listed on a second Tab. A command whose here-document, quote or trailing | is still open continues on a `> ` line. History is per project and survives sessions: localStorage without the kernel, ~/.sh_history in the project's OPFS-persisted file system with it; `history [n]` lists it and `history -c` clears it." },
     "exitStatus": { "status": "supported", "semantics": "Completion records exit code; virtual SIGINT/SIGTERM/SIGKILL fallbacks use 130/143/137." },
     "lifecycleRecovery": { "status": "supported", "semantics": "Production Worker close, teardown, listener cleanup, generation rejection, resource release, and fresh-session restart are covered in Chrome and unit tests." },
     "signals": { "status": "partial", "values": ["SIGINT", "SIGTERM", "SIGKILL", "SIGWINCH"], "semantics": "Rust virtual SIGINT and SIGWINCH route to the foreground process group; host SIGTERM is cooperative with a bounded grace period and SIGKILL terminates the Worker immediately. These are virtual signals, not Unix kernel delivery." },
@@ -30,9 +31,25 @@
     "gracefulSignalTimeoutMs": 500
   },
   "shellGrammar": {
-    "supported": ["quoted argv", "pipeline", "AND operator", "OR operator", "command lists", "stdout overwrite"],
+    "supported": ["quoted argv", "pipeline", "AND operator", "OR operator", "command lists", "stdout overwrite", "background jobs", "command substitution", "variables", "heredoc", "here-string", "append redirect", "stdin redirect", "stderr redirect", "descriptor duplication", "comments"],
     "diagnosticCode": "ERR_NURITEO_UNSUPPORTED_SHELL_SYNTAX",
-    "unsupported": ["background jobs", "command substitution", "heredoc", "append redirect", "stdin redirect", "shell blocks"],
+    "unsupported": ["shell blocks", "subshells", "arithmetic expansion", "parameter expansion operators", "control flow", "pathname expansion"],
+    "kernelShell": {
+      "status": "supported",
+      "semantics": "With NURITEO_VIRTUAL_KERNEL=1 the Studio terminal runs the POSIX sh of packages/process-runtime on a kernel PTY; it has the whole sh grammar (blocks, subshells, control flow, arithmetic, globbing), so the unsupported list applies only to the shell without the kernel."
+    },
+    "backgroundJobs": {
+      "status": "supported",
+      "semantics": "`cmd &` starts the and-or list as job [n] in a copy of the shell's cwd and environment, prints `[n] pid`, sets $!, and returns to the prompt. jobs lists running jobs, fg waits for one (^C then interrupts it), kill %n sends INT, TERM or KILL, wait waits for all or some. A finished job reports `[n]+  Done  cmd`. Closing the terminal kills its jobs."
+    },
+    "commandSubstitution": {
+      "status": "supported",
+      "semantics": "$(...) and backquotes run in a copy of the shell and are replaced by their stdout without trailing newlines; unquoted results split on blanks. $NAME, ${NAME}, $?, $!, ~ and NAME=value assignments expand too."
+    },
+    "redirections": {
+      "status": "supported",
+      "semantics": ">, >>, <, 2>, 2>>, &>, &>>, 2>&1 and >&2 apply left to right, as in sh; <<<word feeds one line. Here-documents (<<EOF, <<-EOF stripping leading tabs, quoted delimiters without expansion) read their bodies from the lines after the command; the terminal asks for them with a `> ` prompt. Files resolve under the project root."
+    },
     "orOperator": {
       "status": "supported",
       "semantics": "|| runs the next command only when the previous command exits non-zero. The list exit code is the exit code of the last command that ran. A pipeline is bound to the command it follows, so a skipped && or || command skips its | consumers. A failing pipeline stage skips later | stages and still allows a following || command to run."
@@ -64,6 +81,8 @@
     "packages/node-runtime/test/process/shell.test.ts",
     "packages/node-runtime/test/process/scheduler.test.ts",
     "packages/node-runtime/test/builtins/secondary-builtins.test.ts",
+    "packages/process-runtime/test/interactive.test.ts",
+    "apps/web/test/studio/terminal-line-editor.test.ts",
     "packages/browser-host/test/process/process-lifecycle.test.ts",
     "packages/browser-host/test/process/process-terminal-command.test.ts",
     "packages/browser-host/test/process/process-worker-runtime.test.ts",
@@ -80,6 +99,7 @@
     "pnpm build:wasm",
     "pnpm check:system-wasm-terminal",
     "node packages/node-runtime/test/process/shell.test.ts",
+    "pnpm test:processes",
     "node packages/node-runtime/test/process/scheduler.test.ts",
     "node packages/browser-host/test/process/process-lifecycle.test.ts",
     "node packages/browser-host/test/process/process-terminal-command.test.ts",

@@ -187,10 +187,12 @@ export function createPreviewWorkflowController(
   const {
     cancelShellCommand,
     closeShell,
+    completeShell,
     dispose: disposeShellLifecycle,
     listShellProcesses,
     resizeShell,
     runShellCommand: runShellCommandInSession,
+    shellInputContinues,
     signalShell,
     writeShellInput
   } = shellLifecycle;
@@ -240,6 +242,8 @@ export function createPreviewWorkflowController(
     runRecoveryAction: scope.runRecoveryAction,
     simulateQuotaPressure: scope.simulateQuotaPressure,
     runShellCommand: scope.runShellCommand,
+    completeShell,
+    shellInputContinues,
     writeShellInput,
     resizeShell,
     signalShell,

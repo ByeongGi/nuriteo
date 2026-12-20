@@ -1,5 +1,9 @@
 import {
+  commandLineIncomplete,
+  completeCommandLine,
   createTerminalSession,
+  type CompletionResult,
+  type TerminalRunOptions,
   type TerminalRunResult,
   type TerminalSession
 } from "../../node-runtime/src/shell/index.ts";
@@ -31,8 +35,12 @@ export interface PreviewPackageInstallRequest {
 }
 
 export interface PreviewShellSession {
-  run(command: string): Promise<TerminalRunResult>;
+  run(command: string, options?: TerminalRunOptions): Promise<TerminalRunResult>;
   cancel(): boolean;
+  /** Tab completion for the text before the cursor. */
+  complete(before: string): CompletionResult;
+  /** True when the line needs more lines before it can run: an open quote, here-document or trailing |. */
+  continues(command: string): boolean;
   session: TerminalSession;
 }
 
@@ -58,6 +66,14 @@ const HELP = [
   "  printf <format> ...  Print formatted text",
   "  env | whoami | uname Inspect the virtual environment",
   "  node <file> [args...] Run a Node.js program in this project",
+  "",
+  "Shell:",
+  "  cd | export | unset  Change directory and environment",
+  "  cmd &, jobs, fg, bg  Run in the background and manage jobs (kill %1, wait)",
+  "  history [n | -c]     Show or clear this terminal's command history",
+  "  $(cmd) `cmd` $NAME   Command substitution and variables",
+  "  > >> < 2>&1 <<EOF    Redirections and here-documents",
+  "  Tab, Up/Down, Ctrl+R Completion, history and reverse search",
   "",
   "Worker processes (browser virtual process):",
   "  worker-cat           Echo stdin until interrupted",
@@ -136,10 +152,38 @@ export function createPreviewShellSession(handlers: PreviewShellHandlers): Previ
       return ensureSession();
     },
     cancel: () => session.cancel(),
-    async run(command: string) {
-      return ensureSession().run(command);
-    }
+    async run(command: string, options?: TerminalRunOptions) {
+      return ensureSession().run(command, options);
+    },
+    complete(before: string) {
+      const { cwd: current, env } = ensureSession().snapshot();
+      const project = handlers.getProject();
+      const paths = project ? [...project.files.keys()] : [];
+      const binDirs = (env.PATH || "").split(":").filter(Boolean).map((dir) => (dir.startsWith("/") ? dir : `${current}/${dir}`));
+      const programs = paths.flatMap((path) => {
+        const slash = path.lastIndexOf("/");
+        return binDirs.includes(path.slice(0, slash)) ? [path.slice(slash + 1)] : [];
+      });
+      return completeCommandLine(before, {
+        cwd: current,
+        commands: [...Object.keys(commands), ...programs],
+        paths,
+        scripts: packageScripts(project?.files.get(`${current}/package.json`)),
+        home: env.HOME || project?.root || current
+      });
+    },
+    continues: commandLineIncomplete
   };
+}
+
+function packageScripts(manifest: string | undefined): string[] {
+  if (manifest === undefined) return [];
+  try {
+    const scripts = (JSON.parse(manifest) as { scripts?: unknown }).scripts;
+    return scripts !== null && typeof scripts === "object" ? Object.keys(scripts) : [];
+  } catch {
+    return [];
+  }
 }
 
 async function runNode(
@@ -236,12 +280,15 @@ function signalResult(reason: unknown): { stdout: string; stderr: string; exitCo
 
 function projectFiles(
   handlers: PreviewShellHandlers
-): Pick<ShellRuntimeOptions, "files" | "filesystemRoot" | "onFileWrite"> | object {
+): Pick<ShellRuntimeOptions, "files" | "filesystemRoot" | "onFileWrite" | "readFile"> | object {
   const project = handlers.getProject();
   if (!project) return {};
   return {
     filesystemRoot: project.root,
     files: Object.fromEntries(project.listFiles().map((file) => [file.path, file.data])),
+    readFile(path: string) {
+      return project.files.get(path);
+    },
     onFileWrite(path: string, data: string) {
       const resolved = resolveProjectPath(project.root, path, project.root);
       project.writeText(resolved, data);

@@ -44,6 +44,14 @@ for (const [name, value] of Object.entries(contract.limits)) {
   assert(Number.isSafeInteger(value) && value > 0, `invalid terminal/process limit: ${name}`);
 }
 assert(contract.shellGrammar.diagnosticCode === "ERR_NURITEO_UNSUPPORTED_SHELL_SYNTAX", "shell diagnostic code changed");
+for (const form of ["background jobs", "command substitution", "heredoc", "append redirect", "stdin redirect"]) {
+  assert(contract.shellGrammar.supported.includes(form), `shell grammar no longer lists ${form} as supported`);
+  assert(!contract.shellGrammar.unsupported.includes(form), `shell grammar lists ${form} as both supported and unsupported`);
+}
+for (const section of ["backgroundJobs", "commandSubstitution", "redirections", "kernelShell"]) {
+  assert(contract.shellGrammar[section]?.status === "supported" && contract.shellGrammar[section].semantics.length > 20, `missing shell grammar semantics: ${section}`);
+}
+assert(contract.capabilities.lineEditing?.status === "supported", "line editing, completion and history must be documented");
 assert(contract.posixPty.virtual.features.length >= 8, "virtual POSIX PTY evidence is incomplete");
 assert(contract.posixPty.hostKernel.unsupported.length >= 5, "host POSIX PTY limitations are incomplete");
 
@@ -70,6 +78,13 @@ assert(lifecycle.includes("generation + 1"), "stale generation evidence missing"
 const shell = fs.readFileSync("packages/node-runtime/test/process/shell.test.ts", "utf8");
 assert(shell.includes("outputTruncatedBytes"), "bounded shell transcript evidence missing");
 assert(shell.includes("ERR_NURITEO_UNSUPPORTED_SHELL_SYNTAX"), "shell injection diagnostic evidence missing");
+for (const evidence of ["slow one &", "<<-EOF", "$(echo inner)", "2>&1", "completeCommandLine"]) {
+  assert(shell.includes(evidence), `shell grammar evidence missing: ${evidence}`);
+}
+const interactive = fs.readFileSync("packages/process-runtime/test/interactive.test.ts", "utf8");
+for (const evidence of ["history -c", "npm run d\\t", "\\x12listed"]) {
+  assert(interactive.includes(evidence), `kernel shell evidence missing: ${evidence}`);
+}
 const workerRuntime = fs.readFileSync("packages/browser-host/src/process/worker-runtime.ts", "utf8");
 assert(workerRuntime.includes("writeTerminalInput"), "PTY line discipline implementation missing");
 assert(workerRuntime.includes("createVirtualPty"), "system WASM PTY integration missing");

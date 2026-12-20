@@ -40,6 +40,8 @@ export interface ShellRuntimeOptions {
   files?: Record<string, string>;
   commands?: ShellCommandMap;
   onFileWrite?: (path: string, data: string) => void;
+  /** Reads a file's current text for `<`, `>>` and completion; falls back to `files`. Undefined when missing. */
+  readFile?: (path: string) => string | undefined;
   maxOutputBytes?: number;
   maxInputChunkBytes?: number;
 }
@@ -48,6 +50,20 @@ export interface ShellRunOptions {
   onOutput?: ShellOutputSink;
   signal?: AbortSignal;
   terminal?: ShellTerminalControl;
+  /** Where `cmd &` jobs started by this run write, after the run has returned too. */
+  onBackgroundOutput?: ShellOutputSink;
+  /** The terminal's command history, oldest first, for the `history` builtin. */
+  history?: readonly string[];
+}
+
+export type ShellJobState = "running" | "done";
+
+export interface ShellJobSnapshot {
+  id: number;
+  pid: number;
+  command: string;
+  state: ShellJobState;
+  exitCode: number | null;
 }
 
 export interface ShellTerminalSize {

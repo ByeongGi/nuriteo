@@ -60,6 +60,7 @@ await import("./studio/studio-content-replace.test.ts");
 await import("./studio/studio-editor-tabs.test.ts");
 await import("./studio/studio-editor-language.test.ts");
 await import("./help/help-content.test.ts");
+await import("./studio/terminal-line-editor.test.ts");
 await import("./runtime/runtime-adapter.test.ts");
 await import("./runtime/workspace-start.test.ts");
 await import("./runtime/runtime-assets.test.ts");

@@ -34,6 +34,18 @@ Observable result:
 - `echo kept || echo skipped` still prints `kept` and exits 0. The second command does not run.
 - `false | echo hi || echo recovered` still prints `recovered` and exits 0. A failed pipeline stage skips later `|` stages, and the `||` command still runs.
 - `echo kept || echo skipped | cat` still prints `kept` and exits 0. The pipe belongs to the command that did not run, so `cat` does not run.
-- `&`, command substitution, `>>`, `<`, and `{` stay syntax errors.
+- `&`, command substitution, `>>`, `<`, and `{` stayed syntax errors at the time; the next section lifts all of them but `{`.
 
-Append redirect and the other unsupported grammar entries stay unsupported. Background jobs and command substitution stay out because the release boundary already excludes host job control and a host shell.
+## Line editing, history, jobs, substitution and here-documents
+
+The StackBlitz gap list named Tab completion, command history, background jobs, command substitution, `>>`, `<` and here-documents as missing from the Studio terminal (issues #18 and #19). Both Studio shells now have them.
+
+The Studio picks the shell by the kernel flag. With `NURITEO_VIRTUAL_KERNEL=1`, `StudioKernelTerminal` opens `sh -i` from `packages/process-runtime` on a kernel PTY. That shell already had the POSIX grammar, a raw-mode line editor, Tab completion, ^R and job control with ^Z, `fg` and `bg`. It gains a `history` builtin (`history`, `history N`, `history -c`), completion of package scripts and package-manager subcommands after `npm run`, `pnpm`, `yarn` and `bun`, ^V to type a literal Tab, a ^R whose accepting key also acts (Enter runs the match), here-documents typed at the prompt (the shell asks for body lines with PS2 instead of running the command with an empty body), and a private copy of the terminal descriptor for job control, so `wc -l < file` and a heredoc on a builtin's or a job's stdin no longer end the shell with ENOTTY. History lives in `~/.sh_history`; `/` is persisted in the project's OPFS store, so it survives sessions per project.
+
+Without the kernel, `ProjectTerminalView` runs `createPreviewShellSession()` on the `node-runtime` shell. Its line editor (`apps/web/src/projects/_utils/terminal-line-editor.ts`) follows the kernel editor: cursor keys, ^A ^E ^U ^K ^W, Alt+B/F/D, Up/Down, ^R, Tab completion from `completeCommandLine()` with a listing on the second Tab, typed-ahead lines after Enter, and `> ` continuation lines while `commandLineIncomplete()` says the command is open. History is kept per project in localStorage and passed to the shell's `history` builtin. The shell's grammar (`packages/node-runtime/src/shell/command-line.ts`) adds:
+
+- `cmd &`, `jobs`, `fg`, `bg`, `kill %n`, `wait`, and `$!`. A job's output keeps streaming to its terminal after the prompt returns, and `[n]+  Done  cmd` reports its end. A job is a promise here, not a process, so ^Z cannot stop it.
+- `$(...)`, backquotes, `$NAME`, `${NAME}`, `$?`, `~` and `NAME=value`.
+- `>>`, `<`, `2>`, `2>&1`, `>&2`, `&>`, `<<<`, and here-documents with `<<`, `<<-` and quoted delimiters.
+
+Package scripts keep the narrower `parseShell` grammar. `{ ...; }`, `( ... )`, control flow, `$((...))`, `${NAME:-...}` and globs still fail with `ERR_NURITEO_UNSUPPORTED_SHELL_SYNTAX` in the shell without the kernel. The evidence is `packages/node-runtime/test/process/shell.test.ts`, `packages/workspace-runtime/test/terminal-session-control.test.ts`, `apps/web/test/studio/terminal-line-editor.test.ts` and `packages/process-runtime/test/interactive.test.ts`.

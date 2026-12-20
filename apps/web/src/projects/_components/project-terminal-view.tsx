@@ -4,29 +4,37 @@ import { FitAddon } from "@xterm/addon-fit";
 import { Terminal, type ITheme } from "@xterm/xterm";
 import { useEffect, useRef } from "react";
 
+import { appendTerminalHistory, readTerminalHistory, writeTerminalHistory } from "@/projects/_utils/terminal-history.ts";
+import { TerminalLineEditor, type TerminalCompletion } from "@/projects/_utils/terminal-line-editor.ts";
+
 interface Props {
   readonly output: string;
+  /** Names the project whose command history this terminal shares and keeps. */
+  readonly historyKey: string;
   readonly onClear: () => void;
+  readonly onComplete: (before: string) => TerminalCompletion;
   readonly onInput: (data: string) => void;
   readonly onInterrupt: () => void;
   readonly onResize: (cols: number, rows: number) => void;
-  readonly onRun: (command: string) => Promise<void>;
+  readonly onRun: (command: string, history: readonly string[]) => Promise<void>;
+  /** True when the shell needs more lines before the command can run (open quote, here-document, trailing |). */
+  readonly continues: (command: string) => boolean;
   readonly sessionName: string;
 }
 
 const PROMPT = "\x1b[1;32m❯\x1b[0m ";
+const CONTINUATION_PROMPT = "\x1b[2m>\x1b[0m ";
+/** `history -c` also forgets the history this terminal keeps for the project. */
+const CLEAR_HISTORY = /^history\s+-c\s*$/u;
 
 export function ProjectTerminalView(props: Props) {
   const { output } = props;
   const hostRef = useRef<HTMLDivElement>(null);
   const terminalRef = useRef<Terminal | null>(null);
+  const editorRef = useRef<TerminalLineEditor | null>(null);
   const propsRef = useRef(props);
   const outputRef = useRef(props.output);
   const renderedOutputLengthRef = useRef(0);
-  const commandRef = useRef("");
-  const historyRef = useRef<readonly string[]>([]);
-  const historyIndexRef = useRef(0);
-  const runningRef = useRef(false);
   propsRef.current = props;
   outputRef.current = props.output;
 
@@ -50,30 +58,31 @@ export function ProjectTerminalView(props: Props) {
     terminal.open(host);
     terminalRef.current = terminal;
 
+    const historyKey = propsRef.current.historyKey;
+    let history = readTerminalHistory(historyKey);
+    const editor = new TerminalLineEditor({
+      prompt: PROMPT,
+      continuationPrompt: CONTINUATION_PROMPT,
+      columns: () => terminal.cols,
+      history: () => history,
+      complete: (before) => propsRef.current.onComplete(before),
+      continues: (command) => propsRef.current.continues(command)
+    });
+    editorRef.current = editor;
+
     const initialOutput = outputRef.current;
     if (initialOutput) terminal.write(initialOutput);
     renderedOutputLengthRef.current = initialOutput.length;
-    terminal.write(PROMPT);
+    apply(editor.resume());
     terminal.focus();
 
     const dataSubscription = terminal.onData((data) => {
-      if (runningRef.current) {
+      if (!editor.accepting) {
         if (data === "\u0003") propsRef.current.onInterrupt();
         else propsRef.current.onInput(data);
         return;
       }
-      handleShellInput(terminal, data, {
-        clear() {
-          propsRef.current.onClear();
-          terminal.clear();
-          commandRef.current = "";
-          terminal.write(PROMPT);
-        },
-        history: historyRef,
-        historyIndex: historyIndexRef,
-        command: commandRef,
-        run: executeCommand
-      });
+      apply(editor.feed(data));
     });
     let disposed = false;
     const fit = () => {
@@ -91,20 +100,28 @@ export function ProjectTerminalView(props: Props) {
     fit();
     const fitFrame = requestAnimationFrame(fit);
 
+    function apply(result: ReturnType<TerminalLineEditor["feed"]>): void {
+      if (result.clearScreen) {
+        renderedOutputLengthRef.current = 0;
+        propsRef.current.onClear();
+      }
+      if (result.output) terminal.write(result.output);
+      if (result.command !== undefined) void executeCommand(result.command);
+    }
+
     async function executeCommand(command: string) {
-      const nextHistory = [...historyRef.current.filter((item) => item !== command), command];
-      historyRef.current = nextHistory;
-      historyIndexRef.current = nextHistory.length;
-      commandRef.current = "";
-      runningRef.current = true;
+      // Read again first: another terminal tab of the project may have added commands meanwhile.
+      history = CLEAR_HISTORY.test(command) ? [] : appendTerminalHistory(readTerminalHistory(historyKey), command);
+      writeTerminalHistory(historyKey, history);
       renderedOutputLengthRef.current += `❯ ${command}\n`.length;
       try {
-        await propsRef.current.onRun(command);
+        await propsRef.current.onRun(command, history);
       } finally {
-        runningRef.current = false;
-        terminal.write("\r\n");
-        terminal.write(PROMPT);
-        terminal.focus();
+        if (!disposed) {
+          terminal.write("\r\n");
+          apply(editor.resume());
+          terminal.focus();
+        }
       }
     }
 
@@ -118,6 +135,7 @@ export function ProjectTerminalView(props: Props) {
       dataSubscription.dispose();
       terminal.dispose();
       terminalRef.current = null;
+      editorRef.current = null;
     };
   }, []);
 
@@ -128,7 +146,7 @@ export function ProjectTerminalView(props: Props) {
     if (output.length < renderedLength) {
       terminal.reset();
       terminal.write(output);
-      if (!runningRef.current) terminal.write(PROMPT);
+      if (editorRef.current?.accepting) terminal.write(editorRef.current.redraw());
       renderedOutputLengthRef.current = output.length;
       return;
     }
@@ -169,14 +187,6 @@ export function terminalTheme(): ITheme {
     foreground: color("fg-default"),
     selectionBackground: `${ansi.blue}55`
   };
-}
-
-interface ShellInputState {
-  readonly clear: () => void;
-  readonly command: { current: string };
-  readonly history: { current: readonly string[] };
-  readonly historyIndex: { current: number };
-  readonly run: (command: string) => void;
 }
 
 const EMPTY_RENDER_DIMENSIONS = {
@@ -232,48 +242,4 @@ export function fitTerminal(terminal: Terminal, fitAddon: FitAddon): void {
   } catch {
     // A resize that races renderer disposal should not surface as a page error.
   }
-}
-
-function handleShellInput(terminal: Terminal, data: string, state: ShellInputState): void {
-  if (data === "\r") {
-    const command = state.command.current.trim();
-    terminal.write("\r\n");
-    state.command.current = "";
-    if (command) state.run(command);
-    else terminal.write(PROMPT);
-    return;
-  }
-  if (data === "\u007f") {
-    if (!state.command.current) return;
-    state.command.current = state.command.current.slice(0, -1);
-    terminal.write("\b \b");
-    return;
-  }
-  if (data === "\u0003") {
-    terminal.write("^C\r\n");
-    state.command.current = "";
-    terminal.write(PROMPT);
-    return;
-  }
-  if (data === "\u000c") {
-    state.clear();
-    return;
-  }
-  if (data === "\u001b[A" || data === "\u001b[B") {
-    const nextIndex = data === "\u001b[A"
-      ? Math.max(0, state.historyIndex.current - 1)
-      : Math.min(state.history.current.length, state.historyIndex.current + 1);
-    state.historyIndex.current = nextIndex;
-    replaceCommand(terminal, state.command, state.history.current[nextIndex] ?? "");
-    return;
-  }
-  if (data.startsWith("\u001b")) return;
-  state.command.current += data;
-  terminal.write(data);
-}
-
-function replaceCommand(terminal: Terminal, command: { current: string }, nextCommand: string): void {
-  if (command.current) terminal.write("\b \b".repeat(command.current.length));
-  command.current = nextCommand;
-  terminal.write(nextCommand);
 }

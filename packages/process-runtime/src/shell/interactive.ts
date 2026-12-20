@@ -16,7 +16,9 @@ import { Killed } from "../runner.ts";
 import { ExitSignal, Interrupt, ShellFatal, signalText, writeAll } from "./shell.ts";
 import type { JobControl, Shell } from "./shell.ts";
 
-const { at: AT, open: O, signal: SIG, termios: T, wait: W } = SYSCALL_FLAGS;
+const { at: AT, fcntl: F, open: O, signal: SIG, termios: T, wait: W } = SYSCALL_FLAGS;
+/** Where the interactive shell keeps its own handle on the terminal, above the fds redirections save to. */
+const TERMINAL_FD_MIN = 255;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 const HISTORY_LIMIT = 1000;
@@ -453,13 +455,51 @@ function listDir(sys: Sys, dir: string): { name: string; directory: boolean; exe
 
 const escapeWord = (text: string): string => text.replace(/([\s'"\\$`&|;<>()*?[\]#~!{}])/g, "\\$1");
 
-/** Command names for the first word, file names otherwise. */
+/** Subcommands offered after a package manager's name, besides the package's scripts. */
+const MANAGER_COMMANDS: Readonly<Record<string, readonly string[]>> = {
+  npm: ["ci", "exec", "init", "install", "ls", "run", "start", "test", "uninstall", "update"],
+  pnpm: ["add", "dlx", "exec", "install", "list", "remove", "run", "update"],
+  yarn: ["add", "dlx", "install", "remove", "run", "up"],
+  bun: ["add", "install", "remove", "run", "x"]
+};
+
+/** The `scripts` names of ./package.json, or none when it is missing or not JSON. */
+function packageScripts(shell: Shell): string[] {
+  try {
+    const text = decoder.decode(shell.sys.nuriteo_readfile(AT.AT_FDCWD, "package.json", 0, 1 << 20).buf.slice());
+    const scripts = (JSON.parse(text) as { scripts?: unknown }).scripts;
+    return scripts !== null && typeof scripts === "object" ? Object.keys(scripts) : [];
+  } catch (error) {
+    if (error instanceof SyntaxError || errno(error) !== undefined) return [];
+    throw error;
+  }
+}
+
+/**
+ * The words a package manager takes where `head` ends: script names after `npm run`, and after
+ * `pnpm`, `yarn` and `bun` also their own subcommands. Undefined anywhere else.
+ */
+function managerWords(shell: Shell, head: string): string[] | undefined {
+  const match = /(?:^|[;&|(]\s*)(npm|pnpm|yarn|bun)\s+(?:(run|run-script)\s+)?$/.exec(head);
+  const manager = match?.[1];
+  if (manager === undefined) return undefined;
+  if (match?.[2] !== undefined) return packageScripts(shell);
+  if (manager === "npm") return [...(MANAGER_COMMANDS.npm ?? [])];
+  return [...new Set([...packageScripts(shell), ...(MANAGER_COMMANDS[manager] ?? [])])];
+}
+
+/** Command names for the first word, package scripts after `npm run` and the like, file names otherwise. */
 function completer(shell: Shell): (before: string) => Completion {
   return (before) => {
     const match = /(?:^|[^\\])((?:\\.|[^\s;&|<>()])*)$/.exec(before);
     const raw = match?.[1] ?? "";
     const word = raw.replace(/\\(.)/g, "$1");
     const head = before.slice(0, before.length - raw.length);
+    const managed = word.includes("/") ? undefined : managerWords(shell, head);
+    if (managed !== undefined) {
+      const candidates = managed.filter((name) => name.startsWith(word)).sort();
+      return { replace: raw.length, candidates: candidates.length === 1 ? [`${escapeWord(candidates[0] as string)} `] : candidates.map(escapeWord) };
+    }
     const commandPosition = /(^|[;&|(]|&&|\|\|)\s*$/.test(head) && !word.includes("/");
     if (commandPosition) {
       const names = new Set<string>([...shell.builtins.special.keys(), ...shell.builtins.regular.keys(), ...shell.state.functions.keys(), ...shell.state.aliases.keys()]);
@@ -527,6 +567,16 @@ function appendHistory(shell: Shell, file: string | undefined, line: string): vo
   }
 }
 
+/** `history -c`: empties the history file, so the next shell starts without the forgotten lines. */
+function clearHistory(shell: Shell, file: string | undefined): void {
+  if (file === undefined) return;
+  try {
+    shell.sys.close(shell.sys.openat(AT.AT_FDCWD, file, O.O_WRONLY | O.O_TRUNC | O.O_CLOEXEC, 0o600));
+  } catch (error) {
+    if (errno(error) === undefined) throw error;
+  }
+}
+
 /** Reads input lines for a shell whose stdin is not a terminal (`sh -i < file`): byte by byte, so commands may read the rest. */
 function plainLine(shell: Shell): string | undefined {
   const bytes: number[] = [];
@@ -586,13 +636,25 @@ export async function interactive(shell: Shell, source: string | undefined): Pro
     editor.complete = completer(shell);
     if (shell.options.monitor) {
       takeTerminal(shell);
-      jobs = new Jobs(shell, 0);
+      // Job control acts on the terminal while a command runs, and the command's redirections may
+      // have replaced fd 0 by then (`wc -l < file`, a heredoc): it keeps a copy of its own, as bash does.
+      jobs = new Jobs(shell, sys.fcntl(0, F.F_DUPFD_CLOEXEC, TERMINAL_FD_MIN));
       shell.jobs = jobs;
     }
     installSignals(shell, jobs, editor);
     updateSize(shell);
   } else installSignals(shell, undefined, undefined);
   const historyFile = editor === undefined ? undefined : loadHistory(shell, editor);
+  if (editor !== undefined) {
+    const lines = editor.history;
+    shell.history = {
+      entries: lines,
+      clear: () => {
+        lines.length = 0;
+        clearHistory(shell, historyFile);
+      }
+    };
+  }
   let shellModes = tty ? (jobs?.shellModes ?? sys.ioctl(0, "TCGETS").slice()) : undefined;
   let pending = "";
   let warnedStopped = false;
@@ -647,7 +709,7 @@ export async function interactive(shell: Shell, source: string | undefined): Pro
       warnedStopped = false;
       const text = pending + line + "\n";
       try {
-        new Parser(text, { bash: shell.bash, aliases: shell.state.aliases }).parseAll();
+        new Parser(text, { bash: shell.bash, aliases: shell.state.aliases, heredocsContinue: true }).parseAll();
       } catch (error) {
         if (error instanceof Incomplete) {
           pending = text;
