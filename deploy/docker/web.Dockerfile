@@ -3,7 +3,7 @@
 # image it always built: the kernel stages below are skipped.
 ARG NURITEO_VIRTUAL_KERNEL=0
 
-FROM docker.io/library/node:24.17.0-bookworm-slim@sha256:862263c612aa437e3037674b85419622a9d93bff80aa1eee5398dfe686375532 AS dependencies
+FROM docker.io/library/node:26.15.1-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214 AS dependencies
 
 ARG NURITEO_SOURCE_DATE_EPOCH=0
 ARG BUILD_REVISION=unknown
@@ -16,7 +16,7 @@ ENV NEXT_TELEMETRY_DISABLED=1
 ENV SOURCE_DATE_EPOCH=${NURITEO_SOURCE_DATE_EPOCH}
 ENV NURITEO_BUILD_REVISION=${BUILD_REVISION}
 
-RUN corepack enable && corepack prepare pnpm@11.15.1 --activate
+RUN npm install --global --no-fund --no-audit pnpm@12.30.1 && rm -rf /root/.npm
 
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
 COPY apps/web/package.json apps/web/package.json
@@ -86,7 +86,7 @@ FROM builder AS web-build-0
 FROM builder-virtual-kernel AS web-build-1
 FROM web-build-${NURITEO_VIRTUAL_KERNEL} AS web-build
 
-FROM gcr.io/distroless/nodejs24-debian13:nonroot@sha256:55de7e48a8414e7aff825207c0b3c0f7db3b10133efc50d748560c27c9053be1 AS runtime
+FROM gcr.io/distroless/nodejs26-debian13:nonroot@sha256:1999add58ac3e8267655ac284abb7a518edd4bc39c2d41fa77beb50844421661 AS runtime
 
 ARG BUILD_VERSION=dev
 ARG BUILD_REVISION=unknown

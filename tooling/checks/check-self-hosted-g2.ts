@@ -13,12 +13,13 @@ const [nodeMajor, nodeMinor, nodePatch] = nodeVersion;
 const diffBase = process.env.NURITEO_G2_DIFF_BASE ?? "main";
 
 if (
-  nodeMajor !== 24 ||
+  nodeMajor !== 26 ||
   nodeMinor === undefined ||
   nodePatch === undefined ||
-  nodeMinor < 17
+  nodeMinor < 15 ||
+  (nodeMinor === 15 && nodePatch < 1)
 ) {
-  console.error(`[g2] FAIL runtime: Node >=24.17.0 <25 is required, received ${process.versions.node}`);
+  console.error(`[g2] FAIL runtime: Node >=26.15.1 <27 is required, received ${process.versions.node}`);
   process.exit(1);
 }
 
