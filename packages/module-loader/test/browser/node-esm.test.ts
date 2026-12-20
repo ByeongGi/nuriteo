@@ -1,5 +1,5 @@
 /**
- * ES modules in real `node` processes in Chrome, each scenario compared with host Node 24.17.0
+ * ES modules in real `node` processes in Chrome, each scenario compared with host Node 26.15.1
  * on the same files: exit status and stdout must match, and stderr must carry the same error.
  * Then ESM-only and dual packages from npm, prettier's CLI, and the process worker's CSP: guest
  * code reaches the module service's paths and nothing else on the origin. The packages are

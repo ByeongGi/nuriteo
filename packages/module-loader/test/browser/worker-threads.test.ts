@@ -1,5 +1,5 @@
 /**
- * worker_threads in Chrome against host Node 24.17.0 on the same scripts: lifecycle and messages,
+ * worker_threads in Chrome against host Node 26.15.1 on the same scripts: lifecycle and messages,
  * transfer and sharing, a SharedArrayBuffer pool with Atomics, uncaught errors and terminate,
  * message order at exit, receiveMessageOnPort in a blocked worker, then tinypool and Piscina as
  * real packages and Rolldown's wasm binding. Exit status and stdout must equal host Node's. After

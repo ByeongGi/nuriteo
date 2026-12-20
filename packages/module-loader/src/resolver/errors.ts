@@ -1,8 +1,10 @@
 /**
- * Resolution failures as data, with Node v24.17.0's codes, classes and message text
+ * Resolution failures as data, with Node v26.15.1's codes, classes and message text
  * (`lib/internal/errors.js`). Data crosses the service worker, the URL of an error module and
  * a worker boundary; `toError` makes the thrown object at the end.
  */
+import type { ReadFailure } from "../fs.ts";
+import { uvMessage } from "./uv-messages.ts";
 
 const RESOLUTION_CODES = [
   "ERR_MODULE_NOT_FOUND",
@@ -109,6 +111,10 @@ export const errors = {
         ? `Invalid "exports" main target ${JSON.stringify(shown)} defined in the package config ${pkgPath}package.json${from}${hint}`
         : `Invalid "${isImport ? "imports" : "exports"}" target ${JSON.stringify(shown)} defined for '${key}' in the package config ${pkgPath}package.json${from}${hint}`
     );
+  },
+  /** Node 26 src/node_modules.cc GetPackageJSON: a package.json that exists but cannot be read. */
+  unreadablePackageConfig(path: string, failure: ReadFailure): ResolutionError {
+    return fail("ERR_INVALID_PACKAGE_CONFIG", `Cannot read package config ${path}: ${uvMessage(failure.code, failure.errno)}.`);
   },
   invalidPackageConfig(path: string, base: string | undefined, message: string | undefined): ResolutionError {
     return fail("ERR_INVALID_PACKAGE_CONFIG", `Invalid package config ${path}${base === undefined ? "" : ` while importing ${base}`}${message === undefined ? "" : `. ${message}`}`);

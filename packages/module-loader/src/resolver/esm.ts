@@ -1,5 +1,5 @@
 /**
- * ES module resolution, ported from Node v24.17.0 `lib/internal/modules/esm/resolve.js`
+ * ES module resolution, ported from Node v26.15.1 `lib/internal/modules/esm/resolve.js`
  * (MIT, Copyright Node.js contributors; see ../../NOTICE.md). Function names and order follow
  * the original so a reader can diff the two. Deprecation warnings are not emitted.
  */

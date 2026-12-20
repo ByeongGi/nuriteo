@@ -29,8 +29,10 @@ export const hostFs: SyncFs = {
   readText(path) {
     try {
       return fs.readFileSync(path, "utf8");
-    } catch {
-      return null;
+    } catch (error) {
+      const { code, errno } = error as NodeJS.ErrnoException;
+      if (code === "ENOENT" || code === "ENOTDIR" || code === "EISDIR" || code === undefined) return null;
+      return { code, errno: Math.abs(errno ?? 0) };
     }
   }
 };

@@ -1,5 +1,5 @@
 /**
- * package.json reading as Node v24.17.0's C++ reader (`src/node_modules.cc`) exposes it to
+ * package.json reading as Node v26.15.1's C++ reader (`src/node_modules.cc`) exposes it to
  * `lib/internal/modules/package_json_reader.js`: only `name`, `main`, `type`, `exports` and
  * `imports` matter, and `type` is "module", "commonjs" or "none".
  */
@@ -59,7 +59,10 @@ export function parsePackageJson(pjsonPath: string, text: string): PackageConfig
 
 export type ReadContext = { readonly specifier?: string; readonly base?: string };
 
-/** `modulesBinding.readPackageJSON`: null when the file does not exist; a parse error throws ERR_INVALID_PACKAGE_CONFIG. */
+/**
+ * `modulesBinding.readPackageJSON`: null when there is no file; a file that cannot be read or parsed
+ * throws ERR_INVALID_PACKAGE_CONFIG. A read failure is not cached, as Node does not cache it.
+ */
 export function* readPackageJson(cache: PackageJsonCache, pjsonPath: string, context: ReadContext = {}): Effect<PackageConfig | null> {
   const cached = cache.get(pjsonPath);
   if (cached !== undefined) return cached;
@@ -68,6 +71,7 @@ export function* readPackageJson(cache: PackageJsonCache, pjsonPath: string, con
     cache.set(pjsonPath, null);
     return null;
   }
+  if (typeof text !== "string") throw errors.unreadablePackageConfig(pjsonPath, text);
   const config = parsePackageJson(pjsonPath, text);
   if (config === "invalid") {
     const importing = context.specifier !== undefined && context.base !== undefined ? ` while importing "${context.specifier}" from ${context.base}` : "";

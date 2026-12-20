@@ -2,7 +2,7 @@
  * Real Vite 8 on the real Node layer in Chrome. Each project, with `vite` and Rolldown's wasm
  * binding (`@rolldown/binding-wasm32-wasi` at Rolldown's own version, which Rolldown picks on
  * linux/wasm32) installed, is copied into the kernel filesystem; `vite --version` and `vite build`
- * run as `node` processes and must match host Node 24.17.0 running the same wasm binding
+ * run as `node` processes and must match host Node 26.15.1 running the same wasm binding
  * (`NAPI_RS_FORCE_WASI=true`; `1` loads the native binding): the same version line, and every
  * emitted file byte for byte. The projects are tests/fixtures/vite-smallest and tests/fixtures/vite-react-kernel,
  * installed from their pinned tarballs by `pnpm fetch:test-inputs`; without them the test fails.

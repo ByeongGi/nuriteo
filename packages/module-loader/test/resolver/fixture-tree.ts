@@ -73,7 +73,7 @@ export const TREE: Tree = {
     "legacy-empty": { "package.json": json({ name: "legacy-empty" }) },
     "no-pjson": { "index.js": js, "sub.js": js },
     "bad-json": { "package.json": "{ not json", "index.js": js },
-    "self-ref": { "package.json": json({ name: "self-ref", exports: { ".": "./index.js", "./feature": "./feature.js" } }), "index.js": js, "feature.js": js },
+    "self-ref": { "package.json": json({ name: "self-ref", exports: { ".": "./index.js", "./feature": "./feature.js", "./gone": "./gone.js" } }), "index.js": js, "feature.js": js },
     "type-cjs": { "package.json": json({ name: "type-cjs", type: "commonjs", main: "./index.js" }), "index.js": "module.exports = 1;\n" },
     "@scope": { pkg: { "package.json": json({ name: "@scope/pkg", exports: { ".": "./i.js", "./*": "./*.js" } }), "i.js": js, "x.js": js } },
     ".pnpm": { "linked@1.0.0": { node_modules: { linked: { "package.json": json({ name: "linked", main: "index.js" }), "index.js": js, "self.js": js } } } },
@@ -102,6 +102,6 @@ const SPECIFIERS = [
 
 export function fixturePairs(root: string): Pair[] {
   const parents = [path.join(root, "main.js"), path.join(root, "main.cjs"), path.join(root, "node_modules/self-ref/index.js"), path.join(root, "node_modules/.pnpm/linked@1.0.0/node_modules/linked/index.js")];
-  const extra = ["self-ref/feature", "self-ref/missing", "./self.js"];
+  const extra = ["self-ref/feature", "self-ref/missing", "self-ref/gone", "./self.js"];
   return parents.flatMap((parent) => [...SPECIFIERS, ...extra].flatMap((specifier) => [{ mode: "import" as const, parent, specifier }, { mode: "require" as const, parent, specifier }]));
 }

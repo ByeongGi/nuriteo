@@ -1,5 +1,5 @@
 /**
- * How a resolved file loads, after Node v24.17.0 `lib/internal/modules/esm/get_format.js`
+ * How a resolved file loads, after Node v26.15.1 `lib/internal/modules/esm/get_format.js`
  * (for `import`) and the extension handlers of `lib/internal/modules/cjs/loader.js` (for
  * `require`). `detect` means the answer depends on the source: Node compiles it as CommonJS
  * and falls back to ESM on module syntax; the transform decides with the lexer.

@@ -11,7 +11,7 @@ Each directory holds the package's unmodified built file (`dist/lexer.js` and `d
 
 ## Code ported from Node.js
 
-`src/resolver/esm.ts`, `src/resolver/cjs.ts`, `src/resolver/package-json.ts`, `src/resolver/realpath.ts`, `src/resolver/format.ts` and the messages in `src/resolver/errors.ts` are ports of Node.js v24.17.0 (`lib/internal/modules/esm/resolve.js`, `lib/internal/modules/cjs/loader.js`, `lib/internal/modules/package_json_reader.js`, `src/node_modules.cc`, `lib/fs.js`, `lib/internal/modules/esm/get_format.js`, `lib/internal/errors.js`).
+`src/resolver/esm.ts`, `src/resolver/cjs.ts`, `src/resolver/package-json.ts`, `src/resolver/realpath.ts`, `src/resolver/format.ts` and the messages in `src/resolver/errors.ts` are ports of Node.js v26.15.1 (`lib/internal/modules/esm/resolve.js`, `lib/internal/modules/cjs/loader.js`, `lib/internal/modules/package_json_reader.js`, `src/node_modules.cc`, `lib/fs.js`, `lib/internal/modules/esm/get_format.js`, `lib/internal/errors.js`).
 
 Node.js is licensed under the MIT license:
 

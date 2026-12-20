@@ -7,10 +7,13 @@
 import { ERRNO, SyscallError } from "../../protocol/src/kernel-channel/index.ts";
 import { SYSCALL_FLAGS } from "../../protocol/src/syscall-abi.ts";
 import type { AsyncSys, Stat, Sys } from "../../protocol/src/sys/index.ts";
-import type { AsyncFs, EntryKind, LinkKind, SyncFs } from "./fs.ts";
+import type { AsyncFs, EntryKind, LinkKind, ReadFailure, SyncFs } from "./fs.ts";
 
 const { at: AT, open: O, mode: MODE } = SYSCALL_FLAGS;
 const ABSENT = new Set<number>([ERRNO.ENOENT, ERRNO.ENOTDIR, ERRNO.ELOOP, ERRNO.EACCES, ERRNO.ENAMETOOLONG, ERRNO.EISDIR]);
+/** What Node 26's package.json reader (src/node_modules.cc GetPackageJSON) takes as "no file here". */
+const NO_FILE = new Set<number>([ERRNO.ENOENT, ERRNO.ENOTDIR, ERRNO.EISDIR]);
+const ERRNO_NAME = new Map<number, string>(Object.entries(ERRNO).map(([name, errno]) => [errno, name]));
 const text = new TextDecoder();
 
 /** A file's bytes and the identity they were read at. */
@@ -37,6 +40,13 @@ function absent(error: unknown): null {
   throw error;
 }
 
+/** A read that failed: null when there is no file, else the failure, as `SyncFs.readText` reports it. */
+function unreadable(error: unknown): null | ReadFailure {
+  if (!(error instanceof SyscallError)) throw error;
+  if (NO_FILE.has(error.errno)) return null;
+  return { code: ERRNO_NAME.get(error.errno) ?? `E${error.errno}`, errno: error.errno };
+}
+
 /**
  * Largest `pread64` request. The channel copies a call's whole output region back, so a read
  * asks for the size `stat` reported rather than a fixed buffer.
@@ -51,14 +61,20 @@ export function syncKernelFs(sys: Sys): SyncFs & { identity(path: string): strin
       return absent(error);
     }
   };
-  const read = (path: string): FileRead | null => {
-    const stat = statOf(path, 0);
-    if (stat === null || !isRegular(stat)) return null;
+  /** `onError` decides what a failed stat or first read means: null (absent), or a rethrow. */
+  const readWith = (path: string, onError: (error: unknown) => null): FileRead | null => {
+    let stat;
+    try {
+      stat = sys.newfstatat(AT.AT_FDCWD, path, 0);
+    } catch (error) {
+      return onError(error);
+    }
+    if (!isRegular(stat)) return null;
     let first;
     try {
       first = sys.nuriteo_readfile(AT.AT_FDCWD, path, 0, stat.st_size);
     } catch (error) {
-      return absent(error);
+      return onError(error);
     }
     if (!isRegular(first.statbuf)) return null;
     const size = first.statbuf.st_size;
@@ -78,6 +94,11 @@ export function syncKernelFs(sys: Sys): SyncFs & { identity(path: string): strin
       sys.close(fd);
     }
   };
+  const read = (path: string): FileRead | null => readWith(path, absent);
+  const readStrict = (path: string): FileRead | null =>
+    readWith(path, (error) => {
+      throw error;
+    });
   return {
     stat(path): EntryKind | null {
       const stat = statOf(path, 0);
@@ -95,7 +116,12 @@ export function syncKernelFs(sys: Sys): SyncFs & { identity(path: string): strin
       }
     },
     readText(path) {
-      const file = read(path);
+      let file;
+      try {
+        file = readStrict(path);
+      } catch (error) {
+        return unreadable(error);
+      }
       return file === null ? null : text.decode(file.bytes);
     },
     identity(path) {
@@ -116,14 +142,20 @@ export function asyncKernelFs(sys: AsyncSys): AsyncFileStore {
       return absent(error);
     }
   };
-  const read = async (path: string): Promise<FileRead | null> => {
-    const stat = await statOf(path, 0);
-    if (stat === null || !isRegular(stat)) return null;
+  /** `onError` decides what a failed stat or first read means: null (absent), or a rethrow. */
+  const readWith = async (path: string, onError: (error: unknown) => null): Promise<FileRead | null> => {
+    let stat;
+    try {
+      stat = await sys.newfstatat(AT.AT_FDCWD, path, 0);
+    } catch (error) {
+      return onError(error);
+    }
+    if (!isRegular(stat)) return null;
     let first;
     try {
       first = await sys.nuriteo_readfile(AT.AT_FDCWD, path, 0, stat.st_size);
     } catch (error) {
-      return absent(error);
+      return onError(error);
     }
     if (!isRegular(first.statbuf)) return null;
     const size = first.statbuf.st_size;
@@ -143,6 +175,11 @@ export function asyncKernelFs(sys: AsyncSys): AsyncFileStore {
       await sys.close(fd);
     }
   };
+  const read = (path: string): Promise<FileRead | null> => readWith(path, absent);
+  const readStrict = (path: string): Promise<FileRead | null> =>
+    readWith(path, (error) => {
+      throw error;
+    });
   return {
     async stat(path) {
       const stat = await statOf(path, 0);
@@ -160,7 +197,12 @@ export function asyncKernelFs(sys: AsyncSys): AsyncFileStore {
       }
     },
     async readText(path) {
-      const file = await read(path);
+      let file;
+      try {
+        file = await readStrict(path);
+      } catch (error) {
+        return unreadable(error);
+      }
       return file === null ? null : text.decode(file.bytes);
     },
     async identity(path) {
