@@ -25,8 +25,20 @@ Studio는 프로젝트를 고치고 실행하는 화면입니다. 왼쪽부터 �
 - 열린 파일은 위쪽에 탭으로 보입니다. 저장하지 않은 변경이 있는 파일에는 점이 찍힙니다.
 - **편집기 분할**(`⌘\`)로 두 파일을 나란히 봅니다.
 - **문서 서식 정리**로 현재 파일의 들여쓰기와 서식을 정리합니다.
-- 편집기 오른쪽 위 ⋯ 메뉴에서 테마(시스템 설정, StackBlitz Dark, StackBlitz Light), 글자 크기, 줄바꿈, 미니맵을 바꿉니다. 이 설정은 브라우저에 남습니다.
-- TypeScript와 JavaScript는 자동 완성과 오류 표시를 지원합니다.
+- 편집기 오른쪽 위 ⋯ 메뉴에서 테마(시스템 설정, StackBlitz Dark, StackBlitz Light), 글자 크기, 줄바꿈, 미니맵, 키 바인딩을 바꿉니다. 이 설정은 브라우저에 남습니다.
+- **키 바인딩**을 **Vim**이나 **Emacs**로 바꾸면 편집기 아래에 상태 줄이 생깁니다. Vim에서는 여기에 `--NORMAL--` 같은 모드와 `:` 명령이 보입니다.
+- **VS Code 테마 가져오기…**로 VS Code 색 테마 JSON 파일을 고르면 그 색으로 바뀌고, 테마 목록에 이름이 더해집니다. VS Code 확장(VSIX)은 설치하지 않습니다. 확장 안의 `themes/*.json` 파일을 고르세요.
+- 언어마다 지원하는 기능은 다음과 같습니다.
+
+| 언어 | 지원 |
+| --- | --- |
+| TypeScript, JavaScript | 자동 완성, 오류 표시, 정의로 이동 |
+| CSS, SCSS, Less | 속성 자동 완성, 설명, 잘못된 속성 경고, 색 미리보기 |
+| HTML | 태그와 속성 자동 완성, 설명 |
+| Vue, Svelte, Astro | 구문 강조(스크립트와 스타일 포함), 태그 자동 완성 |
+| JSON | 자동 완성, 오류 표시. `package.json`, `tsconfig.json`, `.eslintrc`, `.prettierrc`는 형식까지 검사 |
+| YAML | 자동 완성, 설명, 오류 표시. GitHub Actions 워크플로(`.github/workflows/*.yml`), `action.yml`, Dependabot, Docker Compose, `pnpm-workspace.yaml`은 형식까지 검사 |
+| Markdown | 제목 개요. `⌘⇧O`(Windows·Linux는 `Ctrl+Shift+O`)로 제목으로 이동 |
 
 ## 터미널과 하단 패널
 

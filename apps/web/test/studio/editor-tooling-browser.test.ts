@@ -19,6 +19,7 @@ import { build } from "esbuild";
 import type { EditorDiagnostic } from "../../src/projects/_components/project-monaco-editor.tsx";
 // The fixture declares window.__editorToolingProbe; tsconfig only includes test/**/*.ts.
 import type {} from "../fixtures/editor-tooling.tsx";
+import { monacoFilePaths } from "./editor-esbuild-plugins.ts";
 
 const webRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const fixtureRoot = fs.mkdtempSync(path.join(os.tmpdir(), "nuriteo-editor-tooling-"));
@@ -30,6 +31,7 @@ await build({
   loader: { ".ttf": "dataurl" },
   outfile: path.join(fixtureRoot, "fixture.js"),
   platform: "browser",
+  plugins: [monacoFilePaths],
   target: "es2022"
 });
 // The editor asks for its workers next to its own module, which the fixture bundle stands in for.

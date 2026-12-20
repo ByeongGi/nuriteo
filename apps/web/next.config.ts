@@ -1,3 +1,5 @@
+import path from "node:path";
+
 import type { NextConfig } from "next";
 
 /**
@@ -9,6 +11,25 @@ const NODE_ONLY_PACKAGES = /[\\/]node_modules[\\/](?:@typescript-eslint[\\/][^\\
 const NODE_FILE_SYSTEM = /^(?:node:)?fs(?:\/promises)?$/u;
 const NODE_SCHEME = /^node:/u;
 const EMPTY_MODULE = "data:text/javascript,export default {};";
+
+/**
+ * Editor packages that resolve badly in the browser build: monaco-vim imports Monaco by file paths
+ * that monaco-editor's `exports` map does not list and monaco-emacs `require`s Monaco (whose
+ * `require` entry is the separate AMD build): both get the ESM files the editor itself uses. The
+ * language server packages export their browser entries only under the `browser` condition, which
+ * the YAML language server's worker and those packages resolve with.
+ * The YAML language server's Prettier formatter is off (the editor's Prettier formats YAML), so its
+ * worker gets a stub instead of another copy of Prettier.
+ */
+const EDITOR_FILE_ALIASES = {
+  "monaco-editor$": "node_modules/monaco-editor/esm/vs/index.js",
+  "monaco-editor/esm/vs/editor/common/commands/shiftCommand$": "node_modules/monaco-editor/esm/vs/editor/common/commands/shiftCommand.js",
+  "monaco-editor/esm/vs/editor/editor.api$": "node_modules/monaco-editor/esm/vs/editor/editor.api.js"
+};
+const LANGUAGE_SERVER_MODULES = /(?:[\\/]node_modules[\\/](?:\.pnpm[\\/][^\\/]+[\\/]node_modules[\\/])?vscode-(?:jsonrpc|languageserver(?:-protocol)?)[\\/]|[\\/]project-yaml\.worker\.ts$)/u;
+const YAML_SERVER_PRETTIER = /^prettier\/(?:standalone|plugins\/(?:estree|yaml))$/u;
+const YAML_SERVER_PACKAGE = /[\\/]yaml-language-server[\\/]/u;
+const YAML_SERVER_PRETTIER_STUB = "src/projects/_utils/project-yaml-prettier-stub.ts";
 
 const nextConfig: NextConfig = {
   distDir: process.env.NURITEO_NEXT_DIST_DIR ?? ".next",
@@ -49,7 +70,17 @@ const nextConfig: NextConfig = {
   // Bundle styling recipes into the server output. Leaving these ESM-only
   // packages external produces missing vendor chunks in Next standalone mode.
   transpilePackages: ["tailwind-merge", "tailwind-variants"],
-  webpack(config: { ignoreWarnings?: unknown[]; plugins: unknown[] }, { isServer, webpack }) {
+  webpack(config: { context: string; ignoreWarnings?: unknown[]; module: { rules: unknown[] }; plugins: unknown[]; resolve: { alias?: Record<string, unknown> } }, { isServer, webpack }) {
+    // Both compilations: the server one also bundles the client components the editor sits in.
+    config.resolve.alias = {
+      ...config.resolve.alias,
+      ...Object.fromEntries(Object.entries(EDITOR_FILE_ALIASES).map(([request, file]) => [request, path.join(config.context, file)]))
+    };
+    config.module.rules.push({ resolve: { conditionNames: ["browser", "..."] }, test: LANGUAGE_SERVER_MODULES });
+    const prettierStub = path.join(config.context, YAML_SERVER_PRETTIER_STUB);
+    config.plugins.push(new webpack.NormalModuleReplacementPlugin(YAML_SERVER_PRETTIER, (resource: { context?: string; request: string }) => {
+      if (YAML_SERVER_PACKAGE.test(resource.context ?? "")) resource.request = prettierStub;
+    }));
     if (isServer) return config;
     // Its native-parser loader requires a computed path, which only Node's experimental backend takes.
     config.ignoreWarnings = [...(config.ignoreWarnings ?? []), { module: /@typescript-eslint[\\/]typescript-estree[\\/]dist[\\/]nativeParserRegistry/u }];

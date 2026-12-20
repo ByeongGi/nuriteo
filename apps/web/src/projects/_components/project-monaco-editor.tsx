@@ -15,14 +15,19 @@ import "../../../node_modules/monaco-editor/esm/vs/languages/definitions/xml/reg
 import "../../../node_modules/monaco-editor/esm/vs/languages/definitions/yaml/register.js";
 import { useEffect, useMemo, useRef, useState } from "react";
 
+import { installComponentLanguages } from "@/projects/_utils/project-component-languages.ts";
+import { attachEditorKeybindings } from "@/projects/_utils/project-editor-keybindings.ts";
 import { editorLanguageForPath } from "@/projects/_utils/project-editor-language.ts";
 import { DEFAULT_EDITOR_SETTINGS } from "@/projects/_utils/project-editor-settings.ts";
 import type { EditorSettings } from "@/projects/_utils/project-editor-settings.ts";
 import { attachEslint, formatEditorForSave, installProjectEditorTooling, setProjectToolingReader, trackToolingModel } from "@/projects/_utils/project-editor-tooling.ts";
 import { EDITOR_THEME_CHANGE_EVENT, parseEditorThemePreference } from "@/projects/_utils/project-editor-theme.ts";
 import type { EditorThemePreference } from "@/projects/_utils/project-editor-theme.ts";
-import { defineProjectMonacoThemes, resolveProjectMonacoTheme } from "@/projects/_utils/project-monaco-theme.ts";
+import { installJsonLanguage } from "@/projects/_utils/project-json-language.ts";
+import { registerMarkdownOutline } from "@/projects/_utils/project-markdown-outline.ts";
+import { defineImportedMonacoTheme, defineProjectMonacoThemes, resolveProjectMonacoTheme } from "@/projects/_utils/project-monaco-theme.ts";
 import { configureMonacoTypeScript, disposeProjectMonacoWorkspace, monacoModelPath, syncProjectMonacoWorkspace } from "@/projects/_utils/project-monaco-workspace.ts";
+import { installYamlLanguage } from "@/projects/_utils/project-yaml-language.ts";
 import type { RuntimeWorkspaceFile } from "#src/runtime/runtime-adapter.ts";
 import type { StudioLayout } from "@/projects/studio/_utils/studio-layout.ts";
 
@@ -30,6 +35,12 @@ loader.config({ monaco });
 configureMonacoTypeScript();
 defineProjectMonacoThemes(monaco);
 installProjectEditorTooling();
+// Language services beyond Monaco's own; each loads its grammar, schemas or worker on first use.
+// See docs/design/editor-language-services.md.
+installComponentLanguages(monaco);
+installJsonLanguage(monaco);
+installYamlLanguage(monaco);
+registerMarkdownOutline(monaco);
 
 const COMPACT_EDITOR_WIDTH = 520;
 const EDITOR_LINE_HEIGHT = 22;
@@ -38,6 +49,8 @@ const EDITOR_PADDING = {
   top: 12
 } as const;
 const EDITOR_TAB_SIZE = 2;
+/** The Vim/Emacs status line under the editor. */
+const KEYBINDING_STATUS_HEIGHT = 24;
 const MIN_LINE_NUMBER_CHARACTERS = 3;
 const MINIMAP_MAX_COLUMN = 80;
 const STICKY_SCROLL_MAX_LINES = 5;
@@ -54,7 +67,7 @@ if (typeof globalThis.Worker !== "undefined") {
       if (label === "css" || label === "scss" || label === "less") {
         return new Worker(new URL("../../../node_modules/monaco-editor/esm/vs/language/css/css.worker.js", import.meta.url), { type: "module" });
       }
-      if (label === "html" || label === "handlebars" || label === "razor") {
+      if (label === "html" || label === "handlebars" || label === "razor" || label === "vue" || label === "svelte" || label === "astro") {
         return new Worker(new URL("../../../node_modules/monaco-editor/esm/vs/language/html/html.worker.js", import.meta.url), { type: "module" });
       }
       if (label === "typescript" || label === "javascript") {
@@ -116,6 +129,8 @@ export function ProjectMonacoEditor({ editorSettings = DEFAULT_EDITOR_SETTINGS, 
   const lintEnabledRef = useRef(editorSettings.lint);
   lintEnabledRef.current = editorSettings.lint;
   const workspacePaths = useMemo(() => workspaceFiles === undefined ? undefined : new Set(workspaceFiles.map((file) => file.path)), [workspaceFiles]);
+  const keybindingStatusRef = useRef<HTMLDivElement>(null);
+  const keybindings = editorSettings.keybindings;
 
   useEffect(() => {
     const media = globalThis.matchMedia("(prefers-color-scheme: dark)");
@@ -137,6 +152,7 @@ export function ProjectMonacoEditor({ editorSettings = DEFAULT_EDITOR_SETTINGS, 
     const applySelectedTheme = (event: Event) => {
       const requested = event instanceof CustomEvent && typeof event.detail === "string" ? event.detail : undefined;
       const preference = event instanceof CustomEvent ? parseEditorThemePreference(requested) : themePreference;
+      if (preference === "custom") defineImportedMonacoTheme(monaco);
       const selectedTheme = resolveProjectMonacoTheme(preference);
       setTheme(selectedTheme);
       mountedMonacoRef.current?.editor.setTheme(selectedTheme);
@@ -224,6 +240,21 @@ export function ProjectMonacoEditor({ editorSettings = DEFAULT_EDITOR_SETTINGS, 
   }, [editorSettings.formatOnSave, mountedEditor, readOnly, saveFormatterRef]);
 
   useEffect(() => {
+    const statusNode = keybindingStatusRef.current;
+    if (mountedEditor === null || statusNode === null || keybindings === "default") return;
+    let attached: { dispose(): void } | undefined;
+    let cancelled = false;
+    void attachEditorKeybindings(mountedEditor, keybindings, statusNode).then((binding) => {
+      if (cancelled) binding.dispose();
+      else attached = binding;
+    });
+    return () => {
+      cancelled = true;
+      attached?.dispose();
+    };
+  }, [keybindings, mountedEditor]);
+
+  useEffect(() => {
     editorRef.current?.updateOptions(editorOptions(editorSettings, isCompact, layout));
   }, [editorSettings, isCompact, layout]);
 
@@ -278,7 +309,7 @@ export function ProjectMonacoEditor({ editorSettings = DEFAULT_EDITOR_SETTINGS, 
   return (
     <div className="h-full min-h-0 min-w-0 overflow-hidden" ref={hostRef}>
       <Editor
-        height="100%"
+        height={keybindings === "default" ? "100%" : `calc(100% - ${KEYBINDING_STATUS_HEIGHT}px)`}
         language={editorLanguageForPath(path)}
         loading={<div className="grid h-full place-items-center bg-surface text-sm text-muted-foreground" role="status">코드 편집기를 준비하는 중…</div>}
         defaultValue={value}
@@ -303,6 +334,15 @@ export function ProjectMonacoEditor({ editorSettings = DEFAULT_EDITOR_SETTINGS, 
         path={monacoModelPath(projectKey, path)}
         saveViewState
         theme={theme}
+      />
+      <div
+        aria-label={keybindings === "vim" ? "Vim 상태" : "Emacs 상태"}
+        aria-live="polite"
+        className="box-border overflow-hidden border-t border-border bg-surface px-3 py-0.5 font-mono text-xs text-muted-foreground [&_input]:bg-transparent [&_input]:text-foreground [&_input]:outline-none"
+        data-keybindings={keybindings}
+        hidden={keybindings === "default"}
+        ref={keybindingStatusRef}
+        style={{ height: KEYBINDING_STATUS_HEIGHT }}
       />
     </div>
   );

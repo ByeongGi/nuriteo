@@ -2,6 +2,15 @@ export const EDITOR_FONT_SIZES = [12, 13, 14, 16, 18] as const;
 
 export type EditorFontSize = (typeof EDITOR_FONT_SIZES)[number];
 export type EditorWordWrap = "off" | "on";
+export const EDITOR_KEYBINDINGS = ["default", "vim", "emacs"] as const;
+/** The key bindings mode: Monaco's own (VS Code's), Vim (monaco-vim) or Emacs (monaco-emacs). */
+export type EditorKeybindings = (typeof EDITOR_KEYBINDINGS)[number];
+
+export const EDITOR_KEYBINDING_OPTIONS: readonly { readonly label: string; readonly value: EditorKeybindings }[] = [
+  { label: "기본", value: "default" },
+  { label: "Vim", value: "vim" },
+  { label: "Emacs", value: "emacs" }
+];
 
 export interface EditorSettings {
   readonly fontSize: EditorFontSize;
@@ -9,6 +18,7 @@ export interface EditorSettings {
   readonly formatOnSave: boolean;
   /** Shows ESLint's findings for projects that use ESLint. */
   readonly lint: boolean;
+  readonly keybindings: EditorKeybindings;
   readonly minimap: boolean;
   readonly wordWrap: EditorWordWrap;
 }
@@ -17,6 +27,7 @@ export const DEFAULT_EDITOR_SETTINGS: EditorSettings = {
   fontSize: 13,
   formatOnSave: false,
   lint: true,
+  keybindings: "default",
   minimap: true,
   wordWrap: "off"
 };
@@ -32,6 +43,10 @@ export function parseEditorFontSize(value: unknown): EditorFontSize {
   return fontSize ?? DEFAULT_EDITOR_SETTINGS.fontSize;
 }
 
+export function parseEditorKeybindings(value: unknown): EditorKeybindings {
+  return EDITOR_KEYBINDINGS.find((mode) => mode === value) ?? DEFAULT_EDITOR_SETTINGS.keybindings;
+}
+
 export function parseEditorSettings(value: string | null | undefined): EditorSettings {
   if (value === null || value === undefined) return DEFAULT_EDITOR_SETTINGS;
   try {
@@ -41,6 +56,7 @@ export function parseEditorSettings(value: string | null | undefined): EditorSet
       fontSize: parseEditorFontSize(parsed.fontSize),
       formatOnSave: typeof parsed.formatOnSave === "boolean" ? parsed.formatOnSave : DEFAULT_EDITOR_SETTINGS.formatOnSave,
       lint: typeof parsed.lint === "boolean" ? parsed.lint : DEFAULT_EDITOR_SETTINGS.lint,
+      keybindings: parseEditorKeybindings(parsed.keybindings),
       minimap: typeof parsed.minimap === "boolean" ? parsed.minimap : DEFAULT_EDITOR_SETTINGS.minimap,
       wordWrap: parsed.wordWrap === "on" ? "on" : "off"
     };

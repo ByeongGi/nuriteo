@@ -22,8 +22,11 @@ interface ModelContext {
 const PRETTIER_OWNER = "prettier";
 const ESLINT_OWNER = "eslint";
 const LINT_DELAY_MS = 400;
-/** Languages the Prettier formatter replaces Monaco's own formatters for. */
-const PRETTIER_LANGUAGES = ["css", "graphql", "html", "javascript", "json", "less", "markdown", "scss", "typescript", "yaml"] as const;
+/**
+ * Languages the Prettier formatter replaces Monaco's own formatters for. Vue, Svelte and Astro are
+ * their own editor languages; Prettier picks the parser by path and skips those it has no plugin for.
+ */
+const PRETTIER_LANGUAGES = ["astro", "css", "graphql", "html", "javascript", "json", "less", "markdown", "scss", "svelte", "typescript", "vue", "yaml"] as const;
 const LINT_LANGUAGES = ["javascript", "typescript"] as const;
 
 const projectReaders = new Map<string, ReadProjectText>();

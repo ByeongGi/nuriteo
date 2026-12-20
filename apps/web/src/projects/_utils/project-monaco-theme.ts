@@ -1,13 +1,32 @@
 import type * as Monaco from "monaco-editor";
 
+import { readStoredEditorTheme } from "@/projects/_utils/project-editor-theme.ts";
 import type { EditorThemePreference } from "@/projects/_utils/project-editor-theme.ts";
 
 export const STACKBLITZ_DARK_THEME = "nuriteo-stackblitz-dark";
 export const STACKBLITZ_LIGHT_THEME = "nuriteo-stackblitz-light";
 
-export type ProjectMonacoTheme = typeof STACKBLITZ_DARK_THEME | typeof STACKBLITZ_LIGHT_THEME;
+export const IMPORTED_THEME = "nuriteo-imported";
+
+export type ProjectMonacoTheme = typeof IMPORTED_THEME | typeof STACKBLITZ_DARK_THEME | typeof STACKBLITZ_LIGHT_THEME;
+
+let importedThemeDefined = false;
+
+/** (Re)defines the imported VS Code theme from storage; false when there is none or it does not load. */
+export function defineImportedMonacoTheme(monaco: typeof Monaco): boolean {
+  const stored = readStoredEditorTheme();
+  if (stored === undefined) return false;
+  try {
+    monaco.editor.defineTheme(IMPORTED_THEME, stored.data as Monaco.editor.IStandaloneThemeData);
+    importedThemeDefined = true;
+  } catch {
+    importedThemeDefined = false;
+  }
+  return importedThemeDefined;
+}
 
 export function defineProjectMonacoThemes(monaco: typeof Monaco): void {
+  defineImportedMonacoTheme(monaco);
   monaco.editor.defineTheme(STACKBLITZ_DARK_THEME, {
     base: "vs-dark",
     inherit: true,
@@ -239,6 +258,7 @@ export function defineProjectMonacoThemes(monaco: typeof Monaco): void {
 }
 
 export function resolveProjectMonacoTheme(preference: EditorThemePreference): ProjectMonacoTheme {
+  if (preference === "custom" && importedThemeDefined) return IMPORTED_THEME;
   if (preference === "stackblitz-dark") return STACKBLITZ_DARK_THEME;
   if (preference === "stackblitz-light") return STACKBLITZ_LIGHT_THEME;
   return prefersDarkEditor() ? STACKBLITZ_DARK_THEME : STACKBLITZ_LIGHT_THEME;

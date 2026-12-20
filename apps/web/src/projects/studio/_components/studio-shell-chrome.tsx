@@ -1,14 +1,14 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { Button } from "#src/components/ui/button.tsx";
 import { Input } from "#src/components/ui/input.tsx";
 import { MenuGroupLabel, MenuItem, MenuPopup, MenuPortal, MenuPositioner, MenuRadioGroup, MenuRadioItem, MenuRadioItemIndicator, MenuRoot, MenuSeparator, MenuTrigger } from "#src/components/ui/menu.tsx";
 import { SearchField } from "#src/components/ui/search-field.tsx";
-import { EDITOR_FONT_SIZES, parseEditorFontSize } from "@/projects/_utils/project-editor-settings.ts";
-import { EDITOR_THEME_OPTIONS } from "@/projects/_utils/project-editor-theme.ts";
+import { EDITOR_FONT_SIZES, EDITOR_KEYBINDING_OPTIONS, parseEditorFontSize, parseEditorKeybindings } from "@/projects/_utils/project-editor-settings.ts";
+import { editorThemeOptions, readStoredEditorTheme, writeStoredEditorTheme } from "@/projects/_utils/project-editor-theme.ts";
 import { ProjectFileTree } from "@/projects/_components/project-file-tree.tsx";
 import { carriesOsFiles, collectDroppedFiles } from "@/projects/_utils/dropped-files.ts";
 import { StudioFileUploadControls, useStudioFileUpload, type StudioFileUpload } from "@/projects/studio/_components/studio-file-upload.tsx";
@@ -344,6 +344,8 @@ export function StudioEditorColumn({ children, session }: { readonly children: R
     selectedPath,
     setEditorDiagnostics,
     setEditorFormatRequestId,
+    setEditorStatus,
+    setError,
     splitContent,
     splitPath,
     toggleSplit,
@@ -351,6 +353,23 @@ export function StudioEditorColumn({ children, session }: { readonly children: R
     workspace,
     workspaceScope
   } = session;
+  const [importedThemeName, setImportedThemeName] = useState<string | undefined>(undefined);
+  useEffect(() => {
+    setImportedThemeName(readStoredEditorTheme()?.name);
+  }, []);
+  const themeFileInputRef = useRef<HTMLInputElement>(null);
+  async function importVsCodeTheme(file: File): Promise<void> {
+    const { parseVsCodeTheme } = await import("@/projects/_utils/project-vscode-theme.ts");
+    const result = parseVsCodeTheme(await file.text(), file.name.replace(/\.jsonc?$/u, ""));
+    if (!result.ok) {
+      setError(`VS Code 테마를 가져오지 못했습니다. ${result.message}`);
+      return;
+    }
+    writeStoredEditorTheme(result.theme);
+    setImportedThemeName(result.theme.name);
+    changeEditorThemePreference("custom");
+    setEditorStatus(`VS Code 테마 '${result.theme.name}'을(를) 적용했습니다`);
+  }
   const projectKey = `${workspaceScope}:${project.id}`;
   const priorityPaths = splitPath ? [...openPaths, splitPath] : openPaths;
   const splitValue = splitPath === selectedPath ? editorContent : splitContent;
@@ -378,7 +397,8 @@ export function StudioEditorColumn({ children, session }: { readonly children: R
                     <MenuItem disabled={openPaths.length === 0} onClick={closeAllFiles}><span aria-hidden="true" /><span>모든 탭 닫기</span></MenuItem>
                     <MenuItem onClick={() => session.setIsShortcutSheetOpen(true)}><span aria-hidden="true" /><span>키보드 단축키</span></MenuItem>
                     <MenuSeparator />
-                    <EditorMenuGroup label="편집기 테마" options={EDITOR_THEME_OPTIONS} value={editorThemePreference} onValueChange={changeEditorThemePreference} />
+                    <EditorMenuGroup label="편집기 테마" options={editorThemeOptions(importedThemeName)} value={editorThemePreference} onValueChange={changeEditorThemePreference} />
+                    <MenuItem onClick={() => themeFileInputRef.current?.click()}><span aria-hidden="true" /><span>VS Code 테마 가져오기…</span></MenuItem>
                     <MenuSeparator />
                     <EditorMenuGroup label="글자 크기" options={EDITOR_FONT_SIZES.map((size) => ({ label: String(size), value: String(size) }))} value={String(editorSettings.fontSize)} onValueChange={(value) => updateEditorSettings({ ...editorSettings, fontSize: parseEditorFontSize(value) })} />
                     <MenuSeparator />
@@ -389,10 +409,25 @@ export function StudioEditorColumn({ children, session }: { readonly children: R
                     <EditorMenuGroup label="저장 시 Prettier 서식" options={ON_OFF_OPTIONS} value={editorSettings.formatOnSave ? "on" : "off"} onValueChange={(value) => updateEditorSettings({ ...editorSettings, formatOnSave: value === "on" })} />
                     <MenuSeparator />
                     <EditorMenuGroup label="ESLint 진단" options={ON_OFF_OPTIONS} value={editorSettings.lint ? "on" : "off"} onValueChange={(value) => updateEditorSettings({ ...editorSettings, lint: value === "on" })} />
+                    <MenuSeparator />
+                    <EditorMenuGroup label="키 바인딩" options={EDITOR_KEYBINDING_OPTIONS} value={editorSettings.keybindings} onValueChange={(value) => updateEditorSettings({ ...editorSettings, keybindings: parseEditorKeybindings(value) })} />
                   </MenuPopup>
                 </MenuPositioner>
               </MenuPortal>
             </MenuRoot>
+            <Input
+              accept=".json,.jsonc,application/json"
+              aria-hidden="true"
+              className="hidden"
+              ref={themeFileInputRef}
+              tabIndex={-1}
+              type="file"
+              onChange={(event) => {
+                const file = event.currentTarget.files?.[0];
+                event.currentTarget.value = "";
+                if (file !== undefined) void importVsCodeTheme(file);
+              }}
+            />
           </div>
         </div>
         {selectedPath?.includes("/") ? <EditorBreadcrumbs className={css.editorBreadcrumbs()} path={selectedPath} /> : null}
