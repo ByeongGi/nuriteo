@@ -123,12 +123,25 @@ class FakeController {
     this.savedText = { path, data };
     return this.current;
   }
-  createTextFile(): PreviewWorkflowSnapshot { return this.current; }
+  createdText: { path: string; data: string }[] = [];
+  binaryWrites: { path: string; bytes: Uint8Array }[] = [];
+  deletedFiles: string[] = [];
+  createTextFile(path?: string, data = ""): PreviewWorkflowSnapshot {
+    if (path !== undefined) this.createdText.push({ path, data });
+    return this.current;
+  }
+  writeBinaryFile(path: string, bytes: Uint8Array): PreviewWorkflowSnapshot {
+    this.binaryWrites.push({ path, bytes: Uint8Array.from(bytes) });
+    return this.current;
+  }
   createDirectory(): PreviewWorkflowSnapshot { return this.current; }
   movePath(): PreviewWorkflowSnapshot { return this.current; }
   renameFile(): PreviewWorkflowSnapshot { return this.current; }
   cancelPreview(): PreviewWorkflowSnapshot { return this.current; }
-  deleteFile(): PreviewWorkflowSnapshot { return this.current; }
+  deleteFile(path?: string): PreviewWorkflowSnapshot {
+    if (path !== undefined) this.deletedFiles.push(path);
+    return this.current;
+  }
   deletePath(): PreviewWorkflowSnapshot { return this.current; }
   async runRecoveryAction(kind: string): Promise<unknown> {
     this.recoveryKinds.push(kind);
@@ -744,6 +757,51 @@ function readyWriterLease(): LocalDraftWriterLease {
     if (originalWorker) Object.defineProperty(globalThis, "Worker", { configurable: true, value: originalWorker });
     else Reflect.deleteProperty(globalThis, "Worker");
   }
+}
+
+// Uploaded files land in the Local Draft as one change, binary or text, and respect its limits.
+{
+  const { adapter, controllers } = harness();
+  await adapter.mount(mountInput);
+  const encoder = new TextEncoder();
+  await adapter.workspace.materializeBundle([
+    { path: "package.json", kind: "text", bytes: encoder.encode("{}\n") },
+    { path: "public/logo.bin", kind: "binary", bytes: Uint8Array.of(0, 255) },
+    { path: "src/main.tsx", kind: "text", bytes: encoder.encode("old\n") }
+  ]);
+  const revision = adapter.workspace.currentRevision();
+  adapter.workspace.writeFiles([
+    { path: "assets/icon.png", kind: "binary", bytes: Uint8Array.of(137, 80, 78, 71) },
+    { path: "public/logo.bin", kind: "text", bytes: encoder.encode("now text") },
+    { path: "src/main.tsx", kind: "text", bytes: encoder.encode("uploaded\n") },
+    { path: "src/new.ts", kind: "text", bytes: encoder.encode("export {};\n") },
+    { path: "package.json", kind: "binary", bytes: Uint8Array.of(255) }
+  ]);
+  assert.equal(adapter.workspace.currentRevision(), revision + 1, "one upload is one Local Draft change");
+  const controller = controllers[0];
+  assert.deepEqual(controller?.binaryWrites.map((write) => write.path), ["assets/icon.png", "public/logo.bin", "package.json"], "an overwritten binary file stays binary");
+  assert.deepEqual(controller?.deletedFiles, ["package.json"], "a text file replaced by binary bytes is removed first");
+  assert.deepEqual(controller?.savedText, { path: "src/main.tsx", data: "uploaded\n" });
+  assert.deepEqual(controller?.createdText, [{ path: "src/new.ts", data: "export {};\n" }]);
+  assert.equal(adapter.workspace.readText("src/main.tsx"), "uploaded\n");
+  assert.throws(() => adapter.workspace.readText("package.json"), RuntimeAdapterError);
+  const state = adapter.workspace.getState();
+  assert.deepEqual(state.files.map((file) => [file.path, file.kind, file.sizeBytes]), [
+    ["assets/icon.png", "binary", 4],
+    ["package.json", "binary", 1],
+    ["public/logo.bin", "binary", 8],
+    ["src/main.tsx", "text", 9],
+    ["src/new.ts", "text", 11]
+  ]);
+  assert.equal(state.totalBytes, 33);
+  const rejected = (error: unknown) => error instanceof RuntimeAdapterError && error.code === "RUNTIME_FILE_CREATE_FAILED";
+  assert.throws(() => adapter.workspace.writeFiles([{ path: "../escape.txt", kind: "text", bytes: encoder.encode("x") }]), rejected);
+  assert.throws(() => adapter.workspace.writeFiles([{ path: "src/main.tsx/inner.ts", kind: "text", bytes: encoder.encode("x") }]), rejected, "a file cannot become a folder");
+  assert.throws(() => adapter.workspace.writeFiles([{ path: "huge.bin", kind: "binary", bytes: new Uint8Array(1024 * 1024 + 1) }]), rejected);
+  assert.throws(() => adapter.workspace.writeFiles(Array.from({ length: 252 }, (_, index) => ({ path: `many/${index}.txt`, kind: "text" as const, bytes: encoder.encode("x") }))), rejected);
+  assert.throws(() => adapter.workspace.writeFiles([{ path: "bad.txt", kind: "text", bytes: Uint8Array.of(0xff) }]), rejected, "text must be UTF-8");
+  assert.equal(adapter.workspace.currentRevision(), revision + 1, "a refused upload changes nothing");
+  await adapter.dispose();
 }
 
 console.log("runtime adapter tests ok");

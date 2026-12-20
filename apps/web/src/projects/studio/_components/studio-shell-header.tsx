@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useContext } from "react";
+import { memo, useContext, useState } from "react";
 
 import { Badge } from "#src/components/ui/badge.tsx";
 import { Button } from "#src/components/ui/button.tsx";
@@ -10,6 +10,7 @@ import { editorLanguageLabel } from "@/projects/_utils/project-editor-language.t
 import { StudioIcon, type StudioIconName } from "@/projects/studio/_components/studio-icon.tsx";
 import { runtimeDot, studioBarStyles } from "@/projects/studio/_components/studio-ide-styles.ts";
 import { StudioNavigationContext } from "@/projects/studio/_components/studio-navigation.ts";
+import { StudioProjectDownloadDialog } from "@/projects/studio/_components/studio-project-download.tsx";
 import { commandKeyLabel, studioRunState, studioSaveState, type StudioSaveState } from "@/projects/studio/_utils/studio-shell-labels.ts";
 import { INITIAL_SERVER_SAVE_STATUS, type StudioShellSession } from "@/projects/studio/_utils/studio-shell-session.ts";
 
@@ -96,8 +97,10 @@ function StudioMenu({ session }: { readonly session: StudioShellSession }) {
     stopWorkspace
   } = session;
   const navigation = useContext(StudioNavigationContext);
+  const [isDownloadOpen, setIsDownloadOpen] = useState(false);
   if (!hasWorkspace && !navigation) return null;
   return (
+    <>
     <MenuRoot>
       <MenuTrigger className={css.menuTrigger()} aria-label="Studio 메뉴" title="Studio 메뉴"><StudioIcon name="more" /></MenuTrigger>
       <MenuPortal>
@@ -116,6 +119,10 @@ function StudioMenu({ session }: { readonly session: StudioShellSession }) {
                 </MenuItem>
               </>
             )}
+            <MenuItem onClick={() => setIsDownloadOpen(true)}>
+              <StudioIcon name="download" />
+              <span>zip으로 내려받기</span>
+            </MenuItem>
             {hasWorkspace && navigation ? <MenuSeparator /> : null}
             {navigation?.menuLinks}
             {hasWorkspace ? (
@@ -134,6 +141,8 @@ function StudioMenu({ session }: { readonly session: StudioShellSession }) {
         </MenuPositioner>
       </MenuPortal>
     </MenuRoot>
+    {isDownloadOpen ? <StudioProjectDownloadDialog open onOpenChange={setIsDownloadOpen} session={session} /> : null}
+    </>
   );
 }
 

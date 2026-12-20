@@ -26,6 +26,7 @@ type WorkspaceController = Pick<PreviewWorkflowController,
   | "deleteFile"
   | "deletePath"
   | "saveTextFile"
+  | "writeBinaryFile"
 >;
 
 export interface RuntimeWorkspaceOwner {
@@ -241,6 +242,53 @@ function flattenTemplateTree(tree: FileSystemTree): {
   if (files.length === 0) throw new Error("template is empty");
   files.sort((left, right) => left.path.localeCompare(right.path));
   return { files, text, totalBytes };
+}
+
+type PlannedWorkspaceWrite =
+  | { readonly kind: "text"; readonly path: string; readonly bytes: Uint8Array; readonly text: string; readonly previousKind: "text" | "binary" | undefined }
+  | { readonly kind: "binary"; readonly path: string; readonly bytes: Uint8Array; readonly previousKind: "text" | "binary" | undefined };
+
+/**
+ * Checks a batch of file writes against the Local Draft limits before any of
+ * them lands. A binary file stays binary when overwritten, as export keeps the
+ * kind it was admitted with.
+ */
+function planWorkspaceWrites(
+  state: RuntimeWorkspaceState,
+  files: readonly RuntimeBundleFile[]
+): { readonly writes: readonly PlannedWorkspaceWrite[]; readonly totalBytes: number } | undefined {
+  if (state.status !== "ready" || files.length === 0) return undefined;
+  const strictDecoder = new TextDecoder("utf-8", { fatal: true });
+  const existing = new Map(state.files.map((file) => [file.path, file]));
+  const seen = new Set<string>();
+  const writes: PlannedWorkspaceWrite[] = [];
+  let fileCount = state.files.length;
+  let totalBytes = state.totalBytes;
+  for (const file of files) {
+    if (
+      !isSafeRuntimeBundlePath(file.path)
+      || seen.has(file.path)
+      || (file.kind !== "text" && file.kind !== "binary")
+      || file.bytes.byteLength > MAX_TEMPLATE_FILE_BYTES
+      || state.files.some((candidate) => candidate.path.startsWith(`${file.path}/`) || file.path.startsWith(`${candidate.path}/`))
+    ) return undefined;
+    seen.add(file.path);
+    const previous = existing.get(file.path);
+    const bytes = Uint8Array.from(file.bytes);
+    const previousKind = previous?.kind;
+    if (file.kind === "text" && previousKind !== "binary") {
+      let text: string;
+      try { text = strictDecoder.decode(bytes); } catch { return undefined; }
+      writes.push({ kind: "text", path: file.path, bytes, text, previousKind });
+    } else {
+      writes.push({ kind: "binary", path: file.path, bytes, previousKind });
+    }
+    if (previous) totalBytes -= previous.sizeBytes;
+    else fileCount += 1;
+    totalBytes += bytes.byteLength;
+  }
+  if (fileCount > MAX_TEMPLATE_FILES || totalBytes > MAX_TEMPLATE_TOTAL_BYTES) return undefined;
+  return { writes, totalBytes };
 }
 
 export function createRuntimeWorkspace<Owner extends RuntimeWorkspaceOwner>(
@@ -526,6 +574,48 @@ export function createRuntimeWorkspace<Owner extends RuntimeWorkspaceOwner>(
       } catch {
         throw new RuntimeAdapterError("RUNTIME_FILE_DELETE_FAILED", "The Project path could not be deleted safely.");
       }
+    },
+    writeFiles(files) {
+      const current = host.requireReady();
+      if (host.localDraftAccess() !== "writer") throw new RuntimeAdapterError("ELEASEHELD", "Another tab owns this Local Draft writer lease.");
+      const planned = planWorkspaceWrites(workspaceState, files);
+      if (planned === undefined) {
+        throw new RuntimeAdapterError("RUNTIME_FILE_CREATE_FAILED", "The Project files could not be written safely.");
+      }
+      let snapshot: PreviewWorkflowSnapshot | undefined;
+      try {
+        for (const write of planned.writes) {
+          if (write.kind === "binary") {
+            if (write.previousKind === "text") current.controller.deleteFile(write.path);
+            snapshot = current.controller.writeBinaryFile(write.path, write.bytes);
+          } else {
+            snapshot = write.previousKind === "text"
+              ? current.controller.saveTextFile(write.path, write.text)
+              : current.controller.createTextFile(write.path, write.text);
+          }
+        }
+      } catch {
+        // Some writes may have landed: rebuild the view from what the controller holds.
+        synchronize(current);
+        markWorkspaceMutation();
+        throw new RuntimeAdapterError("RUNTIME_FILE_CREATE_FAILED", "The Project files could not be written safely.");
+      }
+      const written = new Map(planned.writes.map((write) => [write.path, write]));
+      for (const write of planned.writes) {
+        if (write.kind === "text") workspaceText.set(write.path, write.text);
+        else workspaceText.delete(write.path);
+      }
+      workspaceState = {
+        ...workspaceState,
+        totalBytes: planned.totalBytes,
+        files: [
+          ...workspaceState.files.filter((file) => !written.has(file.path)),
+          ...planned.writes.map((write) => ({ path: write.path, name: write.path.split("/").at(-1) ?? write.path, kind: write.kind, sizeBytes: write.bytes.byteLength }))
+        ].sort((left, right) => left.path.localeCompare(right.path))
+      };
+      markWorkspaceMutation();
+      if (snapshot !== undefined) host.applySnapshot(current, snapshot);
+      return host.publicState();
     },
     writeText(path, content) {
       const current = host.requireReady();

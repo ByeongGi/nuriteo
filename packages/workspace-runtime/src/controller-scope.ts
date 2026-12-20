@@ -88,6 +88,7 @@ export interface PreviewControllerScope {
   runPreview: (...args: any[]) => any;
   saveTextFile: (...args: any[]) => any;
   createTextFile: (...args: any[]) => any;
+  writeBinaryFile: (...args: any[]) => any;
   createDirectory: (...args: any[]) => any;
   movePath: (...args: any[]) => any;
   deletePath: (...args: any[]) => any;

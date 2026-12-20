@@ -205,6 +205,8 @@ export interface RuntimeWorkspacePort {
   deleteText(path: string): RuntimeViewState;
   deletePath(path: string): RuntimeViewState;
   writeText(path: string, content: string): RuntimeViewState;
+  /** Creates or replaces text and binary files as one Local Draft change, within the Local Draft limits. */
+  writeFiles(files: readonly RuntimeBundleFile[]): RuntimeViewState;
 }
 
 export interface RuntimeAdapter {
@@ -246,6 +248,7 @@ interface ControllerLike {
   deleteFile: PreviewWorkflowController["deleteFile"];
   deletePath: PreviewWorkflowController["deletePath"];
   saveTextFile: PreviewWorkflowController["saveTextFile"];
+  writeBinaryFile: PreviewWorkflowController["writeBinaryFile"];
   syncDeclaredPackages: PreviewWorkflowController["syncDeclaredPackages"];
   runRecoveryAction: PreviewWorkflowController["runRecoveryAction"];
   stopPreviewPort: PreviewWorkflowController["stopPreviewPort"];

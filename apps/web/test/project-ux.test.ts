@@ -459,7 +459,10 @@ function testProjectSourceContracts() {
   assert.match(projectList, /첫 프로젝트를 만들어 보세요/u, "an empty workspace must invite the first Project instead of reporting no search results");
   assert.match(projectAccess, /createProjectRoleDirectory/u);
   assert.doesNotMatch(projectScreens, /router\.replace\([^;]+;\s*router\.refresh\(\)/u);
-  assert.match(projectCreation, /router\.replace\(projectStudioHref\(workspace\.storageScopeId, result\.data\.id\)\)/u);
+  assert.match(projectCreation, /const href = projectStudioHref\(workspace\.storageScopeId, result\.data\.id\)[\s\S]+router\.replace\(href\)/u);
+  assert.match(projectCreation, /<ProjectZipImportField disabled=\{isPending\} \/>/u, "a Project can start from a zip");
+  assert.match(projectCreation, /saveCurrentProject\(/u, "imported files are saved through the Studio Save path");
+  assert.match(projectCreation, /만든 프로젝트 열기/u, "a failed first Save offers the Project that was created");
   assert.match(projectCreation, /<ProjectTemplatePicker disabled=\{isPending\} \/>/u);
   assert.match(projectCreation, /templateId: parsed\.data\.templateId/u);
   assert.match(templatePicker, /name="templateId"/u);

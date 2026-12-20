@@ -44,6 +44,7 @@ await import("./project/project-bundle-v1.test.ts");
 await import("./project/project-bundle-v1-stream.test.ts");
 await import("./project/project-content-resume.test.ts");
 await import("./project/project-save.test.ts");
+await import("./project/project-zip-archive.test.ts");
 await import("./preview/preview-origin.test.ts");
 await import("./preview/preview-address.test.ts");
 await import("./preview/preview-binding-route.test.ts");

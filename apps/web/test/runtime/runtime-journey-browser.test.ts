@@ -10,6 +10,7 @@ import { chromium } from "@playwright/test";
 import { build } from "esbuild";
 
 import type { RuntimeAdapter } from "../../src/runtime/runtime-adapter.ts";
+import { readProjectZip } from "../../src/projects/_utils/project-file-import.ts";
 import { integritySha512 } from "../../../../packages/node-runtime/src/network/crypto.ts";
 
 declare global {
@@ -129,6 +130,52 @@ try {
     const line = document.querySelector(".monaco-editor .view-lines");
     return line instanceof HTMLElement && getComputedStyle(line).fontSize === "16px";
   });
+  // Files dragged in from the operating system land in the Local Draft; a clash asks first.
+  const filesNav = page.getByRole("navigation", { name: "프로젝트 파일" });
+  const dropped = await page.evaluateHandle(() => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File(["export const uploaded = true;\n"], "uploaded.ts"));
+    transfer.items.add(new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0xff, 0x00])], "logo.bin"));
+    transfer.items.add(new File(["clobbered\n"], "App.tsx"));
+    return transfer;
+  });
+  const srcFolder = filesNav.getByRole("button", { name: "src", exact: true });
+  await srcFolder.dispatchEvent("dragover", { dataTransfer: dropped });
+  await srcFolder.dispatchEvent("drop", { dataTransfer: dropped });
+  // The fixture page has no stylesheet, so the modal's inert layer covers the dialog: click through the DOM.
+  await page.getByRole("dialog", { name: "같은 이름의 파일이 1개 있습니다" }).getByRole("button", { name: "건너뛰기" }).dispatchEvent("click");
+  await filesNav.getByRole("button", { name: "uploaded.ts", exact: true }).waitFor();
+  const uploadedState = await page.evaluate(() => {
+    const adapter = window.__nuriteoRuntimeProbe.adapter;
+    if (!adapter) throw new Error("runtime adapter probe unavailable");
+    return {
+      app: adapter.workspace.readText("src/App.tsx"),
+      files: adapter.workspace.getState().files.filter((file) => file.path.startsWith("src/uploaded") || file.path === "src/logo.bin").map((file) => [file.path, file.kind]),
+      uploaded: adapter.workspace.readText("src/uploaded.ts")
+    };
+  });
+  assert.doesNotMatch(uploadedState.app, /clobbered/u, "a skipped clash keeps the Local Draft file");
+  assert.deepEqual(uploadedState.files, [["src/logo.bin", "binary"], ["src/uploaded.ts", "text"]]);
+  assert.equal(uploadedState.uploaded, "export const uploaded = true;\n");
+
+  // The Studio menu packs the Local Draft into a zip.
+  await page.getByRole("button", { name: "Studio 메뉴" }).click();
+  await page.getByRole("menuitem", { name: "zip으로 내려받기" }).click();
+  const downloadDialog = page.getByRole("dialog", { name: "프로젝트를 zip으로 내려받기" });
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    downloadDialog.getByRole("button", { name: "zip 내려받기" }).dispatchEvent("click")
+  ]);
+  assert.equal(download.suggestedFilename(), "runtime-journey-draft.zip");
+  const downloadedPath = await download.path();
+  const downloaded = await readProjectZip(new Uint8Array(fs.readFileSync(downloadedPath)));
+  assert.equal(downloaded.strippedFolder, "runtime-journey");
+  const downloadedPaths = downloaded.files.map((file) => file.path);
+  for (const expected of ["package.json", "src/App.tsx", "src/logo.bin", "src/uploaded.ts"]) assert.ok(downloadedPaths.includes(expected), `${expected} is in the zip`);
+  assert.equal(downloadedPaths.some((file) => file.startsWith("node_modules/")), false);
+  assert.deepEqual(downloaded.files.find((file) => file.path === "src/logo.bin")?.bytes, new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0xff, 0x00]));
+  await downloadDialog.waitFor({ state: "hidden" });
+
   const previewUrl = await page.getByRole("region", { name: "미리보기", exact: true }).getAttribute("data-preview-url");
   assert(previewUrl && previewUrl.includes("/__preview/"));
   const initialPreview = await page.evaluate(async (url) => (await fetch(url)).text(), previewUrl);
