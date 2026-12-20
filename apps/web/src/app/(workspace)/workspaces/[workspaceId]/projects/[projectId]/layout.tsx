@@ -44,6 +44,7 @@ export default async function ProjectLayout({ children, params }: ProjectLayoutP
           { href: `${base}/history`, label: "버전과 복구" },
           { href: `${base}/settings/git`, label: "Git" },
           ...(workspace.ownerType === "organization" ? [{ href: `${base}/settings/access`, label: "접근 권한" }] : []),
+          { href: `${base}/settings/share`, label: "공유" },
           { href: `${base}/settings/tokens`, label: "토큰" },
           { href: `${base}/settings/runtime`, label: "실행 환경" },
           { href: `${base}/settings/danger`, label: "보관과 삭제" }

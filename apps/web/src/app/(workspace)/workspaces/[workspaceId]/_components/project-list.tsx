@@ -1,8 +1,8 @@
 "use client";
 
-import type { Project, ProjectCollection, ProjectListState, Workspace } from "@nuriteo/api-client";
+import type { Project, ProjectCollection, ProjectListState, ProjectOwner, Workspace } from "@nuriteo/api-client";
 import Link from "next/link";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { tv } from "tailwind-variants";
 
 import { Row, RowList } from "@/app/(workspace)/_components/row-list.tsx";
@@ -17,6 +17,7 @@ import { Page } from "@/components/ui/page.tsx";
 import { Panel } from "@/components/ui/panel.tsx";
 import { SearchField } from "@/components/ui/search-field.tsx";
 import { RelativeTime } from "@/components/relative-time.tsx";
+import { DuplicateProjectDialog } from "@/projects/_components/duplicate-project-dialog.tsx";
 import { Feedback } from "@/projects/_components/feedback.tsx";
 import { projectDetailHref, projectHref, projectStudioHref } from "@/projects/_utils/project-links.ts";
 
@@ -44,6 +45,7 @@ interface ProjectListProps {
 export function ProjectList({ canCreate, initialCollection, state, workspace }: ProjectListProps) {
   const { error, hasMore, isLoadingMore, isSearchPending, loadMore, projectCount, projectQuery, setProjectQuery, visibleProjects } = useProjectList(initialCollection, state, workspace);
   const styles = projectListStyles();
+  const [duplicating, setDuplicating] = useState<Project>();
   const scope = workspace.storageScopeId;
   const isEmpty = projectCount === 0;
   const isSearchable = projectCount >= SEARCHABLE_LIST_SIZE || hasMore;
@@ -80,7 +82,7 @@ export function ProjectList({ canCreate, initialCollection, state, workspace }: 
       {hasVisibleProjects && (
         <Panel flush title={listTitle}>
           <RowList busy={isSearchPending} label="프로젝트">
-            {visibleProjects.map((project) => <ProjectRow key={project.id} project={project} scope={scope} state={state} />)}
+            {visibleProjects.map((project) => <ProjectRow key={project.id} onDuplicate={setDuplicating} project={project} scope={scope} state={state} />)}
           </RowList>
         </Panel>
       )}
@@ -89,6 +91,16 @@ export function ProjectList({ canCreate, initialCollection, state, workspace }: 
           <p className="m-0 text-sm text-muted-foreground">{loadMoreHint}</p>
           <Button disabled={isLoadingMore} onClick={() => void loadMore()}>{isLoadingMore ? "불러오는 중…" : "프로젝트 더 불러오기"}</Button>
         </div>
+      )}
+      {duplicating === undefined ? null : (
+        <DuplicateProjectDialog
+          onOpenChange={(open) => { if (!open) setDuplicating(undefined); }}
+          open
+          returnTo={projectHref(scope, state)}
+          source={{ kind: "project", owner: { ownerType: duplicating.ownerType, ownerId: duplicating.ownerId } as ProjectOwner, projectId: duplicating.id }}
+          sourceName={duplicating.name}
+          sourceSlug={duplicating.slug}
+        />
       )}
       <div className="-ml-4 flex flex-wrap empty:hidden">
         {/* The server lists only directly granted Projects to members, so team Projects need their own way in. */}
@@ -99,13 +111,23 @@ export function ProjectList({ canCreate, initialCollection, state, workspace }: 
   );
 }
 
-function ProjectRow({ project, scope, state }: Readonly<{ project: Project; scope: string; state: ProjectListState }>) {
+function ProjectRow({ onDuplicate, project, scope, state }: Readonly<{
+  onDuplicate: (project: Project) => void;
+  project: Project;
+  scope: string;
+  state: ProjectListState;
+}>) {
   const settingsHref = projectDetailHref(scope, state, project.id);
   const isActive = project.state === "active";
   return (
     <Row
       badges={isActive ? undefined : <Badge size="sm" variant="status">보관됨</Badge>}
-      end={isActive ? <Link aria-label={`${project.name} 프로젝트 설정`} className={buttonVariants({ variant: "ghost" })} href={settingsHref}>설정</Link> : undefined}
+      end={isActive ? (
+        <>
+          <Button aria-label={`${project.name} 프로젝트 복제`} onClick={() => onDuplicate(project)} variant="ghost">복제</Button>
+          <Link aria-label={`${project.name} 프로젝트 설정`} className={buttonVariants({ variant: "ghost" })} href={settingsHref}>설정</Link>
+        </>
+      ) : undefined}
       link={{ href: isActive ? projectStudioHref(scope, project.id) : settingsHref }}
       mark={Array.from(project.name.trim())[0]?.toUpperCase()}
       meta={<>{project.slug} · <RelativeTime value={project.updatedAt} /> 변경</>}

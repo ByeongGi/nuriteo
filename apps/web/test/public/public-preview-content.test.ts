@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 
 import {
   loadPublicPreviewContent,
+  loadSharedProjectContent,
   MAX_PUBLIC_PREVIEW_PHYSICAL_BYTES,
   PublicPreviewContentError
 } from "../../src/published-example/public-preview-content.ts";
@@ -64,6 +65,49 @@ await assert.rejects(
   (error: unknown) => error instanceof PublicPreviewContentError
     && error.code === "PUBLIC_PREVIEW_INTEGRITY_FAILED"
 );
+
+// Share links reuse the same parser with their own path, ETag kind and credentials.
+const shareToken = `nrt_share_${"C".repeat(43)}`;
+let sharedUrl = "";
+let sharedInit: RequestInit | undefined;
+const shared = await loadSharedProjectContent(shareToken, {
+  fetch: async (input, init) => {
+    sharedUrl = String(input);
+    sharedInit = init;
+    return sharedResponse(archive, 9);
+  }
+});
+assert.equal(sharedUrl, `/api/v1/project-share-links/${shareToken}/content`);
+assert.equal(sharedInit?.credentials, "same-origin");
+assert.deepEqual(shared.files.map((file) => file.path), ["package.json", "src/main.ts"]);
+await assert.rejects(
+  loadSharedProjectContent(shareToken, { fetch: async () => publicResponse(archive, 9) }),
+  (error: unknown) => error instanceof PublicPreviewContentError
+    && error.code === "PUBLIC_PREVIEW_INTEGRITY_FAILED"
+);
+await assert.rejects(
+  loadSharedProjectContent(shareToken, { fetch: async () => new Response(null, { status: 404 }) }),
+  (error: unknown) => error instanceof PublicPreviewContentError
+    && error.code === "PUBLIC_PREVIEW_CONTENT_UNAVAILABLE"
+);
+await assert.rejects(
+  loadSharedProjectContent("nrt_share_../x", { fetch: async () => sharedResponse(archive, 9) }),
+  PublicPreviewContentError
+);
+// A shared tree larger than the public preview cap is still readable.
+const largeShared = publicArchive(Array.from({ length: 300 }, (_, index) => ({
+  path: `src/file-${String(index).padStart(3, "0")}.ts`,
+  kind: "text" as const,
+  mode: "0644" as const,
+  bytes: bytes(`export const value${index} = ${index};\n`)
+})));
+assert.equal((await loadSharedProjectContent(shareToken, { fetch: async () => sharedResponse(largeShared, 2) })).files.length, 300);
+
+function sharedResponse(body: Uint8Array, version: number): Response {
+  const headers = new Headers(publicHeaders(body, version, {}));
+  headers.set("etag", `"shared-content-v${version}-${createHash("sha256").update(body).digest("base64url")}"`);
+  return new Response(body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength) as ArrayBuffer, { headers });
+}
 
 function publicResponse(
   body: Uint8Array,

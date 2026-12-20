@@ -176,6 +176,7 @@ export function StudioShellHeader({ session }: { readonly session: StudioShellSe
     <header className={barStyles.bar()}>
       {navigation?.back}
       <h1 className={barStyles.title()} id="project-ide-title" title={project.name}>{project.name}</h1>
+      {navigation?.origin}
       <span className={css.runState()}>
         <span className={runtimeDot({ tone: runState.tone })} aria-hidden="true" />
         <span>{runState.label}</span>

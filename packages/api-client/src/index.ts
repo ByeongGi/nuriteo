@@ -228,6 +228,39 @@ export type {
   VersionedPublishedExampleInput
 } from "./projects/published-examples.ts";
 export {
+  createProjectShareLink,
+  duplicateProject,
+  duplicateSharedProject,
+  getProjectOrigin,
+  getSharedProject,
+  isProjectShareToken,
+  listProjectShareLinks,
+  projectShareLinkContentPath,
+  revokeProjectShareLink
+} from "./projects/project-sharing.ts";
+export type {
+  CreatedProjectShareLink,
+  CreateProjectShareLinkInput,
+  DuplicatedProject,
+  DuplicateProjectInput,
+  DuplicateSharedProjectInput,
+  ProjectDuplicate,
+  ProjectDuplicateDestination,
+  ProjectDuplicateResult,
+  ProjectOrigin,
+  ProjectOriginKind,
+  ProjectOriginSourceProject,
+  ProjectOriginView,
+  ProjectShareLink,
+  ProjectShareLinkCollection,
+  ProjectShareLinkState,
+  ProjectShareScope,
+  RevokeProjectShareLinkInput,
+  SharedProject,
+  ShareLinkTokenInput,
+  SharingProjectInput
+} from "./projects/project-sharing.ts";
+export {
   API_PREFIX,
   DEFAULT_MAX_RESPONSE_BYTES,
   DEFAULT_REQUEST_TIMEOUT_MS,
