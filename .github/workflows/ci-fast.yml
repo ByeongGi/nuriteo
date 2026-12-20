@@ -32,6 +32,7 @@ jobs:
       - run: pnpm test:dev-stack
       - run: pnpm check:self-hosted-baseline
       - run: pnpm check:types
+      - run: pnpm --filter @nuriteo/web typecheck
       - run: pnpm check:protocol
       - run: pnpm test:protocol
       - run: pnpm test:kernel-channel

@@ -82,7 +82,7 @@ async function testBffRoutes() {
     received.push({ method: init?.method ?? "GET", url: String(input) });
     return Response.json({ ok: true }, { headers: { "cache-control": "private, no-store" } });
   };
-  const params = (extra: Record<string, string> = {}) => ({ params: Promise.resolve({ ownerType: "users", ownerId: OWNER, projectId: PROJECT, ...extra }) });
+  const params = <Extra extends Record<string, string> = Record<never, string>>(extra?: Extra) => ({ params: Promise.resolve({ ownerType: "users", ownerId: OWNER, projectId: PROJECT, ...extra } as { ownerType: string; ownerId: string; projectId: string } & Extra) });
   const base = `https://nuriteo.example.test/api/v1/workspaces/users/${OWNER}/projects/${PROJECT}`;
   const core = `http://core.internal:8080/api/v1/workspaces/users/${OWNER}/projects/${PROJECT}`;
 
