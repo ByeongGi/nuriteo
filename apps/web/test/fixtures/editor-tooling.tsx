@@ -23,7 +23,7 @@ const files: Record<string, string> = {
   "package.json": `{ "name": "editor-tooling", "type": "module" }`,
   "src/App.jsx": `var greeting = "hello";\nexport function App() {\n  debugger;\n  return <p>{greeting}</p>;\n}\n`
 };
-const workspaceFiles = Object.keys(files).map((path) => ({ kind: "text" as const, path }));
+const workspaceFiles = Object.keys(files).map((path) => ({ kind: "text" as const, name: path.split("/").at(-1) ?? path, path, sizeBytes: files[path]?.length ?? 0 }));
 
 function Fixture() {
   const [value, setValue] = useState(files["src/App.jsx"] ?? "");
@@ -40,7 +40,7 @@ function Fixture() {
         readOnly={false}
         readWorkspaceText={(path) => files[path] ?? ""}
         saveFormatterRef={saveFormatterRef}
-        themePreference="light"
+        themePreference="stackblitz-light"
         value={value}
         workspaceFiles={workspaceFiles}
         onChange={(next) => {

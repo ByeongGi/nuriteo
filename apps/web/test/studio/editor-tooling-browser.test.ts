@@ -17,6 +17,8 @@ import type { Page } from "@playwright/test";
 import { build } from "esbuild";
 
 import type { EditorDiagnostic } from "../../src/projects/_components/project-monaco-editor.tsx";
+// The fixture declares window.__editorToolingProbe; tsconfig only includes test/**/*.ts.
+import type {} from "../fixtures/editor-tooling.tsx";
 
 const webRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const fixtureRoot = fs.mkdtempSync(path.join(os.tmpdir(), "nuriteo-editor-tooling-"));
