@@ -20,6 +20,8 @@ export type PageMode = "bootstrap" | "connect" | "wait-port";
 export const ASSET_PREFIX = "/__vk_preview/";
 /** The classic script the worker serves for `document.cookie` (service-worker.ts), with the cookies of the moment. */
 export const COOKIE_SHIM = `${ASSET_PREFIX}cookie.js`;
+/** The window property where the classic prelude leaves the native WebSocket and the hand-off of sockets opened before the client ran (service-worker.ts). */
+export const WEBSOCKET_PRELUDE = "__vkWebSocketPrelude";
 /** Response header with the cookies page script may read; request header with the cookies it wrote since its last request. */
 export const COOKIES_HEADER = "x-vk-preview-cookies";
 export const COOKIE_WRITES_HEADER = "x-vk-preview-cookie-writes";
