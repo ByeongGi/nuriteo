@@ -619,7 +619,7 @@ bool IsRawKeyId(int id) {
 EXPORT(oc_key_free) void oc_key_free(KeyData* key) { delete key; }
 EXPORT(oc_key_type) int oc_key_type(const KeyData* key) { return key->type; }
 EXPORT(oc_key_share) KeyData* oc_key_share(const KeyData* key, int type) { return ShareKey(key, type); }
-EXPORT(oc_key_id) int oc_key_id(const KeyData* key) { return key->pkey.id(); }
+EXPORT(oc_key_id) int oc_key_id(const KeyData* key) { return KeyId(key->pkey); }
 
 /** GetPrivateKeyFromJs's parse of bytes. */
 EXPORT(oc_key_parse_private)
@@ -665,11 +665,11 @@ KeyData* oc_key_parse_public_or_private(const unsigned char* data, size_t len, i
 EXPORT(oc_key_export_public) int oc_key_export_public(const KeyData* key, int format, int type, int ec_point_form) {
   const auto& pkey = key->pkey;
   if (static_cast<PKFormat>(format) == PKFormat::RAW_PUBLIC) {
-    if (pkey.id() == EVP_PKEY_EC) {
-      const EC_KEY* ec_key = pkey;
-      return ECPointToOut(ECKeyPointer::GetGroup(ec_key), ECKeyPointer::GetPublicKey(ec_key), static_cast<point_conversion_form_t>(ec_point_form)) ? 1 : 0;
+    if (KeyId(pkey) == EVP_PKEY_EC) {
+      const ECKeyPointer ec_key(pkey);
+      return ECPointToOut(ec_key.getGroup(), ec_key.getPublicKey(), static_cast<point_conversion_form_t>(ec_point_form)) ? 1 : 0;
     }
-    if (!IsRawKeyId(pkey.id()) && !IsPqcId(pkey.id())) {
+    if (!IsRawKeyId(KeyId(pkey)) && !IsPqcId(KeyId(pkey))) {
       ThrowNode("ERR_CRYPTO_INCOMPATIBLE_KEY_OPTIONS");
       return 0;
     }
@@ -696,11 +696,11 @@ int oc_key_export_private(const KeyData* key, int format, int type, const char* 
   const auto& pkey = key->pkey;
   auto fmt = static_cast<PKFormat>(format);
   if (fmt == PKFormat::RAW_PRIVATE) {
-    if (pkey.id() == EVP_PKEY_EC) {
-      const EC_KEY* ec_key = pkey;
-      const BIGNUM* private_key = ECKeyPointer::GetPrivateKey(ec_key);
+    if (KeyId(pkey) == EVP_PKEY_EC) {
+      const ECKeyPointer ec_key(pkey);
+      const BIGNUM* private_key = ec_key.getPrivateKey();
       auto order = BignumPointer::New();
-      EC_GROUP_get_order(ECKeyPointer::GetGroup(ec_key), order.get(), nullptr);
+      EC_GROUP_get_order(ec_key.getGroup(), order.get(), nullptr);
       auto buf = BignumPointer::EncodePadded(private_key, order.byteLength());
       if (!buf) {
         ThrowNode("ERR_CRYPTO_OPERATION_FAILED", "Failed to export EC private key");
@@ -709,7 +709,7 @@ int oc_key_export_private(const KeyData* key, int format, int type, const char* 
       SetOut(std::move(buf));
       return 1;
     }
-    if (!IsRawKeyId(pkey.id()) && !IsSlhDsaId(pkey.id())) {
+    if (!IsRawKeyId(KeyId(pkey)) && !IsSlhDsaId(KeyId(pkey))) {
       ThrowNode("ERR_CRYPTO_INCOMPATIBLE_KEY_OPTIONS");
       return 0;
     }
@@ -724,8 +724,8 @@ int oc_key_export_private(const KeyData* key, int format, int type, const char* 
   if (fmt == PKFormat::RAW_SEED) return RawSeedToOut(key) ? 1 : 0;
   auto config = PrivateConfig(format, type, pass, pass_len);
   if (cipher != nullptr) {
-    config.cipher = ncrypto::getCipherByName(cipher);
-    if (config.cipher == nullptr) {
+    config.cipher = Cipher::FromNameForKeyEncoding(cipher);
+    if (!config.cipher) {
       ThrowNode("ERR_CRYPTO_UNKNOWN_CIPHER");
       return 0;
     }
@@ -742,84 +742,74 @@ int oc_key_export_private(const KeyData* key, int format, int type, const char* 
 EXPORT(oc_key_export_jwk) int oc_key_export_jwk(const KeyData* key, int handle_rsa_pss) {
   const auto& pkey = key->pkey;
   Props props;
-  switch (pkey.id()) {
-    case EVP_PKEY_RSA_PSS:
-      if (!handle_rsa_pss) break;
-      [[fallthrough]];
-    case EVP_PKEY_RSA: {
-      const ncrypto::Rsa rsa = pkey;
-      if (!rsa) return 0;
-      props.str("kty", "RSA");
-      auto pub_key = rsa.getPublicKey();
-      props.bignum("n", pub_key.n);
-      props.bignum("e", pub_key.e);
-      if (key->type == kKeyTypePrivate) {
-        auto pvt_key = rsa.getPrivateKey();
-        props.bignum("d", pub_key.d);
-        props.bignum("p", pvt_key.p);
-        props.bignum("q", pvt_key.q);
-        props.bignum("dp", pvt_key.dp);
-        props.bignum("dq", pvt_key.dq);
-        props.bignum("qi", pvt_key.qi);
-      }
-      props.emit();
-      return 1;
-    }
-    case EVP_PKEY_EC: {
-      const EC_KEY* ec = pkey;
-      const auto pub = ECKeyPointer::GetPublicKey(ec);
-      const auto group = ECKeyPointer::GetGroup(ec);
-      int degree_bits = EC_GROUP_get_degree(group);
-      int degree_bytes = (degree_bits / CHAR_BIT) + (7 + (degree_bits % CHAR_BIT)) / 8;
-      auto x = BignumPointer::New();
-      auto y = BignumPointer::New();
-      if (!EC_POINT_get_affine_coordinates(group, pub, x.get(), y.get(), nullptr)) {
-        ThrowCrypto(ERR_get_error(), "Failed to get elliptic-curve point coordinates");
+  const KeyAlgorithm* algorithm = pkey.getAlgorithm();
+  if (algorithm == &KeyAlgorithm::RSA || (handle_rsa_pss && algorithm == &KeyAlgorithm::RSA_PSS)) {
+    // ExportJWKRsaKey. A multi-prime key's "oth" is not reported (Props holds flat values).
+    const ncrypto::Rsa rsa = pkey;
+    if (!rsa) return 0;
+    props.str("kty", "RSA");
+    auto pub_key = rsa.getPublicKey();
+    props.bignum("n", pub_key.n);
+    props.bignum("e", pub_key.e);
+    if (key->type == kKeyTypePrivate) {
+      auto pvt_key = rsa.getPrivateKey();
+      if (pub_key.d == nullptr || pvt_key.p == nullptr || pvt_key.q == nullptr || pvt_key.dp == nullptr || pvt_key.dq == nullptr ||
+          pvt_key.qi == nullptr) {
+        ThrowNode("ERR_CRYPTO_OPERATION_FAILED", "Failed to export RSA private key");
         return 0;
       }
-      props.str("kty", "EC");
-      props.bignum("x", x.get(), degree_bytes);
-      props.bignum("y", y.get(), degree_bytes);
-      const int nid = EC_GROUP_get_curve_name(group);
-      const char* crv = nullptr;
-      switch (nid) {
-        case NID_X9_62_prime256v1: crv = "P-256"; break;
-        case NID_secp256k1: crv = "secp256k1"; break;
-        case NID_secp384r1: crv = "P-384"; break;
-        case NID_secp521r1: crv = "P-521"; break;
-        default:
-          ThrowNode("ERR_CRYPTO_JWK_UNSUPPORTED_CURVE", std::string("Unsupported JWK EC curve: ") + OBJ_nid2sn(nid) + ".");
-          return 0;
-      }
-      props.str("crv", crv);
-      if (key->type == kKeyTypePrivate) props.bignum("d", ECKeyPointer::GetPrivateKey(ec), degree_bytes);
-      props.emit();
-      return 1;
+      props.bignum("d", pub_key.d);
+      props.bignum("p", pvt_key.p);
+      props.bignum("q", pvt_key.q);
+      props.bignum("dp", pvt_key.dp);
+      props.bignum("dq", pvt_key.dq);
+      props.bignum("qi", pvt_key.qi);
     }
-    case EVP_PKEY_ED25519:
-    case EVP_PKEY_ED448:
-    case EVP_PKEY_X25519:
-    case EVP_PKEY_X448: {
-      const char* curve = pkey.id() == EVP_PKEY_ED25519 ? "Ed25519" : pkey.id() == EVP_PKEY_ED448 ? "Ed448" : pkey.id() == EVP_PKEY_X25519 ? "X25519" : "X448";
-      props.str("crv", curve);
-      if (key->type == kKeyTypePrivate) {
-        auto d = pkey.rawPrivateKey();
-        if (!d) return 0;
-        props.bytes("d", static_cast<const unsigned char*>(d.get()), d.size());
-      }
-      auto x = pkey.rawPublicKey();
-      if (!x) return 0;
-      props.bytes("x", static_cast<const unsigned char*>(x.get()), x.size());
-      props.str("kty", "OKP");
-      props.emit();
-      return 1;
+    props.emit();
+    return 1;
+  }
+  if (algorithm == &KeyAlgorithm::EC) {
+    // ExportJWKEcKey.
+    BignumPointer x;
+    BignumPointer y;
+    BignumPointer priv;
+    int degree_bits;
+    if (!ncrypto::Ec::GetKeyComponents(pkey, &x, &y, key->type == kKeyTypePrivate ? &priv : nullptr, &degree_bits)) return 0;
+    int degree_bytes = (degree_bits / CHAR_BIT) + (7 + (degree_bits % CHAR_BIT)) / 8;
+    props.str("kty", "EC");
+    props.bignum("x", x.get(), degree_bytes);
+    props.bignum("y", y.get(), degree_bytes);
+    const int nid = ncrypto::Ec::GetCurveId(pkey);
+    const char* crv = nullptr;
+    switch (nid) {
+      case NID_X9_62_prime256v1: crv = "P-256"; break;
+      case NID_secp256k1: crv = "secp256k1"; break;
+      case NID_secp384r1: crv = "P-384"; break;
+      case NID_secp521r1: crv = "P-521"; break;
+      default:
+        ThrowNode("ERR_CRYPTO_JWK_UNSUPPORTED_CURVE", std::string("Unsupported JWK EC curve: ") + OBJ_nid2sn(nid) + ".");
+        return 0;
     }
-    case EVP_PKEY_ML_DSA_44:
-    case EVP_PKEY_ML_DSA_65:
-    case EVP_PKEY_ML_DSA_87:
-      if (!ExportJwkMlDsa(key, props)) return 0;
-      props.emit();
-      return 1;
+    props.str("crv", crv);
+    if (key->type == kKeyTypePrivate) props.bignum("d", priv.get(), degree_bytes);
+    props.emit();
+    return 1;
+  }
+  // ExportJWKRawKey: OKP and AKP (post-quantum) keys, in Node's order (kty, crv or alg, x or pub, d or priv).
+  if (algorithm != nullptr && (algorithm->isOkp() || algorithm->isPqc())) {
+    auto result = pkey.exportRawJwk(key->type == kKeyTypePrivate);
+    if (!result) {
+      if (result.error == EVPKeyPointer::RawExportError::MISSING_SEED) ThrowNode("ERR_CRYPTO_OPERATION_FAILED", "key does not have an available seed");
+      return 0;
+    }
+    const auto& data = result.value;
+    const bool is_akp = data.algorithm->isPqc();
+    props.str("kty", is_akp ? "AKP" : "OKP");
+    props.str(is_akp ? "alg" : "crv", data.algorithm->name());
+    props.bytes(is_akp ? "pub" : "x", data.public_key.get<const unsigned char>(), data.public_key.size());
+    if (data.private_key) props.bytes(is_akp ? "priv" : "d", data.private_key.get<const unsigned char>(), data.private_key.size());
+    props.emit();
+    return 1;
   }
   ThrowNode("ERR_CRYPTO_JWK_UNSUPPORTED_KEY_TYPE");
   return 0;
@@ -835,19 +825,18 @@ BignumPointer ToBN(const unsigned char* data, int len) { return len > 0 ? Bignum
  */
 EXPORT(oc_key_from_jwk_rsa) KeyData* oc_key_from_jwk_rsa(const int* parts, int has_private) {
   auto bn = [&](int i) { return ToBN(reinterpret_cast<const unsigned char*>(parts[i * 2]), parts[i * 2 + 1]); };
-  ncrypto::RSAPointer rsa(RSA_new());
-  ncrypto::Rsa rsa_view(rsa.get());
+  ncrypto::Rsa rsa_view;
   if (!rsa_view.setPublicKey(bn(0), bn(1))) {
     ThrowNode("ERR_CRYPTO_INVALID_JWK", "Invalid JWK RSA key");
     return nullptr;
   }
   if (has_private) {
-    if (!rsa_view.setPrivateKey(bn(2), bn(4), bn(3), bn(5), bn(6), bn(7))) {
+    if (!rsa_view.setPrivateKey(bn(2), bn(4), bn(3), bn(5), bn(6), bn(7)) || !rsa_view.checkPrimeProduct()) {
       ThrowNode("ERR_CRYPTO_INVALID_JWK", "Invalid JWK RSA key");
       return nullptr;
     }
   }
-  auto pkey = EVPKeyPointer::NewRSA(std::move(rsa));
+  auto pkey = EVPKeyPointer::NewRSA(rsa_view);
   if (!pkey) {
     ThrowNode("ERR_CRYPTO_OPERATION_FAILED", "Unable to create key pointer");
     return nullptr;
@@ -881,16 +870,16 @@ KeyData* oc_key_from_jwk_ec(const char* curve, const unsigned char* x, int x_len
 EXPORT(oc_key_detail) int oc_key_detail(const KeyData* key) {
   const auto& pkey = key->pkey;
   Props props;
-  switch (pkey.id()) {
+  switch (KeyId(pkey)) {
     case EVP_PKEY_RSA:
     case EVP_PKEY_RSA2:
     case EVP_PKEY_RSA_PSS: {
-      const ncrypto::Rsa rsa = pkey;
+      const auto rsa = ncrypto::Rsa::PublicOnly(pkey);
       if (!rsa) return 0;
       auto pub_key = rsa.getPublicKey();
       props.num("modulusLength", BignumPointer::GetBitCount(pub_key.n));
       props.bignum("publicExponent", pub_key.e);
-      if (pkey.id() == EVP_PKEY_RSA_PSS) {
+      if (KeyId(pkey) == EVP_PKEY_RSA_PSS) {
         auto maybe_params = rsa.getPssParams();
         if (maybe_params.has_value()) {
           auto& params = maybe_params.value();
@@ -909,8 +898,8 @@ EXPORT(oc_key_detail) int oc_key_detail(const KeyData* key) {
       break;
     }
     case EVP_PKEY_EC: {
-      const EC_KEY* ec = pkey;
-      props.str("namedCurve", OBJ_nid2sn(EC_GROUP_get_curve_name(ECKeyPointer::GetGroup(ec))));
+      const ECKeyPointer ec(pkey);
+      props.str("namedCurve", OBJ_nid2sn(EC_GROUP_get_curve_name(ec.getGroup())));
       break;
     }
     case EVP_PKEY_DH:
@@ -939,7 +928,7 @@ EXPORT(oc_key_equals) int oc_key_equals(const KeyData* a, const KeyData* b) {
 /** RawPublicKey/RawPrivateKey for Ed/X and post-quantum keys: 1 with oc_out; 0 after recording the error. */
 EXPORT(oc_key_raw) int oc_key_raw(const KeyData* key, int private_part) {
   const auto& pkey = key->pkey;
-  if (!IsRawKeyId(pkey.id()) && !(private_part ? IsSlhDsaId(pkey.id()) : IsPqcId(pkey.id()))) {
+  if (!IsRawKeyId(KeyId(pkey)) && !(private_part ? IsSlhDsaId(KeyId(pkey)) : IsPqcId(KeyId(pkey)))) {
     ThrowNode("ERR_CRYPTO_INCOMPATIBLE_KEY_OPTIONS");
     return 0;
   }
@@ -955,7 +944,7 @@ EXPORT(oc_key_raw) int oc_key_raw(const KeyData* key, int private_part) {
 /** ExportECPublicRaw / ExportECPrivateRaw. */
 EXPORT(oc_key_ec_raw) int oc_key_ec_raw(const KeyData* key, int private_part, int form) {
   const auto& pkey = key->pkey;
-  if (pkey.id() != EVP_PKEY_EC) {
+  if (KeyId(pkey) != EVP_PKEY_EC) {
     ThrowNode("ERR_CRYPTO_INCOMPATIBLE_KEY_OPTIONS");
     return 0;
   }
@@ -978,7 +967,6 @@ EXPORT(oc_key_init_ec_raw) KeyData* oc_key_init_ec_raw(const char* name, const u
   if (!pub || !pub.setFromBuffer({data, len}, group) || !eckey.setPublicKey(pub)) return nullptr;
   auto pkey = EVPKeyPointer::New();
   if (!pkey.assign(eckey)) return nullptr;
-  eckey.release();
   return NewKey(kKeyTypePublic, std::move(pkey));
 }
 
@@ -1003,7 +991,6 @@ EXPORT(oc_key_init_ec_private_raw) KeyData* oc_key_init_ec_private_raw(const cha
   if (!eckey.setPublicKey(pub_point)) return nullptr;
   auto pkey = EVPKeyPointer::New();
   if (!pkey.assign(eckey)) return nullptr;
-  eckey.release();
   return NewKey(kKeyTypePrivate, std::move(pkey));
 }
 
@@ -1011,7 +998,9 @@ EXPORT(oc_key_init_ec_private_raw) KeyData* oc_key_init_ec_private_raw(const cha
 EXPORT(oc_key_init_ed_raw) KeyData* oc_key_init_ed_raw(int id, const unsigned char* data, size_t len, int type) {
   ncrypto::MarkPopErrorOnReturn mark_pop_error_on_return;
   if (!IsRawKeyId(id)) return nullptr;
-  auto pkey = type == kKeyTypePrivate ? EVPKeyPointer::NewRawPrivate(id, {data, len}) : EVPKeyPointer::NewRawPublic(id, {data, len});
+  const KeyAlgorithm* algorithm = AlgorithmFromId(id);
+  if (algorithm == nullptr) return nullptr;
+  auto pkey = type == kKeyTypePrivate ? EVPKeyPointer::NewRawPrivate(*algorithm, {data, len}) : EVPKeyPointer::NewRawPublic(*algorithm, {data, len});
   if (!pkey) return nullptr;
   return NewKey(type, std::move(pkey));
 }
@@ -1021,15 +1010,15 @@ EXPORT(oc_key_webcrypto_export) int oc_key_webcrypto_export(const KeyData* key, 
   const auto& pkey = key->pkey;
   switch (format) {
     case 0: {  // raw
-      const EC_KEY* ec_key = pkey;
-      if (ec_key == nullptr) {
+      const ECKeyPointer ec_key(pkey);
+      if (!ec_key) {
         auto data = key->type == kKeyTypePrivate ? pkey.rawPrivateKey() : pkey.rawPublicKey();
         if (!data) return 2;
         SetOut(std::move(data));
         return 1;
       }
       if (key->type != kKeyTypePublic) return 2;
-      return ECPointToOut(ECKeyPointer::GetGroup(ec_key), ECKeyPointer::GetPublicKey(ec_key), POINT_CONVERSION_UNCOMPRESSED) ? 1 : 0;
+      return ECPointToOut(ec_key.getGroup(), ec_key.getPublicKey(), POINT_CONVERSION_UNCOMPRESSED) ? 1 : 0;
     }
     case 1: {  // pkcs8
       if (key->type != kKeyTypePrivate) return 2;
@@ -1040,10 +1029,11 @@ EXPORT(oc_key_webcrypto_export) int oc_key_webcrypto_export(const KeyData* key, 
     }
     case 2: {  // spki
       if (key->type != kKeyTypePublic) return 2;
-      if (pkey.id() == EVP_PKEY_EC) {
+      if (KeyId(pkey) == EVP_PKEY_EC) {
         // ECKeyExportTraits re-encodes the point uncompressed first.
-        const auto group = ECKeyPointer::GetGroup(pkey);
-        const auto point = ECKeyPointer::GetPublicKey(pkey);
+        const ECKeyPointer ec_key(pkey);
+        const auto group = ec_key.getGroup();
+        const auto point = ec_key.getPublicKey();
         const size_t need = EC_POINT_point2oct(group, point, POINT_CONVERSION_UNCOMPRESSED, nullptr, 0, nullptr);
         if (need == 0) return 0;
         auto data = DataPointer::Alloc(need);
@@ -1081,7 +1071,7 @@ KeyData* KeyGen(EVPKeyCtxPointer&& ctx) {
 /** RsaKeyGenTraits::Setup and DoKeyGen; `md`/`mgf1_md` null and `saltlen` -1 when not given. */
 EXPORT(oc_keygen_rsa)
 KeyData* oc_keygen_rsa(int pss, uint32_t modulus_bits, uint32_t exponent, const EVP_MD* md_ptr, const EVP_MD* mgf1_ptr, int saltlen) {
-  auto ctx = EVPKeyCtxPointer::NewFromID(pss ? EVP_PKEY_RSA_PSS : EVP_PKEY_RSA);
+  auto ctx = CtxFromId(pss ? EVP_PKEY_RSA_PSS : EVP_PKEY_RSA);
   if (!ctx.initForKeygen() || !ctx.setRsaKeygenBits(modulus_bits)) return nullptr;
   if (exponent != EVPKeyCtxPointer::kDefaultRsaExponent) {
     auto bn = BignumPointer::New();
@@ -1105,9 +1095,9 @@ EXPORT(oc_curve_id) int oc_curve_id(const char* name) { return ncrypto::Ec::GetC
 EXPORT(oc_keygen_ec) KeyData* oc_keygen_ec(int curve_nid, int param_encoding) {
   EVPKeyCtxPointer key_ctx;
   if (IsRawKeyId(curve_nid)) {
-    key_ctx = EVPKeyCtxPointer::NewFromID(curve_nid);
+    key_ctx = CtxFromId(curve_nid);
   } else {
-    auto param_ctx = EVPKeyCtxPointer::NewFromID(EVP_PKEY_EC);
+    auto param_ctx = CtxFromId(EVP_PKEY_EC);
     if (!param_ctx.initForParamgen() || !param_ctx.setEcParameters(curve_nid, param_encoding)) return nullptr;
     auto key_params = param_ctx.paramgen();
     if (!key_params) return nullptr;
@@ -1118,13 +1108,13 @@ EXPORT(oc_keygen_ec) KeyData* oc_keygen_ec(int curve_nid, int param_encoding) {
 }
 
 EXPORT(oc_keygen_nid) KeyData* oc_keygen_nid(int id) {
-  auto ctx = EVPKeyCtxPointer::NewFromID(id);
+  auto ctx = CtxFromId(id);
   if (!ctx || !ctx.initForKeygen()) return nullptr;
   return KeyGen(std::move(ctx));
 }
 
 EXPORT(oc_keygen_dsa) KeyData* oc_keygen_dsa(uint32_t modulus_bits, int divisor_bits) {
-  auto param_ctx = EVPKeyCtxPointer::NewFromID(EVP_PKEY_DSA);
+  auto param_ctx = CtxFromId(EVP_PKEY_DSA);
   if (!param_ctx || !param_ctx.initForParamgen() ||
       !param_ctx.setDsaParameters(modulus_bits, divisor_bits != -1 ? std::optional<int>(divisor_bits) : std::nullopt))
     return nullptr;
@@ -1149,7 +1139,7 @@ KeyData* oc_keygen_dh(const char* group, const unsigned char* prime, int prime_l
     if (!dh) return nullptr;
     key_params = EVPKeyPointer::NewDH(std::move(dh));
   } else {
-    auto param_ctx = EVPKeyCtxPointer::NewFromID(EVP_PKEY_DH);
+    auto param_ctx = CtxFromId(EVP_PKEY_DH);
     if (!param_ctx.initForParamgen() || !param_ctx.setDhParameters(prime_size, generator)) return nullptr;
     key_params = param_ctx.paramgen();
   }
@@ -1249,7 +1239,7 @@ DataPointer ConvertSignatureToDER(const EVPKeyPointer& pkey, const unsigned char
 }
 
 bool SupportsContextString(const EVPKeyPointer& key) {
-  return key.id() == EVP_PKEY_ED25519 || key.id() == EVP_PKEY_ED448 || IsMlDsaId(key.id()) || IsSlhDsaId(key.id());
+  return KeyId(key) == EVP_PKEY_ED25519 || KeyId(key) == EVP_PKEY_ED448 || IsMlDsaId(KeyId(key)) || IsSlhDsaId(KeyId(key));
 }
 
 /** SignBase: the digest context Sign and Verify feed. */
@@ -1300,7 +1290,7 @@ EXPORT(oc_sign_update) int oc_sign_update(SignBase* sign, const void* data, size
 EXPORT(oc_sign_final) int oc_sign_final(SignBase* sign, const KeyData* key, int padding, int salt_len, int dsa_enc) {
   ncrypto::ClearErrorOnReturn clear_error_on_return;
   const auto& pkey = key->pkey;
-  if (pkey.isOneShotVariant()) {
+  if (IsOneShot(pkey)) {
     ThrowNode("ERR_CRYPTO_UNSUPPORTED_OPERATION");
     return 0;
   }
@@ -1341,7 +1331,7 @@ EXPORT(oc_sign_final) int oc_sign_final(SignBase* sign, const KeyData* key, int 
 EXPORT(oc_verify_final) int oc_verify_final(SignBase* sign, const KeyData* key, const unsigned char* sig, size_t sig_len, int padding, int salt_len, int dsa_enc) {
   ncrypto::ClearErrorOnReturn clear_error_on_return;
   const auto& pkey = key->pkey;
-  if (pkey.isOneShotVariant()) {
+  if (IsOneShot(pkey)) {
     ThrowNode("ERR_CRYPTO_UNSUPPORTED_OPERATION");
     return -1;
   }
@@ -1440,12 +1430,12 @@ int oc_sign_job(const KeyData* key, int mode, const unsigned char* data, size_t 
     return -1;
   }
   if (mode == 0) {
-    auto out = pkey.isOneShotVariant() ? mdctx.signOneShot({data, data_len}) : mdctx.sign({data, data_len});
+    auto out = IsOneShot(pkey) ? mdctx.signOneShot({data, data_len}) : mdctx.sign({data, data_len});
     if (!out) {
       if (can_throw) CheckThrow(SignError::PrivateKey);
       return -1;
     }
-    if (!pkey.isOneShotVariant() && pkey.isSigVariant() && dsa_enc == 1) out = ConvertSignatureToP1363(pkey, std::move(out));
+    if (!IsOneShot(pkey) && pkey.isSigVariant() && dsa_enc == 1) out = ConvertSignatureToP1363(pkey, std::move(out));
     SetOut(std::move(out));
     return 1;
   }
@@ -1584,14 +1574,12 @@ EXPORT(oc_ecdh_compute_secret) int oc_ecdh_compute_secret(ECDH* ecdh, const unsi
     if (g_error.kind != ErrorKind::None) return 0;
     return 2;
   }
-  int field_size = EC_GROUP_get_degree(ecdh->group_);
-  size_t out_len = (field_size + 7) / 8;
-  auto out = DataPointer::Alloc(out_len);
-  if (!ECDH_compute_key(out.get(), out_len, pub, ecdh->key_.get(), nullptr)) {
+  auto secret = ecdh->key_.computeSecret(pub);
+  if (!secret) {
     ThrowNode("ERR_CRYPTO_OPERATION_FAILED", "Failed to compute ECDH key");
     return 0;
   }
-  SetOut(std::move(out));
+  SetOut(std::move(secret));
   return 1;
 }
 
@@ -1689,34 +1677,12 @@ EXPORT(oc_ecdh_convert_key) int oc_ecdh_convert_key(const unsigned char* data, s
   return ECPointToOut(group, pub, static_cast<point_conversion_form_t>(form)) ? 1 : 0;
 }
 
-/** ECDHBitsTraits::DeriveBits: 1 with oc_out, 0 failed. */
+/** ECDH deriveBits, which Node 26 runs as DHBitsTraits::DeriveBits (DHPointer::stateless): 1 with oc_out, 0 failed. */
 EXPORT(oc_ecdh_bits) int oc_ecdh_bits(const KeyData* pub_key, const KeyData* priv_key) {
-  const auto& m_privkey = priv_key->pkey;
-  const auto& m_pubkey = pub_key->pkey;
-  switch (m_privkey.id()) {
-    case EVP_PKEY_X25519:
-    case EVP_PKEY_X448: {
-      EVPKeyCtxPointer ctx = m_privkey.newCtx();
-      if (!ctx.initForDerive(m_pubkey)) return 0;
-      auto data = ctx.derive();
-      if (!data) return 0;
-      SetOut(std::move(data));
-      return 1;
-    }
-    default: {
-      const EC_KEY* private_key = m_privkey;
-      const EC_KEY* public_key = m_pubkey;
-      if (private_key == nullptr || public_key == nullptr) return 0;
-      const auto group = ECKeyPointer::GetGroup(private_key);
-      if (group == nullptr) return 0;
-      const auto pub = ECKeyPointer::GetPublicKey(public_key);
-      size_t len = (EC_GROUP_get_degree(group) + 7) / 8;
-      auto buf = DataPointer::Alloc(len);
-      if (ECDH_compute_key(buf.get(), len, pub, private_key, nullptr) <= 0) return 0;
-      SetOut(std::move(buf));
-      return 1;
-    }
-  }
+  auto data = DHPointer::stateless(priv_key->pkey, pub_key->pkey);
+  if (!data) return 0;
+  SetOut(std::move(data));
+  return 1;
 }
 
 namespace {
@@ -1769,7 +1735,7 @@ EXPORT(oc_dh_new_prime) DHPointer* oc_dh_new_prime(const unsigned char* prime, s
     }
   } else {
     bn_g = BignumPointer(gen, gen_len);
-    if (!bn_g || bn_g.getWord() < 2) {
+    if (!bn_g || (bn_g.getWord().has_value() && bn_g.getWord().value() < 2)) {
       ThrowBadGenerator("Invalid generator");
       return nullptr;
     }
@@ -1877,12 +1843,12 @@ constexpr size_t kAesBlockSize = 16;
 
 /** AESKeyVariant in order: CTR, CBC, GCM, KW, OCB, each 128/192/256. */
 const Cipher& AesVariantCipher(int variant) {
-  static const Cipher* const kCiphers[] = {
+  static const Cipher& (*const kCiphers[])() = {
       &Cipher::AES_128_CTR, &Cipher::AES_192_CTR, &Cipher::AES_256_CTR, &Cipher::AES_128_CBC, &Cipher::AES_192_CBC,
       &Cipher::AES_256_CBC, &Cipher::AES_128_GCM, &Cipher::AES_192_GCM, &Cipher::AES_256_GCM, &Cipher::AES_128_KW,
       &Cipher::AES_192_KW,  &Cipher::AES_256_KW,  &Cipher::AES_128_OCB, &Cipher::AES_192_OCB, &Cipher::AES_256_OCB,
   };
-  return *kCiphers[variant];
+  return kCiphers[variant]();
 }
 
 struct AesParams {
@@ -1987,7 +1953,9 @@ bool AesCtrCipher(const AesParams& params, bool encrypt, const unsigned char* in
     SetOut(std::move(buf));
     return true;
   }
-  BN_ULONG part1 = remaining_until_reset.getWord() * kAesBlockSize;
+  std::optional<BN_ULONG> remaining_blocks = remaining_until_reset.getWord();
+  if (!remaining_blocks.has_value()) return false;
+  BN_ULONG part1 = remaining_blocks.value() * kAesBlockSize;
   if (!AesCtrCipher2(params, encrypt, in, part1, params.iv, ptr)) return false;
   std::vector<unsigned char> block(params.iv, params.iv + params.iv_len);
   size_t length_bytes = params.length / CHAR_BIT;
@@ -2047,7 +2015,7 @@ EXPORT(oc_chacha20_poly1305)
 int oc_chacha20_poly1305(int encrypt, const unsigned char* key, size_t key_len, const unsigned char* iv, const unsigned char* aad, size_t aad_len,
                          const unsigned char* in, size_t in_len) {
   if (key_len != 32) return 2;
-  AesParams params{Cipher::CHACHA20_POLY1305, key, key_len, iv, 12, 16, aad, aad_len};
+  AesParams params{Cipher::CHACHA20_POLY1305(), key, key_len, iv, 12, 16, aad, aad_len};
   return AeadOrBlockCipher(params, encrypt != 0, in, in_len, true) ? 1 : 0;
 }
 

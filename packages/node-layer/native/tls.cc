@@ -687,12 +687,11 @@ EXPORT(oc_sc_set_dh_param) int oc_sc_set_dh_param(SecureCtx* sc, int automatic, 
   {
     BIOPointer bio(LoadBIO(data, len));
     if (!bio) return 1;
-    dh.reset(PEM_read_bio_DHparams(bio.get(), nullptr, nullptr, nullptr));
+    EVPKeyPointer params(PEM_read_bio_Parameters(bio.get(), nullptr));
+    if (params && params.isA(ncrypto::KeyAlgorithm::DH)) dh.reset(params.release());
   }
   if (!dh) return 1;
-  const BIGNUM* p;
-  DH_get0_pqg(dh.get(), &p, nullptr, nullptr);
-  const int size = BignumPointer::GetBitCount(p);
+  const int size = dh.getPrimeBits();
   int result = 1;
   if (size < 1024) {
     glue::ThrowNode("ERR_INVALID_ARG_VALUE", "DH parameter is less than 1024 bits");
@@ -700,10 +699,12 @@ EXPORT(oc_sc_set_dh_param) int oc_sc_set_dh_param(SecureCtx* sc, int automatic, 
   } else if (size < 2048) {
     result = 2;
   }
-  if (!SSL_CTX_set_tmp_dh(sc->ctx.get(), dh.get())) {
+  EVPKeyPointer dh_pkey(dh.release());
+  if (!SSL_CTX_set0_tmp_dh_pkey(sc->ctx.get(), dh_pkey.get())) {
     glue::ThrowNode("ERR_CRYPTO_OPERATION_FAILED", "Error setting temp DH parameter");
     return 0;
   }
+  dh_pkey.release();
   return result;
 }
 
@@ -1073,26 +1074,38 @@ EXPORT(oc_tls_cipher) int oc_tls_cipher(Tls* w) {
 
 EXPORT(oc_tls_protocol) const char* oc_tls_protocol(Tls* w) { return SSL_get_version(w->ssl.get()); }
 
-/** GetEphemeralKey (clients): kind (0 none, 1 DH, 2 ECDH), size, and the curve name in oc_out. */
+/**
+ * GetEphemeralKey (clients): kind (0 none, 1 DH, 2 ECDH, 3 TLSGroup), size (1 and 2), and the curve
+ * or group name (2 and 3) in oc_out. TLSGroup is the negotiated group when the peer's temporary key
+ * is none of those (a hybrid group such as X25519MLKEM768).
+ */
 EXPORT(oc_tls_ephemeral_key) int oc_tls_ephemeral_key(Tls* w, int* size) {
-  EVPKeyPointer key = w->ssl.getPeerTempKey();
-  if (!key) return 0;
-  int kid = key.id();
-  switch (kid) {
-    case EVP_PKEY_DH:
+  if (EVPKeyPointer key = w->ssl.getPeerTempKey()) {
+    const auto* algorithm = key.getAlgorithm();
+    if (algorithm == &ncrypto::KeyAlgorithm::DH) {
       *size = key.bits();
       return 1;
-    case EVP_PKEY_EC:
-    case EVP_PKEY_X25519:
-    case EVP_PKEY_X448: {
-      const char* curve_name = kid == EVP_PKEY_EC ? OBJ_nid2sn(ncrypto::ECKeyPointer::GetGroupName(key)) : OBJ_nid2sn(kid);
-      glue::SetOut(std::string(curve_name == nullptr ? "" : curve_name));
-      *size = key.bits();
-      return 2;
     }
-    default:
-      return 0;
+    if (algorithm == &ncrypto::KeyAlgorithm::EC || algorithm == &ncrypto::KeyAlgorithm::X25519 || algorithm == &ncrypto::KeyAlgorithm::X448) {
+      const char* curve_name = nullptr;
+      if (algorithm == &ncrypto::KeyAlgorithm::EC) {
+        const int nid = ncrypto::Ec::GetCurveId(key);
+        if (nid != NID_undef) curve_name = OBJ_nid2sn(nid);
+      } else {
+        curve_name = algorithm->name();
+      }
+      if (curve_name != nullptr) {
+        glue::SetOut(std::string(curve_name));
+        *size = key.bits();
+        return 2;
+      }
+    }
   }
+  if (auto name = w->ssl.getNegotiatedGroup()) {
+    glue::SetOut(std::string(*name));
+    return 3;
+  }
+  return 0;
 }
 
 /** GetFinished (0) or GetPeerFinished (1): 1 with the bytes in oc_out, 0 for none. */

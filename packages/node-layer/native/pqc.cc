@@ -77,40 +77,16 @@ bool IsPqcId(int id) { return IsMlDsaId(id) || IsMlKemId(id) || IsSlhDsaId(id); 
 
 /** RawSeed and ToEncodedPrivateKey's RAW_SEED: the ML-DSA or ML-KEM seed in oc_out. */
 bool RawSeedToOut(const KeyData* key) {
-  const auto& pkey = key->pkey;
-  if (!IsMlDsaId(pkey.id()) && !IsMlKemId(pkey.id())) {
-    ThrowNode("ERR_CRYPTO_INCOMPATIBLE_KEY_OPTIONS");
-    return false;
-  }
-  auto seed = pkey.rawSeed();
+  auto seed = key->pkey.rawSeed();
   if (!seed) {
-    ThrowNode("ERR_CRYPTO_OPERATION_FAILED", "Failed to get raw seed");
+    if (seed.error == EVPKeyPointer::RawExportError::UNSUPPORTED_KEY_TYPE) {
+      ThrowNode("ERR_CRYPTO_INCOMPATIBLE_KEY_OPTIONS");
+    } else {
+      ThrowNode("ERR_CRYPTO_OPERATION_FAILED", "Failed to get raw seed");
+    }
     return false;
   }
-  SetOut(std::move(seed));
-  return true;
-}
-
-/** ExportJwkMlDsaKey: Props in Node's order (priv, kty, alg, pub); false after recording the error. */
-bool ExportJwkMlDsa(const KeyData* key, Props& props) {
-  const auto& pkey = key->pkey;
-  const char* alg = nullptr;
-  for (const auto& entry : kPqcKeys) {
-    if (entry.nid == pkey.id()) alg = entry.name;
-  }
-  if (key->type == kKeyTypePrivate) {
-    auto seed = pkey.rawSeed();
-    if (!seed) {
-      ThrowNode("ERR_CRYPTO_OPERATION_FAILED", "key does not have an available seed");
-      return false;
-    }
-    props.bytes("priv", static_cast<const unsigned char*>(seed.get()), seed.size());
-  }
-  props.str("kty", "AKP");
-  props.str("alg", alg);
-  auto pub = pkey.rawPublicKey();
-  if (!pub) return false;
-  props.bytes("pub", static_cast<const unsigned char*>(pub.get()), pub.size());
+  SetOut(std::move(seed.value));
   return true;
 }
 
@@ -139,15 +115,16 @@ EXPORT(oc_key_init_pqc_raw) KeyData* oc_key_init_pqc_raw(const char* name, const
   for (const auto& entry : kPqcKeys) {
     if (EqualNoCase(name, entry.name)) id = entry.nid;
   }
-  if (id == 0) return nullptr;
+  const KeyAlgorithm* algorithm = AlgorithmFromId(id);
+  if (algorithm == nullptr) return nullptr;
   ncrypto::Buffer<const unsigned char> buffer{data, len};
   EVPKeyPointer pkey;
   if (type != kKeyTypePrivate) {
-    pkey = EVPKeyPointer::NewRawPublic(id, buffer);
-  } else if (IsSlhDsaId(id)) {
-    pkey = EVPKeyPointer::NewRawPrivate(id, buffer);
+    pkey = EVPKeyPointer::NewRawPublic(*algorithm, buffer);
+  } else if (algorithm->seedSize() == 0) {
+    pkey = EVPKeyPointer::NewRawPrivate(*algorithm, buffer);
   } else {
-    pkey = EVPKeyPointer::NewRawSeed(id, buffer);
+    pkey = EVPKeyPointer::NewRawSeed(*algorithm, buffer);
   }
   if (!pkey) return nullptr;
   return NewKey(type, std::move(pkey));
