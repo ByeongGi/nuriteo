@@ -369,27 +369,17 @@ impl super::ProjectService {
             .await
             .map_err(|_| ProjectServiceError::DatabaseUnavailable)?;
         configure_transaction_deadline(&mut transaction, deadline).await?;
-        let now = transaction_now(&mut transaction).await?;
-        let storage_scope_id = authorize_create(&mut transaction, actor_user_id, owner).await?;
-        let candidate = NewProject::new(
-            project_id,
-            owner,
-            storage_scope_id,
-            slug,
-            name,
-            template,
-            now,
-        );
-        let project = ProjectRepository::create(&mut transaction, &candidate)
-            .await
-            .map_err(map_repository_error)?;
-        append_success_audit(
+        let project = create_project_in_transaction(
             &mut transaction,
+            NewProjectRequest {
+                actor_user_id,
+                owner,
+                project_id,
+                slug,
+                name,
+                template,
+            },
             audit,
-            now,
-            project_id,
-            "project.created",
-            vec!["project".into(), "owner".into(), "storage_scope".into()],
         )
         .await?;
         commit(transaction, deadline).await?;
@@ -821,4 +811,52 @@ impl super::ProjectService {
         commit(transaction, deadline).await?;
         Ok(grant)
     }
+}
+
+/// Inputs for creating one Project inside a caller-owned transaction.
+pub(crate) struct NewProjectRequest {
+    pub(crate) actor_user_id: UserId,
+    pub(crate) owner: ProjectOwner,
+    pub(crate) project_id: ProjectId,
+    pub(crate) slug: ProjectSlug,
+    pub(crate) name: ProjectName,
+    pub(crate) template: ProjectTemplate,
+}
+
+/// Authorizes and inserts one Project with its creation audit event inside a
+/// caller-owned transaction, so other services can publish the Project
+/// atomically with its first content (for example a Git import).
+pub(crate) async fn create_project_in_transaction(
+    transaction: &mut Transaction<'_, Postgres>,
+    request: NewProjectRequest,
+    audit: &ProjectAuditContext,
+) -> Result<Project, ProjectServiceError> {
+    if request.actor_user_id != audit.actor_user_id() {
+        return Err(ProjectServiceError::InvalidInput);
+    }
+    let now = transaction_now(transaction).await?;
+    let storage_scope_id =
+        authorize_create(transaction, request.actor_user_id, request.owner).await?;
+    let candidate = NewProject::new(
+        request.project_id,
+        request.owner,
+        storage_scope_id,
+        request.slug,
+        request.name,
+        request.template,
+        now,
+    );
+    let project = ProjectRepository::create(transaction, &candidate)
+        .await
+        .map_err(map_repository_error)?;
+    append_success_audit(
+        transaction,
+        audit,
+        now,
+        request.project_id,
+        "project.created",
+        vec!["project".into(), "owner".into(), "storage_scope".into()],
+    )
+    .await?;
+    Ok(project)
 }

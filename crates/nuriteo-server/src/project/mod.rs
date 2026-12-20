@@ -28,6 +28,7 @@ pub use service::{
     ProjectRolePageKey, ProjectRolePageLimit, ProjectService, ProjectServiceError,
     ProjectServicePolicy,
 };
+pub(crate) use service::{NewProjectRequest, authorize_create, create_project_in_transaction};
 pub use types::{
     ProjectId, ProjectName, ProjectOwner, ProjectSlug, ProjectState, ProjectTemplate,
     ProjectVersion,

@@ -12,8 +12,8 @@ use std::{io::Cursor, time::SystemTime};
 
 use bytes::Bytes;
 use git2::{
-    CertificateCheckStatus, Cred, ErrorCode, FetchOptions, ObjectType, ProxyOptions, PushOptions,
-    RemoteCallbacks, RemoteRedirect, Repository, Signature,
+    CertificateCheckStatus, Cred, Direction, ErrorClass, ErrorCode, FetchOptions, ObjectType,
+    ProxyOptions, PushOptions, RemoteCallbacks, RemoteRedirect, Repository, Signature,
 };
 use rustls::RootCertStore;
 use rustls::client::WebPkiServerVerifier;
@@ -22,11 +22,12 @@ use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use tempfile::TempDir;
 use zeroize::Zeroizing;
 
+use super::repository_open::AdvertisedRefs;
 use super::transport_security::{GitHttpsTransportGuard, PreparedGitHttpsTransport};
 use super::{
     GitCredential, GitExecution, GitExecutionFuture, GitExecutorError, GitOperationOutcome,
-    GitPushExecution, GitRemoteExecutor, GitUpdateExecution, MAX_CHANGED_OBJECTS,
-    MAX_TRANSFER_BYTES,
+    GitPushExecution, GitRemoteExecutor, GitRepositorySnapshot, GitSnapshotFuture,
+    GitSnapshotRequest, GitUpdateExecution, MAX_CHANGED_OBJECTS, MAX_TRANSFER_BYTES,
 };
 
 const MAX_TREE_FILES: usize = 2_500;
@@ -186,7 +187,7 @@ impl EmbeddedGitHttps {
         validate_component(&branch)?;
         validate_username(&credential_username)?;
         prepared.revalidate_dns().await?;
-        let token = Arc::new(Zeroizing::new(credential.expose().to_vec()));
+        let token = Some(Arc::new(Zeroizing::new(credential.expose().to_vec())));
         let operation_prepared = prepared.clone();
         let result = tokio::task::spawn_blocking(move || {
             fetch_blocking(
@@ -220,7 +221,7 @@ impl EmbeddedGitHttps {
             return Err(GitExecutorError::InvalidRemote);
         }
         prepared.revalidate_dns().await?;
-        let token = Arc::new(Zeroizing::new(input.credential.expose().to_vec()));
+        let token = Some(Arc::new(Zeroizing::new(input.credential.expose().to_vec())));
         let EmbeddedPush {
             branch,
             credential_username,
@@ -312,6 +313,23 @@ impl GitRemoteExecutor for EmbeddedGitRemoteExecutor {
         })
     }
 
+    fn fetch_snapshot<'a>(&'a self, input: GitSnapshotRequest<'a>) -> GitSnapshotFuture<'a> {
+        Box::pin(async move {
+            let prepared = self
+                .guard
+                .prepare(input.provider, input.repository_url)
+                .await?;
+            self.transport
+                .snapshot(
+                    prepared,
+                    credential_username(input.provider.kind).to_owned(),
+                    input.credential,
+                    input.tree_path.map(str::to_owned),
+                )
+                .await
+        })
+    }
+
     fn commit_and_push<'a>(&'a self, input: GitPushExecution<'a>) -> GitExecutionFuture<'a> {
         Box::pin(async move {
             let prepared = self
@@ -339,6 +357,202 @@ impl GitRemoteExecutor for EmbeddedGitRemoteExecutor {
     }
 }
 
+impl EmbeddedGitHttps {
+    /// Resolves `tree_path` against the advertised refs, fetches that one ref
+    /// shallowly and returns its (sub)tree. Symlinks and submodules are
+    /// skipped and counted instead of failing the whole read.
+    pub async fn snapshot(
+        &self,
+        prepared: PreparedGitHttpsTransport,
+        credential_username: String,
+        credential: Option<&GitCredential>,
+        tree_path: Option<String>,
+    ) -> Result<GitRepositorySnapshot, GitExecutorError> {
+        validate_username(&credential_username)?;
+        prepared.revalidate_dns().await?;
+        let token = credential.map(|value| Arc::new(Zeroizing::new(value.expose().to_vec())));
+        let operation_prepared = prepared.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            let url = operation_prepared.repository_url().as_str().to_owned();
+            let host = operation_prepared
+                .repository_url()
+                .host_str()
+                .ok_or(GitExecutorError::InvalidRemote)?
+                .to_owned();
+            snapshot_blocking(
+                &SnapshotSource {
+                    url: &url,
+                    expected_host: &host,
+                    custom_ca_pem: operation_prepared.custom_ca_pem(),
+                    username: &credential_username,
+                    token,
+                    shallow: true,
+                },
+                tree_path.as_deref(),
+            )
+        })
+        .await
+        .map_err(|_| GitExecutorError::Unavailable)??;
+        prepared.revalidate_dns().await?;
+        Ok(result)
+    }
+}
+
+struct SnapshotSource<'a> {
+    url: &'a str,
+    expected_host: &'a str,
+    custom_ca_pem: Option<&'a [u8]>,
+    username: &'a str,
+    token: Option<Arc<Zeroizing<Vec<u8>>>>,
+    /// Depth-1 fetch. Smart HTTP supports it; the local transport used by
+    /// tests does not.
+    shallow: bool,
+}
+
+const SNAPSHOT_REF: &str = "refs/nuriteo/open";
+
+fn snapshot_blocking(
+    source: &SnapshotSource<'_>,
+    tree_path: Option<&str>,
+) -> Result<GitRepositorySnapshot, GitExecutorError> {
+    let anonymous = source.token.is_none();
+    let callbacks = || {
+        remote_callbacks(
+            source.url.to_owned(),
+            source.expected_host.to_owned(),
+            source.username.to_owned(),
+            source.token.clone(),
+            source.custom_ca_pem,
+        )
+    };
+    let workspace = TempDir::new().map_err(|_| GitExecutorError::Unavailable)?;
+    let repository = Repository::init(workspace.path()).map_err(map_git_error)?;
+    configure_repository(&repository, source.custom_ca_pem)?;
+    let mut remote = repository
+        .remote_anonymous(source.url)
+        .map_err(map_git_error)?;
+
+    let refs = {
+        let connection = remote
+            .connect_auth(
+                Direction::Fetch,
+                Some(callbacks()),
+                Some(ProxyOptions::new()),
+            )
+            .map_err(|error| map_snapshot_error(&error, anonymous))?;
+        let heads = connection
+            .list()
+            .map_err(|error| map_snapshot_error(&error, anonymous))?;
+        let mut refs = AdvertisedRefs::from_heads(
+            heads.iter().map(|head| (head.name(), head.symref_target())),
+        );
+        if refs.default_branch.is_none() {
+            refs.default_branch = connection
+                .default_branch()
+                .ok()
+                .and_then(|value| value.as_str().ok().map(str::to_owned))
+                .and_then(|value| value.strip_prefix("refs/heads/").map(str::to_owned));
+        }
+        refs
+    };
+    let reference = refs.resolve(tree_path)?;
+    validate_component(&reference.name)?;
+    if let Some(subpath) = reference.subpath.as_deref() {
+        validate_path(subpath).map_err(|_| GitExecutorError::NotFound)?;
+    }
+
+    let mut fetch_callbacks = callbacks();
+    fetch_callbacks.transfer_progress(|progress| {
+        progress.received_objects() as u64 <= MAX_CHANGED_OBJECTS
+            && progress.received_bytes() as u64 <= MAX_TRANSFER_BYTES
+    });
+    let mut options = FetchOptions::new();
+    options
+        .remote_callbacks(fetch_callbacks)
+        .proxy_options(ProxyOptions::new())
+        .follow_redirects(RemoteRedirect::None)
+        .download_tags(git2::AutotagOption::None);
+    if source.shallow {
+        options.depth(1);
+    }
+    let refspec = format!("+{}:{SNAPSHOT_REF}", reference.remote_ref());
+    remote
+        .fetch(&[refspec.as_str()], Some(&mut options), None)
+        .map_err(|error| map_snapshot_error(&error, anonymous))?;
+    let transferred_bytes = remote.stats().received_bytes() as u64;
+    if transferred_bytes > MAX_TRANSFER_BYTES {
+        return Err(GitExecutorError::TransferLimitExceeded);
+    }
+    drop(remote);
+
+    let commit = repository
+        .find_reference(SNAPSHOT_REF)
+        .and_then(|value| value.peel_to_commit())
+        .map_err(map_git_error)?;
+    let root = commit.tree().map_err(map_git_error)?;
+    let tree = match reference.subpath.as_deref() {
+        None => root,
+        Some(subpath) => {
+            let entry = root
+                .get_path(Path::new(subpath))
+                .map_err(|_| GitExecutorError::NotFound)?;
+            if entry.kind() != Some(ObjectType::Tree) {
+                return Err(GitExecutorError::NotFound);
+            }
+            repository.find_tree(entry.id()).map_err(map_git_error)?
+        }
+    };
+    let mut skipped_entries = 0_u64;
+    let mut files = Vec::new();
+    let mut logical_bytes = 0_u64;
+    visit_tree(
+        &repository,
+        &tree,
+        "",
+        &mut files,
+        &mut logical_bytes,
+        Some(&mut skipped_entries),
+    )?;
+    let snapshot = GitTreeSnapshot::new(files)?;
+    if snapshot.logical_bytes != logical_bytes {
+        return Err(GitExecutorError::InvalidRemote);
+    }
+    Ok(GitRepositorySnapshot {
+        reference,
+        head_sha: commit.id().to_string(),
+        tree: snapshot,
+        skipped_entries,
+        transferred_bytes,
+    })
+}
+
+/// Hosts phrase missing repositories and throttling as HTTP statuses inside
+/// libgit2's generic error, so the message is classified before the code.
+fn map_snapshot_error(error: &git2::Error, anonymous: bool) -> GitExecutorError {
+    let message = error.message().to_ascii_lowercase();
+    if message.contains("429")
+        || message.contains("rate limit")
+        || message.contains("too many requests")
+    {
+        return GitExecutorError::RateLimited;
+    }
+    if error.code() == ErrorCode::NotFound
+        || message.contains("404")
+        || message.contains("not found")
+        || message.contains("could not find repository")
+    {
+        return GitExecutorError::NotFound;
+    }
+    if anonymous && (message.contains("401") || message.contains("403")) {
+        return GitExecutorError::AuthenticationFailed;
+    }
+    match error.code() {
+        ErrorCode::Auth => GitExecutorError::AuthenticationFailed,
+        ErrorCode::User => GitExecutorError::TransferLimitExceeded,
+        _ => GitExecutorError::RepositoryUnavailable,
+    }
+}
+
 const fn credential_username(kind: crate::git_provider::GitProviderKind) -> &'static str {
     match kind {
         crate::git_provider::GitProviderKind::GitHub
@@ -353,7 +567,7 @@ fn fetch_blocking(
     prepared: &PreparedGitHttpsTransport,
     branch: &str,
     username: &str,
-    token: Arc<Zeroizing<Vec<u8>>>,
+    token: Option<Arc<Zeroizing<Vec<u8>>>>,
     previous_head_sha: Option<String>,
 ) -> Result<EmbeddedFetchResult, GitExecutorError> {
     let workspace = TempDir::new().map_err(|_| GitExecutorError::Unavailable)?;
@@ -425,7 +639,7 @@ fn push_blocking(
     prepared: &PreparedGitHttpsTransport,
     branch: &str,
     username: &str,
-    token: Arc<Zeroizing<Vec<u8>>>,
+    token: Option<Arc<Zeroizing<Vec<u8>>>>,
     expected_remote_head_sha: &str,
     commit_message: &str,
     snapshot: &GitTreeSnapshot,
@@ -537,7 +751,7 @@ fn remote_callbacks(
     expected_url: String,
     expected_host: String,
     username: String,
-    token: Arc<Zeroizing<Vec<u8>>>,
+    token: Option<Arc<Zeroizing<Vec<u8>>>>,
     custom_ca_pem: Option<&[u8]>,
 ) -> RemoteCallbacks<'static> {
     let custom_verifier = custom_ca_pem.map(build_custom_ca_verifier);
@@ -546,6 +760,15 @@ fn remote_callbacks(
         if url != expected_url || !allowed.is_user_pass_plaintext() {
             return Err(git2::Error::from_str("credential scope denied"));
         }
+        // An anonymous read has nothing to offer; report it as an
+        // authentication failure so private repositories read as hidden.
+        let Some(token) = token.as_ref() else {
+            return Err(git2::Error::new(
+                ErrorCode::Auth,
+                ErrorClass::Http,
+                "anonymous access was refused",
+            ));
+        };
         let token = std::str::from_utf8(token.as_slice())
             .map_err(|_| git2::Error::from_str("credential is not UTF-8"))?;
         Cred::userpass_plaintext(&username, token)
@@ -656,7 +879,7 @@ fn snapshot_tree(
 ) -> Result<GitTreeSnapshot, GitExecutorError> {
     let mut files = Vec::new();
     let mut logical_bytes = 0_u64;
-    visit_tree(repository, tree, "", &mut files, &mut logical_bytes)?;
+    visit_tree(repository, tree, "", &mut files, &mut logical_bytes, None)?;
     let snapshot = GitTreeSnapshot::new(files)?;
     if snapshot.logical_bytes != logical_bytes {
         return Err(GitExecutorError::InvalidRemote);
@@ -664,12 +887,15 @@ fn snapshot_tree(
     Ok(snapshot)
 }
 
+/// `skipped` switches unsupported entries (symlinks, submodules) from a hard
+/// failure to a counted skip; imports that may later push keep failing closed.
 fn visit_tree(
     repository: &Repository,
     tree: &git2::Tree<'_>,
     prefix: &str,
     files: &mut Vec<GitTreeFile>,
     logical_bytes: &mut u64,
+    mut skipped: Option<&mut u64>,
 ) -> Result<(), GitExecutorError> {
     for entry in tree {
         let name = entry.name().map_err(|_| GitExecutorError::InvalidRemote)?;
@@ -682,7 +908,14 @@ fn visit_tree(
         match entry.kind() {
             Some(ObjectType::Tree) => {
                 let subtree = repository.find_tree(entry.id()).map_err(map_git_error)?;
-                visit_tree(repository, &subtree, &path, files, logical_bytes)?;
+                visit_tree(
+                    repository,
+                    &subtree,
+                    &path,
+                    files,
+                    logical_bytes,
+                    skipped.as_deref_mut(),
+                )?;
             }
             Some(ObjectType::Blob) if matches!(entry.filemode(), 0o100644 | 0o100755) => {
                 let blob = repository.find_blob(entry.id()).map_err(map_git_error)?;
@@ -701,6 +934,10 @@ fn visit_tree(
             }
             // Symlinks, submodules and unknown object kinds cannot be safely
             // represented by project-bundle-v1 and fail closed.
+            Some(ObjectType::Blob | ObjectType::Commit) => match skipped.as_deref_mut() {
+                Some(count) => *count += 1,
+                None => return Err(GitExecutorError::InvalidRemote),
+            },
             _ => return Err(GitExecutorError::InvalidRemote),
         }
     }
@@ -762,7 +999,8 @@ fn map_git_error(error: git2::Error) -> GitExecutorError {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
+    use super::super::GitReferenceKind;
     use super::*;
     use git2::Signature;
 
@@ -826,6 +1064,213 @@ mod tests {
         );
         assert_eq!(credential_username(GitProviderKind::GitLab), "oauth2");
         assert_eq!(credential_username(GitProviderKind::Generic), "git");
+    }
+
+    /// A local repository with `main` (HEAD), `feature/login`, an annotated
+    /// `v1.0.0` tag on the first commit, nested directories and a symlink.
+    pub(crate) fn snapshot_fixture() -> TempDir {
+        let workspace = TempDir::new().unwrap();
+        let mut options = git2::RepositoryInitOptions::new();
+        options.initial_head("main");
+        let repository = Repository::init_opts(workspace.path(), &options).unwrap();
+        let signature = Signature::now("Nuriteo", "noreply@nuriteo.invalid").unwrap();
+        let commit_all = |message: &str, parents: &[&git2::Commit<'_>]| {
+            let mut index = repository.index().unwrap();
+            index
+                .add_all(["*"], git2::IndexAddOption::DEFAULT, None)
+                .unwrap();
+            index.write().unwrap();
+            let tree = repository.find_tree(index.write_tree().unwrap()).unwrap();
+            let id = repository
+                .commit(
+                    Some("HEAD"),
+                    &signature,
+                    &signature,
+                    message,
+                    &tree,
+                    parents,
+                )
+                .unwrap();
+            repository.find_commit(id).unwrap()
+        };
+        let root = workspace.path();
+        std::fs::create_dir_all(root.join("examples/blog/src")).unwrap();
+        std::fs::write(root.join("README.md"), b"v1\n").unwrap();
+        std::fs::write(root.join("examples/blog/package.json"), b"{}\n").unwrap();
+        std::fs::write(root.join("examples/blog/src/index.js"), b"export {};\n").unwrap();
+        let first = commit_all("first", &[]);
+        repository
+            .tag("v1.0.0", first.as_object(), &signature, "release", false)
+            .unwrap();
+        std::fs::write(root.join("README.md"), b"v2\n").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("README.md", root.join("README.link")).unwrap();
+        let second = commit_all("second", &[&first]);
+        repository.branch("feature/login", &second, false).unwrap();
+        repository.set_head("refs/heads/feature/login").unwrap();
+        std::fs::write(root.join("login.js"), b"login\n").unwrap();
+        commit_all("login", &[&second]);
+        repository.set_head("refs/heads/main").unwrap();
+        repository
+            .checkout_head(Some(git2::build::CheckoutBuilder::new().force()))
+            .unwrap();
+        workspace
+    }
+
+    pub(crate) fn local_snapshot(
+        url: &str,
+        tree_path: Option<&str>,
+    ) -> Result<GitRepositorySnapshot, GitExecutorError> {
+        snapshot_blocking(
+            &SnapshotSource {
+                url,
+                expected_host: "",
+                custom_ca_pem: None,
+                username: "git",
+                token: None,
+                shallow: false,
+            },
+            tree_path,
+        )
+    }
+
+    fn paths(snapshot: &GitRepositorySnapshot) -> Vec<&str> {
+        snapshot
+            .tree
+            .files()
+            .iter()
+            .map(GitTreeFile::path)
+            .collect()
+    }
+
+    #[test]
+    fn snapshot_opens_the_default_branch_and_skips_symlinks() {
+        let fixture = snapshot_fixture();
+        let url = fixture.path().to_str().unwrap();
+        let snapshot = local_snapshot(url, None).unwrap();
+        assert_eq!(snapshot.reference.kind, GitReferenceKind::Branch);
+        assert_eq!(snapshot.reference.name, "main");
+        assert_eq!(snapshot.head_sha.len(), 40);
+        assert_eq!(
+            paths(&snapshot),
+            [
+                "README.md",
+                "examples/blog/package.json",
+                "examples/blog/src/index.js"
+            ]
+        );
+        #[cfg(unix)]
+        assert_eq!(snapshot.skipped_entries, 1);
+        assert_eq!(snapshot.tree.files()[0].content(), b"v2\n");
+    }
+
+    #[test]
+    fn snapshot_selects_branches_tags_and_subdirectories() {
+        let fixture = snapshot_fixture();
+        let url = fixture.path().to_str().unwrap();
+
+        let branch = local_snapshot(url, Some("feature/login")).unwrap();
+        assert_eq!(branch.reference.name, "feature/login");
+        assert!(paths(&branch).contains(&"login.js"));
+
+        let tag = local_snapshot(url, Some("v1.0.0")).unwrap();
+        assert_eq!(tag.reference.kind, GitReferenceKind::Tag);
+        assert_eq!(tag.tree.files()[0].content(), b"v1\n");
+        assert_eq!(tag.skipped_entries, 0);
+
+        let directory = local_snapshot(url, Some("feature/login/examples/blog")).unwrap();
+        assert_eq!(directory.reference.name, "feature/login");
+        assert_eq!(
+            directory.reference.subpath.as_deref(),
+            Some("examples/blog")
+        );
+        assert_eq!(paths(&directory), ["package.json", "src/index.js"]);
+    }
+
+    #[test]
+    fn snapshot_reports_missing_repositories_refs_and_directories_as_not_found() {
+        let fixture = snapshot_fixture();
+        let url = fixture.path().to_str().unwrap();
+        assert_eq!(
+            local_snapshot(url, Some("no-such-branch")).unwrap_err(),
+            GitExecutorError::NotFound
+        );
+        assert_eq!(
+            local_snapshot(url, Some("main/no/such/dir")).unwrap_err(),
+            GitExecutorError::NotFound
+        );
+        assert_eq!(
+            local_snapshot(url, Some("main/README.md")).unwrap_err(),
+            GitExecutorError::NotFound
+        );
+        // Missing and hidden hosted repositories are HTTP 404/401 answers;
+        // see `snapshot_errors_classify_throttling_and_hidden_repositories`.
+    }
+
+    /// A repository whose tree has one file more than a snapshot admits.
+    pub(crate) fn oversized_fixture() -> TempDir {
+        let workspace = TempDir::new().unwrap();
+        let mut options = git2::RepositoryInitOptions::new();
+        options.initial_head("main");
+        let repository = Repository::init_opts(workspace.path(), &options).unwrap();
+        std::fs::create_dir_all(workspace.path().join("many")).unwrap();
+        for index in 0..=MAX_TREE_FILES {
+            std::fs::write(workspace.path().join(format!("many/{index}.txt")), b"").unwrap();
+        }
+        let mut index = repository.index().unwrap();
+        index
+            .add_all(["*"], git2::IndexAddOption::DEFAULT, None)
+            .unwrap();
+        let tree = repository.find_tree(index.write_tree().unwrap()).unwrap();
+        let signature = Signature::now("Nuriteo", "noreply@nuriteo.invalid").unwrap();
+        repository
+            .commit(Some("HEAD"), &signature, &signature, "many", &tree, &[])
+            .unwrap();
+        drop(tree);
+        drop(repository);
+        workspace
+    }
+
+    #[test]
+    fn snapshot_rejects_trees_over_the_file_limit() {
+        let workspace = oversized_fixture();
+        assert_eq!(
+            local_snapshot(workspace.path().to_str().unwrap(), None).unwrap_err(),
+            GitExecutorError::TransferLimitExceeded
+        );
+    }
+
+    #[test]
+    fn snapshot_errors_classify_throttling_and_hidden_repositories() {
+        let error =
+            |message: &str| git2::Error::new(ErrorCode::GenericError, ErrorClass::Http, message);
+        assert_eq!(
+            map_snapshot_error(&error("unexpected http status code: 429"), true),
+            GitExecutorError::RateLimited
+        );
+        assert_eq!(
+            map_snapshot_error(&error("unexpected http status code: 404"), false),
+            GitExecutorError::NotFound
+        );
+        assert_eq!(
+            map_snapshot_error(&error("unexpected http status code: 401"), true),
+            GitExecutorError::AuthenticationFailed
+        );
+        assert_eq!(
+            map_snapshot_error(
+                &git2::Error::new(
+                    ErrorCode::Auth,
+                    ErrorClass::Http,
+                    "anonymous access was refused"
+                ),
+                true
+            ),
+            GitExecutorError::AuthenticationFailed
+        );
+        assert_eq!(
+            map_snapshot_error(&error("connection reset"), true),
+            GitExecutorError::RepositoryUnavailable
+        );
     }
 
     #[test]

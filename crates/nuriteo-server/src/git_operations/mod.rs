@@ -50,6 +50,8 @@ pub mod embedded;
 
 mod http_routes;
 
+mod repository_open;
+
 mod http_service;
 
 pub mod transport_security;
@@ -59,6 +61,11 @@ pub mod working_head;
 pub(crate) use http_routes::openapi_router;
 
 pub use http_service::{GitHttpError, GitHttpService};
+
+pub use repository_open::{
+    AdvertisedRefs, GitReferenceKind, GitRepositoryHost, GitRepositoryLocator,
+    GitRepositoryOpenRequest, GitRepositoryOpened, ResolvedReference,
+};
 
 const INSTANCE_ID: &str = "instance";
 
@@ -140,12 +147,45 @@ pub struct GitPushExecution<'a> {
 pub type GitExecutionFuture<'a> =
     Pin<Box<dyn Future<Output = Result<GitOperationOutcome, GitExecutorError>> + Send + 'a>>;
 
+/// One read-only snapshot request for opening a repository as a new Project.
+/// `tree_path` is the raw `<ref>/<path>` remainder of a `/tree/` URL; the
+/// executor resolves it against the refs the remote advertises.
+#[derive(Debug)]
+pub struct GitSnapshotRequest<'a> {
+    pub provider: &'a GitProviderMetadata,
+    pub repository_url: &'a str,
+    pub tree_path: Option<&'a str>,
+    /// `None` fetches anonymously; only public repositories are readable then.
+    pub credential: Option<&'a GitCredential>,
+}
+
+/// A bounded, symlink-free tree at one resolved ref, limited to the requested
+/// subdirectory when the ref path carried one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GitRepositorySnapshot {
+    pub reference: ResolvedReference,
+    pub head_sha: String,
+    pub tree: embedded::GitTreeSnapshot,
+    /// Symlinks and submodules that project-bundle-v1 cannot represent.
+    pub skipped_entries: u64,
+    pub transferred_bytes: u64,
+}
+
+pub type GitSnapshotFuture<'a> =
+    Pin<Box<dyn Future<Output = Result<GitRepositorySnapshot, GitExecutorError>> + Send + 'a>>;
+
 /// Narrow adapter boundary for a bounded HTTPS Git implementation.
 /// Implementations must not log, persist, or return `GitCredential` contents.
 pub trait GitRemoteExecutor: Send + Sync {
     fn import<'a>(&'a self, input: GitExecution<'a>) -> GitExecutionFuture<'a>;
     fn pull<'a>(&'a self, input: GitUpdateExecution<'a>) -> GitExecutionFuture<'a>;
     fn commit_and_push<'a>(&'a self, input: GitPushExecution<'a>) -> GitExecutionFuture<'a>;
+
+    /// Reads one ref of a repository without binding it to a Project.
+    fn fetch_snapshot<'a>(&'a self, input: GitSnapshotRequest<'a>) -> GitSnapshotFuture<'a> {
+        let _ = input;
+        Box::pin(async { Err(GitExecutorError::Unavailable) })
+    }
 }
 
 pub type GitWorkingHeadFuture<'a, T> =
@@ -197,6 +237,10 @@ pub enum GitExecutorError {
     AuthenticationFailed,
     NonFastForward,
     RepositoryUnavailable,
+    /// The repository, ref or subdirectory does not exist (or is hidden).
+    NotFound,
+    /// The remote answered HTTP 429 or reported a rate limit.
+    RateLimited,
     TransferLimitExceeded,
     InvalidRemote,
     Unavailable,
@@ -237,6 +281,7 @@ pub enum GitOperationError {
     ProviderUnavailable,
     CredentialUnavailable,
     TransferLimitExceeded,
+    RateLimited,
     OperationTimeout,
     /// The remote accepted a push, but Nuriteo could not durably finalize its
     /// local head record. Callers must reconcile the remote before retrying;
@@ -271,6 +316,8 @@ const fn map_executor_error(error: GitExecutorError) -> GitOperationError {
         GitExecutorError::NonFastForward => GitOperationError::NonFastForward,
         GitExecutorError::TransferLimitExceeded => GitOperationError::TransferLimitExceeded,
         GitExecutorError::InvalidRemote => GitOperationError::InvalidInput,
+        GitExecutorError::NotFound => GitOperationError::NotFound,
+        GitExecutorError::RateLimited => GitOperationError::RateLimited,
         GitExecutorError::RepositoryUnavailable | GitExecutorError::Unavailable => {
             GitOperationError::Unavailable
         }

@@ -4856,6 +4856,149 @@
         }
       }
     },
+    "/api/v1/git/repository-imports": {
+      "post": {
+        "tags": [
+          "git"
+        ],
+        "description": "Creates a Project from one ref of a hosted GitHub or GitLab repository. Public repositories are read anonymously; private ones use the caller's linked Git credential for that provider. A `treePath` directory becomes the Project root. The Project is bound to the remote for pull and push only for a whole branch of a registered provider.",
+        "operationId": "open_repository",
+        "parameters": [
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GitRepositoryImportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitRepositoryOpenView"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "415": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "504": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "projectSessionCookie": []
+          }
+        ]
+      }
+    },
     "/api/v1/me": {
       "get": {
         "tags": [
@@ -19181,6 +19324,23 @@
           }
         }
       },
+      "GitImportDestinationOwner": {
+        "type": "object",
+        "required": [
+          "ownerType",
+          "ownerId"
+        ],
+        "properties": {
+          "ownerId": {
+            "type": "string"
+          },
+          "ownerType": {
+            "type": "string",
+            "description": "`user` or `organization`."
+          }
+        },
+        "additionalProperties": false
+      },
       "GitOperationView": {
         "type": "object",
         "required": [
@@ -19356,6 +19516,118 @@
             "type": "string"
           }
         }
+      },
+      "GitRepositoryImportRequest": {
+        "type": "object",
+        "required": [
+          "source",
+          "destinationOwner",
+          "slug",
+          "name"
+        ],
+        "properties": {
+          "destinationOwner": {
+            "$ref": "#/components/schemas/GitImportDestinationOwner"
+          },
+          "name": {
+            "type": "string"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "source": {
+            "$ref": "#/components/schemas/GitRepositorySourceRequest"
+          }
+        },
+        "additionalProperties": false
+      },
+      "GitRepositoryOpenView": {
+        "type": "object",
+        "description": "The Project created from a repository URL and the exact ref it holds.",
+        "required": [
+          "projectId",
+          "storageScopeId",
+          "slug",
+          "name",
+          "referenceKind",
+          "referenceName",
+          "headSha",
+          "fileCount",
+          "skippedEntries",
+          "linked"
+        ],
+        "properties": {
+          "fileCount": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "headSha": {
+            "type": "string"
+          },
+          "linked": {
+            "type": "boolean",
+            "description": "Whether pull and push are available from the Project's Git panel."
+          },
+          "name": {
+            "type": "string"
+          },
+          "projectId": {
+            "type": "string"
+          },
+          "referenceKind": {
+            "type": "string",
+            "description": "`branch` or `tag`."
+          },
+          "referenceName": {
+            "type": "string"
+          },
+          "skippedEntries": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Symlinks and submodules that were left out.",
+            "minimum": 0
+          },
+          "slug": {
+            "type": "string"
+          },
+          "storageScopeId": {
+            "type": "string"
+          },
+          "subpath": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The repository directory used as the Project root, if any."
+          }
+        }
+      },
+      "GitRepositorySourceRequest": {
+        "type": "object",
+        "description": "A hosted repository as named by `/github/<owner>/<repo>/tree/<treePath>`\nor `/gitlab/<group...>/<repo>/-/tree/<treePath>`.",
+        "required": [
+          "host",
+          "repository"
+        ],
+        "properties": {
+          "host": {
+            "type": "string",
+            "description": "`github` (github.com) or `gitlab` (the configured GitLab provider, else gitlab.com)."
+          },
+          "repository": {
+            "type": "string",
+            "description": "`owner/repo` for GitHub, `group[/subgroup...]/repo` for GitLab."
+          },
+          "treePath": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`<branch-or-tag>[/<directory>]`; the longest matching ref wins. Omit for the default branch."
+          }
+        },
+        "additionalProperties": false
       },
       "GrantRoleRequest": {
         "type": "object",

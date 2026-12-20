@@ -4,6 +4,7 @@ export {
   disconnectGitProvider,
   getGitRemote,
   importGitRepository,
+  openGitRepository,
   listGitConnections,
   listGitProviders,
   pullGitRemote,
