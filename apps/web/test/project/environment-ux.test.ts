@@ -124,6 +124,9 @@ function testSourceContracts() {
   assert.doesNotMatch(`${component}\n${hook}\n${studioEnvironment}`, /localStorage|sessionStorage|console\./u);
   assert.match(session, /processEnvironment: \(\) => environmentRecord\(processEnvironmentRef\.current\)/u);
   assert.doesNotMatch(studioEnvironment, /writeText|createText|materialize/u, "the Studio never writes the values into the workspace");
+  for (const file of ["src/projects/_utils/project-zip-export.ts", "src/projects/studio/_components/studio-project-download.tsx"]) {
+    assert.doesNotMatch(read(file), /processEnvironment|runtime-environment|getRuntimeEnvironment/u, `${file} must not export project environment variables`);
+  }
 }
 
 function get(url: string): Request {

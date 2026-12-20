@@ -458,6 +458,48 @@ impl<'a> SealContext<'a> {
 mod tests {
     use super::*;
 
+    /// Duplicates, share links and published examples copy saved bundles, never this table:
+    /// a secret must not leave its project through any of them.
+    #[test]
+    fn sharing_paths_never_read_project_environment() {
+        let sources = [
+            (
+                "project_sharing/copy.rs",
+                include_str!("../project_sharing/copy.rs"),
+            ),
+            (
+                "project_sharing/duplicate.rs",
+                include_str!("../project_sharing/duplicate.rs"),
+            ),
+            (
+                "project_sharing/share_link.rs",
+                include_str!("../project_sharing/share_link.rs"),
+            ),
+            (
+                "project_sharing/origin.rs",
+                include_str!("../project_sharing/origin.rs"),
+            ),
+            (
+                "published_example/fork.rs",
+                include_str!("../published_example/fork.rs"),
+            ),
+            (
+                "published_example/content.rs",
+                include_str!("../published_example/content.rs"),
+            ),
+            (
+                "published_example/service.rs",
+                include_str!("../published_example/service.rs"),
+            ),
+        ];
+        for (path, source) in sources {
+            assert!(
+                !source.contains("project_environment_variables"),
+                "{path} must not copy or serve project environment variables"
+            );
+        }
+    }
+
     #[test]
     fn names_follow_posix_and_refuse_runtime_names() {
         for valid in ["API_URL", "_private", "a", "VITE_API_KEY", "next_public_x1"] {
