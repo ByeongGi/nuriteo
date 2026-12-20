@@ -29,6 +29,7 @@ await import("./sites/site-deploy.test.ts");
 await import("./integrations/repository-route.test.ts");
 await import("./integrations/git-changes-bff.test.ts");
 await import("./project-ux.test.ts");
+await import("./project/project-templates.test.ts");
 await import("./public/public-examples.test.ts");
 await import("./public/public-content-bff.test.ts");
 await import("./public/public-preview-content.test.ts");

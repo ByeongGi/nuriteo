@@ -1,27 +1,29 @@
 /**
  * Each product template, as a person starts it in the Studio on the virtual kernel: a new project
  * with no saved content opens on the template's kernel variant (kernel-starter.ts), the preview
- * pane's run button runs `npm install && npm run dev` in the Studio terminal, and the template's own
- * page shows in the pane. A Playwright route stands in for registry.npmjs.org, serving the
- * template's pinned tarballs (tests/fixtures/vite-react-kernel and tests/fixtures/next-app, whose
- * package.json the templates' kernel manifests match, kernel-starter.test.ts) from a local fake
- * registry, so nothing reaches the internet. Fails, naming `pnpm fetch:test-inputs`, when a pinned
- * tarball is missing.
+ * pane's run button runs `npm install && npm run dev` in the Studio terminal, the template's own
+ * page shows in the pane and responds, and an edit in the Studio editor reaches the pane (through
+ * the dev server's HMR without a reload for the Vite and Next.js templates; through `node --watch-path`
+ * restarting the Express server). A Playwright route stands in for registry.npmjs.org, serving the
+ * template's pinned tarballs (tests/fixtures/vite-react-kernel, next-app and <template>-kernel,
+ * whose package.json the templates' kernel manifests match, kernel-starter.test.ts) from a local
+ * fake registry, so nothing reaches the internet. Fails, naming `pnpm fetch:test-inputs`, when a
+ * pinned tarball is missing.
  *
- *   node --experimental-strip-types test/runtime/kernel-templates-browser.test.ts [vite-react|next-app]
+ *   node --experimental-strip-types test/runtime/kernel-templates-browser.test.ts [<template>]
  */
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import https from "node:https";
 import path from "node:path";
 
-import { getProjectTemplate } from "@nuriteo/browser-host/templates";
+import { getProjectTemplate, templateRunsOnShippedRuntime } from "@nuriteo/browser-host/templates";
 
 import { startFakeRegistry } from "../../../../packages/module-loader/test/browser/npm-registry.ts";
 import { NEXT_FIXTURE, requirePins } from "../../../../packages/module-loader/test/browser/test-inputs.ts";
 import { kernelStarterFiles } from "../../src/runtime/kernel/kernel-starter.ts";
 import type { RuntimeStarterTemplate } from "../../src/runtime/runtime-adapter.ts";
-import { buildFixture, followTerminal, kernelScreen, openTerminal, paneFrame, profileContext, SCRATCH, screen, startServer, type, until, waitForPrompt } from "./kernel-terminal-harness.ts";
+import { buildFixture, followTerminal, kernelScreen, openInStudio, openTerminal, paneFrame, profileContext, SCRATCH, screen, startServer, type, until, waitForPrompt, workspaceText } from "./kernel-terminal-harness.ts";
 
 const NPM = "https://registry.npmjs.org/";
 const delay = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
@@ -37,11 +39,46 @@ type Case = {
   readonly ready: RegExp;
   /** The template's page heading, from its own sources. */
   readonly heading: string;
+  /** How the shown page proves it runs: a counter button, an App Router link, or the server's JSON API. */
+  readonly responds: "counter" | "link" | "api";
+  /**
+   * An edit in the Studio editor: `from` becomes `to` on the first line holding `line`, typed as plain
+   * words (the editor's auto-indent and tag and bracket closing would change typed markup), and the
+   * page expression that is true once the pane shows it.
+   */
+  readonly edit: { readonly file: string; readonly line: string; readonly from: string; readonly to: string; readonly shown: string };
+  /** The edit applies through HMR: no reload, and (`keepsState`) the counter keeps its count. */
+  readonly hmr: false | { readonly keepsState: boolean };
 };
 
+const fixture = (name: string): string => path.resolve(NEXT_FIXTURE, "..", name);
+const headingIs = (text: string): string => `document.querySelector("h1")?.textContent === ${JSON.stringify(text)}`;
 const CASES: readonly Case[] = [
-  { template: "vite-react", project: "0199ee6c-c777-7000-8000-00000000c0a1", pins: path.resolve(NEXT_FIXTURE, "../vite-react-kernel"), ready: /Local:\s+http:\/\/127\.0\.0\.1:\d+/u, heading: "Vite + React + TS" },
-  { template: "next-app", project: "0199ee6c-c777-7000-8000-00000000c0a2", pins: NEXT_FIXTURE, ready: /Ready in/u, heading: "Next.js" }
+  {
+    template: "vite-react", project: "0199ee6c-c777-7000-8000-00000000c0a1", pins: fixture("vite-react-kernel"), ready: /Local:\s+http:\/\/127\.0\.0\.1:\d+/u, heading: "Vite + React + TS", responds: "counter",
+    edit: { file: "src/App.tsx", line: "<h1>", from: "Vite + React + TS", to: "React edited", shown: headingIs("React edited") }, hmr: { keepsState: true }
+  },
+  {
+    template: "next-app", project: "0199ee6c-c777-7000-8000-00000000c0a2", pins: NEXT_FIXTURE, ready: /Ready in/u, heading: "Next.js", responds: "link",
+    edit: { file: "app/about/page.tsx", line: "<h1>", from: "About", to: "About edited", shown: headingIs("About edited") }, hmr: { keepsState: false }
+  },
+  {
+    template: "vite-vue", project: "0199ee6c-c777-7000-8000-00000000c0a3", pins: fixture("vite-vue-kernel"), ready: /Local:\s+http:\/\/127\.0\.0\.1:\d+/u, heading: "Vite + Vue + TS", responds: "counter",
+    edit: { file: "src/App.vue", line: "<h1>", from: "Vite + Vue + TS", to: "Vue edited", shown: headingIs("Vue edited") }, hmr: { keepsState: true }
+  },
+  {
+    template: "vite-svelte", project: "0199ee6c-c777-7000-8000-00000000c0a4", pins: fixture("vite-svelte-kernel"), ready: /Local:\s+http:\/\/127\.0\.0\.1:\d+/u, heading: "Vite + Svelte + TS", responds: "counter",
+    edit: { file: "src/App.svelte", line: "<h1>", from: "Vite + Svelte + TS", to: "Svelte edited", shown: headingIs("Svelte edited") }, hmr: { keepsState: false }
+  },
+  {
+    template: "vite-vanilla", project: "0199ee6c-c777-7000-8000-00000000c0a5", pins: fixture("vite-vanilla-kernel"), ready: /Local:\s+http:\/\/127\.0\.0\.1:\d+/u, heading: "Vite + TypeScript", responds: "counter",
+    // Vanilla modules have no HMR boundary; CSS does.
+    edit: { file: "src/style.css", line: "line-height: 1.1;", from: "1.1", to: "3", shown: `(({ fontSize, lineHeight }) => Math.abs(parseFloat(lineHeight) - parseFloat(fontSize) * 3) < 0.5)(getComputedStyle(document.querySelector("h1")))` }, hmr: { keepsState: true }
+  },
+  {
+    template: "node-express", project: "0199ee6c-c777-7000-8000-00000000c0a6", pins: fixture("node-express-kernel"), ready: /Server listening on/u, heading: "Node.js + Express", responds: "api",
+    edit: { file: "src/routes.js", line: "Hello, ", from: "Hello", to: "Hi", shown: "" }, hmr: false
+  }
 ];
 const only = process.argv[2];
 const selected = CASES.filter((entry) => only === undefined || entry.template === only);
@@ -62,7 +99,7 @@ try {
 }
 console.log(`kernel templates browser test ok (${checks} checks)`);
 
-async function runTemplate({ template, project, pins, ready, heading }: Case): Promise<void> {
+async function runTemplate({ template, project, pins, ready, heading, responds, edit, hmr }: Case): Promise<void> {
   const registry = await startFakeRegistry("registry.localhost", requirePins(pins));
   /** The fake registry's answer for `pathname`, with its own origin in packuments replaced by npm's. */
   const fromRegistry = (pathname: string): Promise<{ readonly status: number; readonly type: string; readonly body: Buffer }> =>
@@ -116,7 +153,8 @@ async function runTemplate({ template, project, pins, ready, heading }: Case): P
     }
     for (const file of starter) assert.equal(await kernelText(`/workspace/${file.path}`), new TextDecoder().decode(file.bytes), `${template}: /workspace/${file.path} is the starter's`);
     assert.equal(await kernelText("/workspace/pnpm-lock.yaml"), null, `${template}: no pnpm lockfile in the kernel`);
-    assert.ok(getProjectTemplate(template).files.some((file) => file.path === "pnpm-lock.yaml"), "the shipped template keeps its lockfile for the kernel-off runtime");
+    if (templateRunsOnShippedRuntime(template)) assert.ok(getProjectTemplate(template).files.some((file) => file.path === "pnpm-lock.yaml"), "the shipped template keeps its lockfile for the kernel-off runtime");
+    else assert.throws(() => getProjectTemplate(template), /runs only on the virtual kernel/u, `${template} has no shipped runtime variant`);
     check(`${template}: a new project opens on the template's kernel variant (${starter.length} files, no pnpm lockfile) in the kernel's /workspace`);
 
     const starting = (await screen(page)).length;
@@ -146,17 +184,60 @@ async function runTemplate({ template, project, pins, ready, heading }: Case): P
       fs.writeFileSync(saved, plain(await screen(page)));
       throw new Error(`${template}: the pane never showed "${heading}": ${await frame.evaluate(() => document.body?.innerText.slice(0, 600)).catch(String)}\nterminal in ${saved}`, { cause: error });
     });
-    if (template === "vite-react") {
-      // The counter starts at 1; a click proves React hydrated the template's App.
+    if (responds === "counter") {
+      // The counter starts at 1; a click proves the framework hydrated the template's page.
       await frame.waitForFunction(() => {
         document.querySelector<HTMLButtonElement>(".card button")?.click();
         return /:[2-9]\d*$/u.test(document.querySelector(".card button")?.textContent ?? "");
       }, undefined, { polling: 250, timeout: 120_000 });
-    } else {
+    } else if (responds === "link") {
       await frame.click('a[href="/about"]');
       await frame.waitForFunction(() => document.querySelector("h1")?.textContent === "About", undefined, { polling: 200, timeout: 300_000 });
+    } else {
+      await frame.click("#hello");
+      await frame.waitForFunction(() => document.querySelector("#result")?.textContent?.includes("Hello, nuriteo!"), undefined, { polling: 200, timeout: 60_000 });
     }
-    check(`${template}: the preview pane shows the template's page and it responds (${template === "vite-react" ? "React counter" : "App Router link to /about"})`);
+    check(`${template}: the preview pane shows the template's page and it responds (${{ counter: "counter button", link: "App Router link to /about", api: "GET /api/hello from the page" }[responds]})`);
+
+    // An edit in the Studio editor, as a person makes it.
+    const before = await frame.evaluate(() => {
+      Reflect.set(globalThis, "__noReload", true);
+      return document.querySelector(".card button")?.textContent ?? null;
+    });
+    const original = new TextDecoder().decode(starter.find((file) => file.path === edit.file)?.bytes);
+    const lines = original.split("\n");
+    const lineIndex = lines.findIndex((line) => line.includes(edit.line));
+    const target = lines[lineIndex] ?? "";
+    assert.ok(lineIndex >= 0 && target.includes(edit.from), `${template}: ${edit.file} has a line with ${edit.line} and ${edit.from}`);
+    const edited = [...lines.slice(0, lineIndex), target.replace(edit.from, edit.to), ...lines.slice(lineIndex + 1)].join("\n");
+    const editedAt = Date.now();
+    await openInStudio(page, edit.file);
+    await page.keyboard.press("ControlOrMeta+A");
+    await page.keyboard.press("ArrowLeft");
+    for (let line = 0; line < lineIndex; line += 1) await page.keyboard.press("ArrowDown");
+    // Home lands on the line's first non-blank character.
+    await page.keyboard.press("Home");
+    for (let column = target.length - target.trimStart().length; column < target.indexOf(edit.from); column += 1) await page.keyboard.press("ArrowRight");
+    for (let selected = 0; selected < edit.from.length; selected += 1) await page.keyboard.press("Shift+ArrowRight");
+    await page.keyboard.insertText(edit.to);
+    await workspaceText(page, edit.file, (text) => text === edited);
+    if (hmr === false) {
+      // `node --watch-path=src` restarts the server; the page asks the new one.
+      for (const started = Date.now(); ; await delay(500)) {
+        const message = await (await paneFrame(page)).evaluate(() => fetch("/api/hello").then((response) => response.json()).then((body: { message?: string }) => body.message, () => null)).catch(() => null);
+        if (message === "Hi, nuriteo!") break;
+        if (Date.now() - started > 120_000) throw new Error(`${template}: the restarted server never answered the edit (last: ${message}): ${(await output()).slice(-1500)}`);
+      }
+      assert.match(await output(), /Restarting/u, `${template}: watch mode restarted the server`);
+      check(`${template}: editing ${edit.file} in the Studio editor restarts the server (node --watch-path) and the pane's page gets the edited answer in ${Date.now() - editedAt} ms`);
+    } else {
+      await frame.waitForFunction(edit.shown, undefined, { polling: 200, timeout: 120_000 }).catch(async (error: unknown) => {
+        throw new Error(`${template}: the pane never showed the edit to ${edit.file}: ${await frame.evaluate(() => document.body?.innerText.slice(0, 600)).catch(String)}\n${(await output()).slice(-1500)}`, { cause: error });
+      });
+      assert.equal(await frame.evaluate(() => Reflect.get(globalThis, "__noReload")), true, `${template}: the edit applied without reloading the page`);
+      if (hmr.keepsState) assert.equal(await frame.evaluate(() => document.querySelector(".card button")?.textContent ?? null), before, `${template}: the counter kept its count through HMR`);
+      check(`${template}: editing ${edit.file} in the Studio editor reaches the pane through HMR in ${Date.now() - editedAt} ms, no reload${hmr.keepsState ? `, state kept (${before})` : ""}`);
+    }
 
     await page.locator('[data-terminal-backend="kernel"] .xterm-helper-textarea').focus();
     await page.keyboard.press("Control+C");

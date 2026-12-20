@@ -41,11 +41,13 @@ export {
   getProjectTemplate,
   importProjectZip,
   importPublicGitHubRepo,
+  listKernelOnlyTemplates,
   listProjectTemplates,
   materializeGitHubUrl,
   materializeTemplate,
   materializeZip,
   parseGitHubRepoUrl,
+  templateRunsOnShippedRuntime,
   workflowTemplateForProjectTemplate
 } from "./onboarding/index.ts";
 export type { PackageManagerDiagnosticResult, PackageManagerRecoveryDiagnostic, PermissionDiagnosticInput, PermissionRecoveryDiagnostic, RuntimeDiagnostic, RuntimeDiagnosticSeverity, RuntimeNetworkDiagnosticInput, RuntimeNetworkRecoveryDiagnostic, RuntimeRecoveryAction, RuntimeRecoveryActionExecutionResult, RuntimeRecoveryActionExecutorHandlers, RuntimeRecoveryActionExecutorOptions, RuntimeRecoveryActionKind, RuntimeRecoveryActionStatus, RuntimeRecoveryPlan, RuntimeRecoveryPlanInput, RuntimeSupportBundle, RuntimeSupportBundleInput, RuntimeTraceCategory, RuntimeTraceEndInput, RuntimeTraceHandle, RuntimeTraceReport, RuntimeTraceSink, RuntimeTraceSpan, RuntimeTraceSpanInput, RuntimeTraceStatus, UnsupportedRuntimeFeatureErrorCode, UnsupportedRuntimeFeatureInput, UnsupportedRuntimeFeatureKind } from "./observability/index.ts";
@@ -93,6 +95,8 @@ export type {
   ProjectHealthReport,
   ProjectTemplate,
   SupportedPackageManager,
+  KernelOnlyTemplateId,
+  ShippedTemplateId,
   TemplateFile,
   TemplateId,
   TemplateRuntime,

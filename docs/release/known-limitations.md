@@ -8,6 +8,8 @@ Virtual kernel and runtime choice:
 
 - A new project's packages depend on the runtime it was created on. On the kernel the product templates install Vite 8 and Next.js 16 with npm; on the shipped runtime they keep Vite 6, Next.js 15.5.26 and a pnpm lockfile the shipped runtime reads. A project saved on one runtime and opened on the other keeps its own `package.json`, so it may not install there: change the versions in `package.json` (for the kernel, as in `getProjectTemplate(id, "kernel")`) and delete the old lockfile.
 - The kernel has npm, not pnpm or Yarn.
+- The Vite + Vue, Vite + Svelte, Vite + TypeScript and Node.js + Express templates run only on the kernel; with the kernel off the new-project form does not offer them, and a project made from one says so when it opens.
+- `node --watch` restarts a program when a CommonJS file it loaded changes, but not an ES module it imported statically: the browser links those modules and does not report them to watch mode. Name the directories to watch with `--watch-path` (the Express template's `npm run dev` does).
 - Packages with native binaries run only where a wasm build exists and npm or the kernel's substitution table selects it (`docs/design/virtual-kernel.md`, 8.6).
 
 These are outside the supported path:

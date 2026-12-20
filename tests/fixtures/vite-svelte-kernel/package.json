@@ -1,0 +1,13 @@
+{
+  "name": "vite-svelte-kernel",
+  "description": "The vite-svelte project template's kernel manifest (packages/browser-host/src/onboarding/templates.ts), whose pinned tarballs test:kernel-templates-chrome installs with the kernel's npm.",
+  "private": true,
+  "dependencies": {
+    "vite": "8.2.0",
+    "typescript": "6.0.3",
+    "svelte": "5.63.0",
+    "lightningcss-wasm": "1.33.0",
+    "@sveltejs/vite-plugin-svelte": "7.3.3"
+  },
+  "devDependencies": {}
+}
