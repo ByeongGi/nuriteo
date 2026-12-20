@@ -12,7 +12,9 @@ import { runtimeDot, studioBarStyles } from "@/projects/studio/_components/studi
 import { StudioNavigationContext } from "@/projects/studio/_components/studio-navigation.ts";
 import { StudioProjectDownloadDialog } from "@/projects/studio/_components/studio-project-download.tsx";
 import { useStudioTour } from "@/projects/studio/_components/studio-tour.tsx";
-import { commandKeyLabel, studioRunState, studioSaveState, type StudioSaveState } from "@/projects/studio/_utils/studio-shell-labels.ts";
+import { openStudioPalette } from "@/projects/studio/_hooks/studio-commands.ts";
+import { shortcutLabel } from "@/projects/studio/_utils/studio-shortcuts.ts";
+import { studioRunState, studioSaveState, type StudioSaveState } from "@/projects/studio/_utils/studio-shell-labels.ts";
 import { INITIAL_SERVER_SAVE_STATUS, type StudioShellSession } from "@/projects/studio/_utils/studio-shell-session.ts";
 
 const barStyles = studioBarStyles();
@@ -72,7 +74,7 @@ const StudioSaveStatus = memo(function StudioSaveStatus({ css, hasLocalOnlyChang
                     <strong className="font-medium">2. 서버에 저장</strong>
                     <Badge size="sm" tone={SAVE_STATE_BADGES[saveState.tone]}>{saveState.label}</Badge>
                   </div>
-                  <p>위의 ‘서버에 저장’ 버튼이나 {commandKeyLabel("S")}를 눌러야 프로젝트에 남습니다. 다음에 열면 서버에 저장한 내용이 나옵니다.</p>
+                  <p>위의 ‘서버에 저장’ 버튼이나 {shortcutLabel("saveToServer")}를 눌러야 프로젝트에 남습니다. 다음에 열면 서버에 저장한 내용이 나옵니다.</p>
                 </li>
               </ol>
             </PopoverPopup>
@@ -92,9 +94,7 @@ function StudioMenu({ session }: { readonly session: StudioShellSession }) {
     isFocusMode,
     setConfirmingWorkspaceStop,
     setIsFocusMode,
-    setIsQuickOpenOpen,
-    setQuickOpenIndex,
-    setQuickOpenQuery,
+    setIsShortcutSheetOpen,
     stopWorkspace
   } = session;
   const navigation = useContext(StudioNavigationContext);
@@ -114,10 +114,20 @@ function StudioMenu({ session }: { readonly session: StudioShellSession }) {
                   <StudioIcon name="focus" />
                   <span>{isFocusMode ? "집중 모드 끝내기" : "집중 모드"}</span>
                 </MenuItem>
-                <MenuItem onClick={() => { setQuickOpenQuery(""); setQuickOpenIndex(0); setIsQuickOpenOpen(true); }}>
+                <MenuItem onClick={() => openStudioPalette(session, ">")}>
+                  <StudioIcon name="command" />
+                  <span>명령 팔레트</span>
+                  <kbd className="font-sans text-xs text-muted-foreground">{shortcutLabel("commandPalette")}</kbd>
+                </MenuItem>
+                <MenuItem onClick={() => openStudioPalette(session, "")}>
                   <StudioIcon name="search" />
                   <span>파일 빨리 열기</span>
-                  <kbd className="font-sans text-xs text-muted-foreground">{commandKeyLabel("P")}</kbd>
+                  <kbd className="font-sans text-xs text-muted-foreground">{shortcutLabel("quickOpen")}</kbd>
+                </MenuItem>
+                <MenuItem onClick={() => setIsShortcutSheetOpen(true)}>
+                  <StudioIcon name="keyboard" />
+                  <span>키보드 단축키</span>
+                  <kbd className="font-sans text-xs text-muted-foreground">?</kbd>
                 </MenuItem>
                 {tour ? (
                   <MenuItem onClick={() => tour.dispatch("start")}>
@@ -207,10 +217,10 @@ export function StudioShellHeader({ session }: { readonly session: StudioShellSe
             {isFocusMode ? (
               <Button className={css.panelToggle()} type="button" size="sm" onClick={() => setIsFocusMode(false)}><StudioIcon name="focus" />집중 모드 끝내기</Button>
             ) : (
-              <Button className={css.panelToggle()} type="button" size="sm" variant="ghost" aria-label="미리보기 패널" aria-pressed={isPreviewOpen} title={`미리보기 패널 (${commandKeyLabel("J")})`} onClick={() => setIsPreviewOpen((current) => !current)}><StudioIcon name="panelRight" /><span className="max-[60rem]:hidden">미리보기</span></Button>
+              <Button className={css.panelToggle()} type="button" size="sm" variant="ghost" aria-label="미리보기 패널" aria-pressed={isPreviewOpen} title={`미리보기 패널 (${shortcutLabel("togglePreview")})`} onClick={() => setIsPreviewOpen((current) => !current)}><StudioIcon name="panelRight" /><span className="max-[60rem]:hidden">미리보기</span></Button>
             )}
-            <Button className={css.panelToggle()} type="button" size="sm" variant="ghost" aria-label="하단 패널" aria-pressed={isTerminalOpen} title="하단 패널 (Ctrl+`)" onClick={() => setIsTerminalOpen((current) => !current)}><StudioIcon name="panelBottom" /><span className="max-[60rem]:hidden">하단 패널</span></Button>
-            <Button className={css.saveButton()} aria-label="서버에 저장" data-studio-tour="save" type="button" size="sm" variant="primary" disabled={isServerSaving || !projectEtag || !canWriteLocalDraft} onClick={() => void saveToServer()}>{isServerSaving ? "저장 중…" : "서버에 저장"}<kbd className="max-[48rem]:hidden">{commandKeyLabel("S")}</kbd></Button>
+            <Button className={css.panelToggle()} type="button" size="sm" variant="ghost" aria-label="하단 패널" aria-pressed={isTerminalOpen} title={`하단 패널 (${shortcutLabel("toggleTerminal")})`} onClick={() => setIsTerminalOpen((current) => !current)}><StudioIcon name="panelBottom" /><span className="max-[60rem]:hidden">하단 패널</span></Button>
+            <Button className={css.saveButton()} aria-label="서버에 저장" data-studio-tour="save" type="button" size="sm" variant="primary" disabled={isServerSaving || !projectEtag || !canWriteLocalDraft} onClick={() => void saveToServer()}>{isServerSaving ? "저장 중…" : "서버에 저장"}<kbd className="max-[48rem]:hidden">{shortcutLabel("saveToServer")}</kbd></Button>
           </>
         )}
         <StudioMenu session={session} />

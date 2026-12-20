@@ -102,6 +102,11 @@ export function ProjectStudioFrame({ children, project, userId, workspaceLabel, 
       </>
     ),
     ...(origin === undefined ? {} : { origin: <ProjectOriginLabel className="min-w-0 truncate text-xs max-[48rem]:hidden" summary={origin} /> }),
+    links: [
+      { href: workspaceHref, label: `${workspaceLabel} 프로젝트 목록` },
+      { href: historyHref, label: "버전과 복구" },
+      { href: settingsHref, label: "프로젝트 관리" }
+    ],
     projectName: project.name,
     restoreLink: <Link className={buttonVariants({ className: "mt-3 justify-self-center no-underline", variant: "primary" })} href={settingsHref}>프로젝트 관리로 이동</Link>
   };

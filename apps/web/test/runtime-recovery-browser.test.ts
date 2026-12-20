@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { chromium } from "@playwright/test";
+import { chromium, type Page } from "@playwright/test";
 import { build } from "esbuild";
 
 declare global {
@@ -93,6 +93,7 @@ try {
   await page.getByText("로컬 초안 저장됨", { exact: false }).waitFor();
 
   await page.locator('iframe[title="Runtime Recovery 미리보기"]').waitFor();
+  await checkPaletteAndPreviewSizes(page);
   assert.equal(await page.getByRole("region", { name: "미리보기", exact: true }).getAttribute("data-preview-url"), "about:blank");
   await page.evaluate(() => {
     window.__runtimeRecoveryFixture.failPreview();
@@ -156,6 +157,82 @@ try {
   await browser.close();
   await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
   fs.rmSync(fixtureRoot, { force: true, recursive: true });
+}
+
+/** #14 and #16: the command palette, the shortcut sheet and device-sized previews in a running Studio. */
+async function checkPaletteAndPreviewSizes(page: Page): Promise<void> {
+  const frame = page.locator('iframe[title="Runtime Recovery 미리보기"]');
+  await frame.evaluate((element) => { (globalThis as { __previewFrame?: Element }).__previewFrame = element; });
+
+  // ⌘⇧P opens the command palette, even from inside the code editor.
+  await page.getByLabel("src/message.ts 편집기").click();
+  await page.keyboard.press("ControlOrMeta+Shift+P");
+  const palette = page.getByRole("region", { name: "명령 팔레트" });
+  const paletteInput = palette.getByRole("textbox");
+  assert.equal(await paletteInput.inputValue(), ">");
+  await paletteInput.fill(">미니맵");
+  await palette.getByRole("button", { name: /미니맵 (끄기|켜기)/u }).waitFor();
+  await paletteInput.fill(">미리보기 크기 태블릿");
+  await palette.getByRole("button", { name: /미리보기 크기: 태블릿 768×1024/u }).first().waitFor();
+  await paletteInput.press("Enter");
+  await palette.waitFor({ state: "detached" });
+
+  // The tablet size renders at 768×1024, scaled into the pane, without reloading the iframe.
+  const sizeBar = page.getByRole("toolbar", { name: "미리보기 크기" });
+  await sizeBar.waitFor();
+  assert.match(await sizeBar.innerText(), /768×1024 · \d+%/u);
+  assert.equal(await page.locator("[data-preview-device]").getAttribute("data-preview-device"), "tablet");
+  const transform = await frame.evaluate((element) => element.parentElement?.style.transform ?? "");
+  assert.match(transform, /^scale\(0\.\d+\)$/u, "a tablet page is shrunk into a narrow pane");
+  // The fixture has no stylesheet, so read the page box the transform scales rather than the iframe's CSS size.
+  assert.deepEqual(await frame.evaluate((element) => [element.parentElement?.style.width, element.parentElement?.style.height]), ["768px", "1024px"], "the page keeps its CSS size");
+  assert.equal(await frame.evaluate((element) => (globalThis as { __previewFrame?: Element }).__previewFrame === element), true, "resizing must not remount the preview iframe");
+
+  // Rotate, type a custom size, and pick a fixed zoom.
+  await sizeBar.getByRole("button", { name: "가로·세로 전환" }).click();
+  assert.match(await sizeBar.innerText(), /1024×768/u);
+  await sizeBar.getByRole("button", { name: "가로·세로 전환" }).click();
+  await sizeBar.getByLabel("미리보기 너비").fill("500");
+  await sizeBar.getByLabel("미리보기 너비").press("Enter");
+  await sizeBar.getByText(/500×1024/u).waitFor();
+  await sizeBar.getByRole("button", { name: "기기: 직접 입력" }).waitFor();
+  await sizeBar.getByRole("button", { name: "배율: 창에 맞춤" }).click();
+  await page.getByRole("menuitemradio", { name: "50%" }).click();
+  await sizeBar.getByText("500×1024 · 50%").waitFor();
+  assert.deepEqual(await frame.evaluate((element) => {
+    const box = element.parentElement?.getBoundingClientRect() ?? { height: 0, width: 0 };
+    return [Math.round(box.width), Math.round(box.height)];
+  }), [250, 512]);
+  // Remembered per project, in this browser.
+  const stored = await page.evaluate(() => Object.entries(localStorage).find(([key]) => key.startsWith("nuriteo:studio-preview-viewport:v1:"))?.[1]);
+  assert.ok(stored);
+  assert.deepEqual(JSON.parse(stored), { device: "custom", frame: false, height: 1024, rotated: false, width: 500, zoom: 50 });
+
+  // Back to filling the pane.
+  await page.getByRole("button", { name: "미리보기를 패널에 맞추기" }).click();
+  await sizeBar.waitFor({ state: "detached" });
+  assert.equal(await frame.evaluate((element) => element.parentElement?.style.transform ?? ""), "");
+
+  // ⌘P finds files by fuzzy name.
+  await page.keyboard.press("ControlOrMeta+P");
+  const quickOpen = page.getByRole("region", { name: "빠른 파일 열기" });
+  await quickOpen.getByRole("textbox").fill("msgts");
+  await quickOpen.getByRole("button", { name: /message\.ts/u }).waitFor();
+  await page.keyboard.press("Escape");
+  await quickOpen.waitFor({ state: "detached" });
+
+  // "?" outside text fields opens the shortcut sheet, with keys for either platform.
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await page.keyboard.press("Shift+Slash");
+  const sheet = page.getByRole("dialog", { name: "키보드 단축키" });
+  await sheet.waitFor();
+  // Unstyled fixture: the dialog's inert layer covers its own controls, so click them directly.
+  await sheet.getByRole("button", { name: "Windows·Linux" }).evaluate((button) => (button as HTMLButtonElement).click());
+  await sheet.getByText("Ctrl+Shift+P", { exact: true }).waitFor();
+  await sheet.getByRole("button", { name: "macOS" }).evaluate((button) => (button as HTMLButtonElement).click());
+  await sheet.getByText("⇧⌘P", { exact: true }).waitFor();
+  await page.keyboard.press("Escape");
+  await sheet.waitFor({ state: "detached" });
 }
 
 function expectedFixturePageError(message: string): boolean {

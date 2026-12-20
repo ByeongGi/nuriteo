@@ -9,6 +9,8 @@ import { appendStudioConsole, freshServerLogLines, studioConsoleSourceLabel } fr
 import type { StudioConsoleEntry } from "@/projects/studio/_utils/preview-console.ts";
 import { StudioIcon } from "@/projects/studio/_components/studio-icon.tsx";
 import { StudioIconButton } from "@/projects/studio/_components/studio-icon-button.tsx";
+import { PreviewStage, PreviewViewportBar, PreviewViewportToggle, usePreviewStageSize } from "@/projects/studio/_components/studio-preview-viewport.tsx";
+import { previewLayout } from "@/projects/studio/_utils/preview-viewport.ts";
 import { previewConsoleLevelLabel, previewConsoleTone } from "@/projects/studio/_utils/studio-shell-labels.ts";
 import { PREVIEW_WINDOW_CLOSED_POLL_MS, PREVIEW_WINDOW_CONNECT_TIMEOUT_MS, type StudioShellSession } from "@/projects/studio/_utils/studio-shell-session.ts";
 import { createPreviewHistory, movePreviewHistory, normalizePreviewAddress, recordPreviewHistory } from "#src/runtime/preview-address.ts";
@@ -458,6 +460,7 @@ export function StudioPreviewPanel({ session }: { readonly session: StudioShellS
     previewAddressEditingRef,
     previewHistory,
     previewRefreshFailed,
+    previewViewport,
     previewWidth,
     project,
     refreshPreview,
@@ -474,6 +477,8 @@ export function StudioPreviewPanel({ session }: { readonly session: StudioShellS
   }
   const runLabel = isRunningPreview ? "취소" : "실행";
   const restartLabel = isRunningPreview ? "취소" : "개발 서버 다시 실행";
+  const [stageRef, stageSize] = usePreviewStageSize();
+  const layout = previewLayout(previewViewport, stageSize);
   const runButton = <Button className="min-h-8 px-2.5" aria-label={previewRunLabel} type="button" size="sm" onClick={toggleRunningPreview}>{isRunningPreview ? null : <StudioIcon name="play" />}{runLabel}</Button>;
   return (
     <section className={css.utility()} aria-label="미리보기 패널" data-studio-tour="preview">
@@ -488,14 +493,18 @@ export function StudioPreviewPanel({ session }: { readonly session: StudioShellS
           <form className={css.previewAddress()} title={isolatedPreviewUrl ?? runtime.previewUrl ?? undefined} onSubmit={submitPreviewAddress}>
             <Input className={css.previewAddressInput()} aria-label="미리보기 주소" value={hasIsolatedPreview ? previewAddress : ""} disabled={!hasIsolatedPreview} spellCheck={false} autoCapitalize="off" autoCorrect="off" placeholder="실행하면 주소가 나옵니다" onFocus={() => { previewAddressEditingRef.current = true; }} onBlur={() => { previewAddressEditingRef.current = false; setPreviewAddress(previewHistory.entries[previewHistory.index] ?? "/"); }} onChange={(event) => setPreviewAddress(event.currentTarget.value)} />
           </form>
+          <PreviewViewportToggle session={session} />
           {hasIsolatedPreview
             ? <StudioIconButton icon="external" label="미리보기를 새 탭에서 열기" onClick={openPreviewWindow} />
             : runButton}
           <StudioIconButton icon="close" label="미리보기 닫기" onClick={() => setIsPreviewOpen(false)} />
         </div>
+        <PreviewViewportBar layout={layout} session={session} />
         {hasIsolatedPreview && (
           <div className={css.previewFrame()}>
-            <iframe className="block size-full border-0 bg-white" ref={attachPreviewFrame} title={`${project.name} 미리보기`} src={isolatedPreviewUrl} sandbox="allow-scripts allow-same-origin" allow="cross-origin-isolated" referrerPolicy="no-referrer" />
+            <PreviewStage layout={layout} stageRef={stageRef} viewport={previewViewport}>
+              <iframe className="block size-full border-0 bg-white" ref={attachPreviewFrame} title={`${project.name} 미리보기`} src={isolatedPreviewUrl} sandbox="allow-scripts allow-same-origin" allow="cross-origin-isolated" referrerPolicy="no-referrer" />
+            </PreviewStage>
             {kernelPreview?.pane.status === "restarting" && (
               <div className={css.previewStopped()} role="status">
                 <strong>개발 서버가 다시 시작되는 중입니다</strong>
