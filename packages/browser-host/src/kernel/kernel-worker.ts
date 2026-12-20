@@ -97,10 +97,18 @@ async function openStorage(config: StorageConfig): Promise<OpenedStorage> {
 
 /** The fetch relay, loaded only by a kernel booted with a network; its events go to the page. */
 async function outboundRelay(network: NetworkConfig, post: (event: KernelEvent) => void): Promise<(net: KernelNet) => NetRelay> {
-  const [{ FetchRelay }, { DEFAULT_POLICY }] = await Promise.all([import("../net/fetch-relay.ts"), import("../net/relay-policy.ts")]);
+  const [{ FetchRelay }, { DEFAULT_POLICY }, { PackageCacheClient }] = await Promise.all([import("../net/fetch-relay.ts"), import("../net/relay-policy.ts"), import("../net/package-cache.ts")]);
   const pageOrigin = typeof location === "object" ? location.origin : undefined;
   const policy = { ...DEFAULT_POLICY, ...network.policy };
-  return (net) => new FetchRelay(net, { native: network.native, policy, ...(pageOrigin === undefined ? {} : { pageOrigin }), onEvent: (event) => post({ kind: "net", event }) });
+  const packageCache = network.packageCache === undefined ? undefined : new PackageCacheClient(network.packageCache, { timeoutMs: policy.headersTimeoutMs });
+  return (net) =>
+    new FetchRelay(net, {
+      native: network.native,
+      policy,
+      ...(pageOrigin === undefined ? {} : { pageOrigin }),
+      ...(packageCache === undefined ? {} : { packageCache }),
+      onEvent: (event) => post({ kind: "net", event })
+    });
 }
 
 const port = await workerPort();

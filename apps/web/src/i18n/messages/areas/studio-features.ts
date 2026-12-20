@@ -130,6 +130,17 @@ export const studioFeatures = defineMessages(
       themeNotJson: "JSON으로 읽을 수 없는 파일입니다.",
       themeNotObject: "테마 파일은 JSON 객체여야 합니다.",
       themeNotColorTheme: "colors나 tokenColors가 있는 VS Code 색 테마가 아닙니다."
+    },
+    packageCache: {
+      menu: "패키지 캐시 지우기",
+      title: "패키지 캐시 지우기",
+      description: "이 브라우저의 모든 프로젝트가 함께 쓰는 패키지 캐시와, 이 프로젝트의 설치 스냅샷과 npm 캐시를 지웁니다. 다음 실행에서 패키지를 레지스트리에서 다시 받아 설치하므로 시간이 더 걸립니다.",
+      clear: "캐시 지우기",
+      clearing: "지우는 중…",
+      cleared: "패키지 캐시를 지웠습니다 · {shared}. 다음 실행에서 레지스트리로부터 다시 설치합니다.",
+      sharedCleared: "공유 캐시에서 패키지 {entries}개({megabytes} MB)를 지웠습니다",
+      sharedUnavailable: "공유 캐시는 열리지 않아 그대로입니다",
+      failed: "캐시를 지우지 못했습니다. 실행 환경이 준비된 뒤 다시 시도하세요."
     }
   },
   {
@@ -260,6 +271,17 @@ export const studioFeatures = defineMessages(
       themeNotJson: "The file can't be read as JSON.",
       themeNotObject: "A theme file must be a JSON object.",
       themeNotColorTheme: "This isn't a VS Code color theme with colors or tokenColors."
+    },
+    packageCache: {
+      menu: "Clear package cache",
+      title: "Clear package cache",
+      description: "Clears the package cache every project in this browser shares, plus this project's install snapshots and npm cache. The next run downloads packages from the registry again, so it takes longer.",
+      clear: "Clear cache",
+      clearing: "Clearing…",
+      cleared: "Package cache cleared · {shared}. The next run installs from the registry again.",
+      sharedCleared: "removed {entries} packages ({megabytes} MB) from the shared cache",
+      sharedUnavailable: "the shared cache could not be opened and was left as is",
+      failed: "Couldn't clear the cache. Try again once the runtime is ready."
     }
   }
 );

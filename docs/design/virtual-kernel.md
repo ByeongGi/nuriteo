@@ -622,7 +622,7 @@ Google Fonts는 create-next-app 템플릿의 `next/font/google`이 개발 서버
 
 **합성 DNS.** 실행기 공유 데이터에 `network: "bridge"`가 있으면(`KernelWorkbench`가 그렇게 한다) DNS가 필요한 이름이 `198.18.0.0/15`와 `fd6e:7572:6974:6f00::/64`의 주소를 받는다. 주소는 이름의 FNV-1a 해시다(`packages/node-layer/src/bindings/cares.ts`). 중계는 주소가 아니라 TLS 서버 이름이나 `Host` 헤더로 대상을 찾으므로 주소표가 필요 없다. 역조회는 프로세스마다 최근 4096개를 기억한다. 공유 데이터가 없으면 DNS는 오프라인으로 답한다.
 
-**레지스트리 CDN의 캐시.** `registry.npmjs.org`의 CDN은 `Origin` 값으로 캐시를 나눈다. 처음 보는 출처의 요청은 캐시를 놓쳐 약 250~300 ms가 걸리고, 같은 출처의 두 번째 요청부터는 약 17~50 ms였다(2026-12, curl과 Chrome의 `cf-cache-status`). npm의 의존성 해석은 요청을 차례로 하므로 이 차이가 설치 시간에 그대로 쌓인다. 제품의 런타임 출처는 프로젝트마다 달라 이 캐시를 나누지 못한다(추론).
+**레지스트리 CDN의 캐시.** `registry.npmjs.org`의 CDN은 `Origin` 값으로 캐시를 나눈다. 처음 보는 출처의 요청은 캐시를 놓쳐 약 250~300 ms가 걸리고, 같은 출처의 두 번째 요청부터는 약 17~50 ms였다(2026-12, curl과 Chrome의 `cf-cache-status`). npm의 의존성 해석은 요청을 차례로 하므로 이 차이가 설치 시간에 그대로 쌓인다. 제품의 런타임 출처는 프로젝트마다 달라 이 캐시를 나누지 못한다(추론). 타르볼은 9.4절의 공유 패키지 캐시가 프로젝트 사이에 나눈다.
 
 ### 9.2 미리보기 경로
 
@@ -645,17 +645,44 @@ Google Fonts는 create-next-app 템플릿의 `next/font/google`이 개발 서버
 - **저장.** 통은 미리보기 출처의 IndexedDB에 있어 서비스 워커가 다시 시작되어도 남는다. 수명은 만료 시각이나 그 출처 저장소가 지워질 때까지이고, 세션 쿠키도 브라우저를 닫는다고 지워지지 않는다.
 - **격리.** 통은 미리보기 출처(프로젝트와 포트마다 서명된 이름)마다 따로이고 브라우저의 쿠키 통은 쓰지 않는다. 그래서 다른 포트나 프로젝트의 쿠키가 섞이지 않고, 게스트의 쿠키는 앱 출처에도, 미리보기 출처의 바깥 네트워크 요청에도 실리지 않는다. 앱의 쿠키는 다른 사이트의 것이고 서비스 워커가 요청의 `Cookie`를 볼 수 없으므로 게스트에 닿지 않는다(`pnpm test:preview-chrome`).
 
+### 9.4 공유 패키지 캐시
+
+런타임 출처가 프로젝트마다 다르므로 그 출처의 저장소(OPFS, IndexedDB, Cache Storage)와 그 안의 npm 캐시(`~/.npm/_cacache`)도 프로젝트마다 따로다. 중계는 `cache: "no-store"`로 받는다. 그래서 같은 템플릿의 두 번째 프로젝트도 모든 타르볼을 레지스트리에서 다시 받았다. 공유 패키지 캐시는 이 브라우저 프로필에서 연 프로젝트들이 레지스트리 타르볼을 나누게 한다. 브라우저의 HTTP 캐시는 쓰지 않았다. 크기와 지우기를 제어할 수 없고, 출처마다 다른 사이트인 `*.localhost`에서는 프로젝트 사이에 나뉘지 않으며, Playwright가 요청을 가로채면 꺼져 시험으로 보이지 못한다.
+
+**구조.** 앱 페이지가 `pkg-cache.<런타임 도메인>`의 숨은 iframe(`/kernel-runtime/package-cache.html`)을 하나 둔다(`apps/web/src/runtime/kernel/package-cache-frame.ts`). 이 출처에는 캐시 자신의 스크립트(`package-cache-main.ts`, 핵심은 `packages/browser-host/src/net/package-cache-service.ts`)만 있다. `k-` 이름표가 아니므로 어떤 프로젝트의 런타임 출처도 될 수 없다.
+
+- 앱이 넣으므로 저장소 분할 열쇠는 (앱 사이트, 캐시 출처)다. 이 프로필에서 연 모든 프로젝트가 같은 IndexedDB를 본다.
+- 문서의 헤더는 CSP `default-src 'none'; script-src 'self'; connect-src https://registry.npmjs.org; frame-ancestors <앱 출처>; base-uri 'none'; form-action 'none'`, `Cache-Control: no-store`, COEP `require-corp`, CORP `cross-origin`이다(`package-cache-origin.ts`). 캐시 호스트는 이 문서와 `/kernel-runtime/<revision>/package-cache.js`만 주고 나머지는 404다. 런타임 출처와 같은 와일드카드로 덮이므로 운영자 설정이 늘지 않는다.
+- 앱은 준비 메시지를 받은 뒤 제어 포트를 하나 넘긴다. 커널마다 제어 포트로 새 포트를 붙이고(`attach`), 그 반대쪽을 `boot` 요청과 함께 런타임 프레임에 옮긴다. 런타임 프레임은 커널 워커의 `boot`에, 커널 워커는 중계에 넘긴다. 캐시 문서가 문서를 읽은 뒤 2초 안에(전체 10초 안에) 준비를 알리지 않으면 앱은 캐시 없이 부팅한다.
+
+**키와 흐름.**
+
+- 담는 것은 `registry.npmjs.org`의 https 기본 포트, 자격 증명과 쿼리와 조각이 없는 `/<이름>/-/<파일>.tgz`(범위 이름 포함)뿐이다. 키는 URL의 직렬화다. 그래서 같은 요청의 다른 표기가 한 항목이 되고, 키는 늘 캐시가 받은 URL을 가리킨다(`tarballKey`, `packages/browser-host/src/net/package-cache.ts`).
+- 중계는 서버 중계를 거치지 않는 `GET`을 보내기 전에 캐시에 묻는다(`PackageCacheClient`). 타르볼이 아닌 URL은 묻지 않는다. 캐시는 저장한 것을 주거나, 없으면 그 URL을 스스로 받는다(`credentials: "omit"`, `redirect: "error"`, `cache: "no-store"`). 200이고 64 MiB 이하인 본문만 sha512 무결성과 함께 저장한다. 같은 키를 동시에 청하면 받기 하나를 나눈다.
+- 커널 쪽은 받은 바이트의 sha512를 다시 계산한다. 캐시가 붙인 무결성과 다르면 npm에 넘기지 않고 `suspect`로 알린 뒤 직접 받는다. 캐시가 놓치거나, 헤더 시간 제한(120초) 안에 답하지 않거나, 포트가 닫혀도 중계는 원래대로 자기 `fetch`로 받는다. 캐시에서 온 응답은 `200`과 `content-type: application/octet-stream`이고, 중계의 `fetched` 사건에 `cache: "hit"` 또는 `"stored"`가 붙는다.
+- npm은 이 바이트를 잠금 파일이나 패킷먼트의 `integrity`로 다시 검사한다. 패킷먼트(메타데이터)는 담지 않는다. 판이 바뀌므로 신선도를 따로 다뤄야 하고, npm이 프로젝트마다 자기 캐시로 다시 검사한다.
+
+**위협 모델.** 11.1절의 가정(게스트가 런타임 프레임의 JS를 전부 실행한다) 위에서 본다.
+
+- **캐시 오염.** 저장소에 쓰는 코드는 캐시 출처의 스크립트뿐이고, 그 스크립트는 키인 URL을 스스로 받는다. 커널 포트로 받는 메시지는 `get`과 `suspect`뿐이고 넣기는 없다. 그래서 뚫린 프로젝트도 어느 공개 타르볼이 캐시될지는 고를 수 있지만 키 아래의 바이트는 고르지 못한다. `suspect`는 캐시가 저장된 바이트를 스스로 다시 계산해 손상된 항목만 지우므로, 거짓 신고로 남의 항목을 지우지도 못한다. 믿는 것은 레지스트리의 HTTPS와 npm의 무결성 검사이고, 캐시가 없을 때와 같다.
+- **프로젝트 사이 유출.** 캐시에 드는 것은 자격 증명 없이 받은 공개 레지스트리 타르볼뿐이다. 중계가 `authorization`을 떼고, 캐시 문서는 레지스트리 하나에만 연결한다. 커널 포트에는 목록, 크기, 지우기가 없다. 남는 것은 있는지 없는지다. 프로젝트가 어떤 판을 청해 바로 오면, 이 프로필의 다른 프로젝트가 그 공개 판을 설치했다고 알 수 있다(11.2절).
+- **다른 출처와 사이트에서.** `frame-ancestors`가 앱만 허락하고 캐시 스크립트도 부모가 앱 하나뿐인지(`ancestorOrigins`) 본다. 다른 최상위 사이트에서 열리면 분할 열쇠가 달라 빈 캐시다. 런타임 출처는 운영 도메인에서 캐시와 같은 사이트지만 다른 출처라 그 IndexedDB에 닿지 못하고, 런타임 프레임의 CSP(`default-src 'none'`)가 캐시 문서를 넣는 것도 막는다.
+- **용량.** 항목 하나 64 MiB, 전체 2 GiB이고, 넘치면 가장 오래 쓰지 않은 항목부터 지운다. 악성 프로젝트가 공개 타르볼을 많이 청해 다른 항목을 밀어낼 수 있지만 결과는 느린 설치다. 캐시 출처의 저장소는 프로젝트 출처들과 따로 할당량을 받는다.
+- **지우기.** 앱의 제어 포트로만 지운다(10.6절의 "패키지 캐시 지우기").
+
+**서버 쪽 캐시를 택하지 않은 이유.** 설치 요청은 Core를 지나지 않고 브라우저에서 레지스트리로 간다(9.1절). `crates/nuriteo-server/src/registry_gateway`는 관리자가 등록한 레지스트리 연결과 메타데이터 확인을 맡고 타르볼 경로가 없다. 서버 캐시는 사용자와 기기 사이에도 나누지만, 모든 설치 바이트가 Core를 지나 운영자의 대역폭과 저장소가 되고, Core가 앱 사이트에 CORS로 공개 URL을 대신 받아 주는 프록시가 된다. 브라우저 쪽 캐시는 운영자 설정 없이 같은 효과의 대부분(같은 브라우저의 두 번째 프로젝트부터)을 낸다.
+
 ## 10. Studio 통합
 
 ### 10.1 스위치와 조각
 
 - **스위치.** `NURITEO_VIRTUAL_KERNEL=1`을 빌드와 실행에 함께 준다. 로컬 개발(`pnpm dev`, `pnpm dev:stack`)은 이 값을 스스로 켜고, `NURITEO_VIRTUAL_KERNEL=0`이면 끈다. 배포 파일(Compose, Helm, 웹 이미지)에서는 운영자가 켠다(10.5절). 빌드는 `public/kernel-runtime/<revision>/`과 `public/__vk_preview/`를 만들고(`apps/web/tooling/build-kernel-runtime-assets.ts`), Studio 페이지가 같은 값을 읽어 터미널과 미리보기를 커널로 바꾼다. 꺼져 있으면 빌드가 두 디렉터리를 지우고 Studio는 이전 런타임(`packages/workers`, `packages/node-runtime`, `packages/workspace-runtime`, `crates/system-wasm`)을 쓴다. 이 문서의 커널은 스위치가 켜졌을 때만 쓰인다.
 - **로컬 실행.** `pnpm dev`가 추가 설정 없이 커널을 켠다. `tooling/dev/live-stack.mjs`는 Web에 `NURITEO_VIRTUAL_KERNEL=1`, `NURITEO_RUNTIME_BASE_DOMAIN=runtime.localhost`, `NURITEO_RUNTIME_SIGNING_KEY_FILE=<상태 디렉터리>/runtime-signing-key`를 주고, `next dev` 전에 커널 자산을 만든다. 키는 `deploy/compose/dev-stack.sh init`이 다른 개발 비밀과 함께 만든다. 키가 없는 옛 상태 디렉터리에서 `--web-only`로 돌리면 키 변수를 넘기지 않고, 루프백 개발이므로 미리보기 키로 대신한다(10.2절). `*.localhost`는 Chrome이 스스로 루프백으로 풀고 `127.0.0.1`과 다른 사이트로 보므로 DNS, 인증서, 와일드카드 표시가 필요 없다. Web만 읽는 커널 변수는 Core에 넘기지 않는다(Core는 모르는 `NURITEO_*` 변수를 거절한다). `pnpm dev:stack`(`dev-stack.sh up`)도 같은 값으로 `compose.virtual-kernel.yaml`을 덧붙이고, 웹 이미지를 `localhost/nuriteo-web:dev-virtual-kernel`로 짓는다. 둘 다 `NURITEO_VIRTUAL_KERNEL=0`이면 이전 런타임을 쓴다.
-- **제품 템플릿.** 저장본이 없는 새 프로젝트는 제품 템플릿(`packages/browser-host/src/onboarding/templates.ts`)의 커널 판으로 열린다(`getProjectTemplate(id, "kernel")`, `apps/web/src/runtime/kernel/kernel-starter.ts`). 소스 파일은 같고 `package.json`만 다르며 `pnpm-lock.yaml`이 없다. 이전 런타임용 판은 커널에서 설치되지 않는다. 커널에는 npm만 있어 `pnpm-lock.yaml`의 `product-fixture` 표시는 의미가 없고, Vite 6은 네이티브 esbuild에 기대는데 그 설치 스크립트가 `wasm32`에서 실패하며, Next 15의 SWC는 wasm 판보다 네이티브를 먼저 불러 실패한다(8.6절). 그래서 커널 판은 Vite 8(Rolldown의 wasm 바인딩, `lightningcss-wasm`)과 Next 16(실행 중에 wasm SWC를 받는다)을 쓰고, 판은 `tests/fixtures/vite-react-kernel`, `tests/fixtures/next-app`과 같다(`apps/web/test/runtime/kernel-starter.test.ts`). 잠금 파일은 첫 `npm install`이 `package-lock.json`으로 쓴다. 이전 런타임은 Next 15.5.26만 싣고 잠금 파일의 표시를 읽으므로 이전 판은 그대로 둔다. Vite + Vue, Vite + Svelte, Vite + TypeScript, Node.js + Express 템플릿은 커널 판만 있다(`packages/browser-host/src/onboarding/kernel-templates.ts`). 이전 런타임에는 Vue SFC와 Svelte 컴파일러가 없고 프로젝트의 Node 서버를 돌릴 곳도 없으므로, 커널이 꺼져 있으면 새 프로젝트 화면이 이들을 내놓지 않는다. 판은 `tests/fixtures/<템플릿>-kernel`과 같다. Express 템플릿의 `npm run dev`는 `node --watch-path=src`다. 커널의 node는 `--watch`를 Node의 `internal/main/watch_mode`로 돌리지만(`packages/node-layer/src/cli.ts`), ES 모듈의 정적 import는 브라우저가 연결해 watch 모드에 알려지지 않으므로 감시할 폴더를 적는다. `apps/web/test/runtime/kernel-templates-browser.test.ts`(`pnpm test:kernel-templates-chrome`)가 템플릿마다 새 프로젝트를 Studio에서 열고, 미리보기 실행 버튼의 `npm install && npm run dev`로 고정한 타르볼을 설치해 개발 서버를 띄운 뒤, 미리보기 창에 템플릿의 페이지가 뜨고 반응하는지, 편집기에서 고친 내용이 다시 불러오기 없이 HMR로(Express는 서버 재시작으로) 미리보기에 닿는지 본다.
+- **제품 템플릿.** 저장본이 없는 새 프로젝트는 제품 템플릿(`packages/browser-host/src/onboarding/templates.ts`)의 커널 판으로 열린다(`getProjectTemplate(id, "kernel")`, `apps/web/src/runtime/kernel/kernel-starter.ts`). 소스 파일은 같고 `package.json`만 다르며 `pnpm-lock.yaml`이 없다. 이전 런타임용 판은 커널에서 설치되지 않는다. 커널에는 npm만 있어 `pnpm-lock.yaml`의 `product-fixture` 표시는 의미가 없고, Vite 6은 네이티브 esbuild에 기대는데 그 설치 스크립트가 `wasm32`에서 실패하며, Next 15의 SWC는 wasm 판보다 네이티브를 먼저 불러 실패한다(8.6절). 그래서 커널 판은 Vite 8(Rolldown의 wasm 바인딩, `lightningcss-wasm`)과 Next 16(실행 중에 wasm SWC를 받는다)을 쓰고, 판은 `tests/fixtures/vite-react-kernel`, `tests/fixtures/next-app`과 같다(`apps/web/test/runtime/kernel-starter.test.ts`). 잠금 파일은 첫 `npm install`이 `package-lock.json`으로 쓴다. 이전 런타임은 Next 15.5.26만 싣고 잠금 파일의 표시를 읽으므로 이전 판은 그대로 둔다. Vite + Vue, Vite + Svelte, Vite + TypeScript, Node.js + Express 템플릿은 커널 판만 있다(`packages/browser-host/src/onboarding/kernel-templates.ts`). 이전 런타임에는 Vue SFC와 Svelte 컴파일러가 없고 프로젝트의 Node 서버를 돌릴 곳도 없으므로, 커널이 꺼져 있으면 새 프로젝트 화면이 이들을 내놓지 않는다. 판은 `tests/fixtures/<템플릿>-kernel`과 같다. Express 템플릿의 `npm run dev`는 `node --watch-path=src`다. 커널의 node는 `--watch`를 Node의 `internal/main/watch_mode`로 돌리지만(`packages/node-layer/src/cli.ts`), ES 모듈의 정적 import는 브라우저가 연결해 watch 모드에 알려지지 않으므로 감시할 폴더를 적는다. `apps/web/test/runtime/kernel-templates-browser.test.ts`(`pnpm test:kernel-templates-chrome`)가 템플릿마다 새 프로젝트를 Studio에서 열고, 미리보기 실행 버튼의 `nuriteo-install && npm run dev`로 고정한 타르볼을 설치해 개발 서버를 띄운 뒤, 미리보기 창에 템플릿의 페이지가 뜨고 반응하는지, 편집기에서 고친 내용이 다시 불러오기 없이 HMR로(Express는 서버 재시작으로) 미리보기에 닿는지 본다.
 - **조각.** `KernelWorkbench`(`packages/browser-host/src/kernel/workbench.ts`)가 커널 워커, OPFS 저장소, 모듈 서비스, 중계, 페이지 프로세스, 터미널을 묶는다. 부팅 때 npm 이미지를 설치한다. 편집기나 React는 모른다. `StudioKernel`(`apps/web/src/runtime/kernel/studio-kernel.ts`)이 Studio 작업 공간과 커널의 `/workspace`를 맞춘다. 앱 쪽에서는 `FramedWorkbench`(`kernel-frame.ts`)가 런타임 프레임에 프로토콜로 말한다.
 - **작업 공간 동기화.** 서로 다른 두 저장소를 맞추는 쪽은 `StudioKernel` 하나다. 열 때 마지막 서버 기준(`/home/user/.local/state/nuriteo/studio-baseline.json`)으로 세 방향 비교를 하고, 양쪽 다 바뀐 경로는 커널 쪽을 남기고 알린다. 이후 편집기 쪽은 작업 공간 판 번호를 250 ms마다 보고 커널에 쓰고, 터미널의 Enter 직전에도 비운다. 커널 쪽 변경은 inotify로 받아 120 ms 모은 뒤 작업 공간에 쓴다. `node_modules`, `.git`, `.next`는 커널에만 있다. `.next`가 커널 전용이 되기 전에 작업 공간에 복사된 `.next`는 열 때 작업 공간에서 지운다. 커널의 `.next`는 그대로 둔다. Next 시작 프로젝트에서 `npm run dev` 뒤 페이지를 한 번 열면 파일 트리가 8개에서 61개로 늘었고, 늘어난 파일은 `.next` 아래에 있었다. 이 관찰 뒤에 `.next`를 뺐다. 파일 2,000개, 100 MiB 프로젝트로 잰 값(`pnpm --filter @nuriteo/web bench:kernel-sync`, 디스크 프로필의 Chrome): 터미널을 연 뒤 모든 파일을 커널에 복사하고 준비되기까지 약 0.9초(탐색부터 2.2초), 다시 불러올 때 양쪽을 비교하고 준비되기까지 1.5초, 편집기 수정 하나가 커널에 닿기까지 10 ms 미만이었다. 작업 공간이 담지 못하는 파일(UTF-8이 아닌 파일, 16 MiB 초과, 파일 2,500개 또는 128 MiB 초과. 한도는 `packages/workspace-runtime/src/project-limits.ts`)은 커널에만 남고 알린다.
 - **모듈 서비스 워커의 범위.** 모듈 서비스 워커는 프로세스 워커 URL(`...process-worker.js?project=<id>`)을 범위로 등록한다. 그래서 미리보기 서비스 워커를 바꾸지 않고, 프로젝트마다 범위가 달라 다른 프로젝트의 게스트에게 파일을 주지 않는다.
-- **실행 버튼.** 스위치가 켜지면 작업 공간을 열 때 미리보기를 스스로 시작하지 않는다. 실행 버튼은 작업 공간을 비운 뒤 활성 터미널에 `npm run dev`를 입력한다. 포트를 멈추는 버튼은 런타임 프레임의 `signal` 요청으로 그 포트 리스너의 프로세스에 `SIGINT`를 보낸다.
+- **실행 버튼.** 스위치가 켜지면 작업 공간을 열 때 미리보기를 스스로 시작하지 않는다. 실행 버튼은 작업 공간을 비운 뒤 활성 터미널에 `nuriteo-install && npm run dev`를 입력한다(10.6절). 포트를 멈추는 버튼은 런타임 프레임의 `signal` 요청으로 그 포트 리스너의 프로세스에 `SIGINT`를 보낸다.
 
 ### 10.2 샌드박스 출처
 
@@ -754,6 +781,19 @@ Node 계층은 샌드박스가 아니다. 게스트 워커가 앱과 같은 출�
 - **배포 파일.** 셋 다 기본은 꺼져 있고, 끄면 이전과 같은 결과를 낸다. 커널은 앱과 다른 등록 가능 도메인의 와일드카드 DNS와 인증서가 있어야 켜지고, 없이 켜면 Web이 시작하지 않는다. 이 준비는 운영자만 할 수 있으므로 `compose.yaml`만으로 올린 새 설치가 멈추지 않도록 기본을 끔으로 두고, 문서와 로컬 개발이 켠 경로를 기본으로 안내한다. Compose는 `deploy/compose/compose.virtual-kernel.yaml`을 덧붙일 때만 켜진다(`dev-stack.sh up`은 늘 덧붙인다). 이 파일이 웹 이미지의 빌드 인자와 실행 환경에 스위치를 주고, 런타임 도메인과 서명 키 비밀을 넘긴다. Helm 차트는 `virtualKernel.enabled`가 켜질 때만 같은 변수와 키를 Web에 렌더링한다(`deploy/charts/nuriteo/values.yaml`). 웹 이미지는 빌드 인자 `NURITEO_VIRTUAL_KERNEL=1`로 지어야 런타임 자산이 든다(`deploy/docker/web.Dockerfile`). 검사기는 `deploy/compose/check-compose.mjs`, `deploy/charts/nuriteo/tests/check-chart.sh`, `deploy/docker/check-web-image.mjs`다.
 - **Core 서버.** Core 서버의 설정 검사는 미리보기 도메인이 앱 호스트와 같은지만 본다(`crates/nuriteo-server/src/config/load.rs`). 스위치를 켠 배포의 미리보기 도메인 사이트 검사는 Next가 대신한다. 이름을 만드는 데 Rust 서버의 변경은 필요 없다. 서명은 Next가 하고, 접근 확인은 이미 하는 `getProject` 호출이다.
 
+### 10.6 설치 스냅샷
+
+설치가 끝난 `node_modules`는 프로젝트의 커널 저장소에 남으므로 다시 연 프로젝트도 그대로 갖고 있다. 설치 스냅샷은 그 위에 두 가지를 더한다. 다시 연 프로젝트가 `npm install` 없이 개발 서버를 띄우고, `node_modules`가 지워지거나 잠금 파일이 예전 것으로 돌아왔을 때 다시 설치하지 않고 되살린다.
+
+- **프로그램.** 실행 버튼은 `nuriteo-install && npm run dev`를 입력한다. `nuriteo-install`은 게스트의 Node에서 도는 보통 프로그램이다(`packages/node-layer/src/install-snapshot.ts`). 런타임 자산 `nuriteo-install.cjs`로 묶이고, 부팅할 때 내용이 다르면 `/home/user/.local/bin/nuriteo-install`에 쓴다(`KernelWorkbench`). 인자를 주면 `npm install`에 그대로 넘기고 건너뛰기와 되살리기는 하지 않는다.
+- **키.** SHA-256(형식 판, `process.platform`, `process.arch`, Node 판, npm 판, `package.json`, `package-lock.json`, `.npmrc`)이다. 각 입력에 길이를 앞에 붙여 경계가 섞이지 않는다. `.npmrc`가 없는 것과 빈 것은 다르다. 커널 판은 넣지 않았다. 배포마다 바뀌어 스냅샷이 쓸모없어지는데, 설치 결과는 플랫폼과 Node, npm의 판으로 정해진다.
+- **동작.** 잠금 파일이 있으면 키를 만든다. `node_modules/.nuriteo-install.json`의 키가 같고 잠금 파일의 선택적이지 않은 패키지가 모두 있으면 npm 없이 끝난다("설치를 건너뜁니다"). 아니면 그 키의 스냅샷이 있을 때 되살린다("되살렸습니다"). 둘 다 아니면 `npm install`을 돌리고, 성공하면 새 키를 기록하고 스냅샷을 남긴다. npm이 실패하면 그 종료 상태로 끝나고 스냅샷은 없다.
+- **스냅샷.** `~/.cache/nuriteo/install-snapshots/<키>/node_modules`의 하드 링크 트리다. 디렉터리와 심볼릭 링크는 새로 만들고 파일은 inode를 나눈다. 그래서 스냅샷은 바이트를 두 번 쓰지 않는다. `snapshot.json`을 마지막에 쓰고 임시 이름에서 바꾸므로 중간에 끊긴 스냅샷은 쓰이지 않고 다음 정리에서 지워진다. 되살리기도 임시 디렉터리에 링크를 만든 뒤 이름을 바꾼다. 도구가 실행 중에 쓰는 `.vite`, `.vite-temp`, `.cache`는 넣지 않는다. 최근에 쓴 셋만 남긴다.
+- **프로젝트 사이에 나누지 않는다.** `node_modules`에는 설치 스크립트가 만든 파일이 있어 타르볼의 무결성으로 검사할 수 없다. 나누는 스냅샷은 한 프로젝트가 다른 프로젝트의 `node_modules`를, 곧 그 프로젝트에서 도는 코드를 바꾸는 길이 된다. 그래서 스냅샷은 프로젝트 자신의 런타임 출처 OPFS에만 있고, 프로젝트 사이에는 9.4절의 타르볼만 나눈다. 같은 이유와 크기(Next 템플릿은 수백 MB) 때문에 서버 객체로 기기 사이에 나누는 것도 하지 않았다.
+- **하드 링크의 대가.** 패키지 안의 파일을 제자리에서 고치면(편집기로 `node_modules`의 파일을 고치거나 `patch-package`) 스냅샷의 같은 inode도 바뀐다. npm은 바뀐 패키지를 새 파일로 풀고 옛 디렉터리를 지우므로 설치는 스냅샷을 건드리지 않는다.
+- **패키지 캐시 지우기.** Studio ⋯ 메뉴의 "패키지 캐시 지우기"가 공유 패키지 캐시(이 브라우저의 모든 프로젝트)와 이 프로젝트의 스냅샷, `~/.npm/_cacache`, `node_modules`의 키 기록을 지운다(`StudioKernel.clearPackageCaches`). `node_modules`는 다음 실행의 설치가 바꿀 때까지 남는다. 대화 상자가 공유 캐시에서 지운 타르볼 수와 크기를 보인다.
+- **시험.** `packages/node-layer/test/install-snapshot.test.ts`(`pnpm test:install-snapshot`)가 호스트 파일 시스템에서 키, 건너뛰기, 되살리기, 다시 설치, 정리를 본다. `apps/web/test/runtime/kernel-install-cache-browser.test.ts`(`pnpm test:kernel-install-cache-chrome`)가 Studio에서 9.4절과 이 절을 함께 본다. 새 프로필의 첫 프로젝트는 모든 타르볼을 레지스트리에서 받고, 다른 런타임 출처의 두 번째 프로젝트는 타르볼을 하나도 레지스트리에서 받지 않는다. 다시 연 두 번째 프로젝트는 `npm install`도 레지스트리 요청도 없이 개발 서버를 띄우고, `node_modules`를 지우면 스냅샷에서 되살린다. 캐시를 지운 뒤의 새 프로젝트는 다시 레지스트리에서 받는다.
+
 ## 11. 보안
 
 ### 11.1 위협 모델
@@ -785,6 +825,7 @@ Node 계층을 완전히 뚫은 게스트가 얻는 것은 런타임 출처 하�
 - **서비스 거부.** 탭의 CPU와 메모리를 다 쓰는 게스트는 막지 않는다.
 - **미리보기의 TLS.** 미리보기가 게스트의 HTTPS 서버에 말할 때 인증서를 검증하지 않는다. 연결이 탭 밖으로 나가지 않으므로 받아들인다(9.2절).
 - **운영 설정.** 별칭 도메인과 런타임 도메인의 다른 쓰임은 시작 검사가 보지 못한다(10.5절).
+- **공유 패키지 캐시의 존재 여부.** 한 프로젝트는 어떤 공개 타르볼이 캐시에 있는지 응답 시간으로 알 수 있다. 같은 브라우저 프로필의 다른 프로젝트가 그 판을 설치했다는 뜻이다. 내용과 목록은 얻지 못하고, 담기는 것은 자격 증명 없이 받은 공개 타르볼뿐이다(9.4절). 악성 프로젝트는 캐시를 채워 다른 항목을 밀어낼 수 있고, 결과는 느린 설치다.
 
 ## 12. 성능과 메모리
 
@@ -863,6 +904,26 @@ Chrome, 6라운드 교대, 중앙값과 범위. 커밋 `c0de19ca` 시점의 측�
 - 커널 워커 하나가 모든 시스템 콜을 차례로 처리한다. 바쁜 프로세스가 많으면 커널이 병목이 된다(7.2절).
 - 호출 하나의 데이터는 1 MiB까지이고 큰 입출력은 나뉜다.
 - wasm 바인딩(Rolldown, SWC, lightningcss)은 네이티브보다 느리다.
+
+### 12.9 설치와 부팅
+
+`pnpm test:kernel-install-cache-chrome`(`apps/web/test/runtime/kernel-install-cache-browser.test.ts`)의 여정을 템플릿마다 잰 값이다(ms, 각 1회). Playwright 경로가 고정한 타르볼로 `registry.npmjs.org`를 대신한다. 지연 0은 로컬 응답이고, `--latency 150`은 레지스트리 응답마다 150 ms를 더해 실제 레지스트리의 왕복(9.1절의 CDN 미스 250~300 ms, 히트 17~50 ms)에 가깝게 한다. 2026-12-21, 조용한 12코어 Apple Silicon, Chrome. "부팅"은 페이지 이동부터 커널 터미널의 프롬프트까지, "설치"는 실행 버튼부터 설치 단계의 끝까지, "개발 서버"는 실행 버튼부터 개발 서버의 준비 줄까지다.
+
+| 단계 | Vite, 지연 0 | Vite, 150 ms | Next, 지연 0 | Next, 150 ms |
+|---|---|---|---|---|
+| A. 새 프로필의 첫 프로젝트: 부팅(차가움) | 1,645 | 1,760 | 1,544 | 1,911 |
+| A. 설치(타르볼 모두 레지스트리) | 1,517 | 5,541 | 4,978 | 10,148 |
+| B. 두 번째 새 프로젝트: 부팅 | 1,530 | 1,563 | 1,529 | 1,615 |
+| B. 설치(타르볼 모두 공유 캐시) | 1,180 | 4,058 | 4,044 | 7,614 |
+| B를 다시 열기: 부팅(따뜻함) | 924 | 1,021 | 1,107 | 1,284 |
+| B를 다시 열기: 설치 단계(건너뜀) | 179 | 138 | 144 | 181 |
+| B를 다시 열기: 개발 서버까지 | 10,751 | 10,767 | 11,301 | 11,259 |
+| `node_modules`를 지운 뒤 스냅샷에서 되살리기 | 1,431 | 1,442 | 1,627 | 1,533 |
+| 같은 트리에서 `npm install`(비교) | 282 | 324 | 321 | 373 |
+
+- 레지스트리 요청은 Vite가 타르볼 32개와 메타데이터 62개, Next가 타르볼 30개와 메타데이터 73개다. B는 두 템플릿 모두 타르볼 요청이 0개이고 메타데이터 요청은 A와 같다. 그래서 공유 캐시가 줄이는 것은 타르볼의 왕복이다. 150 ms 지연에서 Vite 설치가 27%, Next가 25% 줄었다. 지연 0에서는 차이가 잡음 수준이다(같은 조건의 다른 실행에서 Next B가 A보다 0.9초 느렸다). 남은 시간의 대부분은 차례로 오가는 메타데이터 요청과 압축 풀기다.
+- 다시 연 프로젝트의 설치 단계는 0.2초 아래이고 레지스트리에 요청하지 않는다. npm 자신도 최신 트리에서는 0.3~0.4초에 끝나므로, 건너뛰기가 아끼는 것은 그 정도와 레지스트리 접근이다. 스냅샷의 몫은 `node_modules`가 없어졌을 때 1.4~1.6초에 되살리는 것이다. 같은 경우 다시 설치하면 위 A나 B의 설치 시간이 든다.
+- 다시 연 페이지에서 첫 `npm run dev`는 약 11초로, 같은 페이지에서 개발 서버를 이미 한 번 띄운 뒤의 2~4.6초보다 길다. 설치와 무관하게 새 페이지의 첫 개발 서버 시작이 느린 것이고, 원인은 재지 않았다(모듈 서비스와 코드 캐시가 차가운 것으로 추론). 부팅 스냅샷이 줄일 수 있는 것은 설치 단계뿐이다.
 
 ## 13. 시험
 

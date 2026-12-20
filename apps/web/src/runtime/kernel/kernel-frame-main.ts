@@ -38,6 +38,7 @@ async function loadAssets(project: string): Promise<WorkbenchAssets> {
     moduleHelper: url(KERNEL_RUNTIME_FILES.moduleHelper),
     moduleServiceWorker: url(KERNEL_RUNTIME_FILES.moduleServiceWorker),
     npmImage: url(KERNEL_RUNTIME_FILES.npmImage),
+    installTool: url(KERNEL_RUNTIME_FILES.installTool),
     programs: manifest.programs
   };
 }
@@ -52,7 +53,7 @@ class Session {
 
   constructor(port: MessagePort) {
     this.#port = port;
-    port.addEventListener("message", (message) => this.#receive(message.data));
+    port.addEventListener("message", (message) => this.#receive(message.data, message.ports));
     port.start();
   }
 
@@ -61,10 +62,10 @@ class Session {
     this.#port.postMessage(event, transfer);
   }
 
-  #receive(data: unknown): void {
+  #receive(data: unknown, ports: readonly MessagePort[]): void {
     let request: FrameRequest;
     try {
-      request = parseRequest(data);
+      request = parseRequest(data, ports);
     } catch (error) {
       if (error instanceof ProtocolError) return;
       throw error;
@@ -111,7 +112,11 @@ class Session {
       case "boot": {
         if (this.#workbench !== undefined) throw new Error("the kernel is already booted");
         const assets = await loadAssets(request.project);
-        const workbench = await KernelWorkbench.open({ assets, storage: request.storage === "persistent" ? { kind: "opfs", project: request.project } : { kind: "memory" } });
+        const workbench = await KernelWorkbench.open({
+          assets,
+          storage: request.storage === "persistent" ? { kind: "opfs", project: request.project } : { kind: "memory" },
+          ...(request.packageCache === undefined ? {} : { packageCache: request.packageCache })
+        });
         this.#workbench = workbench;
         void workbench.died.then((message) => this.#post({ kind: "died", message: message.slice(0, 4000) }));
         workbench.onPortEvent((event) => this.#post({ kind: "port", event }));

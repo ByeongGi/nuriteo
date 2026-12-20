@@ -10,6 +10,8 @@ import type { PortEvent, TerminalSize, WaitStatus, WorkbenchFailure } from "@nur
 
 import type { RuntimeTerminalFileChange, RuntimeWorkspacePort } from "#src/runtime/runtime-adapter.ts";
 import { FramedWorkbench } from "#src/runtime/kernel/kernel-frame.ts";
+import { PackageCacheFrame } from "#src/runtime/kernel/package-cache-frame.ts";
+import type { CacheUsage } from "#src/runtime/kernel/package-cache-frame.ts";
 import type { FramedTerminal } from "#src/runtime/kernel/kernel-frame.ts";
 import { acquirePackageTypes } from "#src/runtime/kernel/package-types.ts";
 import type { PackageTypes } from "#src/runtime/kernel/package-types.ts";
@@ -18,6 +20,8 @@ import { asText, decodeBaseline, digest, encodeBaseline, isSyncedPath, reconcile
 export const KERNEL_WORKSPACE = "/workspace";
 const BASELINE_PATH = "/home/user/.local/state/nuriteo/studio-baseline.json";
 export const SHELL_ENV = ["PATH=/home/user/.local/bin:/usr/local/bin:/usr/bin:/bin", "HOME=/home/user", "TERM=xterm-256color", "LANG=C.UTF-8"] as const;
+/** What "캐시 지우기" removes in the kernel: install snapshots (install-snapshot.ts), npm's cache, and node_modules' install record. */
+const INSTALL_CACHE_PATHS = ["/home/user/.cache/nuriteo/install-snapshots", "/home/user/.npm/_cacache", `/workspace/node_modules/.nuriteo-install.json`] as const;
 /** Output kept for a terminal tab while it is not on screen. */
 const SCROLLBACK_BYTES = 1 << 20;
 const WORKSPACE_POLL_MS = 250;
@@ -152,6 +156,8 @@ export class StudioKernel {
   #acquiring = false;
   #acquireAgain = false;
   #packageTypes: PackageTypes | undefined;
+  /** The shared package cache, opened with the first kernel and kept across restarts; undefined when it did not start. */
+  #packageCache: Promise<PackageCacheFrame | undefined> | undefined;
 
   constructor(options: StudioKernelOptions) {
     this.#options = options;
@@ -195,7 +201,9 @@ export class StudioKernel {
     try {
       const { runtimeOrigin } = this.#options;
       if (runtimeOrigin === undefined) throw new UnavailableError();
-      const workbench = await FramedWorkbench.open({ runtimeOrigin, project: this.#options.projectKey, storage });
+      this.#packageCache ??= PackageCacheFrame.open(runtimeOrigin).catch(() => undefined);
+      const packageCache = await this.#packageCache;
+      const workbench = await FramedWorkbench.open({ runtimeOrigin, project: this.#options.projectKey, storage, ...(packageCache === undefined ? {} : { packageCache }) });
       if (generation !== this.#generation) {
         await workbench.close();
         return;
@@ -266,10 +274,27 @@ export class StudioKernel {
     }).catch(() => undefined);
   }
 
+  /**
+   * "캐시 지우기": empties the package cache every project in this browser shares, this project's
+   * install snapshots and npm's own cache, and node_modules' install record, so the next run
+   * installs from the registry. node_modules itself stays until that install replaces it.
+   */
+  async clearPackageCaches(): Promise<{ readonly shared: CacheUsage | undefined }> {
+    const workbench = this.#workbench;
+    if (workbench === undefined) throw new Error("the kernel is not ready");
+    const packageCache = await this.#packageCache;
+    const shared = await packageCache?.clear();
+    for (const path of INSTALL_CACHE_PATHS) await workbench.remove(path);
+    return { shared };
+  }
+
   async dispose(): Promise<void> {
     this.#generation += 1;
     await this.#teardown();
     this.#listeners.clear();
+    const packageCache = this.#packageCache;
+    this.#packageCache = undefined;
+    (await packageCache)?.close();
   }
 
   async #teardown(): Promise<void> {

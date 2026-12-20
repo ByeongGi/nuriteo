@@ -7,6 +7,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./kernel": "./src/kernel/workbench.ts",
+    "./package-cache": "./src/net/package-cache-service.ts",
     "./preview/protocol": "./src/preview/protocol.ts",
     "./preview/client": "./src/preview/client.ts",
     "./preview/service-worker": "./src/preview/service-worker.ts",

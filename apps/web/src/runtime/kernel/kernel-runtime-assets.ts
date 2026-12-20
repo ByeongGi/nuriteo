@@ -16,7 +16,9 @@ export const KERNEL_RUNTIME_FILES = {
   moduleHelper: "module-helper.js",
   moduleServiceWorker: "module-sw.js",
   npmImage: "npm-image.bin",
-  kernelFrame: "kernel-frame.js"
+  installTool: "nuriteo-install.cjs",
+  kernelFrame: "kernel-frame.js",
+  packageCache: "package-cache.js"
 } as const;
 
 export type KernelRuntimeManifest = {

@@ -111,14 +111,19 @@ const browserLikeFetch: typeof fetch = async (input, init) => {
 };
 
 const events: RelayEvent[] = [];
+/** The shared package cache's stand-in: one tarball, and every URL the relay asked it about. */
+const CACHED_TARBALL = "https://registry.npmjs.org/cached/-/cached-1.0.0.tgz";
+const CACHED_BYTES = crypto.createHash("sha512").update("a cached tarball").digest();
+const cacheAnswers: string[] = [];
 let relay: FetchRelay | undefined;
 const host = await ProcessHost.boot(kernelWasmBytes(), {
   factory: await nodeWorkerRunners({ entry: RUNNER_ENTRY.href, programs: new Set(PROGRAM_PATHS), shared: { native: nativeModule, network: "bridge" } }),
   relay: (net) =>
     (relay = new FetchRelay(net, {
       native: nativeModule,
-      policy: { ...DEFAULT_POLICY, allow: ["registry.test", "plain.test", "relay.test", ...GOOGLE_FONTS], headersTimeoutMs: 1_500, serverRelay: { endpoint: "http://relay.test/relay?u=", hosts: ["nocors.test"] } },
+      policy: { ...DEFAULT_POLICY, allow: ["registry.test", "plain.test", "relay.test", "registry.npmjs.org", ...GOOGLE_FONTS], headersTimeoutMs: 1_500, serverRelay: { endpoint: "http://relay.test/relay?u=", hosts: ["nocors.test"] } },
       fetch: browserLikeFetch,
+      packageCache: { get: async (url) => (cacheAnswers.push(url), url === CACHED_TARBALL ? { body: new Uint8Array(CACHED_BYTES), integrity: "sha512-test", source: "cache" as const } : undefined) },
       onEvent: (event) => events.push(event)
     }))
 });
@@ -435,6 +440,26 @@ const server = net.createServer((s) => s.end()).listen(4443, '127.0.0.1', () => 
     server: "ERR_OSSL_PEM_NO_START_LINE error:0480006C:PEM routines::no start line"
   });
   ok("TLS to a guest on loopback is real TLS and never reaches the relay; a bad server key fails as in Node");
+
+  {
+    // The shared package cache: a registry tarball it holds never reaches fetch; anything else does.
+    events.length = 0;
+    cacheAnswers.length = 0;
+    const fetchesBefore = relay?.stats.fetches ?? 0;
+    const got = await guest(`${GET}
+(async () => {
+  const cached = await get('${CACHED_TARBALL}');
+  const other = await get('https://registry.npmjs.org/other/-/other-1.0.0.tgz');
+  const head = await get('${CACHED_TARBALL}', { method: 'HEAD' });
+  console.log(JSON.stringify({ cached: { status: cached.status, type: cached.headers['content-type'], sha: require('node:crypto').createHash('sha256').update(cached.body).digest('hex') }, other: other.status, head: head.status }));
+})();`);
+    assert.deepEqual(got, { cached: { status: 200, type: "application/octet-stream", sha: crypto.createHash("sha256").update(CACHED_BYTES).digest("hex") }, other: 404, head: 404 });
+    assert.deepEqual(cacheAnswers, [CACHED_TARBALL, "https://registry.npmjs.org/other/-/other-1.0.0.tgz"], "the relay asks the cache about each GET (it alone knows what it holds), never a HEAD");
+    assert.equal((relay?.stats.fetches ?? 0) - fetchesBefore, 2, "the cached tarball did not reach fetch; the miss and the HEAD did");
+    const served = events.find((event) => event.kind === "fetched" && event.url === CACHED_TARBALL);
+    assert.ok(served?.kind === "fetched" && served.cache === "hit" && served.bytes === CACHED_BYTES.byteLength);
+    ok("the shared package cache: a tarball it holds is served without fetch (cache: hit); a miss and a HEAD go to fetch");
+  }
 
   await withTimeout(
     (async () => {

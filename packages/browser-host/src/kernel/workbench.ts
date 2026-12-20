@@ -43,6 +43,8 @@ export type WorkbenchAssets = {
   readonly npmImage: string;
   /** Image paths the process worker has programs for; boot installs a placeholder at each. */
   readonly programs: readonly string[];
+  /** `nuriteo-install` (node-layer's install-snapshot.ts), put on PATH at every boot when given. */
+  readonly installTool?: string;
 };
 
 export type WorkbenchOptions = {
@@ -52,6 +54,8 @@ export type WorkbenchOptions = {
   readonly lockWaitMs?: number;
   /** The fetch relay's policy, DEFAULT_POLICY's value for each field it leaves out; `allow: ["registry.npmjs.org"]` drops Google Fonts. */
   readonly policy?: Partial<RelayPolicy>;
+  /** A port to the shared package cache (net/package-cache.ts); the relay takes registry tarballs from it. */
+  readonly packageCache?: MessagePort;
 };
 
 /** Why a workbench could not start or stopped, in the terms a person can act on. */
@@ -94,6 +98,8 @@ function workerFailure(worker: Worker): Promise<string> {
 }
 
 const NPM_MARKER = "/home/user/.local/state/nuriteo/npm-tree";
+/** Where `nuriteo-install` goes: the npm prefix's bin, first on the terminal's PATH. */
+export const INSTALL_TOOL_PATH = "/home/user/.local/bin/nuriteo-install";
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -152,7 +158,8 @@ export class KernelWorkbench {
         throw new WorkbenchError({ kind: "assets", message: describe(error) });
       });
       const storage: StorageConfig = options.storage.kind === "opfs" ? { kind: "opfs", project: options.storage.project } : { kind: "memory" };
-      await KernelWorkbench.#boot(client, wasm, { storage, network: { native, ...(options.policy === undefined ? {} : { policy: options.policy }) }, runner: { entry: assets.processWorker, programs: assets.programs, shared: { native, lib, network: "bridge" } } }, options.lockWaitMs ?? 3_000);
+      const network = { native, ...(options.policy === undefined ? {} : { policy: options.policy }), ...(options.packageCache === undefined ? {} : { packageCache: options.packageCache }) };
+      await KernelWorkbench.#boot(client, wasm, { storage, network, runner: { entry: assets.processWorker, programs: assets.programs, shared: { native, lib, network: "bridge" } } }, options.lockWaitMs ?? 3_000);
       const modules = await startModuleService({
         endpoint: (await client.spawn()).endpoint,
         serviceWorkerUrl: assets.moduleServiceWorker,
@@ -165,6 +172,11 @@ export class KernelWorkbench {
       await workbench.#installNpm(assets.npmImage).catch((error: unknown) => {
         throw new WorkbenchError({ kind: "assets", message: `npm: ${describe(error)}` });
       });
+      if (assets.installTool !== undefined) {
+        await workbench.#installProgram(assets.installTool, INSTALL_TOOL_PATH).catch((error: unknown) => {
+          throw new WorkbenchError({ kind: "assets", message: `nuriteo-install: ${describe(error)}` });
+        });
+      }
       return workbench;
     } catch (error) {
       worker.terminate();
@@ -197,6 +209,16 @@ export class KernelWorkbench {
     if (installed !== null && new TextDecoder().decode(installed) === NPM_RELEASE.treeSha256) return;
     await installNpm(this.#sys, new Uint8Array(await (await fetchOk(url)).arrayBuffer()));
     await this.writeFile(NPM_MARKER, new TextEncoder().encode(NPM_RELEASE.treeSha256));
+  }
+
+  /** Writes a guest program at `path` unless the same bytes are there already. */
+  async #installProgram(url: string, path: string): Promise<void> {
+    const bytes = new Uint8Array(await (await fetchOk(url)).arrayBuffer());
+    const installed = await this.readFile(path);
+    if (installed !== null && installed.byteLength === bytes.byteLength && installed.every((byte, at) => byte === bytes[at])) return;
+    await this.remove(`${path}.new`);
+    await this.writeFile(`${path}.new`, bytes, 0o755);
+    await this.rename(`${path}.new`, path);
   }
 
   openTerminal(options: TerminalOptions): Promise<KernelTerminal> {

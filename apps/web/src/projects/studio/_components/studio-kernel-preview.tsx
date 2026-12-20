@@ -13,6 +13,8 @@ import { createPreviewOriginUrl, createPreviewWindowUrl } from "#src/runtime/pre
 import type { PreviewOriginConfiguration } from "#src/runtime/preview-origin-contract.ts";
 import { issueProjectBinding } from "#src/runtime/subdomain-preview-bridge.ts";
 
+/** What the run button types in the terminal (install-snapshot.ts in node-layer). */
+const RUN_COMMAND = "nuriteo-install && npm run dev";
 const NO_PORTS: readonly number[] = [];
 const noPorts = (): readonly number[] => NO_PORTS;
 const never = (): (() => void) => () => undefined;
@@ -110,8 +112,9 @@ export function useKernelPreview(session: StudioShellSession): void {
     current.setIsTerminalOpen(true);
     try {
       await kernel.flushWorkspace();
-      // npm itself decides whether node_modules matches package.json and the lockfile (a new project, an added dependency); on an up-to-date tree it returns in well under a second.
-      (await kernel.terminal(current.terminal.activeSessionId, { cols: 80, rows: 24 })).input("npm install && npm run dev\r");
+      // nuriteo-install skips npm when node_modules still matches package.json and the lockfile, restores a
+      // snapshot when it does not but one was kept for them, and otherwise runs npm install and keeps one.
+      (await kernel.terminal(current.terminal.activeSessionId, { cols: 80, rows: 24 })).input(`${RUN_COMMAND}\r`);
     } catch {
       current.setError(p.terminalNotReady);
     }

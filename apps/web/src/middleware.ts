@@ -8,6 +8,7 @@ import { siteError, siteLabelForHost, siteResponse, sitesHostFromEnvironment } f
 import { verifySignedPreviewBinding } from "#src/lib/preview/signed-binding.ts";
 import { KERNEL_RUNTIME_ROOT, kernelRuntimeHeaders } from "#src/runtime/kernel/kernel-runtime-assets.ts";
 import { KERNEL_PREVIEW_ROOT, kernelPreviewResponse } from "#src/runtime/kernel/kernel-preview-origin.ts";
+import { isPackageCacheHost, packageCacheHeaders } from "#src/runtime/kernel/package-cache-origin.ts";
 import { virtualKernelSetup } from "#src/runtime/kernel/runtime-config.ts";
 import { parseRuntimeHost, RUNTIME_FRAME_PATH, RUNTIME_ISOLATION_HEADERS, runtimeFrameHeaders, verifyRuntimeHostLabel } from "#src/runtime/kernel/runtime-origin.ts";
 import { parsePreviewHost } from "#src/runtime/preview-origin-contract.ts";
@@ -128,6 +129,10 @@ async function runtimeHostResponse(request: NextRequest, hostname: string): Prom
   }
   if (setup.status !== "ready") return undefined;
   const configuration = setup.origin;
+  if (isPackageCacheHost(hostname, configuration.baseDomain)) {
+    const cacheHeaders = packageCacheHeaders(request.nextUrl.pathname, configuration.applicationOrigin);
+    return cacheHeaders === undefined ? runtimeResponse(new NextResponse(null, { status: 404 }), { "Cache-Control": "no-store" }) : runtimeResponse(NextResponse.next(), cacheHeaders);
+  }
   const label = parseRuntimeHost(hostname, configuration.baseDomain);
   if (label === null) return hostname.endsWith(`.${configuration.baseDomain}`) ? runtimeResponse(new NextResponse(null, { status: 404 }), { "Cache-Control": "no-store" }) : undefined;
   if (!(await verifyRuntimeHostLabel(setup.signingKey, label))) return runtimeResponse(new NextResponse(null, { status: 404 }), { "Cache-Control": "no-store" });

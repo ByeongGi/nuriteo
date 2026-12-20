@@ -37,7 +37,12 @@ export type StorageConfig =
  * under `policy`. `native` is node-native.wasm, whose llhttp reads the guest's requests. Without
  * a network config, outbound connects fail with ENETUNREACH.
  */
-export type NetworkConfig = { readonly native: WebAssembly.Module; readonly policy?: Partial<RelayPolicy> };
+export type NetworkConfig = {
+  readonly native: WebAssembly.Module;
+  readonly policy?: Partial<RelayPolicy>;
+  /** A port to the shared package cache (net/package-cache.ts), transferred with `boot`; registry tarballs come from it. */
+  readonly packageCache?: MessagePort;
+};
 
 /** Messages to the kernel worker. Each but `panic` gets exactly one `reply` with its `id`. */
 export type KernelCommand =
@@ -195,11 +200,14 @@ function networkConfig(value: unknown): NetworkConfig & { readonly policy: Relay
   const record = fields(value);
   const { native } = record;
   if (!(native instanceof WebAssembly.Module)) throw new TypeError("network needs node-native.wasm compiled");
+  const packageCache = record["packageCache"];
+  if (packageCache !== undefined && (typeof packageCache !== "object" || packageCache === null || typeof (packageCache as MessagePort).postMessage !== "function")) throw new TypeError("packageCache needs a transferred MessagePort");
   const policy = record["policy"] === undefined ? {} : fields(record["policy"]);
   const relay = policy["serverRelay"] === undefined ? undefined : fields(policy["serverRelay"]);
   if (relay !== undefined && typeof relay["endpoint"] !== "string") throw new TypeError("serverRelay needs an endpoint URL");
   return {
     native,
+    ...(packageCache === undefined ? {} : { packageCache: packageCache as MessagePort }),
     policy: {
       allow: policy["allow"] === undefined ? DEFAULT_POLICY.allow : allowEntries(policy["allow"]),
       methods: policy["methods"] === undefined ? DEFAULT_POLICY.methods : strings(policy["methods"], "methods").map((method) => method.toUpperCase()),

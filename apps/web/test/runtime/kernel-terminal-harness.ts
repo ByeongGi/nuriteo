@@ -22,6 +22,7 @@ import { kernelRuntimeHeaders } from "../../src/runtime/kernel/kernel-runtime-as
 import { KERNEL_PREVIEW_ROOT, kernelPreviewResponse } from "../../src/runtime/kernel/kernel-preview-origin.ts";
 import { issueSignedPreviewBinding, verifySignedPreviewBinding } from "../../src/lib/preview/signed-binding.ts";
 import { parsePreviewHost } from "../../src/runtime/preview-origin-contract.ts";
+import { isPackageCacheHost, packageCacheHeaders } from "../../src/runtime/kernel/package-cache-origin.ts";
 import { parseRuntimeHost, RUNTIME_FRAME_PATH, RUNTIME_ISOLATION_HEADERS, runtimeFrameHeaders, runtimeHostLabel, verifyRuntimeHostLabel } from "../../src/runtime/kernel/runtime-origin.ts";
 import "./kernel-terminal-harness-globals.ts";
 
@@ -238,6 +239,18 @@ export async function startServer(fixtureRoot: string): Promise<FixtureServer> {
   const server = http.createServer(async (request, response) => {
     const url = new URL(request.url ?? "/", "http://localhost");
     const hostname = (request.headers.host ?? "").replace(/:\d+$/u, "");
+    if (isPackageCacheHost(hostname, RUNTIME_DOMAIN)) {
+      runtimeRequests.push(`${hostname}${url.pathname}`);
+      const headers = packageCacheHeaders(url.pathname, appOrigin);
+      if (headers === undefined) {
+        response.writeHead(404).end("not found");
+        return;
+      }
+      response.setHeader("Cross-Origin-Embedder-Policy", "require-corp");
+      for (const [name, value] of Object.entries({ ...RUNTIME_ISOLATION_HEADERS, ...headers })) response.setHeader(name, value);
+      sendFile(response, publicRoot, url.pathname);
+      return;
+    }
     const label = parseRuntimeHost(hostname, RUNTIME_DOMAIN);
     if (label !== null || hostname.endsWith(`.${RUNTIME_DOMAIN}`)) {
       runtimeRequests.push(`${hostname}${url.pathname}`);
