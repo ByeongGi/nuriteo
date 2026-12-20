@@ -11,7 +11,8 @@
  * With --turbopack (`pnpm test:next-turbopack-chrome`) the same journey runs on Turbopack as a user
  * opts in: the install line from that message adds @swissspidy/next-turbopack-wasi (registry pins:
  * tests/fixtures/next-app-turbopack), then `next dev --turbopack` and `next build --turbopack`, and
- * a plain `next build` that still runs webpack.
+ * a plain `next build` that still runs webpack. The project gets an empty PostCSS config, so
+ * Turbopack compiles its CSS in loader worker threads.
  *
  * VK_NEXT_STOP_AFTER=install|version|ready|dev|edits|build stops early; VK_NEXT_TRACE=1 streams the
  * server's log; VK_PROFILE runs Chrome on a persistent profile; VK_NEXT_TIMINGS writes step timings;
@@ -187,6 +188,10 @@ async function journey(): Promise<void> {
     await write(`${APP}/${file}`, text);
   }
   await write(`${APP}/.npmrc`, `registry=${registry.url}\n`);
+  // A PostCSS config, even an empty one, makes Turbopack run its loaders in worker threads, which
+  // reach Turbopack only through the node layer's bridge (turbopack-loader-bridge.ts); without it
+  // the first page waits on "Compiling / ..." forever. webpack runs PostCSS in-process either way.
+  if (TURBOPACK) await write(`${APP}/postcss.config.mjs`, "export default { plugins: {} };\n");
 
   const install = await sh("npm install --no-audit --no-fund");
   ok(install, "npm install");
