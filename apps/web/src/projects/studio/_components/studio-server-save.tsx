@@ -89,6 +89,7 @@ export function bindStudioServerSave(session: StudioShellSession): void {
     setIsServerSaving(true);
     setServerSaveStatus("서버 저장을 준비하는 중…");
     try {
+      await session.saveFormatterRef.current?.().catch(() => undefined);
       const hadPendingDraft = editorDraftsRef.current.pending.size > 0;
       session.flushPendingDrafts(adapter);
       if (hadPendingDraft) setEditorStatus("서버 저장을 위해 로컬 초안에 적용됨");

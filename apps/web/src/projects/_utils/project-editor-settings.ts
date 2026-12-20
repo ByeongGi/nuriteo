@@ -5,12 +5,18 @@ export type EditorWordWrap = "off" | "on";
 
 export interface EditorSettings {
   readonly fontSize: EditorFontSize;
+  /** Formats the file with Prettier before it is saved. */
+  readonly formatOnSave: boolean;
+  /** Shows ESLint's findings for projects that use ESLint. */
+  readonly lint: boolean;
   readonly minimap: boolean;
   readonly wordWrap: EditorWordWrap;
 }
 
 export const DEFAULT_EDITOR_SETTINGS: EditorSettings = {
   fontSize: 13,
+  formatOnSave: false,
+  lint: true,
   minimap: true,
   wordWrap: "off"
 };
@@ -33,6 +39,8 @@ export function parseEditorSettings(value: string | null | undefined): EditorSet
     if (!isRecord(parsed)) return DEFAULT_EDITOR_SETTINGS;
     return {
       fontSize: parseEditorFontSize(parsed.fontSize),
+      formatOnSave: typeof parsed.formatOnSave === "boolean" ? parsed.formatOnSave : DEFAULT_EDITOR_SETTINGS.formatOnSave,
+      lint: typeof parsed.lint === "boolean" ? parsed.lint : DEFAULT_EDITOR_SETTINGS.lint,
       minimap: typeof parsed.minimap === "boolean" ? parsed.minimap : DEFAULT_EDITOR_SETTINGS.minimap,
       wordWrap: parsed.wordWrap === "on" ? "on" : "off"
     };

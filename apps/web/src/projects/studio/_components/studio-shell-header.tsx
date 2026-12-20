@@ -248,7 +248,7 @@ export function StudioStatusBar({ session }: { readonly session: StudioShellSess
         <span className="truncate">{editorStatus}</span>
       </span>
       {selectedPath ? <span className={css.statusFile()}>{editorLanguageLabel(selectedPath)} · {editorLineCount}줄 · {editorContent.length}자 · UTF-8</span> : null}
-      <Button className={css.statusAction()} aria-label="로컬 초안에 적용" title="편집 중인 파일을 이 탭의 미리보기에 바로 반영합니다. 서버에는 저장하지 않습니다." type="button" size="sm" disabled={!selectedPath || isSaving || !canWriteLocalDraft} onClick={saveSelectedFile}>{isSaving ? "적용 중…" : "로컬 초안에 적용"}</Button>
+      <Button className={css.statusAction()} aria-label="로컬 초안에 적용" title="편집 중인 파일을 이 탭의 미리보기에 바로 반영합니다. 서버에는 저장하지 않습니다." type="button" size="sm" disabled={!selectedPath || isSaving || !canWriteLocalDraft} onClick={() => void saveSelectedFile()}>{isSaving ? "적용 중…" : "로컬 초안에 적용"}</Button>
     </footer>
   );
 }

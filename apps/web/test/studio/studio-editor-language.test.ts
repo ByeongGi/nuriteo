@@ -107,8 +107,15 @@ assert.equal(parseEditorFontSize("11"), DEFAULT_EDITOR_SETTINGS.fontSize);
 assert.deepEqual(parseEditorSettings("not-json"), DEFAULT_EDITOR_SETTINGS);
 assert.deepEqual(parseEditorSettings(JSON.stringify({ fontSize: 16, minimap: false, wordWrap: "on" })), {
   fontSize: 16,
+  formatOnSave: false,
+  lint: true,
   minimap: false,
   wordWrap: "on"
+});
+assert.deepEqual(parseEditorSettings(JSON.stringify({ formatOnSave: true, lint: false })), {
+  ...DEFAULT_EDITOR_SETTINGS,
+  formatOnSave: true,
+  lint: false
 });
 
 const editorSource = fs.readFileSync(new URL("../../src/projects/_components/project-monaco-editor.tsx", import.meta.url), "utf8");
@@ -122,5 +129,7 @@ const chromeSource = fs.readFileSync(new URL("../../src/projects/studio/_compone
 assert.match(chromeSource, /글자 크기/u);
 assert.match(chromeSource, /줄바꿈/u);
 assert.match(chromeSource, /미니맵/u);
+assert.match(chromeSource, /저장 시 Prettier 서식/u);
+assert.match(chromeSource, /ESLint 진단/u);
 
 console.log("studio editor language ok");

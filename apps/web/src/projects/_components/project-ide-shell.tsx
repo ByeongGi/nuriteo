@@ -75,6 +75,7 @@ export function ProjectIdeShell({ assetRevision, onProjectCommit, onProjectReloa
   const adapterRef = useRef<RuntimeAdapter | undefined>(undefined);
   const kernelRef = useRef<StudioKernel | undefined>(undefined);
   const processEnvironmentRef = useRef<readonly RuntimeEnvironmentVariable[]>([]);
+  const saveFormatterRef = useRef<(() => Promise<void>) | undefined>(undefined);
   const previewBridgeRef = useRef<SubdomainPreviewBridge | undefined>(undefined);
   const previewFrameRef = useRef<HTMLIFrameElement | null>(null);
   const previewBridgeOperationRef = useRef(0);
@@ -337,6 +338,7 @@ export function ProjectIdeShell({ assetRevision, onProjectCommit, onProjectReloa
     runtime,
     runtimeFeatureLoader,
     saveAbortRef,
+    saveFormatterRef,
     selectedFileName,
     selectedPath,
     selectedPathRef,
