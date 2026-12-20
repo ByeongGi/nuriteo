@@ -126,6 +126,36 @@ async function waitForLog(log: string, pattern: RegExp, pid: number, timeoutMs =
   }
 }
 
+/** What Next's webpack HMR client logs in the preview: its socket connecting, a build starting, a build's update applied. */
+const HMR_LINE = /^\[log\] \[(HMR\] connected|Fast Refresh\] (rebuilding|done in))/;
+const HMR_QUIET_MS = 1_000;
+
+/**
+ * Resolves once the preview's HMR client has no update in flight: its last line is not a build
+ * starting, and no line came for HMR_QUIET_MS. Next's webpack client keeps one pending update, and a
+ * Server Component refresh waits for it before rendering. When an edit's build starts while an
+ * earlier build's update is still being applied (here the one next dev starts when it compiles the
+ * route handler on its first request), the earlier update's completion releases that wait: the
+ * edit's refresh renders the edited client component's old module, commits after Fast Refresh has
+ * swapped it, and React remounts the component, dropping its state.
+ */
+async function hmrIdle(pid: number, log: string, timeoutMs = 120_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  let seen = -1;
+  let since = Date.now();
+  for (;;) {
+    const lines = session.console.filter((line) => HMR_LINE.test(line));
+    if (lines.length !== seen) {
+      seen = lines.length;
+      since = Date.now();
+    }
+    if (!(lines.at(-1) ?? "").includes("rebuilding") && Date.now() - since >= HMR_QUIET_MS) return;
+    if (!(await alive(pid))) throw new Error(`process ${pid} exited while HMR was busy:\n${await read(log).catch(() => "")}`);
+    if (Date.now() > deadline) throw new Error(`HMR still busy after ${timeoutMs} ms:\n${lines.slice(-10).join("\n")}`);
+    await delay(100);
+  }
+}
+
 /** Milliseconds until `expression` (a function body over the document) holds in `frame`. */
 async function until(frame: Frame, pid: number, log: string, expression: string, timeout = 120_000): Promise<number> {
   const started = Date.now();
@@ -265,12 +295,17 @@ sharp('public/photo.png').resize(32).webp().toBuffer().then((out) => { console.l
   check(`a globals.css edit restyles the page in ${timings["cssEdit"]} ms; a new class (text-5xl) in page.tsx is generated and applied in ${timings["classEdit"]} ms; no reload`);
 
   await useExtras(frame, dev, devLog, "next dev");
+  await hmrIdle(dev, devLog);
   await frame.evaluate(() => Reflect.set(globalThis, "__noReload", true));
+  await frame.evaluate(() => Reflect.set(globalThis, "__counter", document.querySelector("#counter")));
   const clicks = ((await frame.textContent("#counter")) ?? "").split(":")[1] ?? "";
   await write(`${APP}/app/extras/counter.tsx`, source("app/extras/counter.tsx").replace('const label = "count";', 'const label = "clicks";'));
   timings["fastRefresh"] = await until(frame, dev, devLog, `document.querySelector("#counter")?.textContent === "clicks:${clicks}"`);
-  assert.equal(await frame.evaluate(() => Reflect.get(globalThis, "__noReload")), true, "Fast Refresh, not a reload");
-  check(`Fast Refresh: an edit to app/extras/counter.tsx shows "clicks:${clicks}" in ${timings["fastRefresh"]} ms, state kept, no reload`);
+  // The edit's Server Component refresh may commit after Fast Refresh: the component must still be the one that counted.
+  await hmrIdle(dev, devLog);
+  const after = await frame.evaluate(() => ({ text: document.querySelector("#counter")?.textContent, same: document.querySelector("#counter") === Reflect.get(globalThis, "__counter"), noReload: Reflect.get(globalThis, "__noReload") }));
+  assert.deepEqual(after, { text: `clicks:${clicks}`, same: true, noReload: true }, "Fast Refresh keeps the component and its state, without a reload");
+  check(`Fast Refresh: an edit to app/extras/counter.tsx shows "clicks:${clicks}" in ${timings["fastRefresh"]} ms, state kept (same element once HMR is idle), no reload`);
   await page.evaluate((pid) => window.vk.kill(pid, 15), dev);
   for (const file of ["app/globals.css", "app/page.tsx", "app/extras/counter.tsx"]) await write(`${APP}/${file}`, source(file));
   if (done("dev")) return;
