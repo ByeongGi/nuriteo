@@ -41,7 +41,7 @@ try {
   check("ls lists the saved project's files in /workspace");
 
   mark = await type(page, `node -e "console.log('node', process.version, 6 * 7)"`);
-  await until(page, mark, /node v24\.17\.0 42/u);
+  await until(page, mark, /node v26\.15\.1 42/u);
   check("node -e runs Node v24 in the kernel");
 
   mark = await type(page, "npm --version");
