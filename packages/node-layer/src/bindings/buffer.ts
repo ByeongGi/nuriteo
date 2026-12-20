@@ -35,6 +35,12 @@ function unshared(view: ArrayBufferView): ArrayBufferView {
   return view.buffer instanceof SharedArrayBuffer ? bytesOf(view).slice() : view;
 }
 
+/** Whether a view's buffer, or the buffer itself, is a detached ArrayBuffer. */
+function isDetached(input: ArrayBufferView | ArrayBuffer | SharedArrayBuffer): boolean {
+  const buffer = ArrayBuffer.isView(input) ? input.buffer : input;
+  return buffer instanceof ArrayBuffer && buffer.detached;
+}
+
 function latin1(bytes: Uint8Array): string {
   let text = "";
   for (let at = 0; at < bytes.length; at += 8192) {
@@ -211,25 +217,119 @@ function indexOfOffset(length: number, offset: number, needle: number, forward: 
   return forward ? -1 : length - 1;
 }
 
-function indexOfBytes(haystack: Uint8Array, needle: Uint8Array, offset: number, forward: boolean): number {
-  const start = indexOfOffset(haystack.length, offset, needle.length, forward);
-  if (needle.length === 0) return start;
-  if (start < 0 || haystack.length < needle.length) return -1;
-  const first = needle[0];
+/** args[n].As<Integer>()->Value(): a Number taken as int64 (fractions dropped; infinities stay past every bound). */
+const asInt64 = (value: number): number => (Number.isFinite(value) ? Math.trunc(value) : value);
+
+/**
+ * nbytes::SearchString: the first match at or after `start` going forward, or the last one at or
+ * before `start` going backward; `haystackLength` when there is none.
+ */
+function searchUnits(haystack: ArrayLike<number>, haystackLength: number, needle: ArrayLike<number>, start: number, forward: boolean): number {
+  const needleLength = needle.length;
+  if (haystackLength < needleLength) return haystackLength;
+  const diff = haystackLength - needleLength;
   const matchesAt = (at: number): boolean => {
-    for (let j = 1; j < needle.length; j += 1) if (haystack[at + j] !== needle[j]) return false;
+    for (let j = 0; j < needleLength; j += 1) if (haystack[at + j] !== needle[j]) return false;
     return true;
   };
   if (forward) {
-    for (let at = haystack.indexOf(first ?? 0, start); at >= 0 && at <= haystack.length - needle.length; at = haystack.indexOf(first ?? 0, at + 1)) {
-      if (matchesAt(at)) return at;
-    }
-    return -1;
+    for (let at = start; at <= diff; at += 1) if (matchesAt(at)) return at;
+    return haystackLength;
   }
-  for (let at = Math.min(start, haystack.length - needle.length); at >= 0; at -= 1) {
-    if (haystack[at] === first && matchesAt(at)) return at;
+  for (let at = Math.min(start, diff); at >= 0; at -= 1) if (matchesAt(at)) return at;
+  return haystackLength;
+}
+
+/** The UTF-16LE code units of `bytes`' first `length` bytes (length even). */
+function units16(bytes: Uint8Array, length: number): Uint16Array {
+  const units = new Uint16Array(length / 2);
+  for (let i = 0; i < units.length; i += 1) units[i] = (bytes[2 * i] ?? 0) | ((bytes[2 * i + 1] ?? 0) << 8);
+  return units;
+}
+
+/**
+ * Node 26 GetIndexOfSearchRange: the start offset and exclusive end the search covers, or the
+ * result known without searching. `end` is new in Node 26 (buf.indexOf(value, offset, end)).
+ */
+function searchRange(
+  haystackLength: number,
+  needleLength: number,
+  offset: number,
+  end: number,
+  forward: boolean,
+  ucs2: boolean,
+  alignUcs2Offset: boolean
+): { readonly offset: number; readonly end: number } | { readonly early: number } {
+  let searchEnd = Math.min(Math.max(end, 0), haystackLength);
+  if (ucs2) searchEnd -= searchEnd % 2;
+  const optOffset = indexOfOffset(haystackLength, offset, needleLength, forward);
+  if (needleLength === 0) return { early: Math.min(optOffset, searchEnd) };
+  if (haystackLength === 0 || optOffset <= -1) return { early: -1 };
+  let start = optOffset;
+  if (!forward && start >= searchEnd) {
+    if (searchEnd === 0) return { early: -1 };
+    start = searchEnd - 1;
+  } else if (forward && start >= searchEnd) {
+    return { early: -1 };
   }
-  return -1;
+  if (alignUcs2Offset && ucs2 && forward) {
+    start += start % 2;
+    if (start >= searchEnd) return { early: -1 };
+  }
+  if ((forward && needleLength + start > searchEnd) || needleLength > searchEnd) return { early: -1 };
+  return { offset: start, end: searchEnd };
+}
+
+/** IndexOfBuffer: `encoding` UCS2 searches whole code units. */
+function indexOfBuffer(haystack: Uint8Array, needle: Uint8Array, offset: number, encoding: Encoding, forward: boolean, end: number): number {
+  const ucs2 = encoding === "utf16le";
+  const range = searchRange(haystack.length, needle.length, asInt64(offset), asInt64(end), forward, ucs2, false);
+  if ("early" in range) return range.early;
+  let result: number;
+  if (ucs2) {
+    if (range.end < 2 || needle.length < 2) return -1;
+    const needleUnits = units16(needle, needle.length - (needle.length % 2));
+    result = 2 * searchUnits(units16(haystack, range.end), range.end / 2, needleUnits, Math.floor(range.offset / 2), forward);
+  } else {
+    result = searchUnits(haystack, range.end, needle, range.offset, forward);
+  }
+  return result >= range.end ? -1 : result;
+}
+
+/** IndexOfString: the needle in the haystack's encoding; UCS-2 haystacks drop an odd last byte. */
+function indexOfString(buffer: Uint8Array, needle: string, offset: number, encoding: Encoding, forward: boolean, end: number): number {
+  const ucs2 = encoding === "utf16le";
+  const haystackLength = ucs2 ? buffer.length - (buffer.length % 2) : buffer.length;
+  const encoded = ucs2 ? undefined : encodeString(needle, encoding);
+  const needleLength = ucs2 ? needle.length * 2 : (encoded?.length ?? 0);
+  const range = searchRange(haystackLength, needleLength, asInt64(offset), asInt64(end), forward, ucs2, true);
+  if ("early" in range) return range.early;
+  let result = range.end;
+  if (ucs2) {
+    if (range.end < 2 || needle.length < 1) return -1;
+    const needleUnits = Array.from({ length: needle.length }, (_, i) => needle.charCodeAt(i));
+    result = 2 * searchUnits(units16(buffer, range.end), range.end / 2, needleUnits, Math.floor(range.offset / 2), forward);
+  } else if (encoding === "utf8" || encoding === "ascii" || encoding === "latin1") {
+    result = searchUnits(buffer, range.end, encoded ?? new Uint8Array(0), range.offset, forward);
+  }
+  return result >= range.end ? -1 : result;
+}
+
+/** IndexOfNumberImpl: memchr forward from the offset, memrchr backward from it, both within `end`. */
+function indexOfNumber(buffer: Uint8Array, value: number, offset: number, forward: boolean, end: number): number {
+  const length = buffer.length;
+  const start = indexOfOffset(length, asInt64(offset), 1, forward);
+  if (start <= -1 || length === 0) return -1;
+  const searchEnd = Math.min(Math.max(asInt64(end), 0), length);
+  const byte = value & 255;
+  if (forward) {
+    if (start >= searchEnd) return -1;
+    const at = buffer.subarray(0, searchEnd).indexOf(byte, start);
+    return at;
+  }
+  const backwardEnd = Math.min(start + 1, searchEnd);
+  if (backwardEnd === 0) return -1;
+  return buffer.subarray(0, backwardEnd).lastIndexOf(byte);
 }
 
 function writeEncoded(target: ArrayBufferView, source: Uint8Array, offset: number, length: number): number {
@@ -260,8 +360,13 @@ export function bufferBinding(rt: Runtime): BindingObject {
     kStringMaxLength: 2 ** 29 - 24,
     setBufferPrototype() {},
     createUnsafeArrayBuffer: (size: number) => new ArrayBuffer(size),
+    // JavaScript cannot see a backing store's address. Node itself answers 0 where an address means
+    // nothing (while building a snapshot); the engine's allocations are at least 8-byte aligned.
+    arrayBufferAlignedOffset: (_buffer: ArrayBuffer, _alignment: number) => 0,
     setDetachKey() {},
     byteLengthUtf8: utf8Length,
+    // Node's fast path answers -1 when it cannot count without flattening; this one always can.
+    byteLengthUtf8Fast: utf8Length,
     copy(source: ArrayBufferView, target: ArrayBufferView, targetStart: number, sourceStart: number, count: number): number {
       bytesOf(target).set(bytesOf(source).subarray(sourceStart, sourceStart + count), targetStart);
       return count;
@@ -285,16 +390,19 @@ export function bufferBinding(rt: Runtime): BindingObject {
       for (let at = start; at < end; at += pattern.length) dest.set(pattern.subarray(0, Math.min(pattern.length, end - at)), at);
       return undefined;
     },
-    indexOfBuffer: (haystack: ArrayBufferView, needle: ArrayBufferView, offset: number, _encoding: number, forward: boolean) =>
-      indexOfBytes(bytesOf(haystack), bytesOf(needle), offset, forward),
-    indexOfNumber: (haystack: ArrayBufferView, value: number, offset: number, forward: boolean) =>
-      indexOfBytes(bytesOf(haystack), Uint8Array.of(value & 255), offset, forward),
-    indexOfString: (haystack: ArrayBufferView, needle: string, offset: number, encoding: number, forward: boolean) =>
-      indexOfBytes(bytesOf(haystack), encodeString(needle, encodingAt(encoding)), offset, forward),
+    // Node 26: each takes the search's exclusive end last (buf.indexOf(value, offset, end, encoding)).
+    indexOfBuffer: (haystack: ArrayBufferView, needle: ArrayBufferView, offset: number, encoding: number, forward: boolean, end: number) =>
+      indexOfBuffer(bytesOf(haystack), bytesOf(needle), offset, encodingAt(encoding), forward, end),
+    indexOfNumber: (haystack: ArrayBufferView, value: number, offset: number, forward: boolean, end: number) =>
+      indexOfNumber(bytesOf(haystack), value, offset, forward, end),
+    indexOfString: (haystack: ArrayBufferView, needle: string, offset: number, encoding: number, forward: boolean, end: number) =>
+      indexOfString(bytesOf(haystack), needle, offset, encodingAt(encoding), forward, end),
     swap16: (view: ArrayBufferView) => swap(view, 2),
     swap32: (view: ArrayBufferView) => swap(view, 4),
     swap64: (view: ArrayBufferView) => swap(view, 8),
     isUtf8(view: ArrayBufferView): boolean {
+      // ArrayBufferViewContents of a detached buffer is empty, which validates.
+      if (isDetached(view)) return true;
       try {
         new HostTextDecoder("utf-8", { fatal: true }).decode(unshared(view));
         return true;
@@ -302,7 +410,27 @@ export function bufferBinding(rt: Runtime): BindingObject {
         return false;
       }
     },
-    isAscii: (view: ArrayBufferView) => bytesOf(view).every((byte) => byte < 0x80),
+    // ValidateAscii over ArrayBufferViewContents: a view, or a whole (Shared)ArrayBuffer; detached is empty.
+    isAscii: (input: ArrayBufferView | ArrayBuffer | SharedArrayBuffer) =>
+      isDetached(input) || (ArrayBuffer.isView(input) ? bytesOf(input) : new Uint8Array(input)).every((byte) => byte < 0x80),
+    // Every UTF-16 code unit is at most 0xFF (U+0000-U+00FF, not windows-1252).
+    isLatin1: (text: string) => !/[^\u0000-\u00ff]/.test(text),
+    /** UTF-16 units of the bytes decoded as UTF-8, each invalid sequence one U+FFFD as Node counts it. */
+    stringLengthUtf8: (input: ArrayBufferView | ArrayBuffer | SharedArrayBuffer) =>
+      utf8Decoder.decode(unshared(ArrayBuffer.isView(input) ? input : new Uint8Array(input))).length,
+    /**
+     * WebSocket masking (RFC 6455 5.3): destination[offset + i] = source[i] ^ mask byte (i % 4), the
+     * mask's bytes little-endian in a uint32. False, writing nothing, when the destination is immutable.
+     */
+    mask(source: ArrayBufferView, destination: ArrayBufferView, offset: number, length: number, mask: number): boolean {
+      const buffer = destination.buffer as ArrayBuffer & { readonly immutable?: boolean };
+      if (buffer.immutable === true) return false;
+      if (length === 0) return true;
+      const input = source === destination ? bytesOf(destination).slice(0, length) : bytesOf(source).slice(0, length);
+      const output = bytesOf(destination).subarray(offset, offset + length);
+      for (let i = 0; i < length; i += 1) output[i] = (input[i] ?? 0) ^ ((mask >>> (8 * (i & 3))) & 0xff);
+      return true;
+    },
     btoa(text: string): string | number {
       for (let i = 0; i < text.length; i += 1) if (text.charCodeAt(i) > 0xff) return -1;
       return rt.host.btoa(text);

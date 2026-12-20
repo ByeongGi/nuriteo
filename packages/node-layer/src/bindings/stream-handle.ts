@@ -19,8 +19,8 @@ const READ_SIZE = 65536;
 const READS_PER_WAKE = 32;
 export const UV_EOF = -4095;
 
-/** src/stream_base.h `StreamBaseStateFields`. */
-export const STREAM_STATE = { kReadBytesOrError: 0, kArrayBufferOffset: 1, kBytesWritten: 2, kLastWriteWasAsync: 3 } as const;
+/** src/stream_base.h `StreamBaseStateFields` (Node 26 adds kLastWriteErr). */
+export const STREAM_STATE = { kReadBytesOrError: 0, kArrayBufferOffset: 1, kBytesWritten: 2, kLastWriteWasAsync: 3, kLastWriteErr: 4 } as const;
 
 /** What every stream handle in one process shares: the kernel, the loop, and `streamBaseState`. */
 export type StreamContext = { readonly sys: Sys; readonly loop: Loop; readonly state: Int32Array };
@@ -38,6 +38,48 @@ export function streamContext(rt: Runtime): StreamContext {
 
 /** A request object Node's JS creates (`WriteWrap`, `ShutdownWrap`, `*ConnectWrap`) and the handle completes. */
 export type StreamRequest = { oncomplete?: unknown; handle?: unknown; error?: unknown };
+
+/**
+ * stream_wrap.cc's WriteWrap: Node 26 pre-creates the fields lib/ attaches, null until it does;
+ * `writeStatus` holds a completion that came before lib/ attached `oncomplete`.
+ */
+export class WriteWrap extends AsyncWrap {
+  oncomplete: unknown = null;
+  callback: unknown = null;
+  handle: unknown = null;
+  async = false;
+  bytes = 0;
+  buffer: unknown = null;
+  writeStatus: unknown = null;
+}
+
+/**
+ * Node 26 StreamBase::Write and FinishWrite for a write lib/ starts. lib/ passes its own request
+ * object (child_process IPC, http2's socket writes) or, from stream_base_commons, none: then a
+ * WriteWrap is made, and handed back only when the write went asynchronous; a write that finished
+ * or failed at once returns its status. kLastWriteErr records the status either way.
+ */
+export function jsWrite(state: Int32Array, request: unknown, write: (request: StreamRequest) => number): number | StreamRequest {
+  const lazy = (typeof request !== "object" && typeof request !== "function") || request === null;
+  const req = lazy ? new WriteWrap() : (request as StreamRequest);
+  state[STREAM_STATE.kLastWriteWasAsync] = 0;
+  const err = write(req);
+  state[STREAM_STATE.kLastWriteErr] = err;
+  if (lazy && err === 0 && state[STREAM_STATE.kLastWriteWasAsync] !== 0) return req;
+  return err;
+}
+
+/**
+ * ReportWritesToJSStreamListener::OnStreamAfterReqFinished: the request's oncomplete, to call with
+ * (status, handle, undefined); or, when lib/ has not attached it yet (the request finished inside
+ * the write call), undefined, with the status kept in `writeStatus` for lib/ to replay.
+ */
+export function completionOf(request: StreamRequest, status: number): Function | undefined {
+  const oncomplete = request.oncomplete;
+  if (isCallable(oncomplete)) return oncomplete;
+  (request as { writeStatus?: unknown }).writeStatus = status;
+  return undefined;
+}
 
 /** The result of a syscall as libuv reports it: 0, or a negative errno. */
 export function uvResult(call: () => unknown): number {
@@ -64,6 +106,12 @@ type Phase =
   | { readonly kind: "closed" };
 
 /** A libuv stream over one non-blocking descriptor. Subclasses add the address family's calls. */
+/**
+ * StreamBase::IsClosing, which native consumers of a stream (an Http2Session) ask and JS cannot see:
+ * LibuvStreamWrap answers uv_is_closing, so true once close() ran. Other StreamBase kinds may define it.
+ */
+export const IS_CLOSING = Symbol("StreamBase::IsClosing");
+
 export class StreamHandle extends AsyncWrap {
   readonly isStreamBase = true;
   /** Owned by lib/: set before `readStart` and cleared before `readStop` for backpressure. */
@@ -129,11 +177,15 @@ export class StreamHandle extends AsyncWrap {
     this.#userBuffer = bytesOf(buffer);
   }
 
-  writeBuffer(request: StreamRequest, data: ArrayBufferView): number {
-    return this.#write(request, bytesOf(data));
+  writeBuffer(request: StreamRequest | null, data: ArrayBufferView): number | StreamRequest {
+    return jsWrite(this.ctx.state, request, (req) => this.#write(req, bytesOf(data)));
   }
 
-  writev(request: StreamRequest, chunks: readonly unknown[], allBuffers: boolean): number {
+  writev(request: StreamRequest | null, chunks: readonly unknown[], allBuffers: boolean): number | StreamRequest {
+    return jsWrite(this.ctx.state, request, (req) => this.#writev(req, chunks, allBuffers));
+  }
+
+  #writev(request: StreamRequest, chunks: readonly unknown[], allBuffers: boolean): number {
     const parts: Uint8Array[] = [];
     if (allBuffers) {
       for (const chunk of chunks) if (ArrayBuffer.isView(chunk)) parts.push(bytesOf(chunk));
@@ -154,20 +206,20 @@ export class StreamHandle extends AsyncWrap {
     return this.#write(request, joined);
   }
 
-  writeUtf8String(request: StreamRequest, value: string): number {
-    return this.#write(request, encodeString(value, "utf8"));
+  writeUtf8String(request: StreamRequest | null, value: string): number | StreamRequest {
+    return jsWrite(this.ctx.state, request, (req) => this.#write(req, encodeString(value, "utf8")));
   }
 
-  writeLatin1String(request: StreamRequest, value: string): number {
-    return this.#write(request, encodeString(value, "latin1"));
+  writeLatin1String(request: StreamRequest | null, value: string): number | StreamRequest {
+    return jsWrite(this.ctx.state, request, (req) => this.#write(req, encodeString(value, "latin1")));
   }
 
-  writeAsciiString(request: StreamRequest, value: string): number {
-    return this.#write(request, encodeString(value, "ascii"));
+  writeAsciiString(request: StreamRequest | null, value: string): number | StreamRequest {
+    return jsWrite(this.ctx.state, request, (req) => this.#write(req, encodeString(value, "ascii")));
   }
 
-  writeUcs2String(request: StreamRequest, value: string): number {
-    return this.#write(request, encodeString(value, "utf16le"));
+  writeUcs2String(request: StreamRequest | null, value: string): number | StreamRequest {
+    return jsWrite(this.ctx.state, request, (req) => this.#write(req, encodeString(value, "utf16le")));
   }
 
   /** As uv_shutdown: completes once the write queue drains, after `shutdown(SHUT_WR)` on a socket. */
@@ -177,6 +229,10 @@ export class StreamHandle extends AsyncWrap {
     if (this.#writes.length === 0) this.#finishShutdown();
     this.#update();
     return 0;
+  }
+
+  [IS_CLOSING](): boolean {
+    return this.#phase.kind === "closed";
   }
 
   /** As uv_close: pending requests complete with ECANCELED, then `callback` runs on a later turn. */
@@ -357,12 +413,10 @@ export class StreamHandle extends AsyncWrap {
 
   #complete(request: StreamRequest, status: number): void {
     const { loop } = this.ctx;
-    loop.post(() =>
-      loop.callback(asResource(request), () => {
-        const oncomplete = request.oncomplete;
-        if (isCallable(oncomplete)) Reflect.apply(oncomplete, request, [status, this, undefined]);
-      })
-    );
+    loop.post(() => {
+      const oncomplete = completionOf(request, status);
+      if (oncomplete !== undefined) loop.callback(asResource(request), () => Reflect.apply(oncomplete, request, [status, this, undefined]));
+    });
   }
 
   #finishConnect(status: number): void {

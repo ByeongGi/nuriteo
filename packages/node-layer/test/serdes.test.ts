@@ -49,8 +49,9 @@ const lib = new Function(
   "FastBuffer",
   "inspect",
   "ObjectPrototypeToString",
+  "ArrayBufferIsView",
   `${section}\nreturn { serialize, deserialize };`
-)(binding.Serializer, binding.Deserializer, Buffer, FastBuffer, inspect, (value: unknown) => Object.prototype.toString.call(value)) as {
+)(binding.Serializer, binding.Deserializer, Buffer, FastBuffer, inspect, (value: unknown) => Object.prototype.toString.call(value), ArrayBuffer.isView) as {
   serialize(value: unknown): Buffer;
   deserialize(bytes: ArrayBufferView): unknown;
 };

@@ -62,7 +62,7 @@ const pick = (name, keys) => Object.fromEntries(keys.map((k) => [k, internalBind
 process.stdout.write(JSON.stringify({
   options: internalBinding('options').getCLIOptionsValues(),
   util: internalBinding('util').constants,
-  stream: pick('stream_wrap', ['kReadBytesOrError', 'kArrayBufferOffset', 'kBytesWritten', 'kLastWriteWasAsync']),
+  stream: pick('stream_wrap', ['kReadBytesOrError', 'kArrayBufferOffset', 'kBytesWritten', 'kLastWriteWasAsync', 'kLastWriteErr']),
   reject: internalBinding('task_queue').promiseRejectEvents,
   milestones: Object.fromEntries(${JSON.stringify(PERFORMANCE_MILESTONES.map((name) => `NODE_PERFORMANCE_MILESTONE_${name}`))}.map((k) => [k, internalBinding('performance').constants[k]])),
   zlib: require('zlib').constants,

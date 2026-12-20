@@ -119,6 +119,16 @@ export class LocalEnv implements EnvStore {
   delete = (key: string): void => void this.#values.delete(key);
 }
 
+/** Every `process.env` proxy made, as env_proxy_ctor_template's HasInstance recognizes them. */
+const envProxies = new WeakSet<object>();
+
+/** Node 26 process_wrap.getEnvPairs: `KEY=value` for each variable of a real `process.env`, else undefined. */
+export function envPairs(value: unknown): string[] | undefined {
+  if (typeof value !== "object" || value === null || !envProxies.has(value)) return undefined;
+  const env = value as Record<string, string>;
+  return Object.keys(env).map((key) => `${key}=${env[key] ?? ""}`);
+}
+
 /** `process.env`: string values only, as node_env_var.cc's interceptors enforce, over a store that can become shared. */
 export class ProcessEnv {
   readonly proxy: Record<string, string>;
@@ -145,6 +155,7 @@ export class ProcessEnv {
         return true;
       }
     });
+    envProxies.add(this.proxy);
   }
 
   /** Moves the variables into shared memory, once, and returns it for a `SHARE_ENV` worker. */

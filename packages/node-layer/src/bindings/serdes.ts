@@ -970,3 +970,108 @@ export function serdesBinding(requireBuiltin: (id: string) => unknown): BindingO
 
   return { Serializer, Deserializer };
 }
+
+/** node_ipc_serdes.cc's host object tags and view type indices (lib/v8.js's arrayBufferViewTypeToIndex). */
+const IPC_VIEW_TAG = 0;
+const IPC_NOT_VIEW_TAG = 1;
+const IPC_BUFFER_INDEX = 10;
+const IPC_VIEW_TYPES: readonly (readonly [string, number])[] = [
+  ["Int8Array", 0],
+  ["Uint8Array", 1],
+  ["Uint8ClampedArray", 2],
+  ["Int16Array", 3],
+  ["Uint16Array", 4],
+  ["Int32Array", 5],
+  ["Uint32Array", 6],
+  ["Float32Array", 7],
+  ["Float64Array", 8],
+  ["BigInt64Array", 11],
+  ["BigUint64Array", 12],
+  ["Float16Array", 13]
+];
+const IPC_VIEW_INDEX = new Map(IPC_VIEW_TYPES);
+const IPC_VIEW_NAME = new Map(IPC_VIEW_TYPES.map(([name, index]) => [index, name]));
+
+type SerdesClasses = {
+  readonly Serializer: new () => Record<string, (...args: unknown[]) => unknown>;
+  readonly Deserializer: new (buffer: ArrayBufferView) => Record<string, (...args: unknown[]) => unknown> & { buffer: ArrayBufferView };
+};
+
+/**
+ * internalBinding('ipc_serdes'), new in Node 26: src/node_ipc_serdes.cc, child_process's 'advanced'
+ * IPC codec that lib/internal/child_process/serialization.js held in Node 24. A message is a 4-byte
+ * big-endian payload length, then a V8 ValueSerializer payload in which every ArrayBufferView is a
+ * host object: tag 0, the view's type index (10 for a Node Buffer, recognized as `constructor ===
+ * Buffer` against the Buffer the caller passes), its byte length, and its bytes.
+ */
+export function ipcSerdesBinding(serdes: BindingObject, requireBuiltin: (id: string) => unknown): BindingObject {
+  const { Serializer, Deserializer } = serdes as unknown as SerdesClasses;
+  const invalidState = (message: string): Error => codedError(Error, "ERR_INVALID_STATE", message);
+
+  return {
+    serialize(value: unknown, bufferConstructor: unknown): Uint8Array {
+      const serializer = new Serializer();
+      // IPCSerializerDelegate::ThrowDataCloneError throws a plain Error.
+      serializer["_getDataCloneError"] = (message: unknown) => new Error(String(message));
+      serializer["_writeHostObject"] = (object: unknown) => {
+        if (ArrayBuffer.isView(object)) {
+          serializer["writeUint32"]!(IPC_VIEW_TAG);
+          let index: number | undefined = IPC_BUFFER_INDEX;
+          if ((object as { constructor?: unknown }).constructor !== bufferConstructor) {
+            const tag = Object.prototype.toString.call(object).slice(8, -1);
+            index = object instanceof DataView || tag === "DataView" ? 9 : IPC_VIEW_INDEX.get(tag);
+            if (index === undefined) throw invalidState("Unserializable host object");
+          }
+          serializer["writeUint32"]!(index);
+          serializer["writeUint32"]!(object.byteLength);
+          serializer["writeRawBytes"]!(object);
+          return;
+        }
+        // A shallow copy of the object's own enumerable properties, as `{ ...object }` made it.
+        serializer["writeUint32"]!(IPC_NOT_VIEW_TAG);
+        serializer["writeValue"]!({ ...(object as object) });
+      };
+      serializer["_setTreatArrayBufferViewsAsHostObjects"]!(true);
+      serializer["writeRawBytes"]!(new Uint8Array(4));
+      serializer["writeHeader"]!();
+      serializer["writeValue"]!(value);
+      const out = serializer["releaseBuffer"]!() as Uint8Array;
+      new DataView(out.buffer, out.byteOffset, out.byteLength).setUint32(0, out.byteLength - 4);
+      return out;
+    },
+    deserialize(view: unknown): unknown {
+      if (!ArrayBuffer.isView(view)) throw new TypeError("ipc_serdes: deserialize(view) needs an ArrayBufferView");
+      const deserializer = new Deserializer(view);
+      deserializer["_readHostObject"] = () => {
+        const tag = deserializer["readUint32"]!() as number;
+        if (tag === IPC_NOT_VIEW_TAG) {
+          const value = deserializer["readValue"]!();
+          if ((typeof value !== "object" && typeof value !== "function") || value === null) throw invalidState("Host object must be an object");
+          return value;
+        }
+        if (tag !== IPC_VIEW_TAG) throw invalidState("Invalid host object tag");
+        const index = deserializer["readUint32"]!() as number;
+        const byteLength = deserializer["readUint32"]!() as number;
+        const at = view.byteOffset + (deserializer["_readRawBytes"]!(byteLength) as number);
+        const name = IPC_VIEW_NAME.get(index);
+        const Ctor =
+          index === IPC_BUFFER_INDEX
+            ? (requireBuiltin("internal/buffer") as { FastBuffer: new (buffer: ArrayBufferLike, offset: number, length: number) => ArrayBufferView }).FastBuffer
+            : index === 9
+              ? DataView
+              : name === undefined
+                ? undefined
+                : (Reflect.get(globalThis, name) as (new (buffer: ArrayBufferLike, offset: number, length: number) => ArrayBufferView) & { BYTES_PER_ELEMENT: number } | undefined);
+        if (Ctor === undefined) throw invalidState("Invalid host object type index");
+        const perElement = (Ctor as { BYTES_PER_ELEMENT?: number }).BYTES_PER_ELEMENT ?? 1;
+        // The payload's own bytes when aligned for the type, else an aligned copy in a fresh ArrayBuffer.
+        if (at % perElement === 0) return new Ctor(view.buffer, at, byteLength / perElement);
+        const copy = new ArrayBuffer(byteLength);
+        new Uint8Array(copy).set(new Uint8Array(view.buffer, at, byteLength));
+        return new Ctor(copy, 0, byteLength / perElement);
+      };
+      deserializer["readHeader"]!();
+      return deserializer["readValue"]!();
+    }
+  };
+}

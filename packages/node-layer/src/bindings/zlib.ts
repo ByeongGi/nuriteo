@@ -27,7 +27,15 @@ const MODE = {
   ZSTD_COMPRESS: constant("ZSTD_COMPRESS"),
   ZSTD_DECOMPRESS: constant("ZSTD_DECOMPRESS")
 } as const;
+/** Buffer::Length: the engine's byte length of a view, read through the intrinsic getters. */
+const typedArrayByteLength = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype), "byteLength")?.get;
+const dataViewByteLength = Object.getOwnPropertyDescriptor(DataView.prototype, "byteLength")?.get;
+function viewByteLength(view: ArrayBufferView): number {
+  const getter = view instanceof DataView ? dataViewByteLength : typedArrayByteLength;
+  return getter === undefined ? view.byteLength : (Reflect.apply(getter, view, []) as number);
+}
 const UNSET_PARAM = 0xffffffff;
+
 
 type CompressionError = { readonly message: string; readonly code: string; readonly err: number };
 
@@ -151,12 +159,13 @@ export function zlibBinding(rt: Runtime, native: Native): BindingObject {
         check(isView(input), "input must be a buffer");
         inOff = Number(inOffArg) >>> 0;
         inLen = Number(inLenArg) >>> 0;
-        check(inOff + inLen <= input.byteLength, "input range out of bounds");
+        // Node 26: Buffer::IsWithinBounds over the view's real length (not an own `byteLength` a caller spoofed).
+        if (inOff + inLen > viewByteLength(input)) throw codedError(RangeError, "ERR_OUT_OF_RANGE", "input buffer is out of bounds");
       }
       check(isView(out), "output must be a buffer");
       const outOff = Number(outOffArg) >>> 0;
       const outLen = Number(outLenArg) >>> 0;
-      check(outOff + outLen <= out.byteLength, "output range out of bounds");
+      if (outOff + outLen > viewByteLength(out)) throw codedError(RangeError, "ERR_OUT_OF_RANGE", "output buffer is out of bounds");
       check(this.#initDone, "write before init");
       check(!this.#closed, "already finalized");
       check(!this.#writeInProgress, "write already in progress");
@@ -235,12 +244,18 @@ export function zlibBinding(rt: Runtime, native: Native): BindingObject {
       this.#mode = Number(mode);
     }
 
+    /**
+     * Node 26 adds an optional eighth argument, rejectGarbageAfterEnd, a CHECKed boolean. Node's
+     * ZlibContext then stops Gunzip's multi-member loop at the first member's end; lib/zlib.js
+     * raises ERR_TRAILING_JUNK_AFTER_STREAM_END from the input left over.
+     */
     init(...args: unknown[]): void {
-      check(args.length === 7, "init(windowBits, level, memLevel, strategy, writeResult, writeCallback, dictionary)");
+      check(args.length === 7 || args.length === 8, "init(windowBits, level, memLevel, strategy, writeResult, writeCallback, dictionary[, rejectGarbageAfterEnd])");
       const windowBits = Number(args[0]) >>> 0;
       const level = Number(args[1]) | 0;
       const memLevel = Number(args[2]) >>> 0;
       const strategy = Number(args[3]) >>> 0;
+      if (args.length === 8) check(typeof args[7] === "boolean", "rejectGarbageAfterEnd must be a boolean");
       this.initStream(args[4], args[5]);
       const decompressing = this.#mode === MODE.INFLATE || this.#mode === MODE.GUNZIP || this.#mode === MODE.UNZIP;
       if (!(windowBits === 0 && decompressing)) check(windowBits >= constant("Z_MIN_WINDOWBITS") && windowBits <= constant("Z_MAX_WINDOWBITS"), "invalid windowBits");
@@ -248,7 +263,9 @@ export function zlibBinding(rt: Runtime, native: Native): BindingObject {
       check(memLevel >= constant("Z_MIN_MEMLEVEL") && memLevel <= constant("Z_MAX_MEMLEVEL"), "invalid memlevel");
       check(STRATEGIES.has(strategy), "invalid strategy");
       const dictionary = isView(args[6]) ? args[6] : undefined;
-      withDictionary(dictionary, (pointer, length) => wasm.nz_zlib_init(this.ctx, level, windowBits, memLevel, strategy, pointer, length));
+      // Node 26 ZlibContext: with rejectGarbageAfterEnd a Gunzip stops after its first member and leaves the rest for lib/ to reject.
+      const rejectGarbage = args[7] === true ? 1 : 0;
+      withDictionary(dictionary, (pointer, length) => wasm.nz_zlib_init(this.ctx, level, windowBits, memLevel, strategy, pointer, length, rejectGarbage));
     }
 
     override params(...args: unknown[]): void {
@@ -294,17 +311,26 @@ export function zlibBinding(rt: Runtime, native: Native): BindingObject {
   }
 
   class ZstdStream extends CompressionStream {
+    /**
+     * Node 26: init(params, pledgedSrcSize, writeResult, writeCallback[, dictionary[,
+     * rejectGarbageAfterEnd]]). pledgedSrcSize is undefined or a non-negative safe integer
+     * (ERR_INVALID_ARG_TYPE / ERR_OUT_OF_RANGE otherwise, after the stream is set up).
+     */
     init(...args: unknown[]): void {
-      check(args.length === 4 || args.length === 5, "init(params, pledgedSrcSize, writeResult, writeCallback[, dictionary])");
+      check(args.length >= 4 && args.length <= 6, "init(params, pledgedSrcSize, writeResult, writeCallback[, dictionary[, rejectGarbageAfterEnd]])");
       this.initStream(args[2], args[3]);
       let pledged = -1;
-      if (typeof args[1] === "number") {
-        const value = Number.isNaN(args[1]) ? 0 : Math.trunc(args[1]);
-        if (value < 0) throw codedError(TypeError, "ERR_INVALID_ARG_VALUE", "pledgedSrcSize may not be negative");
-        pledged = value;
+      if (args[1] !== undefined) {
+        if (typeof args[1] !== "number") throw codedError(TypeError, "ERR_INVALID_ARG_TYPE", "pledgedSrcSize must be a number");
+        if (!Number.isSafeInteger(args[1])) throw codedError(RangeError, "ERR_OUT_OF_RANGE", "pledgedSrcSize must be a safe integer");
+        if (args[1] < 0) throw codedError(RangeError, "ERR_OUT_OF_RANGE", "pledgedSrcSize must be non-negative");
+        pledged = args[1];
       }
-      const dictionary = args.length === 5 ? dictionaryArg(args[4]) : undefined;
-      const initError = this.nativeError(withDictionary(dictionary, (pointer, length) => wasm.nz_zstd_init(this.ctx, pledged, pointer, length, errorSlot)));
+      const dictionary = args.length >= 5 ? dictionaryArg(args[4]) : undefined;
+      if (args.length === 6) check(typeof args[5] === "boolean", "rejectGarbageAfterEnd must be a boolean");
+      // Node 26 ZstdDecompressContext: with rejectGarbageAfterEnd, bytes after a frame that start no other frame are rejected.
+      const rejectGarbage = args[5] === true ? 1 : 0;
+      const initError = this.nativeError(withDictionary(dictionary, (pointer, length) => wasm.nz_zstd_init(this.ctx, pledged, pointer, length, errorSlot, rejectGarbage)));
       if (initError !== undefined) {
         this.emitError(initError);
         throw initFailed(initError.message);
@@ -356,6 +382,14 @@ export function zlibBinding(rt: Runtime, native: Native): BindingObject {
       // zlib's crc32 returns 0 for a null buffer; V8 hands Node a non-null pointer even for empty input.
       const pointer = bytes.byteLength === 0 ? scratch.reserve(1) : native.copyIn(scratch, bytes);
       return wasm.nz_crc32(value, pointer, bytes.byteLength) >>> 0;
+    },
+    /** Node 26: CRC-32C (Castagnoli), absl::ExtendCrc32c over the same input crc32 takes. */
+    crc32c(data: unknown, value: unknown): number {
+      check(isView(data) || typeof data === "string", "data must be a string or an ArrayBufferView");
+      check(typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 0xffffffff, "value must be a uint32");
+      const bytes = typeof data === "string" ? encodeString(data, "utf8") : bytesOf(data);
+      const pointer = bytes.byteLength === 0 ? scratch.reserve(1) : native.copyIn(scratch, bytes);
+      return wasm.nz_crc32c(value, pointer, bytes.byteLength) >>> 0;
     },
     ZLIB_VERSION: native.cString(wasm.nz_zlib_version())
   };

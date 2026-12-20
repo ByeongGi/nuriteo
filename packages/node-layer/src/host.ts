@@ -168,3 +168,15 @@ export function hideWorkerScope(): void {
     }
   }
 }
+
+/**
+ * Under a host Node, the guest shares the host worker's global, where the host's own
+ * pre_execution.js setupWebStorage defined Storage, localStorage and sessionStorage (Node 26 turns
+ * --experimental-webstorage on by default). The layer is a Node 26 built without SQLite, whose
+ * option is off and whose global has none of them, so they go before the guest bootstraps.
+ */
+export function hideHostWebStorage(): void {
+  for (const name of ["Storage", "localStorage", "sessionStorage"]) {
+    if (Object.getOwnPropertyDescriptor(globalThis, name)?.configurable === true) Reflect.deleteProperty(globalThis, name);
+  }
+}

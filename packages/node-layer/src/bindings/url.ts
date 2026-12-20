@@ -65,13 +65,13 @@ export function urlBinding(rt: Runtime): BindingObject {
       const url = new HostURL(href);
       const setter = SETTERS[action];
       if (setter === undefined) return false;
-      const before = url.href;
       try {
+        // The WHATWG href setter throws on a URL that does not parse (ada's set_href returns false);
+        // a valid one that serializes to the current href is still a success.
         url[setter] = value;
       } catch {
         return false;
       }
-      if (setter === "href" && url.href === before && value !== before) return false;
       return publish(url);
     },
     format(href: string, hash: boolean, _unicode: boolean, search: boolean, auth: boolean): string {

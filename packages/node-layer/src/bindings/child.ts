@@ -8,6 +8,7 @@ import type { Pollfd, SpawnAction, SpawnBlock, WaitStatus } from "../../../proto
 import { searchPath } from "../../../process-runtime/src/exec.ts";
 
 import { isCallable } from "../builtins.ts";
+import { envPairs } from "../env.ts";
 import { SIGNAL_CONSTANTS } from "../generated/node-data.ts";
 import type { BindingObject } from "../registry.ts";
 import type { Runtime } from "../runtime.ts";
@@ -65,6 +66,9 @@ function parseStdio(value: unknown): Stdio[] {
     }
   });
 }
+
+/** process_wrap.cc ProcessFlags, which Node 26 exports as process_wrap.constants. */
+const PROCESS_FLAGS = { kProcessFlagDetached: 1, kProcessFlagWindowsHide: 2, kProcessFlagWindowsVerbatimArguments: 4 } as const;
 
 /** What both bindings read from the options lib/child_process.js builds. */
 type SpawnOptions = {
@@ -238,12 +242,16 @@ export function childBindings(rt: Runtime): { process_wrap: BindingObject; spawn
     #running = false;
     #closed = false;
 
-    spawn(value: unknown): number {
+    /**
+     * Node 26 ProcessWrap::Spawn: (file, args, cwd, envPairs, stdio, flags, uid, gid), flags being
+     * process_wrap.constants' kProcessFlag* bits; only kProcessFlagDetached means anything off Windows.
+     */
+    spawn(file: unknown, args: unknown, cwd: unknown, envPairs: unknown, stdio: unknown, flags: unknown, uid: unknown, gid: unknown): number {
       if (!reaping) {
         rt.signals.listen(SIG.SIGCHLD, reap);
         reaping = true;
       }
-      const options = parseOptions(value);
+      const options = parseOptions({ file, args, cwd, envPairs, stdio, detached: ((Number(flags) >>> 0) & PROCESS_FLAGS.kProcessFlagDetached) !== 0, uid, gid });
       let prepared: Prepared;
       let pid: number;
       try {
@@ -430,5 +438,5 @@ export function childBindings(rt: Runtime): { process_wrap: BindingObject; spawn
     };
   }
 
-  return { process_wrap: { Process }, spawn_sync: { spawn: spawnSync } };
+  return { process_wrap: { Process, constants: { ...PROCESS_FLAGS }, getEnvPairs: envPairs }, spawn_sync: { spawn: spawnSync } };
 }

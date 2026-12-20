@@ -244,7 +244,7 @@ export function installEsm(rt: Runtime): NodeEsm {
   };
   const cascaded = {
     kSourcePhase: 1,
-    kEvaluationPhase: 2,
+    kEvaluationPhase: 3,
     import(specifier: unknown, parentURL: unknown, attributes: unknown, _phase: unknown, isEntryPoint: unknown): Promise<object> {
       if (isEntryPoint === true) {
         startingEntry = String(specifier);
