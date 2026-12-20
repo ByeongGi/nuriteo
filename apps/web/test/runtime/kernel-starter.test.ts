@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 
+import { getProjectTemplate } from "@nuriteo/browser-host/templates";
+
 import { kernelStarterFiles } from "../../src/runtime/kernel/kernel-starter.ts";
 import type { RuntimeStarterTemplate } from "../../src/runtime/runtime-adapter.ts";
 
@@ -16,6 +18,15 @@ for (const [template, fixture] of fixtures) {
   assert.deepEqual(manifest.dependencies, pinned.dependencies, `${template} installs the kernel-verified dependencies`);
   assert.deepEqual(manifest.devDependencies ?? {}, pinned.devDependencies, `${template} installs the kernel-verified devDependencies`);
   assert.equal(files.has("pnpm-lock.yaml"), false, `${template} carries no pnpm lockfile`);
+
+  // The kernel starter is the product template: the same sources, only package.json differs.
+  const product = getProjectTemplate(template);
+  assert.deepEqual([...files.keys()].sort(), product.files.map((file) => file.path).filter((path) => path !== "pnpm-lock.yaml").sort(), `${template} holds the product template's files`);
+  for (const file of product.files) {
+    if (file.path !== "package.json" && file.path !== "pnpm-lock.yaml") assert.equal(files.get(file.path), file.data, `${template} ${file.path} is the product template's`);
+  }
+  const shipped = JSON.parse(product.files.find((file) => file.path === "package.json")?.data ?? "{}");
+  assert.deepEqual(manifest.scripts, shipped.scripts, `${template} runs the product template's scripts`);
 
   const declared = new Set(Object.keys({ ...manifest.dependencies, ...manifest.devDependencies }));
   for (const [path, text] of files) {

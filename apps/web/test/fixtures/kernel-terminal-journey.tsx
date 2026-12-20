@@ -24,6 +24,8 @@ navigator.serviceWorker.register = (url, options) => {
 };
 
 const query = new URL(location.href).searchParams;
+/** `?template=<id>`: a new project from that product template, with no saved content, as a person creates one. */
+const template = query.get("template");
 const project = {
   id: query.get("project") ?? "0199ee6c-c777-7000-8000-00000000c002",
   ownerType: "user" as const,
@@ -31,7 +33,7 @@ const project = {
   storageScopeId: "0199ee6c-c777-7000-8000-00000000c001",
   slug: "kernel-terminal",
   name: "Kernel Terminal",
-  templateId: "vite-react" as const,
+  templateId: template === "next-app" ? ("next-app" as const) : ("vite-react" as const),
   state: "active" as const,
   createdAt: "2026-12-11T00:00:00Z",
   updatedAt: "2026-12-11T00:00:00Z",
@@ -78,6 +80,7 @@ async function loadRuntimeFeature() {
 async function loadResumeFeature() {
   return {
     async resumeProjectContent() {
+      if (template !== null) throw Object.assign(new Error("no saved content"), { code: "RESUME_NOT_SAVED" });
       const encoder = new TextEncoder();
       // A saved bundle lists its paths in UTF-8 order.
       const files = Object.entries(SAVED).sort(([left], [right]) => (left < right ? -1 : 1)).map(([path, text]) => ({ path, kind: "text" as const, executable: false, bytes: encoder.encode(text) }));

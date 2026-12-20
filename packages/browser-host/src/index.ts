@@ -95,6 +95,7 @@ export type {
   SupportedPackageManager,
   TemplateFile,
   TemplateId,
+  TemplateRuntime,
   ZipExportInput,
   ZipImportResult,
   ZipProjectFile
