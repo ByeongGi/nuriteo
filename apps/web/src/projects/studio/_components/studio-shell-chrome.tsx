@@ -322,6 +322,7 @@ function EditorTabs({ session }: { readonly session: StudioShellSession }) {
 
 export function StudioEditorColumn({ children, session }: { readonly children: ReactNode; readonly session: StudioShellSession }) {
   const {
+    collaboration,
     changeEditorThemePreference,
     closeAllFiles,
     closeSavedFiles,
@@ -373,10 +374,12 @@ export function StudioEditorColumn({ children, session }: { readonly children: R
   const projectKey = `${workspaceScope}:${project.id}`;
   const priorityPaths = splitPath ? [...openPaths, splitPath] : openPaths;
   const splitValue = splitPath === selectedPath ? editorContent : splitContent;
+  // Both panes on one file share a Monaco model, which the primary editor already binds.
+  const splitCollaboration = splitPath === selectedPath ? undefined : collaboration.client;
   const splitPane = isEditorSplit && splitPath ? (
     <div className={css.splitPane()}>
       <div className={css.splitPaneBar()}><span title={splitPath}>{splitPath}</span><StudioIconButton className={css.editorTabClose()} icon="close" label="분할 편집기 닫기" onClick={closeSplit} /></div>
-      <ProjectMonacoEditor editorSettings={editorSettings} layout={layout} path={splitPath} projectKey={projectKey} readOnly={editorReadOnly} themePreference={editorThemePreference} value={splitValue} onChange={handleSplitEditorChange} />
+      <ProjectMonacoEditor collaboration={splitCollaboration} editorSettings={editorSettings} layout={layout} path={splitPath} projectKey={projectKey} readOnly={editorReadOnly} themePreference={editorThemePreference} value={splitValue} onChange={handleSplitEditorChange} />
     </div>
   ) : null;
   return (
@@ -434,7 +437,7 @@ export function StudioEditorColumn({ children, session }: { readonly children: R
         {selectedPath ? (
           <div className={css.editorHost()}>
             <div className={css.editorPanes()} data-split={isEditorSplit}>
-              <ProjectMonacoEditor editorSettings={editorSettings} formatRequestId={editorFormatRequestId} layout={layout} path={selectedPath} priorityPaths={priorityPaths} projectKey={projectKey} readOnly={editorReadOnly} readWorkspaceText={readWorkspaceText} revealPosition={editorPositionRequest} saveFormatterRef={saveFormatterRef} themePreference={editorThemePreference} value={editorContent} workspaceFiles={workspace?.files} onDiagnosticsChange={setEditorDiagnostics} onChange={handlePrimaryEditorChange} />
+              <ProjectMonacoEditor collaboration={collaboration.client} editorSettings={editorSettings} formatRequestId={editorFormatRequestId} layout={layout} path={selectedPath} priorityPaths={priorityPaths} projectKey={projectKey} readOnly={editorReadOnly} readWorkspaceText={readWorkspaceText} revealPosition={editorPositionRequest} saveFormatterRef={saveFormatterRef} themePreference={editorThemePreference} value={editorContent} workspaceFiles={workspace?.files} onDiagnosticsChange={setEditorDiagnostics} onChange={handlePrimaryEditorChange} />
               {splitPane}
             </div>
           </div>

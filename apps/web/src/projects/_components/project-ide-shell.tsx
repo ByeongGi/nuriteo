@@ -54,6 +54,7 @@ import type { StudioTourTarget } from "@/projects/studio/_utils/studio-tour.ts";
 import { UnsavedChangesGuard } from "#src/components/unsaved-changes-guard.tsx";
 import { useProjectContentSearch, useProjectFileSearch } from "@/projects/_hooks/use-project-file-search.ts";
 import { useProjectTerminalSessions } from "@/projects/_hooks/use-project-terminal-sessions.ts";
+import { useStudioCollaboration } from "@/projects/studio/_hooks/use-studio-collaboration.ts";
 import type { RuntimeAdapter, RuntimeRecoveryActionKind, RuntimeViewState, RuntimeWorkspaceState } from "#src/runtime/runtime-adapter.ts";
 import { createPreviewHistory } from "#src/runtime/preview-address.ts";
 import type { PreviewHistory } from "#src/runtime/preview-address.ts";
@@ -76,11 +77,13 @@ interface Props {
   readonly onProjectReload?: () => Promise<void> | void;
   readonly resumeProjectContentLoader?: () => Promise<Pick<ResumeFeature, "resumeProjectContent">>;
   readonly runtimeFeatureLoader?: () => Promise<RuntimeFeature>;
+  /** Joins the project's realtime room for shared editing and presence. */
+  readonly realtime?: boolean;
   /** Runs the terminal on the virtual kernel; absent keeps the shipped terminal. */
   readonly virtualKernel?: VirtualKernelConfiguration;
   readonly workspaceScope: string;
 }
-export function ProjectIdeShell({ assetRevision, embed, onProjectCommit, onProjectReload, previewBridgeFactory, previewConfiguration, project, projectEtag, resumeProjectContentLoader, runtimeFeatureLoader, virtualKernel, workspaceScope }: Props) {
+export function ProjectIdeShell({ assetRevision, embed, onProjectCommit, onProjectReload, previewBridgeFactory, previewConfiguration, project, projectEtag, realtime = false, resumeProjectContentLoader, runtimeFeatureLoader, virtualKernel, workspaceScope }: Props) {
   const adapterRef = useRef<RuntimeAdapter | undefined>(undefined);
   const kernelRef = useRef<StudioKernel | undefined>(undefined);
   const processEnvironmentRef = useRef<readonly RuntimeEnvironmentVariable[]>([]);
@@ -196,7 +199,32 @@ export function ProjectIdeShell({ assetRevision, embed, onProjectCommit, onProje
 
   const hasWorkspace = workspace?.status === "ready";
   const hasIsolatedPreview = isolatedPreviewUrl !== undefined;
-  const canWriteLocalDraft = runtime.localDraftAccess === "writer";
+  const remoteApplierRef = useRef<(path: string, content: string) => void>(() => undefined);
+  const workspaceRef = useRef(workspace);
+  workspaceRef.current = workspace;
+  const collaboration = useStudioCollaboration({
+    // Embeds never join: the embedding page drives the editor through the embed SDK, and a
+    // shared room would hand that page other collaborators' live edits and its own write access.
+    enabled: realtime && embed === undefined && hasWorkspace && project.state === "active",
+    host: {
+      applyRemoteText: (path, content) => remoteApplierRef.current(path, content),
+      readText: (path) => {
+        const pending = editorDraftsRef.current.pending.get(path);
+        if (pending !== undefined) return pending;
+        const isText = workspaceRef.current?.files.some((file) => file.path === path && file.kind === "text") ?? false;
+        return isText ? adapterRef.current?.workspace.readText(path) : undefined;
+      }
+    },
+    openPaths,
+    project,
+    selectedPath
+  });
+  // The room's role wins over the local lease: a reader never edits. With the room live, a tab
+  // that lost the local lease to another tab still types into the shared files; that tab's own
+  // runtime and server save stay with the lease holder.
+  const isRoomReader = collaboration.snapshot?.canEdit === false;
+  const canWriteLocalDraft = runtime.localDraftAccess === "writer" && !isRoomReader;
+  const canEditText = !isRoomReader && (canWriteLocalDraft || collaboration.snapshot?.status === "live");
   const recoveryDiagnostics = runtime.diagnostics.filter((diagnostic) => diagnostic.actions.length > 0);
   const readWorkspaceText = useCallback((path: string) => {
     const pending = editorDraftsRef.current.pending.get(path);
@@ -267,7 +295,7 @@ export function ProjectIdeShell({ assetRevision, embed, onProjectCommit, onProje
   useEffect(() => {
     if (isPhone && allowedPhonePane !== undefined) setMobilePane(allowedPhonePane);
   }, [allowedPhonePane, isPhone]);
-  const editorReadOnly = isStudioEditorReadOnly({ canWrite: canWriteLocalDraft, isMobileEditing, layout });
+  const editorReadOnly = isStudioEditorReadOnly({ canWrite: canEditText, isMobileEditing, layout });
   const workbenchLayout = workbenchLayoutClass({
     editorOpen: isEditorOpen,
     focusMode: isFocusMode,
@@ -287,7 +315,9 @@ export function ProjectIdeShell({ assetRevision, embed, onProjectCommit, onProje
     assetRevision,
     bottomPanel,
     bottomPanelHeight,
+    canEditText,
     canWriteLocalDraft,
+    collaboration,
     confirmingFileDelete,
     confirmingWorkspaceStop,
     confirmingWriterTakeover,
@@ -338,8 +368,9 @@ export function ProjectIdeShell({ assetRevision, embed, onProjectCommit, onProje
     manifestAbortRef,
     matchFileCase,
     matchingFiles,
-    onProjectCommit: virtualKernel === undefined ? onProjectCommit : (result) => {
-      kernelRef.current?.noteSaved();
+    onProjectCommit: (result) => {
+      if (virtualKernel !== undefined) kernelRef.current?.noteSaved();
+      collaboration.client?.noteSaved(result.projectVersion);
       onProjectCommit?.(result);
     },
     onProjectReload,
@@ -471,6 +502,7 @@ export function ProjectIdeShell({ assetRevision, embed, onProjectCommit, onProje
     showMobilePane
   });
   useStudioEditorActions(session);
+  remoteApplierRef.current = session.applyRemoteText;
   useStudioPreview(session);
   bindStudioTerminal(session);
   bindStudioServerSave(session);

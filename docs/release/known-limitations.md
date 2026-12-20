@@ -82,3 +82,12 @@ The default starters of Astro, SvelteKit, Nuxt, React Router v7 (the successor o
 - **Nuxt and Angular need npm `overrides` aliases**: `"esbuild": "npm:esbuild-wasm@<version>"` and `"rollup": "npm:@rollup/wasm-node@<version>"`. Both depend on esbuild directly, and esbuild's install script exits with "Unsupported platform: linux wasm32 LE", which fails the whole `npm install` before the kernel can substitute the package.
 - **Angular needs `NG_BUILD_PARALLEL_TS=0`.** Parallel TypeScript compilation sends two `MessagePort`s to a Piscina worker that waits for tasks in `Atomics.wait`. A message that moves a port only travels through the browser engine, which a blocked worker never reads, so `ng build` and `ng serve` stop at "Building...". Messages that move only `ArrayBuffer`s reach such a worker.
 - **Next.js on Turbopack** still needs the community `@swissspidy/next-turbopack-wasi` build; its version must match Next's minor version.
+
+Realtime collaboration (`docs/design/realtime-collaboration.md`) shares the text of open files and cursors between signed-in members of a project. Limits:
+
+- Rooms live in one Core process. Run a single Core replica, or route every realtime request for a project to the same replica; there is no cross-replica fan-out.
+- Only file text is shared. Creating, renaming, deleting and uploading files, the terminal, the preview and installed packages stay per person; a save by one collaborator does not refresh the others' file trees, and their next save asks whether to keep their content or open the server's.
+- The first collaborator with write access to open a file supplies its text; a later collaborator's different local draft of that file is replaced.
+- If everyone leaves a file and someone reopens it, edits a disconnected collaborator made before it reconnects stay in that collaborator's local draft only.
+- Share-link viewers and embeds (`/embed/`) see the last saved files, not live edits; neither joins a room.
+- Up to 32 members and 64 open files per project room, 32 files per connection, 8 connections per user, 8 MiB per shared file.
