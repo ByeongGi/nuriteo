@@ -48,11 +48,13 @@ export function SharedProjectViewer({ files, onSelect, projectKey, selectedPath 
           onCreateDirectory={ignore}
           onCreateInDirectory={ignore}
           onDelete={ignore}
+          onDropFiles={ignore}
           onMove={ignore}
           onOpenInSplit={onSelect}
           onPin={onSelect}
           onRename={ignore}
           onSelect={onSelect}
+          onUploadInDirectory={ignore}
           selectedPath={selectedPath}
         />
       </nav>
