@@ -32,6 +32,8 @@
 !packages/api-client/src/**
 !packages/browser-host/
 !packages/browser-host/**
+!packages/embed-sdk/
+!packages/embed-sdk/**
 !packages/node-runtime/
 !packages/node-runtime/**
 !packages/preview/
@@ -42,7 +44,7 @@
 !packages/protocol/**
 !packages/workers/
 !packages/workers/**
-# Inputs of the NURITEO_VIRTUAL_KERNEL=1 build only (the kernel-wasm and builder-virtual-kernel stages).
+# The Rust sources are inputs of the NURITEO_VIRTUAL_KERNEL=1 build only (the kernel-wasm stage).
 !Cargo.toml
 !Cargo.lock
 !rust-toolchain.toml
