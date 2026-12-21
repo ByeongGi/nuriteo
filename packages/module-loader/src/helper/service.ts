@@ -50,6 +50,17 @@ function activated(registration: ServiceWorkerRegistration): Promise<void> {
   });
 }
 
+/**
+ * Registers a service worker at a scope narrower than the page and resolves once it is active, so
+ * every worker started in that scope from then on is controlled. A worker already loading when the
+ * service worker activates can miss its `clients.claim()` and would send module requests to the
+ * network, so a host that keeps workers loaded ahead of demand calls this before it starts any.
+ */
+export async function activateModuleServiceWorker(options: { readonly serviceWorkerUrl: string; readonly scope: string; readonly container?: ServiceWorkerContainer }): Promise<void> {
+  const container = options.container ?? navigator.serviceWorker;
+  await activated(await container.register(options.serviceWorkerUrl, { type: "module", scope: options.scope }));
+}
+
 export async function startModuleService(options: ModuleServiceOptions): Promise<ModuleService> {
   const container = options.container ?? navigator.serviceWorker;
   const worker = new Worker(options.helperWorkerUrl, { type: "module" });
@@ -63,12 +74,12 @@ export async function startModuleService(options: ModuleServiceOptions): Promise
   post({ kind: "init", endpoint: options.endpoint });
   const scriptURL = new URL(options.serviceWorkerUrl, location.href).href;
   const disconnect = connectServiceWorker((port) => post({ kind: "port" }, [port]), container, options.scope === undefined ? undefined : scriptURL);
-  const registration = await container.register(options.serviceWorkerUrl, { type: "module", scope: options.scope ?? "/" });
   if (options.scope === undefined) {
+    await container.register(options.serviceWorkerUrl, { type: "module", scope: "/" });
     await container.ready;
     await controlled(container);
   } else {
-    await activated(registration);
+    await activateModuleServiceWorker({ serviceWorkerUrl: options.serviceWorkerUrl, scope: options.scope, container });
   }
   return {
     invalidate: (change) => post({ kind: "invalidate", change }),

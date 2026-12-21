@@ -11,7 +11,7 @@ import { asyncSys } from "../../../protocol/src/sys/index.ts";
 import type { AsyncSys, InotifyEvent } from "../../../protocol/src/sys/index.ts";
 import { shareLibTable } from "../../../node-layer/src/lib-table.ts";
 import { installNpm, NPM_RELEASE } from "../../../node-layer/src/npm-image.ts";
-import { startModuleService } from "../../../module-loader/src/helper/service.ts";
+import { activateModuleServiceWorker, startModuleService } from "../../../module-loader/src/helper/service.ts";
 import type { ModuleService } from "../../../module-loader/src/helper/service.ts";
 import type { FsChange } from "../../../module-loader/src/resolver/resolver.ts";
 import { KernelBootError } from "./kernel-module.ts";
@@ -151,7 +151,9 @@ export class KernelWorkbench {
         Promise.all([
           WebAssembly.compileStreaming(fetchOk(assets.kernelWasm)),
           WebAssembly.compileStreaming(fetchOk(assets.nodeNative)),
-          fetchOk(assets.nodeLib).then(async (response) => shareLibTable(new Uint8Array(await response.arrayBuffer())))
+          fetchOk(assets.nodeLib).then(async (response) => shareLibTable(new Uint8Array(await response.arrayBuffer()))),
+          // Before the boot below, which already loads process workers ahead of demand.
+          activateModuleServiceWorker({ serviceWorkerUrl: assets.moduleServiceWorker, scope: assets.processWorker })
         ]),
         died.then((message) => Promise.reject(new Error(message)))
       ]).catch((error: unknown) => {
