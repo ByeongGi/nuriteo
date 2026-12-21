@@ -1,6 +1,7 @@
 await import("./controller-dispose.test.ts");
 await import("./terminal-session-control.test.ts");
 await import("./project-environment.test.ts");
+await import("./import-project-files.test.ts");
 await import("./registry-package-shell.test.ts");
 await import("./ide-offline-soak.test.ts");
 await import("./next-preview-repro.mts");

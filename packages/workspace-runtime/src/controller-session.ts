@@ -458,6 +458,13 @@ export function bindPreviewControllerSession(scope: PreviewControllerScope): voi
     const snapshot = scope.applyMaterializedProject({ store, files: materializedFiles, health, source: "snapshot" }, { label: name });
     scope.state.projectFiles = projectFiles;
     if (scope.state.workflow) {
+      // The workflow starts from its framework's scaffold (Next.js: app/about/page.tsx, tsconfig.json).
+      // A saved project holds exactly its own files, so what it does not have goes.
+      const { projectRoot, workspace } = scope.state.workflow;
+      const own = new Set(projectFiles.map((file) => `${projectRoot}/${file.path}`));
+      for (const path of [...workspace.files.keys()]) {
+        if (path.startsWith(`${projectRoot}/`) && !own.has(path)) workspace.remove(path);
+      }
       for (const file of projectFiles) {
         if (file.kind === "binary") {
           scope.state.workflow.workspace.writeBytes(`${scope.state.workflow.projectRoot}/${file.path}`, file.bytes);
