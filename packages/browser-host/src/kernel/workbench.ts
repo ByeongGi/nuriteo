@@ -190,14 +190,19 @@ export class KernelWorkbench {
    */
   static async #boot(client: KernelWorkerClient, wasm: WebAssembly.Module, options: Parameters<KernelWorkerClient["boot"]>[1], lockWaitMs: number): Promise<void> {
     const deadline = performance.now() + lockWaitMs;
-    for (;;) {
+    for (let attempt = options ?? {}; ; ) {
       try {
-        await client.boot(wasm, options);
+        await client.boot(wasm, attempt);
         return;
       } catch (error) {
         if (!(error instanceof KernelBootError)) throw new WorkbenchError({ kind: "crashed", message: describe(error) });
         if (error.failure !== "held-elsewhere") throw new WorkbenchError({ kind: "storage", reason: error.failure, message: error.message });
         if (performance.now() >= deadline) throw new WorkbenchError({ kind: "held-elsewhere" });
+        // The first request transferred the package cache port to the worker, which keeps it for the retry.
+        if (attempt.network?.packageCache !== undefined) {
+          const { packageCache: _transferred, ...network } = attempt.network;
+          attempt = { ...attempt, network };
+        }
         await sleep(200);
       }
     }
