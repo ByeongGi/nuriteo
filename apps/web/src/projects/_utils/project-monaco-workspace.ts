@@ -28,6 +28,11 @@ const packageTypesByProject = new Map<string, PackageTypes>();
 /** Declarations for each project's JSON files: the editor's TypeScript reads scripts only, so it cannot import the files themselves. */
 const jsonFilesByProject = new Map<string, ReadonlyMap<string, string>>();
 const optionsByProject = new Map<string, ProjectTypeScriptOptions>();
+/**
+ * Errors only the untyped stand-ins cause: a generic call to an `any` function (2347) and a type
+ * imported from an untyped module (2709). Ignored until the packages' declarations arrive.
+ */
+const STAND_IN_DIAGNOSTICS = [2347, 2709];
 let typescriptDefaultsConfigured = false;
 
 export function configureMonacoTypeScript(): void {
@@ -144,7 +149,7 @@ function syncExtraLibs(): void {
 
 function syncWorkspaceDeclarations(projectKey: string): monaco.Uri {
   const declarationUri = monacoModelUri(projectKey, WORKSPACE_DECLARATIONS_PATH);
-  const declarationValue = workspaceDeclarations(manifestByProject.get(projectKey), packageTypesByProject.get(projectKey)?.typed ?? new Set());
+  const declarationValue = workspaceDeclarations(manifestByProject.get(projectKey), packageTypesByProject.get(projectKey)?.typed);
   const declarationModel = monaco.editor.getModel(declarationUri);
   if (declarationModel === null) {
     monaco.editor.createModel(declarationValue, "typescript", declarationUri);
@@ -182,7 +187,8 @@ function applyProjectTypeScriptOptions(projectKey: string): void {
   const options = optionsByProject.get(projectKey);
   if (options === undefined) return;
   const compilerOptions = monacoCompilerOptions(options);
-  if (!packageTypesByProject.has(projectKey)) {
+  const isTyped = packageTypesByProject.has(projectKey);
+  if (!isTyped) {
     // Dependencies are untyped stand-ins until their declarations arrive (workspaceDeclarations), so
     // every callback parameter they would type is an implicit any, and their type imports look unused.
     compilerOptions.noImplicitAny = false;
@@ -190,6 +196,7 @@ function applyProjectTypeScriptOptions(projectKey: string): void {
   }
   for (const defaults of [monaco.typescript.typescriptDefaults, monaco.typescript.javascriptDefaults]) {
     defaults.setCompilerOptions(compilerOptions);
+    defaults.setDiagnosticsOptions({ diagnosticCodesToIgnore: isTyped ? [] : STAND_IN_DIAGNOSTICS, onlyVisible: true });
   }
 }
 

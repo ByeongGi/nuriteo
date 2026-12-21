@@ -513,12 +513,14 @@ async function checkProject(page: Page): Promise<string[]> {
   return page.evaluate(async () => {
     const { monaco } = window.__kernelJourney;
     const problems: string[] = [];
+    const ignored = monaco.typescript.typescriptDefaults.getDiagnosticsOptions().diagnosticCodesToIgnore ?? [];
     const service = await monaco.typescript.getTypeScriptWorker();
     for (const model of monaco.editor.getModels()) {
       if (model.getLanguageId() !== "typescript" && model.getLanguageId() !== "javascript") continue;
       const uri = model.uri.toString();
       const worker = await service(model.uri);
       for (const diagnostic of [...await worker.getSyntacticDiagnostics(uri), ...await worker.getSemanticDiagnostics(uri)]) {
+        if (ignored.includes(diagnostic.code)) continue;
         const text = typeof diagnostic.messageText === "string" ? diagnostic.messageText : diagnostic.messageText.messageText;
         problems.push(`${model.uri.path.split("/").slice(3).join("/")}:${model.getPositionAt(diagnostic.start ?? 0).lineNumber} ${text}`);
       }

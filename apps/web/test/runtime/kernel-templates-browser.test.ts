@@ -171,7 +171,9 @@ async function runTemplate({ template, project, pins, ready, heading, responds, 
     else assert.throws(() => getProjectTemplate(template), /runs only on the virtual kernel/u, `${template} has no shipped runtime variant`);
     check(`${template}: a new project opens on the template's kernel variant (${starter.length} files, no pnpm lockfile) in the kernel's /workspace`);
 
-    assert.deepEqual((await projectProblems(page)).filter((problem) => problem.includes("implicitly has an 'any' type")), [], `${template}: a parameter an uninstalled package would type is no problem`);
+    // What the stand-ins cannot cover: that notFound() and redirect() never return, and React's generic DragEvent.
+    const uncovered = /^app\/orders\/(?:%5Bid%5D|\[id\])\/page\.tsx:|^app\/orders\/actions\.ts:|Type 'DragEvent' is not generic/u;
+    assert.deepEqual((await projectProblems(page)).filter((problem) => !uncovered.test(problem)), [], `${template}: missing packages are not reported as problems in the template's files`);
 
     const starting = (await screen(page)).length;
     await page.getByRole("button", { name: "미리보기 실행" }).click();

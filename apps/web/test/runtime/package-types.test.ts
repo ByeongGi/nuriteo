@@ -63,7 +63,7 @@ function diagnostics(types: PackageTypes | undefined, { manifest = MANIFEST, sou
   const files = new Map<string, string>([
     ["/project/src/app.tsx", source],
     ["/project/src/env.d.ts", '/// <reference types="exports-only/client" />\n'],
-    ["/project/__nuriteo__/workspace-modules.d.ts", workspaceDeclarations(manifest, types?.typed ?? new Set())],
+    ["/project/__nuriteo__/workspace-modules.d.ts", workspaceDeclarations(manifest, types?.typed)],
     ...[...(types?.files ?? [])].map(([path, text]): [string, string] => [`/project/${path}`, text])
   ]);
   const options: ts.CompilerOptions = {
@@ -244,4 +244,12 @@ const exportsDiagnostics = (types: PackageTypes | undefined): string[] => diagno
   const source = 'import { join } from "node:path";\nexport const at: string = join(process.cwd(), "a");\n';
   assert.deepEqual(diagnostics(await acquirePackageTypes(manifest, readFrom(tree)), { manifest, source }), []);
   console.log("  ok an @types package the project lists applies without anything referencing it");
+}
+
+{
+  const manifest = JSON.stringify({ devDependencies: { "@types/node": "1.0.0", "@types/react": "1.0.0" } });
+  const source = 'import { readFile } from "node:fs/promises";\nexport const text = readFile(process.cwd());\nexport type Failure = NodeJS.ErrnoException;\nexport type Children = React.ReactNode;\nexport const wrong: string = 1;\n';
+  assert.deepEqual(diagnostics(undefined, { manifest, source }), ["Type 'number' is not assignable to type 'string'."]);
+  assert.ok(diagnostics(undefined, { manifest: "{}", source }).length > 1, "only a listed @types package has a stand-in");
+  console.log("  ok before an install a listed @types/node or @types/react has a stand-in, and real errors still show");
 }
