@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 
 import { chromium, type BrowserContext, type Page } from "@playwright/test";
 import { build } from "esbuild";
+import { monacoFilePaths } from "./editor-esbuild-plugins.ts";
 
 /**
  * Two (and a reading third) browser contexts edit one file through a real Core realtime room.
@@ -39,6 +40,7 @@ const webRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../.
 const bundleRoot = fs.mkdtempSync(path.join(os.tmpdir(), "nuriteo-realtime-browser-"));
 await build({
   bundle: true,
+    plugins: [monacoFilePaths],
   entryPoints: [path.join(webRoot, "test/fixtures/realtime-collaboration.tsx")],
   format: "esm",
   jsx: "automatic",
