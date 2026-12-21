@@ -65,6 +65,7 @@
     "test:kernel-install-cache-browser": "node --experimental-strip-types test/runtime/kernel-install-cache-browser.test.ts",
     "test:kernel-preview-grant-browser": "node --experimental-strip-types test/runtime/kernel-preview-grant-browser.test.ts",
     "test:kernel-preview-https-browser": "node --experimental-strip-types test/runtime/kernel-preview-https-browser.test.ts",
+    "test:kernel-preview-pages-browser": "node --experimental-strip-types test/runtime/kernel-preview-pages-browser.test.ts",
     "bench:kernel-preview": "node --experimental-strip-types test/runtime/kernel-preview-bench.ts",
     "bench:kernel-sync": "node --experimental-strip-types test/runtime/kernel-sync-bench.ts",
     "test:kernel-terminal-off-browser": "node --experimental-strip-types test/runtime/kernel-terminal-off-browser.test.ts",

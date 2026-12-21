@@ -17,7 +17,7 @@ export type PreviewWorkerScope = {
   readonly location: { readonly href: string };
   readonly clients: { matchAll(options: { type: "window"; includeUncontrolled: boolean }): Promise<readonly WindowClient[]>; claim(): Promise<void> };
   skipWaiting(): Promise<void>;
-  addEventListener(type: "install", listener: () => void): void;
+  addEventListener(type: "install", listener: (event: WaitUntilEvent) => void): void;
   addEventListener(type: "activate", listener: (event: WaitUntilEvent) => void): void;
   addEventListener(type: "message", listener: (event: MessageEvent) => void): void;
   addEventListener(type: "fetch", listener: (event: WaitUntilEvent & { readonly request: Request; respondWith(response: Promise<Response>): void }) => void): void;
@@ -26,6 +26,12 @@ export type PreviewWorkerScope = {
 export type PreviewWorkerOptions = {
   /** The module every preview document loads first: the WebSocket shim and port supply (`client.ts`). */
   readonly clientScript: string;
+  /**
+   * Answers the document's request for `clientScript`, and is called once while the worker installs
+   * so it can keep the script (kept-assets.ts). Without it the script comes from the network, which
+   * must then serve it for as long as the preview is open.
+   */
+  readonly client?: () => Promise<Response>;
   /** Requests the worker leaves to the network besides `ASSET_PREFIX`, such as the lab's TypeScript. */
   readonly passThrough?: (url: URL) => boolean;
   /** `require-corp` (the product's choice) or `credentialless`, for documents an isolated app embeds. */
@@ -419,7 +425,12 @@ export function servePreview(scope: PreviewWorkerScope, options: PreviewWorkerOp
     return new Response(nullBody ? null : body, { status, statusText: head.statusText, headers: responseHeaders });
   };
 
-  scope.addEventListener("install", () => void scope.skipWaiting());
+  const clientPath = new URL(options.clientScript, self).pathname;
+  scope.addEventListener("install", (event) => {
+    void scope.skipWaiting();
+    // A failure here costs nothing: the first page that asks for the client tries again.
+    if (options.client !== undefined) event.waitUntil(options.client().catch(() => undefined));
+  });
   scope.addEventListener("activate", (event) => event.waitUntil(scope.clients.claim()));
   scope.addEventListener("message", (event) => {
     const data = event.data as { kind?: unknown; text?: unknown; path?: unknown } | null;
@@ -434,6 +445,7 @@ export function servePreview(scope: PreviewWorkerScope, options: PreviewWorkerOp
   scope.addEventListener("fetch", (event) => {
     const url = new URL(event.request.url);
     if (url.origin === self.origin && url.pathname === COOKIE_SHIM) return event.respondWith(cookieShim());
+    if (url.origin === self.origin && url.pathname === clientPath && options.client !== undefined) return event.respondWith(options.client());
     if (url.origin !== self.origin || url.pathname.startsWith(ASSET_PREFIX) || options.passThrough?.(url) === true) return;
     event.respondWith(respond(event.request, (event as { clientId?: string }).clientId ?? ""));
   });

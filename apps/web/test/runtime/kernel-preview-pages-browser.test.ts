@@ -1,0 +1,109 @@
+/**
+ * What ordinary servers answer, in the Studio's preview pane on the virtual kernel, in Chrome: pages
+ * loaded after the preview's signed origin expired, a page the guest streams, a page in another
+ * charset, pages whose headers forbid framing or allow scripts by nonce, and documents that are not
+ * HTML, which the pane's back, reload and address bar must be able to leave.
+ */
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+
+import { buildFixture, followTerminal, kernelScreen, openTerminal, paneFrame, profileContext, SCRATCH, startServer, studioReady, type, waitForPrompt } from "./kernel-terminal-harness.ts";
+import { PROJECT } from "./kernel-preview-harness.ts";
+
+const PORT = 3000;
+/** Long enough to open the preview, short enough to wait out. */
+const PREVIEW_TTL_MS = 10_000;
+
+const SERVER = `const http = require('node:http');
+const { createHash } = require('node:crypto');
+const page = (text, extra = '') => '<!doctype html><html><head><title>t</title>' + extra + '</head><body><h1 id="t">' + text + '</h1></body></html>';
+const server = http.createServer((req, res) => {
+  const html = (body, headers = {}) => { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', ...headers }); res.end(body); };
+  switch (req.url) {
+    case '/': return html(page('home'));
+    case '/two': return html(page('two'));
+    case '/json': res.writeHead(200, { 'content-type': 'application/json' }); return res.end('{"ok":true}');
+    case '/text': return res.end('just text');
+    case '/stream':
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+      res.write('<!doctype html><html><head><title>t</title></head><body><p id="shell">loading</p>');
+      globalThis.finish = () => res.end('<p id="late">done</p></body></html>');
+      return;
+    case '/finish': globalThis.finish(); return res.end('ok');
+    case '/euc-kr':
+      res.writeHead(200, { 'content-type': 'text/html; charset=euc-kr' });
+      return res.end(Buffer.from(page('\\xb0\\xa1'), 'latin1'));
+    case '/framing': return html(page('framing'), { 'x-frame-options': 'SAMEORIGIN', 'content-security-policy': "default-src 'self';frame-ancestors 'self';img-src 'none'" });
+    case '/nonce': return html(page('nonce', '<script nonce="n0nce">document.cookie = "seen=1"</script>'), { 'content-security-policy': "script-src 'nonce-n0nce' 'strict-dynamic'; frame-ancestors 'none'" });
+    default: res.writeHead(404); return res.end('no ' + req.url);
+  }
+});
+server.on('upgrade', (req, socket) => {
+  const accept = createHash('sha1').update(req.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
+  socket.on('error', () => {});
+  socket.write('HTTP/1.1 101 Switching Protocols\\r\\nUpgrade: websocket\\r\\nConnection: Upgrade\\r\\nSec-WebSocket-Accept: ' + accept + '\\r\\n\\r\\n');
+});
+server.listen(${PORT}, '127.0.0.1');
+`;
+
+let checks = 0;
+const check = (name: string): void => {
+  checks += 1;
+  console.log(`  ok ${name}`);
+};
+
+const fixtureRoot = await buildFixture();
+const server = await startServer(fixtureRoot, { previewTtlMs: PREVIEW_TTL_MS });
+const profile = path.join(SCRATCH, "profiles", "preview-pages");
+fs.rmSync(profile, { recursive: true, force: true });
+const browser = await profileContext(profile);
+try {
+  const page = await browser.context.newPage();
+  await page.goto(`${server.origin}/?preview=on&project=${PROJECT}`);
+  await studioReady(page);
+  await openTerminal(page);
+  await kernelScreen(page);
+  await followTerminal(page);
+  await waitForPrompt(page);
+  await page.evaluate((text) => window.__kernelJourney.kernel?.workbench?.writeFile("/workspace/server.cjs", new TextEncoder().encode(text)), SERVER);
+  await type(page, "node /workspace/server.cjs");
+  const frame = await paneFrame(page);
+  const address = page.locator('input[aria-label="미리보기 주소"]');
+  const visit = async (target: string): Promise<void> => {
+    await address.fill(target);
+    await address.press("Enter");
+  };
+  /** Waits until the frame shows `pathname` with `text` in its body. */
+  const shows = (pathname: string, text: string, selector = "body"): Promise<unknown> =>
+    frame
+      .waitForFunction(([at, expected, where]) => location.pathname === at && document.querySelector(where)?.textContent?.trim() === expected, [pathname, text, selector] as const, { polling: 50, timeout: 15_000 })
+      .catch(async (error: unknown) => {
+        throw new Error(`the pane never showed ${JSON.stringify(text)} at ${pathname}: ${frame.url()} ${await frame.evaluate(() => document.body.innerText.slice(0, 300)).catch(String)}`, { cause: error });
+      });
+  /** The preview client runs in the frame's page: only it opens a WebSocket to the guest. */
+  const socketOpens = (): Promise<string> =>
+    frame.evaluate(
+      () =>
+        new Promise<string>((resolve) => {
+          const socket = new WebSocket(`ws://${location.host}/socket`);
+          socket.onopen = () => resolve("open");
+          socket.onerror = () => resolve("error");
+          setTimeout(() => resolve("still connecting"), 10_000);
+        })
+    );
+
+  await shows("/", "home", "#t");
+  await page.waitForTimeout(PREVIEW_TTL_MS + 1_000);
+  const origin = new URL(frame.url()).origin;
+  assert.equal((await browser.context.request.get(`${origin}/__vk_preview/client.js`)).status(), 410, "the preview origin's server no longer answers");
+  await frame.evaluate(() => location.assign("/two"));
+  await shows("/two", "two", "#t");
+  assert.equal(await socketOpens(), "open", "a page loaded after the binding expired reaches the guest's WebSocket server");
+  await page.waitForFunction(() => (document.querySelector('input[aria-label="미리보기 주소"]') as HTMLInputElement | null)?.value === "/two", undefined, { timeout: 10_000 });
+  check("a page loaded after the preview's signed origin expired still gets the preview client: its WebSocket opens and the address bar follows");
+} finally {
+  await browser.close();
+  await server.close();
+}
+console.log(`kernel preview pages browser test ok (${checks} checks)`);

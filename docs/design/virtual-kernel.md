@@ -756,7 +756,7 @@ Node 계층은 샌드박스가 아니다. 게스트 워커가 앱과 같은 출�
 
 ### 10.4 Studio의 미리보기
 
-- **미리보기 출처.** 서명된 `r-<id>-p<포트>`이고, 바인딩은 `POST /api/runtime-preview/bindings`가 만든다(`apps/web/src/runtime/preview-origin-contract.ts`). 스위치가 켜지면 미들웨어가 미리보기 호스트에서 `/__vk_preview/sw.js`, `client.js`, `node-native.wasm`을 주고, 서비스 워커가 아직 없는 내비게이션에는 부트스트랩 문서를 준다. 서비스 워커는 `servePreview`다(`preview-worker-main.ts`).
+- **미리보기 출처.** 서명된 `r-<id>-p<포트>`이고, 바인딩은 `POST /api/runtime-preview/bindings`가 만든다(`apps/web/src/runtime/preview-origin-contract.ts`). 스위치가 켜지면 미들웨어가 미리보기 호스트에서 `/__vk_preview/sw.js`, `client.js`, `node-native.wasm`을 주고, 서비스 워커가 아직 없는 내비게이션에는 부트스트랩 문서를 준다. 서비스 워커는 `servePreview`다(`preview-worker-main.ts`). 서명은 약 29초 뒤 만료되고 그 뒤 서버는 410으로 답한다. 그래서 서비스 워커가 설치할 때 `client.js`를, 처음 쓸 때 `node-native.wasm`을 그 출처의 Cache Storage에 두고 거기서 준다(`preview/kept-assets.ts`).
 - **넷 포트 하나.** 미리보기 문서가 앱에 넷 포트를 청하면, 앱(`studio-kernel-preview.tsx`의 `useKernelPreview`)은 자기가 만든 미리보기 출처인지, 또는 자기가 연 미리보기 팝업 창인지 표에서 찾고, 그 출처의 포트로 런타임 프레임에 `net`을 보낸다. 그래서 한 미리보기가 같은 프로젝트의 다른 리스너(데이터베이스, 다른 개발 서버)에 닿지 못한다.
 - **HMR.** Vite 자신의 클라이언트가 주입된 WebSocket 덮개를 거쳐 커널 안의 Vite에 붙는다. 편집기의 변경은 `StudioKernel`의 동기화로 커널 파일이 되고 Vite의 감시가 받는다. 이전 런타임의 HMR 다리는 쓰지 않는다.
 - **창.** 포트 사건이 창을 움직인다(`kernel-preview-state.ts`). 리스너가 생기면 그 포트를 보이고, 닫히면 잠시 기다렸다가(다시 시작할 수 있으므로) 비운다. 같은 페이지 안에서는 포트마다 미리보기 출처를 다시 쓴다. 서비스 워커가 이미 등록되어 있으므로 만료된 바인딩도 내비게이션은 서비스 워커가 받는다.
