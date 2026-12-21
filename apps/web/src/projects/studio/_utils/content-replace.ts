@@ -92,7 +92,7 @@ function readFile(input: PlanProjectContentReplaceInput, path: string): string |
 }
 
 function replaceLiteral(content: string, query: string, replacement: string, matchCase: boolean): string {
-  if (matchCase) return content.replaceAll(query, replacement);
+  if (matchCase) return content.replaceAll(query, () => replacement); // A string would have its `$$` and `$&` interpreted.
   const expected = query.toLocaleLowerCase();
   const searchable = content.toLocaleLowerCase();
   let result = "";
