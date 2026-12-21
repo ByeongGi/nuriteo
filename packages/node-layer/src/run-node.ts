@@ -9,6 +9,7 @@ import { Builtins, isCallable } from "./builtins.ts";
 import type { BuiltinSources } from "./builtins.ts";
 import { NodeCliError, parseNodeCommand } from "./cli.ts";
 import { nextBundler, turbopackBindingReady } from "./next-bundler.ts";
+import { installTurbopackLoaderBridge, usesTurbopackWasi } from "./turbopack-loader-bridge.ts";
 import { NODE_RELEASE, NODE_VERSIONS, PRIVATE_SYMBOLS, PER_ISOLATE_SYMBOLS } from "./generated/node-data.ts";
 import { hideHostWebStorage, hideWorkerScope } from "./host.ts";
 import type { Host } from "./host.ts";
@@ -384,6 +385,7 @@ export function runNode(options: RunNodeOptions): void {
     runtime.esm = installEsm(runtime);
     const turbopackCli = bundler?.turbopackCli;
     if (turbopackCli !== undefined && !turbopackBindingReady(turbopackCli, requireBuiltin, writeStderr)) return exit(1);
+    if (bundler !== undefined && usesTurbopackWasi(bundler.env)) installTurbopackLoaderBridge(requireBuiltin);
     builtins.compile(worker === undefined ? `internal/main/${command.main}` : "internal/main/worker_thread")(process, requireBuiltin, internalBinding, primordials);
   });
   loop.start();

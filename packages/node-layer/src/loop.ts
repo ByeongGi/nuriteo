@@ -187,6 +187,11 @@ export class Loop {
     this.#park();
   }
 
+  /** Whether a handle already watches `fd`: one watcher per descriptor. */
+  watching(fd: number): boolean {
+    return this.#watchers.has(fd);
+  }
+
   unwatch(fd: number): void {
     if (!this.#watchers.delete(fd)) return;
     this.#kernel.sys.epoll_ctl(this.#epfd, EPOLL.EPOLL_CTL_DEL, fd, null);

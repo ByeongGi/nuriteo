@@ -30,6 +30,14 @@ type Scenario = {
 };
 
 const FILES: Readonly<Record<string, string>> = {
+  // A package whose `imports` and `exports` pick by a user condition, as @react-router/dev's CLI does.
+  "node_modules/cond-pkg/package.json": JSON.stringify({ name: "cond-pkg", type: "module", imports: { "#flag": { development: "./flag-dev.js", default: "./flag.js" } }, exports: { ".": "./index.js", "./mode": { development: "./mode-dev.js", default: "./mode.js" } } }),
+  "node_modules/cond-pkg/flag-dev.js": "export default true;\n",
+  "node_modules/cond-pkg/flag.js": "export default false;\n",
+  "node_modules/cond-pkg/mode-dev.js": 'export default "development";\n',
+  "node_modules/cond-pkg/mode.js": 'export default "default";\n',
+  "node_modules/cond-pkg/index.js": 'import flag from "#flag";\nimport mode from "cond-pkg/mode";\nexport default { flag, mode, lazy: (await import("#flag")).default };\n',
+  "conditions.mjs": 'import found from "cond-pkg";\nconsole.log(JSON.stringify(found));\n',
   "data.json": '{ "x": 1 }\n',
   "lib.cjs": 'exports.y = 2;\nexports.json = require("./data.json");\n',
   "dyn.mjs": 'export default "dynamic";\n',
@@ -107,6 +115,8 @@ const SCENARIOS: readonly Scenario[] = [
   { name: "-e with a top-level return runs as a script and fails", argv: ["-e", 'console.log("before"); return;'], stderr: /SyntaxError: Illegal return statement/ },
   { name: "--import and -r preload", argv: ["--import", "./pre.mjs", "-r", "./pre.cjs", "use-pre.mjs"] },
   { name: "top-level await in the entry", argv: ["tla.mjs"] },
+  { name: "--conditions reaches static imports, imports and exports maps in a package, and import()", argv: ["--conditions=development", "conditions.mjs"] },
+  { name: "without --conditions the same graph resolves to the defaults", argv: ["conditions.mjs"] },
   { name: "rejected top-level await exits 1", argv: ["tla-reject.mjs"], stderr: /Error: tla boom/ },
   { name: "unsettled top-level await exits 13", argv: ["tla-unsettled.mjs"], stderr: /Warning: Detected unsettled top-level await at file:\/\/\S+\/tla-unsettled\.mjs/ },
   { name: "a missing named export fails to link, exit 1", argv: ["link-error.mjs"], stderr: /SyntaxError: The requested module '[^']*dyn\.mjs' does not provide an export named 'nope'/ },

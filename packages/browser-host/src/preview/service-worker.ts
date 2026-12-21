@@ -6,7 +6,7 @@ import { HOP_BY_HOP, NoResponse } from "../net/http1.ts";
 import type { HeaderList } from "../net/http1.ts";
 import { CookieJar, indexedDbCookies } from "./cookie-jar.ts";
 import type { CookieStorage } from "./cookie-jar.ts";
-import { ASSET_PREFIX, COOKIE_SHIM, COOKIE_WRITE, COOKIE_WRITES_HEADER, COOKIES_CHANGED, COOKIES_HEADER, isGrant, NET_REQUEST, previewPortOf } from "./protocol.ts";
+import { ASSET_PREFIX, COOKIE_SHIM, COOKIE_WRITE, COOKIE_WRITES_HEADER, COOKIES_CHANGED, COOKIES_HEADER, isGrant, NET_REQUEST, previewPortOf, WEBSOCKET_PRELUDE } from "./protocol.ts";
 import type { PageMode } from "./protocol.ts";
 
 type WaitUntilEvent = { waitUntil(promise: Promise<unknown>): void };
@@ -72,6 +72,88 @@ export type PreviewWorkerStats = { fetches: number; portRequests: number; grants
  * goes to the worker as a message, and rides along with the page's next same-origin request in
  * COOKIE_WRITES_HEADER, so that request carries it whatever order the two arrive in.
  */
+/**
+ * The preview client (client.ts) routes the page's WebSockets to guest ports, but it is a module
+ * script, and a page's classic scripts run before it: SvelteKit's inline boot script `import()`s
+ * Vite's client, which can open its HMR socket before the module ran, so the socket went to the
+ * preview origin's real server and failed. This classic prelude, which runs first, makes a socket
+ * opened before then wait for the client, which hands it the real WebSocket and its own
+ * (WEBSOCKET_PRELUDE in protocol.ts); the socket then behaves as the one it stands for.
+ */
+const WEBSOCKET_PRELUDE_SOURCE = `
+(() => {
+  const Native = window.WebSocket;
+  if (typeof Native !== "function" || window[${JSON.stringify(WEBSOCKET_PRELUDE)}]) return;
+  const waiting = [];
+  let Shim;
+  const KINDS = ["open", "message", "error", "close"];
+  class WebSocket extends EventTarget {
+    constructor(url, protocols) {
+      if (Shim) return new Shim(url, protocols);
+      super();
+      this._url = new URL(url, location.href).href.replace(/^http/, "ws");
+      this._protocols = protocols;
+      this._closed = undefined;
+      this._binaryType = "blob";
+      this._handlers = {};
+      waiting.push(this);
+    }
+    _attach(Real) {
+      if (this._closed) return this._finish();
+      const real = new Real(this._url, this._protocols);
+      this._real = real;
+      real.binaryType = this._binaryType;
+      for (const kind of KINDS) {
+        real.addEventListener(kind, (event) => {
+          const copy = kind === "message" ? new MessageEvent("message", { data: event.data, origin: event.origin }) : kind === "close" ? new CloseEvent("close", { code: event.code, reason: event.reason, wasClean: event.wasClean }) : new Event(kind);
+          this.dispatchEvent(copy);
+        });
+      }
+    }
+    _finish() {
+      const [code, reason] = this._closed;
+      queueMicrotask(() => this.dispatchEvent(new CloseEvent("close", { code: code ?? 1005, reason: reason ?? "", wasClean: false })));
+    }
+    get url() { return this._real ? this._real.url : this._url; }
+    get readyState() { return this._real ? this._real.readyState : this._closed ? 3 : 0; }
+    get protocol() { return this._real ? this._real.protocol : ""; }
+    get extensions() { return this._real ? this._real.extensions : ""; }
+    get bufferedAmount() { return this._real ? this._real.bufferedAmount : 0; }
+    get binaryType() { return this._real ? this._real.binaryType : this._binaryType; }
+    set binaryType(value) { this._binaryType = value; if (this._real) this._real.binaryType = value; }
+    send(data) {
+      if (!this._real) throw new DOMException("Failed to execute 'send' on 'WebSocket': Still in CONNECTING state.", "InvalidStateError");
+      this._real.send(data);
+    }
+    close(code, reason) {
+      if (this._real) return this._real.close(code, reason);
+      if (!this._closed) this._closed = [code, reason];
+    }
+  }
+  for (const kind of KINDS) {
+    Object.defineProperty(WebSocket.prototype, "on" + kind, {
+      get() { return this._handlers[kind] ?? null; },
+      set(handler) {
+        if (this._handlers[kind]) this.removeEventListener(kind, this._handlers[kind]);
+        this._handlers[kind] = typeof handler === "function" ? handler : null;
+        if (this._handlers[kind]) this.addEventListener(kind, this._handlers[kind]);
+      }
+    });
+  }
+  Object.assign(WebSocket, { CONNECTING: 0, OPEN: 1, CLOSING: 2, CLOSED: 3 });
+  window.WebSocket = WebSocket;
+  Object.defineProperty(window, ${JSON.stringify(WEBSOCKET_PRELUDE)}, {
+    value: {
+      native: Native,
+      ready(Real) {
+        Shim = Real;
+        for (const socket of waiting.splice(0)) socket._attach(Real);
+      }
+    }
+  });
+})();
+`;
+
 const COOKIE_SHIM_SOURCE = `(() => {
   const container = navigator.serviceWorker;
   if (!container || !container.controller) return;
@@ -226,7 +308,7 @@ export function servePreview(scope: PreviewWorkerScope, options: PreviewWorkerOp
   const inject = async (body: ReadableStream<Uint8Array>): Promise<BodyInit> => {
     const html = await new Response(body).text();
     if (html.length > MAX_INJECTED_HTML) return html;
-    // The cookie shim is a classic script so it runs before the page's own scripts read document.cookie.
+    // The cookie shim (with the WebSocket prelude) is a classic script so it runs before the page's own scripts.
     const tag = `<script src="${COOKIE_SHIM}"></script><script type="module" src="${options.clientScript}"></script>`;
     const head = /<head(\s[^>]*)?>/i.exec(html);
     if (head !== null) return html.slice(0, head.index + head[0].length) + tag + html.slice(head.index + head[0].length);
@@ -245,9 +327,9 @@ export function servePreview(scope: PreviewWorkerScope, options: PreviewWorkerOp
     }
   };
 
-  /** The cookie shim with the cookies of the moment, for a page that is loading. */
+  /** The cookie shim with the cookies of the moment, and the WebSocket prelude, for a page that is loading. */
   const cookieShim = async (): Promise<Response> =>
-    new Response(COOKIE_SHIM_SOURCE.replace("__COOKIES__", JSON.stringify(await jar.forScript()).replaceAll("<", "\\u003c")), {
+    new Response(COOKIE_SHIM_SOURCE.replace("__COOKIES__", JSON.stringify(await jar.forScript()).replaceAll("<", "\\u003c")) + WEBSOCKET_PRELUDE_SOURCE, {
       headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store", ...isolation }
     });
 

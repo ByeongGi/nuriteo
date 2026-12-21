@@ -390,6 +390,7 @@ Node의 이벤트 루프를 `epoll`로 구현한다. Node 자신이 Linux에서 
 - **타이머는 브라우저의 것을 쓴다.** 그래서 걸어 둔 `epoll_pwait`을 취소하고 다시 거는 일이 없다. Node처럼 타이머 핸들은 처음에 unref 상태이고, 참조된 타이머가 들어올 때 ref된다. 그래야 unref된 타이머만 남은 프로세스(TLS 서버의 핸드셰이크 제한 시간)가 끝난다.
 - **콜백마다 스택을 비운다.** 마이크로태스크는 JS 스택이 비어야 돈다. Node는 콜백 사이에 `nextTick`과 마이크로태스크를 처리하므로 같은 순서를 지킨다. 이미 만료된 타이머는 `setImmediate`보다 먼저 돈다(`uv_run`의 순서). 같은 차례에 만료된 타이머 사이에서는 계층의 `runMicrotasks`가 마이크로태스크를 비운다.
 - **호스트 작업도 살아 있는 핸들이다.** 커널이 모르는 비동기 작업(대기 중인 `WebAssembly` 컴파일 등)은 실행기가 센다. 세지 않으면 일이 남은 프로세스가 끝난다.
+- **파이프와 소켓의 비동기 `fs.read`는 읽을 수 있을 때 읽는다.** libuv는 이를 스레드 풀에서 읽으므로 기다리는 동안 이벤트 루프가 돈다. 계층은 디스크립터를 `epoll`로 지켜보다 읽을 수 있게 되면 읽는다. 바로 읽으면 데이터가 올 때까지 프로세스 전체가 멈춘다. esbuild-wasm의 서비스가 stdin을 `fs.read`로 읽으면서 Go 타이머가 돌아야 해서 멈췄다.
 - **처리되지 않은 거부**는 Node의 기본 동작(오류 출력과 종료 코드 1)으로 옮긴다.
 
 ### 8.4 시그널 전달
@@ -434,6 +435,8 @@ JS는 실행 중에 끊을 수 없다. 그래서 시그널은 두 지점에서 �
 
 - 게스트 워커가 `import("/__vfs/<실제 경로>")`를 부른다. 모듈 서비스 워커가 요청을 도우미 워커(`ModuleHost`)에 넘기고, 도우미가 커널에서 파일을 읽고 가져오기를 해석하고 소스를 바꿔 답한다. 바꾸는 것은 지정자(가상 URL로), `import.meta`, 계산된 `import()`(실행 시 해석 함수로)이고, CommonJS 파일은 ESM 겉모습으로 낸다. 줄 번호는 움직이지 않는다.
 - 해석기 `Resolver`는 Node v26.15.1의 ESM과 CommonJS 해석을 오류 코드까지 옮긴 것이다. 서비스 워커가 아니라 도우미 워커에서 돈다. 서비스 워커는 언제든 재시작할 수 있으므로 모든 로드는 URL과 파일 시스템의 순수 함수여야 하고, 같은 요청은 같은 바이트를 받는다.
+- **사용자 조건(`--conditions`)은 모듈 URL에 실린다**(`__vk_c`). 도우미는 조건마다 해석기를 따로 두고, 그 URL의 정적 가져오기를 같은 조건으로 해석한다. `react-router dev`는 `--conditions=development`로 자신을 다시 띄우는데, 조건 없이 해석하면 개발용 모듈 사본이 둘이 되어 다시 시작이 실패했다.
+- **ES 모듈이 자기 패키지를 `require`하는 리터럴은 미리 연결하지 않는다.** 스캔은 주석도 읽고, parse5(와 Vite가 묶은 사본)는 주석에 `require('parse5')`를 적는다. 그 진입점이 지금 연결 중인 모듈을 정적으로 가져오므로 미리 연결의 `import()`가 자기 가져오는 쪽을 기다려 그래프가 평가되지 않았다(Angular의 `ng serve`가 `index.html`에서 멈췄다).
 - 순환 가져오기, 살아 있는 바인딩, 최상위 `await`이 호스트 Node와 같은 결과를 냈다(P4, Chrome 158). 실제 Vite 8의 진입 그래프가 이 방식으로 연결된다.
 - **아직 가져오지 않은 ES 모듈의 `require()`.** Node는 그 그래프를 동기로 평가하지만 브라우저는 모듈을 비동기로만 연결한다. 그래서 계층이 acorn으로 모듈을 함수 본문으로 바꿔 직접 평가한다(`src/require-esm.ts`). 안쪽 스코프가 같은 이름을 선언한 가져오기는 시작할 때 한 번 복사된다. 이렇게 평가된 모듈을 나중에 브라우저가 정적 `import`로 연결하면 두 번째 인스턴스가 된다.
 - **네이티브 애드온.** `.node` 파일의 `require()`는 `ERR_DLOPEN_FAILED`를 던진다. napi-rs 로더는 이를 잡고 wasm 경로로 넘어간다. 대체표에 없는 네이티브 패키지는 원인을 말하는 오류로 끝난다(8.6절).
@@ -543,7 +546,7 @@ Node 프로세스는 자기 환경에 없으면 다음 변수로 시작한다(`s
 | `rollup` 4 이상 | 네이티브 바인딩을 찾지 못한다 | `@rollup/wasm-node`(같은 판) |
 | `@swc/core` | wasm 대체 전에 네이티브를 먼저 불러 실패한다 | `@swc/wasm` |
 
-대체 패키지가 디스크에 없으면 해석이 `ERR_VK_SUBSTITUTE_NOT_INSTALLED`로 실패하고, 메시지가 설치 명령으로 끝난다. 대체 패키지를 두는 방법(프로젝트 의존성, npm `overrides` 별칭, 미리 설치한 트리)은 `packages/module-loader/README.md`에 있다. 설치 스크립트가 실패하는 esbuild는 `overrides` 별칭만 막을 수 있다.
+대체 패키지가 디스크에 없으면 해석이 `ERR_VK_SUBSTITUTE_NOT_INSTALLED`로 실패하고, 메시지가 설치 명령으로 끝난다. 대체 패키지를 두는 방법(프로젝트 의존성, npm `overrides` 별칭, 미리 설치한 트리)은 `packages/module-loader/README.md`에 있다. 설치 스크립트가 실패하는 esbuild는 `overrides` 별칭만 막을 수 있다. 별칭으로 원래 이름 아래 설치된 대체 패키지(`node_modules/esbuild`의 `name`이 `esbuild-wasm`)는 그대로 쓴다. Nuxt와 Angular는 esbuild와 Rollup에 직접 의존하므로 둘 다 별칭이 있어야 설치된다(`tests/fixtures/nuxt-app/README.md`).
 
 ### 8.7 `worker_threads`와 `node:wasi`
 
@@ -552,7 +555,8 @@ Rolldown의 wasm 바인딩이 Chrome에서 로드되고, `vite build`가 호스�
 - **워커 스레드는 같은 프로세스의 태스크다.** 스레드마다 Node 계층을 하나 더 띄운 프로세스 워커가 있고, 커널에서는 자기 태스크와 채널을 갖는다. pid, 디스크립터 표, 현재 디렉터리는 프로세스와 같다. 프로세스 워커의 CSP가 중첩 워커의 스크립트를 막으므로 커널 호스트가 스레드 워커를 만든다. 스레드는 `exit`로 끝나고, 프로세스의 `exit_group`은 모든 스레드를 끝낸다.
 - **메시지 포트는 엔진의 포트다.** Node의 `MessagePort`는 엔진의 포트에 Node의 프로토타입을 씌운 것이다. 그래서 `SharedArrayBuffer`, 공유 `WebAssembly.Memory`, `WebAssembly.Module`, 포트가 Node처럼 전송된다. 전송 목록 규칙도 Node를 따른다.
 - **스레드의 마지막 메시지는 `fin`이다.** 엔진은 포트 하나 안에서만 순서를 지킨다. 스레드가 끝날 때 종료 코드는 자기 포트로, 맨 `fin`은 가진 다른 모든 포트로 보낸다. 부모는 그것을 다 받은 뒤 `exit`를 낸다. 같은 스레드 안의 `close`도 그 전에 보낸 메시지 뒤에 온다.
-- **포트마다 공유 메모리 받은편지함이 있다.** `Atomics.wait`에 멈춘 워커는 엔진의 메시지를 받지 못한다. 그래서 전송할 것이 없는 메시지는 V8 직렬화 형식(`internalBinding('serdes')`)으로 받는 쪽의 받은편지함에 넣는다(`bindings/port-inbox.ts`). `receiveMessageOnPort`가 이를 동기로 읽는다. tinypool과 Piscina가 이 방식으로 작업을 받는다.
+- **포트마다 공유 메모리 받은편지함이 있다.** `Atomics.wait`에 멈춘 워커는 엔진의 메시지를 받지 못한다. 그래서 전송할 것이 없는 메시지는 V8 직렬화 형식(`internalBinding('serdes')`)으로 받는 쪽의 받은편지함에 넣는다(`bindings/port-inbox.ts`). `receiveMessageOnPort`가 이를 동기로 읽는다. tinypool과 Piscina가 이 방식으로 작업을 받는다. `ArrayBuffer`만 옮기는 메시지도 받은편지함으로 간다. 바이트가 복사본을 싣고 보내는 쪽의 버퍼는 떼어 내므로, 양쪽에서 보이는 것은 전송과 같다(Angular 빌드가 파일 바이트를 Piscina 워커로 옮긴다). 포트를 옮기는 메시지는 엔진으로만 가므로 `Atomics.wait`에 멈춘 워커에 닿지 않는다(14절).
+- **Turbopack의 로더 워커는 주 스레드의 바인딩을 쓴다.** `@swissspidy/next-turbopack-wasi`는 `require`할 때마다 WASI 인스턴스(메모리와 정적 상태)를 따로 만든다. Turbopack은 로더(PostCSS, `turbopack.rules`)를 워커 스레드에서 돌리며 워커가 바인딩을 다시 불러 `workerCreated`, `recvTaskMessageInWorker`, `sendTaskMessage`를 부르는데, 네이티브 바인딩과 달리 이 호출이 주 스레드의 Turbopack이 아닌 빈 인스턴스로 가서 작업이 오지 않는다. 호스트 Node에서도 같다. 계층은 이 바인딩을 쓰는 프로세스에서 `worker_threads.Worker`를 감싸, 바인딩 경로를 대리 모듈로 바꾸고 호출을 워커의 포트로 주 스레드에 넘긴다(`turbopack-loader-bridge.ts`, `pnpm test:turbopack-loader-bridge-chrome`).
 - **`node:wasi`는 uvwasi를 커널 시스템 콜 위로 옮긴 TypeScript다**(`bindings/wasi.ts`). 경로 샌드박스와 오류 번호 변환을 포함한다.
 - **공유 메모리의 비용은 예약이다.** Rolldown은 초기 1 GiB, 최대 4 GiB인 공유 메모리를 만든다. Chrome에서 건드리지 않은 메모리는 약 1 MB만 상주하고, 건드린 만큼 상주한다. 한 워커에 124개까지 공존했다. 크기는 바인딩 로더에 고정되어 있고 바꾸는 환경 변수가 없다.
 
@@ -628,7 +632,7 @@ Google Fonts는 create-next-app 템플릿의 `next/font/google`이 개발 서버
 - **흐름 제어.** 바이트 단위 신용이다. 읽는 쪽은 4 MiB를, 커널 워커는 중계 버퍼와 같은 256 KiB를 내준다(`net/wire.ts`). 읽지 않는 페이지는 게스트의 `write`를 멈추고, 읽지 않는 게스트는 올리는 쪽을 멈춘다. 공유 링 버퍼는 택하지 않았다. 서비스 워커는 커널 워커와 같은 에이전트 클러스터에 있지 않다(추론). 메시지 방식은 작은 응답에서 호스트 Chrome이 호스트 Node를 부를 때와 차이가 측정되지 않았다(`pnpm bench:preview-chrome`).
 - **HTTP.** 서비스 워커가 HTTP/1.1을 직접 쓴다(`net/http1.ts`, `net/guest-http.ts`). 응답 문법만 해석하므로 평문 HTTP에는 llhttp가 든 `node-native.wasm`(4.5 MB)을 싣지 않는다. 이 모듈은 아래의 TLS가 필요할 때만 받는다. 포트마다 유휴 연결을 16개까지 재사용한다. 게스트가 보는 `Host`는 `localhost:<포트>`다. `Origin`과 `Referer`는 `localhost:<포트>`로 바꾸고, 안전하지 않은 메서드에는 `Origin`을 붙인다. 서비스 워커에는 요청의 `Origin`이 보이지 않기 때문이다. `Location`이 `localhost:<포트>`를 가리키면 미리보기 출처로 되돌린다. `accept-encoding`은 뗀다.
 - **게스트의 HTTPS 서버.** 평문을 말한 적이 없는 포트가 평문 요청에 아무 응답 없이 닫거나 리셋하고 본문을 다시 보낼 수 있으면, 한 번 TLS로 다시 시도하고 그 뒤로 그 포트에는 TLS로 말한다(`net/guest-http.ts`, `net/tls-client.ts`). TLS는 게스트와 같은 OpenSSL이고 ALPN은 `http/1.1`이다. 이 연결은 인증서를 검증하지 않는다. 연결이 탭 안(서비스 워커, 커널 워커, 게스트 소켓)에서만 오가서 그 사이에 설 네트워크가 없고, 게스트 자신의 인증서를 보증할 수 있는 것은 게스트 밖에 없기 때문이다. 이 코드베이스에서 인증서 검증을 끄는 곳은 여기뿐이다. 서비스 워커가 이 일을 하려면 `tlsModule`로 `node-native.wasm`을 받아야 한다(10.4절).
-- **WebSocket.** 서비스 워커는 WebSocket을 가로챌 수 없고, Vite의 HMR은 WebSocket을 쓴다. 미리보기 문서에 넣는 `preview/client.ts`가 `WebSocket`을 바꾼다. 미리보기 출처나 `localhost:<포트>`를 향한 소켓만 커널로 보내고 나머지는 원래 `WebSocket`이 연다(`net/guest-websocket.ts`). `pagehide`에서 브라우저처럼 1001로 닫는다. 닫지 않으면 다시 연 페이지의 오류를 Vite가 죽은 클라이언트로 보낸다. 미리보기가 만든 워커 안의 소켓은 덮지 못한다.
+- **WebSocket.** 서비스 워커는 WebSocket을 가로챌 수 없고, Vite의 HMR은 WebSocket을 쓴다. 미리보기 문서에 넣는 `preview/client.ts`가 `WebSocket`을 바꾼다. 미리보기 출처나 `localhost:<포트>`를 향한 소켓만 커널로 보내고 나머지는 원래 `WebSocket`이 연다(`net/guest-websocket.ts`). `pagehide`에서 브라우저처럼 1001로 닫는다. 닫지 않으면 다시 연 페이지의 오류를 Vite가 죽은 클라이언트로 보낸다. 미리보기가 만든 워커 안의 소켓은 덮지 못한다. 쿠키 스크립트와 함께 넣는 고전 스크립트가 `WebSocket`을 먼저 미루는 판으로 바꾼다. 페이지의 인라인 스크립트가 모듈 스크립트인 `client.ts`보다 먼저 소켓을 열 수 있기 때문이다(SvelteKit의 부팅 스크립트가 Vite 클라이언트를 곧바로 가져온다). 미룬 소켓은 덮개가 준비되면 커널로 열린다.
 - **출처.** 포트마다 출처가 따로 있다. 실험 하네스는 `p<포트>.preview.localhost`, 제품은 `r-<서명>-p<포트>`를 쓰고, 둘 다 `previewPortOf`가 읽는다.
 - **수명.** 리스너가 없거나 답하기 전에 닫히면(Vite는 시작할 때 포트를 열었다 닫는다) 내비게이션은 "port N에서 듣는 서버가 없다" 페이지가 된다. 그 페이지는 포트 사건이 오면 다시 읽는다. 리스너가 이미 있는데 지난 시도가 실패했으면 같은 주소에 한해 250 ms에서 8초까지 간격을 두 배씩 늘려 다시 읽는다(`preview/client.ts`). 게스트의 페이지가 한 번 뜨거나 주소가 바뀌면 간격은 처음으로 돌아간다. 서비스 워커가 다시 시작되면 문서에 넷 포트를 다시 청한다. 문서가 없으면 연결 페이지가 넷 포트를 건넨 뒤 다시 읽는다. 넷 포트를 청하는 중에 새 포트가 도착하면 가장 새 포트로 연결한다.
 
@@ -884,11 +888,11 @@ Chrome, 6라운드 교대, 중앙값과 범위. 커밋 `c0de19ca` 시점의 측�
 
 - **시나리오.** `packages/node-layer/test/compare.ts`가 같은 프로그램을 호스트 Node와 커널 위의 Node에서 돌려 출력을 비교한다. 자식 프로세스, 네트워크, 비동기 컨텍스트(`test/async-context-scenarios/`), 패키지(ws, sirv, gRPC, undici, jose 등) 시나리오가 이 방식이다.
 - **Node 자신의 테스트.** `pnpm test:node-layer-suite`가 Node 저장소의 테스트 일부(`packages/node-layer/third_party/node/test`, 목록은 `scripts/vendor-manifest.ts`의 `TEST_SLICE`)를 커널 위에서 돌린다. 실행 전에 거르는 규칙은 `test/node-suite-areas.ts`에 있다. 통과 목록은 저장소에 두지 않고, 실행이 표를 출력한다.
-- **실제 도구의 여정.** 실제 npm 설치(`pnpm test:npm-chrome`), Vite(`pnpm test:preview-vite-chrome`, `pnpm test:module-loader-vite`), Next.js(`pnpm test:next-chrome`, `pnpm test:next-default-chrome`, `pnpm test:next-turbopack-chrome`), 미리보기(`pnpm test:preview-chrome`), Studio 터미널(`pnpm test:kernel-terminal-chrome`)이 Chrome에서 돈다.
+- **실제 도구의 여정.** 실제 npm 설치(`pnpm test:npm-chrome`), Vite(`pnpm test:preview-vite-chrome`, `pnpm test:module-loader-vite`), Next.js(`pnpm test:next-chrome`, `pnpm test:next-default-chrome`, `pnpm test:next-turbopack-chrome`), 메타 프레임워크의 기본 시작 앱(`pnpm test:astro-chrome`, `test:sveltekit-chrome`, `test:nuxt-chrome`, `test:react-router-chrome`, `test:angular-chrome`, `packages/browser-host/test/preview/frameworks.test.ts`), 미리보기(`pnpm test:preview-chrome`), Studio 터미널(`pnpm test:kernel-terminal-chrome`)이 Chrome에서 돈다.
 
 ### 13.3 고정된 입력
 
-시험이 쓰는 npm 패키지는 모두 판과 무결성이 고정되어 있다. 고정값은 픽스처마다 `tests/fixtures/<이름>/tarballs.json`에 있다(next-app, next-default-app, next-app-turbopack, vite-react-kernel, vite-smallest 등 12개).
+시험이 쓰는 npm 패키지는 모두 판과 무결성이 고정되어 있다. 고정값은 픽스처마다 `tests/fixtures/<이름>/tarballs.json`에 있다(next-app, next-default-app, next-app-turbopack, vite-react-kernel, vite-smallest, astro-app, angular-app 등 17개).
 
 - `pnpm fetch:test-inputs`(`packages/module-loader/test/browser/test-inputs.ts`)가 없는 타르볼을 `registry.npmjs.org`에서 익명으로 받아 무결성을 확인하고, 호스트에 설치하는 트리 픽스처는 고정된 타르볼을 내주는 로컬 레지스트리에서 다시 만든다. `--check`는 확인만 하고 `--update`는 다시 고정한다.
 - 캐시는 `NURITEO_TEST_INPUTS`, 없으면 git이 무시하는 `tests/fixtures/.inputs`다.
@@ -930,7 +934,9 @@ Chrome, 6라운드 교대, 중앙값과 범위. 커밋 `c0de19ca` 시점의 측�
 **Next.js와 묶음기**
 
 - Turbopack은 커뮤니티 패키지 `@swissspidy/next-turbopack-wasi`로만 켤 수 있다. 패키지는 Next 릴리스마다 빌드되고, 마이너 판이 다르면 거부한다. 패키지의 판이 Next의 패치 판보다 뒤지면 `overrides`가 있어야 설치된다.
-- Turbopack에서 `turbopack.rules`의 로더나 PostCSS가 하나라도 있으면 첫 페이지가 `○ Compiling / ...`에서 멈춘다. 아무 일도 하지 않는 로더 하나로도 같고, 호스트 Node 24에서도 같아서 커널 문제가 아니다. 로더 워커 스레드가 바인딩을 다시 불러 WASI 인스턴스를 하나 더 만드는 것이 보인다(원인은 추론). 그래서 create-next-app 기본 템플릿은 Turbopack에서 첫 페이지가 끝나지 않는다.
+- Turbopack의 로더 워커(PostCSS, `turbopack.rules`)는 계층의 다리로 주 스레드의 바인딩을 쓴다(8.7절). 다리가 없으면 첫 페이지가 `○ Compiling / ...`에서 멈추고, 호스트 Node에서도 같다. 다리는 커널 밖의 Node에는 없다.
+- Angular의 병렬 TypeScript 컴파일은 `NG_BUILD_PARALLEL_TS=0`으로 꺼야 한다. 포트 두 개를 `Atomics.wait`에 멈춘 Piscina 워커로 옮기는데, 포트는 엔진으로만 가므로 빌드가 `Building...`에서 멈춘다(8.7절).
+- Vite 8의 `vite build`는 프로젝트에 `lightningcss-wasm`이 있어야 한다(Astro, SvelteKit, Nuxt, React Router).
 - Turbopack의 수정 반영은 300 ms 폴링에 묶인다(12.2절).
 - create-next-app 기본 템플릿은 webpack에서 `postcss.config.mjs`, `@tailwindcss/postcss`, `lightningcss-wasm`을 더해야 Tailwind가 동작한다. 템플릿은 Tailwind를 Turbopack 규칙에만 연결한다. Tailwind의 oxide wasm 판은 병렬 탐색이 Node의 WASI에서 파일을 찾지 못하므로, 매번 새 상태로 동기 탐색하는 설정이 필요하다(`tests/fixtures/next-default-app/README.md`).
 

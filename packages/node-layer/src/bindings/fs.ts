@@ -21,7 +21,7 @@ import { STREAM_STATE, UV_EOF, streamContext } from "./stream-handle.ts";
 import { PIPE_SOURCE } from "./stream-pipe.ts";
 import type { PipeSource } from "./stream-pipe.ts";
 
-const { open: O, at: AT, mode: S, dirent: DT, statx: STATX } = SYSCALL_FLAGS;
+const { open: O, at: AT, mode: S, dirent: DT, statx: STATX, epoll: EPOLL } = SYSCALL_FLAGS;
 const IOV_MAX = SYSCALL_FLAGS.limits.UIO_MAXIOV;
 
 export const STAT_FIELDS = 18;
@@ -175,6 +175,7 @@ const promisesSymbol = (rt: Runtime): symbol => rt.perIsolateSymbols["fs_use_pro
 
 export function fsBinding(rt: Runtime): BindingObject {
   const { sys } = rt.kernel;
+  const { loop } = rt;
   /** Node 24's lib/fs.js leaves descriptor checks to the binding (node_file.cc GetValidatedFd). */
   const fdArg = (fd: unknown): number => {
     const validateInt32: unknown = Reflect.get(Object(requireBuiltin(rt, "internal/validators")), "validateInt32");
@@ -256,6 +257,51 @@ export function fsBinding(rt: Runtime): BindingObject {
         }
       });
     };
+  }
+
+  /**
+   * An asynchronous read of a pipe or socket waits off the event loop, as libuv's threadpool read
+   * does: the loop watches the descriptor and reads once it is readable (data, EOF or an error), so
+   * timers and other callbacks run meanwhile. Reading at once blocked the whole process until data
+   * came: esbuild-wasm's service reads its stdin with `fs.read` while its Go timers must fire, and
+   * hung. Reads on one descriptor stay in call order. Other files, positional reads, synchronous
+   * calls, and a descriptor a stream handle already watches (one watcher per descriptor) read at once.
+   */
+  const waitingReads = new Map<number, (() => void)[]>();
+  function whenReadable<T>(fd: number, position: unknown, request: Request, read: () => T | Promise<T> | undefined): T | Promise<T> | undefined {
+    const queued = waitingReads.get(fd);
+    if (queued === undefined) {
+      if (request === undefined || positionOf(position) !== null || loop.watching(fd)) return read();
+      let kind: number;
+      try {
+        kind = sys.fstat(fd).st_mode & S.S_IFMT;
+      } catch {
+        return read();
+      }
+      if (kind !== S.S_IFIFO && kind !== S.S_IFSOCK) return read();
+    }
+    const result = request === kUsePromises ? Promise.withResolvers<T>() : undefined;
+    const run = (): void => {
+      const outcome = read();
+      if (result !== undefined) Promise.resolve(outcome as T | Promise<T>).then(result.resolve, result.reject);
+    };
+    const handle = {};
+    loop.ref(handle);
+    const start = (): void =>
+      loop.watch(fd, EPOLL.EPOLLIN, () => {
+        loop.unwatch(fd);
+        loop.unref(handle);
+        const rest = waitingReads.get(fd) ?? [];
+        rest.shift();
+        run();
+        if (rest.length === 0) waitingReads.delete(fd);
+        else rest[0]?.();
+      });
+    if (queued === undefined) {
+      waitingReads.set(fd, [start]);
+      start();
+    } else queued.push(start);
+    return result?.promise;
   }
 
   /** Reads to EOF, sizing each request by what fstat says is left (see FIRST_READ). */
@@ -515,7 +561,6 @@ export function fsBinding(rt: Runtime): BindingObject {
     cancel(): void {}
   }
 
-  const { loop } = rt;
   const streamBaseState = streamContext(rt).state;
 
   /**
@@ -867,18 +912,20 @@ export function fsBinding(rt: Runtime): BindingObject {
     },
     read(fd: number, buffer: ArrayBufferView, offset: number, length: number, position: unknown, request: Request) {
       fdArg(fd);
-      return settle(request, () =>
-        op("read", undefined, () => {
-          const at = positionOf(position);
-          const chunk = at === null ? sys.read(fd, length) : sys.pread64(fd, length, at);
-          bytesOf(buffer).set(chunk, offset);
-          return chunk.byteLength;
-        })
+      return whenReadable(fd, position, request, () =>
+        settle(request, () =>
+          op("read", undefined, () => {
+            const at = positionOf(position);
+            const chunk = at === null ? sys.read(fd, length) : sys.pread64(fd, length, at);
+            bytesOf(buffer).set(chunk, offset);
+            return chunk.byteLength;
+          })
+        )
       );
     },
     readBuffers(fd: number, buffers: readonly ArrayBufferView[], position: unknown, request: Request) {
       fdArg(fd);
-      return settle(request, () =>
+      return whenReadable(fd, position, request, () => settle(request, () =>
         op("read", undefined, () => {
           const at = positionOf(position);
           // uv__fs_read reads into at most IOV_MAX buffers; the caller sees a short read.
@@ -892,7 +939,7 @@ export function fsBinding(rt: Runtime): BindingObject {
           });
           return total;
         })
-      );
+      ));
     },
     writeBuffer(fd: number, buffer: ArrayBufferView, offset: number, length: number, position: unknown, request: Request) {
       fdArg(fd);

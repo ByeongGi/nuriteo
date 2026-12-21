@@ -1,6 +1,6 @@
 import { KernelNetClient } from "../net/connection.ts";
 import { installWebSocketShim } from "../net/guest-websocket.ts";
-import { isRequest, NET_GRANT, NET_REQUEST, previewPortOf } from "./protocol.ts";
+import { isRequest, NET_GRANT, NET_REQUEST, previewPortOf, WEBSOCKET_PRELUDE } from "./protocol.ts";
 
 /**
  * Runs first in every preview document. It routes the page's WebSockets aimed at guest ports
@@ -53,10 +53,14 @@ function controlled(): Promise<ServiceWorker> {
   return new Promise((resolve) => container.addEventListener("controllerchange", () => container.controller !== null && resolve(container.controller), { once: true }));
 }
 
+// The prelude stood in for WebSocket until now: the shim wraps the native one, then takes over the sockets that waited.
+const prelude = Reflect.get(window, WEBSOCKET_PRELUDE) as { readonly native: typeof WebSocket; ready(shim: typeof WebSocket): void } | undefined;
+if (prelude !== undefined) window.WebSocket = prelude.native;
 const shim = installWebSocketShim(window as unknown as { WebSocket: typeof WebSocket; location: { href: string } }, {
   portOf: (url) => (url.host === location.host ? ownPort : LOOPBACK.has(url.hostname) && url.port !== "" ? Number(url.port) : undefined),
   connect: async (port) => (await kernelNet()).connect(port)
 });
+prelude?.ready(window.WebSocket);
 
 addEventListener("pagehide", () => shim.goingAway());
 
