@@ -480,9 +480,13 @@ fn openapi_parts(
     let (organization_routes, document) = organization::openapi_router(document)
         .with_state(organizations)
         .split_for_parts();
+    // The realtime WebSocket is not an HTTP API operation, so it stays out of
+    // the OpenAPI document (docs/design/realtime-collaboration.md).
+    let realtime_routes = project::realtime_router(projects.clone());
     let (project_routes, document) = project::openapi_router(document)
         .with_state(projects)
         .split_for_parts();
+    let project_routes = project_routes.merge(realtime_routes);
     let (save_routes, document) = save::openapi_router(document)
         .with_state(save)
         .split_for_parts();

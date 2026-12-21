@@ -110,6 +110,7 @@ export function useStudioEditorActions(session: StudioShellSession): void {
   }
 
   function noteEditorDraftChange(path: string, content: string): void {
+    session.collaboration.client?.noteLocalText(path, content);
     const next = noteEditorDraft(editorDraftsRef.current, path, content);
     if (next === editorDraftsRef.current) return;
     editorDraftsRef.current = next;
@@ -200,6 +201,24 @@ export function useStudioEditorActions(session: StudioShellSession): void {
     setEditorStatus("저장하지 않은 로컬 변경");
     setHasUnpublishedChanges(true);
     noteEditorDraftChange(selectedPath, nextValue);
+  }
+
+  // The shared text becomes this Studio's draft like a local edit would, without opening a tab.
+  // An editor showing the file already holds it, so its next change event is a no-op.
+  function applyRemoteText(path: string, content: string): void {
+    if (path === selectedPathRef.current) {
+      appliedEditorContentRef.current = content;
+      setEditorContent(content);
+    }
+    if (path === splitPathRef.current && path !== selectedPathRef.current) {
+      appliedSplitContentRef.current = content;
+      setSplitContent(content);
+    }
+    const next = noteEditorDraft(editorDraftsRef.current, path, content);
+    if (next === editorDraftsRef.current) return;
+    editorDraftsRef.current = next;
+    setEditorDrafts(next);
+    setHasUnpublishedChanges(true);
   }
 
   function handleSplitEditorChange(nextValue: string): void {
@@ -681,6 +700,7 @@ export function useStudioEditorActions(session: StudioShellSession): void {
   session.selectFile = selectFile;
   session.handlePrimaryEditorChange = handlePrimaryEditorChange;
   session.handleSplitEditorChange = handleSplitEditorChange;
+  session.applyRemoteText = applyRemoteText;
   session.persistSelectedEditorToDraft = persistSelectedEditorToDraft;
   session.persistSplitDraft = persistSplitDraft;
   session.openInSplit = openInSplit;

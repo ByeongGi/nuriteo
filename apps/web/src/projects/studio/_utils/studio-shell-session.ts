@@ -1,3 +1,4 @@
+import type { StudioCollaborationView } from "@/projects/studio/_hooks/use-studio-collaboration.ts";
 import type { Project, RuntimeEnvironmentVariable } from "@nuriteo/api-client";
 import type { ParsedEmbedOptions } from "@nuriteo/embed-sdk/options";
 import type { CSSProperties, Dispatch, FormEvent, PointerEvent as ReactPointerEvent, SetStateAction } from "react";
@@ -102,6 +103,9 @@ export interface StudioShellData {
   readonly bottomPanel: BottomPanel;
   readonly bottomPanelHeight: number;
   readonly canWriteLocalDraft: boolean;
+  /** Whether the editor accepts typing: a local draft writer, or a live collaborator with the write role. */
+  readonly canEditText: boolean;
+  readonly collaboration: StudioCollaborationView;
   readonly confirmingFileDelete: boolean;
   readonly confirmingWorkspaceStop: boolean;
   readonly confirmingWriterTakeover: boolean;
@@ -291,6 +295,8 @@ export interface StudioShellData {
 }
 
 export interface StudioShellSession extends StudioShellData {
+  /** A collaborator changed a shared file's text. */
+  applyRemoteText: (path: string, content: string) => void;
   applyDraftChange: (path: string, content: string) => Promise<void>;
   attachPreviewFrame: (frame: HTMLIFrameElement | null) => void;
   beginBottomPanelResize: (event: ReactPointerEvent<HTMLDivElement>) => void;

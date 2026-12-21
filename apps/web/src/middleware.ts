@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 
 import { frameHeaders } from "#src/embed/embed-policy.ts";
+import { realtimeProxyDecision } from "#src/lib/api/realtime-proxy.ts";
 import { previewOriginConfiguration, previewSigningKey } from "#src/lib/preview/config.ts";
 import { verifySignedPreviewBinding } from "#src/lib/preview/signed-binding.ts";
 import { KERNEL_RUNTIME_ROOT, kernelRuntimeHeaders } from "#src/runtime/kernel/kernel-runtime-assets.ts";
@@ -81,6 +82,9 @@ function applicationResponse(response: NextResponse): NextResponse {
 }
 
 function applicationRequestResponse(request: NextRequest): NextResponse {
+  const realtime = realtimeProxyDecision(request.nextUrl.pathname, request.headers.get("upgrade"), process.env.NURITEO_INTERNAL_API_URL);
+  if (realtime?.kind === "rewrite") return NextResponse.rewrite(realtime.url);
+  if (realtime?.kind === "refuse") return new NextResponse(null, { status: realtime.status, headers: realtime.status === 426 ? { Upgrade: "websocket" } : {} });
   const requestHeaders = new Headers(request.headers);
   requestHeaders.set(
     "x-nuriteo-request-path",

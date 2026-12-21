@@ -28,6 +28,7 @@ import { registerMarkdownOutline } from "@/projects/_utils/project-markdown-outl
 import { defineImportedMonacoTheme, defineProjectMonacoThemes, resolveProjectMonacoTheme } from "@/projects/_utils/project-monaco-theme.ts";
 import { configureMonacoTypeScript, disposeProjectMonacoWorkspace, monacoModelPath, syncProjectMonacoWorkspace } from "@/projects/_utils/project-monaco-workspace.ts";
 import { installYamlLanguage } from "@/projects/_utils/project-yaml-language.ts";
+import { textReplacement } from "@/projects/_utils/text-replacement.ts";
 import type { RuntimeWorkspaceFile } from "#src/runtime/runtime-adapter.ts";
 import type { StudioLayout } from "@/projects/studio/_utils/studio-layout.ts";
 
@@ -78,7 +79,13 @@ if (typeof globalThis.Worker !== "undefined") {
   };
 }
 
+/** Shares the editor's file with collaborators (studio-collaboration-client.ts). */
+export interface EditorCollaboration {
+  bindEditor(path: string, editor: Parameters<OnMount>[0]): () => void;
+}
+
 interface Props {
+  readonly collaboration?: EditorCollaboration | undefined;
   readonly editorSettings?: EditorSettings | undefined;
   readonly formatRequestId?: number | undefined;
   /** Tunes the editor for touch on `tablet` and `phone`. */
@@ -115,7 +122,7 @@ export interface EditorPositionRequest {
   readonly requestId: number;
 }
 
-export function ProjectMonacoEditor({ editorSettings = DEFAULT_EDITOR_SETTINGS, formatRequestId, layout = "desktop", onChange, onDiagnosticsChange, path, priorityPaths = [], projectKey, readOnly, readWorkspaceText, revealPosition, saveFormatterRef, themePreference, value, workspaceFiles }: Props) {
+export function ProjectMonacoEditor({ collaboration, editorSettings = DEFAULT_EDITOR_SETTINGS, formatRequestId, layout = "desktop", onChange, onDiagnosticsChange, path, priorityPaths = [], projectKey, readOnly, readWorkspaceText, revealPosition, saveFormatterRef, themePreference, value, workspaceFiles }: Props) {
   const editorRef = useRef<Parameters<OnMount>[0] | null>(null);
   const mountedMonacoRef = useRef<Parameters<OnMount>[1] | null>(null);
   const hostRef = useRef<HTMLDivElement>(null);
@@ -239,6 +246,12 @@ export function ProjectMonacoEditor({ editorSettings = DEFAULT_EDITOR_SETTINGS, 
     };
   }, [editorSettings.formatOnSave, mountedEditor, readOnly, saveFormatterRef]);
 
+  // Bound after the model for `path` is in place; a path change rebinds to the new model.
+  useEffect(() => {
+    if (!collaboration || !mountedEditor) return;
+    return collaboration.bindEditor(path, mountedEditor);
+  }, [collaboration, mountedEditor, path, projectKey]);
+
   useEffect(() => {
     const statusNode = keybindingStatusRef.current;
     if (mountedEditor === null || statusNode === null || keybindings === "default") return;
@@ -276,12 +289,17 @@ export function ProjectMonacoEditor({ editorSettings = DEFAULT_EDITOR_SETTINGS, 
     applyExternalValue(editorRef.current, value);
   }, [path, projectKey, value]);
 
+  // Replaces only the part that differs, so a collaborator's concurrent edits elsewhere in the
+  // file survive and the cursor stays put.
   function applyExternalValue(editor: Parameters<OnMount>[0] | null, nextValue: string) {
     const model = editor?.getModel();
-    if (!editor || !model || model.getValue() === nextValue) return;
+    if (!editor || !model) return;
+    const replacement = textReplacement(model.getValue(), nextValue);
+    if (!replacement) return;
+    const range = monaco.Range.fromPositions(model.getPositionAt(replacement.index), model.getPositionAt(replacement.index + replacement.remove));
     appliesExternalValueRef.current = true;
     try {
-      model.pushEditOperations(editor.getSelections(), [{ range: model.getFullModelRange(), text: nextValue }], () => null);
+      model.pushEditOperations(editor.getSelections(), [{ range, text: replacement.insert }], () => null);
       model.pushStackElement();
     } finally {
       appliesExternalValueRef.current = false;

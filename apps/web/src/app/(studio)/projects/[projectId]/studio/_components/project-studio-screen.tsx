@@ -64,6 +64,7 @@ export function ProjectStudioScreen(props: Props) {
         projectEtag={etag}
         onProjectCommit={commitProject}
         onProjectReload={reopenProject}
+        realtime
         {...(props.virtualKernel === undefined ? {} : { virtualKernel: props.virtualKernel })}
         workspaceScope={props.workspaceScope}
       />

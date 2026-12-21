@@ -152,3 +152,25 @@
   }
 }
 
+
+/* Collaborators' cursors in the Studio editor. Colors and names come per client from
+   project-monaco-collaboration.ts. */
+.nuriteo-remote-cursor {
+  position: relative;
+  margin-left: -1px;
+}
+
+.nuriteo-remote-cursor::after {
+  position: absolute;
+  top: -1.25em;
+  left: -2px;
+  z-index: 10;
+  padding: 0 4px;
+  border-radius: 3px 3px 3px 0;
+  color: #fff;
+  font-family: var(--n-font-family-sans, sans-serif);
+  font-size: 11px;
+  line-height: 1.25em;
+  white-space: nowrap;
+  pointer-events: none;
+}

@@ -82,5 +82,6 @@ await import("./runtime/kernel-starter.test.ts");
 await import("./runtime/package-types.test.ts");
 await import("./runtime/kernel-dev-server-diagnostics.test.ts");
 await import("./client/server-client.test.ts");
+await import("./studio/studio-collaboration-protocol.test.ts");
 
 console.log("web tests ok");

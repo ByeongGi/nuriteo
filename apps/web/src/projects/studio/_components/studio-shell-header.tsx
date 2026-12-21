@@ -11,6 +11,7 @@ import { editorLanguageLabel } from "@/projects/_utils/project-editor-language.t
 import { StudioIcon, type StudioIconName } from "@/projects/studio/_components/studio-icon.tsx";
 import { runtimeDot, studioBarStyles } from "@/projects/studio/_components/studio-ide-styles.ts";
 import { StudioNavigationContext } from "@/projects/studio/_components/studio-navigation.ts";
+import { StudioPresence } from "@/projects/studio/_components/studio-presence.tsx";
 import { StudioProjectDownloadDialog } from "@/projects/studio/_components/studio-project-download.tsx";
 import { useStudioTour } from "@/projects/studio/_components/studio-tour.tsx";
 import { openStudioPalette, togglePreview } from "@/projects/studio/_hooks/studio-commands.ts";
@@ -188,7 +189,9 @@ function StudioMenu({ session }: { readonly session: StudioShellSession }) {
 
 export function StudioShellHeader({ session }: { readonly session: StudioShellSession }) {
   const {
+    canEditText,
     canWriteLocalDraft,
+    collaboration,
     css,
     embed,
     error,
@@ -208,6 +211,7 @@ export function StudioShellHeader({ session }: { readonly session: StudioShellSe
     project,
     projectEtag,
     saveToServer,
+    selectFile,
     serverSaveFailure,
     serverSaveStatus,
     setIsEditorOpen,
@@ -235,11 +239,13 @@ export function StudioShellHeader({ session }: { readonly session: StudioShellSe
         <span className={runtimeDot({ tone: runState.tone })} aria-hidden="true" />
         <span>{runState.label}</span>
       </span>
-      {hasWorkspace && !canWriteLocalDraft ? <Badge size="sm" tone="warning">읽기 전용</Badge> : null}
+      {hasWorkspace && !canEditText ? <Badge size="sm" tone="warning">읽기 전용</Badge> : null}
+      {hasWorkspace && canEditText && !canWriteLocalDraft ? <Badge size="sm" tone="warning" title="이 브라우저의 다른 탭이 실행과 서버 저장을 맡고 있습니다. 여기서 고친 내용은 공동 편집으로 그 탭에 반영됩니다.">공동 편집만</Badge> : null}
       {hasWorkspace && canWriteLocalDraft ? <span className="sr-only">편집 가능</span> : null}
       <div className={css.headerActions()}>
         {hasWorkspace && (
           <>
+            <StudioPresence snapshot={collaboration.snapshot} onFollow={(path) => selectFile(path, undefined, "activate")} />
             {canSave ? <StudioSaveStatus css={css} hasLocalOnlyChanges={hasUnpublishedChanges || hasUnsavedEditorChange} hasUnsavedEditorChange={hasUnsavedEditorChange} isSaving={isServerSaving} saveFailed={serverSaveFailure !== undefined} serverSaveStatus={serverSaveStatus} /> : <Badge size="sm" tone="neutral">저장되지 않는 사본</Badge>}
             {/* A phone switches panes with the bottom tab bar instead of these toggles. */}
             {layout !== "phone" && (

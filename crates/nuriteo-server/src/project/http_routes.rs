@@ -133,7 +133,7 @@ struct ChangeRoleRequest {
     role: ProjectRole,
 }
 
-struct BrowserHeaders<'a> {
+pub(crate) struct BrowserHeaders<'a> {
     cookies: Vec<&'a str>,
     origins: Vec<&'a str>,
     csrf: Vec<&'a str>,
