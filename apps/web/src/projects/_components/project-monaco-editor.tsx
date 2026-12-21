@@ -84,7 +84,30 @@ export interface EditorCollaboration {
   bindEditor(path: string, editor: Parameters<OnMount>[0]): () => void;
 }
 
+const INLINE_COMPLETION_DELAY_MS = 400;
+const INLINE_PREFIX_CHARACTERS = 6_000;
+const INLINE_SUFFIX_CHARACTERS = 2_000;
+
+export interface InlineCompletionRequest {
+  readonly language: string;
+  readonly path: string;
+  readonly prefix: string;
+  readonly signal: AbortSignal;
+  readonly suffix: string;
+}
+
+/** Returns text to insert at the cursor, or an empty string for none. */
+export type InlineCompletionSource = (request: InlineCompletionRequest) => Promise<string>;
+
+export interface EditorSelectionRange {
+  readonly endLine: number;
+  readonly startLine: number;
+  readonly text: string;
+}
+
 interface Props {
+  readonly inlineCompletion?: InlineCompletionSource | undefined;
+  readonly onSelectionChange?: ((selection: EditorSelectionRange | undefined) => void) | undefined;
   readonly collaboration?: EditorCollaboration | undefined;
   readonly editorSettings?: EditorSettings | undefined;
   readonly formatRequestId?: number | undefined;
@@ -122,7 +145,7 @@ export interface EditorPositionRequest {
   readonly requestId: number;
 }
 
-export function ProjectMonacoEditor({ collaboration, editorSettings = DEFAULT_EDITOR_SETTINGS, formatRequestId, layout = "desktop", onChange, onDiagnosticsChange, path, priorityPaths = [], projectKey, readOnly, readWorkspaceText, revealPosition, saveFormatterRef, themePreference, value, workspaceFiles }: Props) {
+export function ProjectMonacoEditor({ collaboration, editorSettings = DEFAULT_EDITOR_SETTINGS, formatRequestId, inlineCompletion, layout = "desktop", onChange, onSelectionChange, onDiagnosticsChange, path, priorityPaths = [], projectKey, readOnly, readWorkspaceText, revealPosition, saveFormatterRef, themePreference, value, workspaceFiles }: Props) {
   const editorRef = useRef<Parameters<OnMount>[0] | null>(null);
   const mountedMonacoRef = useRef<Parameters<OnMount>[1] | null>(null);
   const hostRef = useRef<HTMLDivElement>(null);
@@ -131,8 +154,68 @@ export function ProjectMonacoEditor({ collaboration, editorSettings = DEFAULT_ED
   const appliesExternalValueRef = useRef(false);
   const synchronizesWorkspace = workspaceFiles !== undefined;
   const [isCompact, setIsCompact] = useState(false);
-  const [theme, setTheme] = useState(() => resolveProjectMonacoTheme(themePreference));
   const [mountedEditor, setMountedEditor] = useState<Parameters<OnMount>[0] | null>(null);
+  const onSelectionChangeRef = useRef(onSelectionChange);
+  onSelectionChangeRef.current = onSelectionChange;
+  const inlineCompletionRef = useRef(inlineCompletion);
+  inlineCompletionRef.current = inlineCompletion;
+  const pathRef = useRef(path);
+  pathRef.current = path;
+  const hasInlineCompletion = inlineCompletion !== undefined;
+
+  useEffect(() => {
+    if (!mountedEditor) return;
+    const subscription = mountedEditor.onDidChangeCursorSelection((event) => {
+      const model = mountedEditor.getModel();
+      const selection = event.selection;
+      if (!model || selection.isEmpty()) {
+        onSelectionChangeRef.current?.(undefined);
+        return;
+      }
+      onSelectionChangeRef.current?.({
+        endLine: selection.endLineNumber,
+        startLine: selection.startLineNumber,
+        text: model.getValueInRange(selection)
+      });
+    });
+    return () => subscription.dispose();
+  }, [mountedEditor]);
+
+  useEffect(() => {
+    if (!mountedEditor || !hasInlineCompletion) return;
+    const provider = monaco.languages.registerInlineCompletionsProvider({ pattern: "**" }, {
+      async provideInlineCompletions(model, position, _context, token) {
+        const source = inlineCompletionRef.current;
+        if (!source || model !== mountedEditor.getModel()) return { items: [] };
+        const controller = new AbortController();
+        const cancellation = token.onCancellationRequested(() => controller.abort());
+        try {
+          await new Promise((resolve) => setTimeout(resolve, INLINE_COMPLETION_DELAY_MS));
+          if (token.isCancellationRequested) return { items: [] };
+          const offset = model.getOffsetAt(position);
+          const value = model.getValue();
+          const text = await source({
+            language: model.getLanguageId(),
+            path: pathRef.current,
+            prefix: value.slice(Math.max(0, offset - INLINE_PREFIX_CHARACTERS), offset),
+            signal: controller.signal,
+            suffix: value.slice(offset, offset + INLINE_SUFFIX_CHARACTERS)
+          });
+          if (token.isCancellationRequested || text.length === 0) return { items: [] };
+          return { items: [{ insertText: text, range: new monaco.Range(position.lineNumber, position.column, position.lineNumber, position.column) }] };
+        } catch {
+          return { items: [] };
+        } finally {
+          cancellation.dispose();
+        }
+      },
+      disposeInlineCompletions() {
+        // Items hold no resources.
+      }
+    });
+    return () => provider.dispose();
+  }, [hasInlineCompletion, mountedEditor]);
+  const [theme, setTheme] = useState(() => resolveProjectMonacoTheme(themePreference));
   const lintEnabledRef = useRef(editorSettings.lint);
   lintEnabledRef.current = editorSettings.lint;
   const workspacePaths = useMemo(() => workspaceFiles === undefined ? undefined : new Set(workspaceFiles.map((file) => file.path)), [workspaceFiles]);
@@ -314,12 +397,12 @@ export function ProjectMonacoEditor({ collaboration, editorSettings = DEFAULT_ED
 
   const onMount: OnMount = (editor, mountedMonaco) => {
     editorRef.current = editor;
+    setMountedEditor(editor);
     applyExternalValue(editor, latestValueRef.current);
     mountedMonacoRef.current = mountedMonaco;
     mountedMonaco.editor.setTheme(theme);
     const model = editor.getModel();
     if (model) trackToolingModel(model, projectKey, path);
-    setMountedEditor(editor);
     // Focusing on a touch screen would raise the on-screen keyboard over the file just opened.
     if (layout === "desktop") editor.focus();
   };
@@ -346,6 +429,7 @@ export function ProjectMonacoEditor({ collaboration, editorSettings = DEFAULT_ED
           ariaLabel: `${path} 편집기`,
           // A read-only textarea keeps a tap from raising the on-screen keyboard.
           domReadOnly: readOnly && layout !== "desktop",
+          inlineSuggest: { enabled: hasInlineCompletion },
           readOnly
         }}
         keepCurrentModel

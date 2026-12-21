@@ -29,6 +29,7 @@ const TEAM_PROJECT_ROLE_ETAG = /^"team-project-role-v([1-9]\d*)"$/u;
 const GIT_CONNECTION_ETAG = /^"git-connection-v([1-9]\d*)"$/u;
 const GIT_PROVIDER_ETAG = /^"git-provider-v([1-9]\d*)"$/u;
 const GIT_REMOTE_ETAG = /^"git-remote-(?:[0-9a-f]{40}|[0-9a-f]{64})"$/u;
+const AI_SETTINGS_ETAG = /^"ai-settings-v([1-9]\d*)"$/u;
 const INTEGRATION_CA_ETAG = /^"integration-ca-v(0|[1-9]\d*)"$/u;
 const MAX_PROJECT_VERSION = 9_223_372_036_854_775_806n;
 const SAFE_LOCATION = /^\/api\/v1\/organizations\/[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
@@ -52,7 +53,7 @@ export interface CollaborationForward {
   readonly withEtag?: boolean;
   readonly withIdempotencyKey?: boolean;
   readonly forwardSetCookie?: boolean;
-  readonly etagKind?: "backup-policy" | "email-delivery" | "git-connection" | "git-provider" | "git-remote" | "integration-ca" | "mfa-policy" | "notification" | "notification-preferences" | "oidc-provider" | "organization" | "project" | "published-example" | "registry" | "setting" | "team" | "team-member" | "team-project-role";
+  readonly etagKind?: "ai-settings" | "backup-policy" | "email-delivery" | "git-connection" | "git-provider" | "git-remote" | "integration-ca" | "mfa-policy" | "notification" | "notification-preferences" | "oidc-provider" | "organization" | "project" | "published-example" | "registry" | "setting" | "team" | "team-member" | "team-project-role";
   readonly jsonBodyPolicy?: "organization-invitation-issue";
   readonly safeLocation?: (value: string) => boolean;
 }
@@ -359,6 +360,13 @@ function isEtagForKind(
     return version <= MAX_PROJECT_VERSION && value === `"published-example-v${version}"`;
   }
   if (kind === "setting") return isSettingEtag(value);
+  if (kind === "ai-settings") {
+    if (value === null || value.length > 40) return false;
+    const match = value.match(AI_SETTINGS_ETAG);
+    if (match === null) return false;
+    const version = BigInt(match[1] as string);
+    return version <= MAX_PROJECT_VERSION && value === `"ai-settings-v${version}"`;
+  }
   if (kind === "backup-policy") {
     if (value === null || value.length > 40) return false;
     const match = value.match(BACKUP_POLICY_ETAG);
@@ -440,7 +448,7 @@ function isEtagForKind(
   return version <= MAX_PROJECT_VERSION && value === `"${kind}-v${version}"`;
 }
 
-async function readBoundedBody(
+export async function readBoundedBody(
   request: Request,
   maximum: number,
   signal: AbortSignal
@@ -501,7 +509,7 @@ async function readBoundedStream(
   return { bytes: result, ok: true };
 }
 
-function sameOrigin(request: Request): string | null | undefined {
+export function sameOrigin(request: Request): string | null | undefined {
   const host = request.headers.get("host");
   const supplied = request.headers.get("origin");
   const protocol = request.headers.get("x-forwarded-proto") ?? new URL(request.url).protocol.slice(0, -1);
@@ -516,7 +524,7 @@ function sameOrigin(request: Request): string | null | undefined {
   }
 }
 
-function isJson(value: string | null): boolean {
+export function isJson(value: string | null): boolean {
   return value !== null && !value.includes(",") && value.split(";", 1)[0]?.trim().toLowerCase() === "application/json";
 }
 
@@ -559,12 +567,12 @@ function cancel(stream: ReadableStream<Uint8Array> | null): void {
   void stream?.cancel().catch(() => undefined);
 }
 
-function requestIdFor(request: Request): string {
+export function requestIdFor(request: Request): string {
   const value = request.headers.get("x-request-id");
   return value !== null && REQUEST_ID.test(value) ? value : `bff-${randomUUID()}`;
 }
 
-function copyBuffer(bytes: Uint8Array): ArrayBuffer {
+export function copyBuffer(bytes: Uint8Array): ArrayBuffer {
   const copy = new Uint8Array(bytes.byteLength);
   copy.set(bytes);
   return copy.buffer;
@@ -574,7 +582,7 @@ function hasBody(status: number): boolean {
   return status !== 204 && status !== 205 && status !== 304;
 }
 
-function problem(status: number, code: string, requestId: string, instance: string): Response {
+export function problem(status: number, code: string, requestId: string, instance: string): Response {
   return Response.json({
     type: "about:blank",
     title: "Request could not be completed",

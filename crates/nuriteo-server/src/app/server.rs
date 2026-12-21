@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use crate::access_token::AccessTokenManagementService;
 use crate::admin::{AdminHttpPolicy, AdminHttpService};
+use crate::ai::AiHttpService;
 use crate::auth::{AuthPolicy, AuthService};
 use crate::config::{Config, Environment, FileReader, load_secret};
 use crate::database::{
@@ -46,7 +47,7 @@ use crate::team::{TeamHttpPolicy, TeamHttpService};
 
 use super::{
     Supervisor, SupervisorConfig, WorkerError, apply_maintenance_gate, apply_metrics,
-    build_router_with_integration_ca_service,
+    build_router_with_ai_service,
 };
 use crate::maintenance::{MaintenanceGate, public_router as maintenance_public_router};
 
@@ -487,6 +488,18 @@ pub(crate) async fn run_server(
             return Err(ServeError::GitConfiguration);
         }
     };
+    let ai = match AiHttpService::production(
+        pool.clone(),
+        &global.public.external_url,
+        keyring.clone(),
+        SessionPolicy::default(),
+    ) {
+        Ok(service) => service,
+        Err(_) => {
+            close_pool(pool, close_timeout).await?;
+            return Err(ServeError::Configuration);
+        }
+    };
     let integration_ca = match IntegrationCaHttpService::production(
         pool.clone(),
         &global.public.external_url,
@@ -507,7 +520,7 @@ pub(crate) async fn run_server(
     )
     .map_err(|_| ServeError::CleanupConfiguration)?;
     let cleanup = CleanupService::new(pool.clone(), store, global.cleanup.worker_policy);
-    let router = build_router_with_integration_ca_service(
+    let router = build_router_with_ai_service(
         health,
         auth,
         invitations,
@@ -525,6 +538,7 @@ pub(crate) async fn run_server(
         published_examples,
         git,
         integration_ca,
+        ai,
     );
     let router = router.merge(maintenance_public_router(maintenance_gate.clone()));
     let router = apply_maintenance_gate(router, maintenance_gate);

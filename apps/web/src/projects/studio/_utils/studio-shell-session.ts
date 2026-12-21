@@ -8,6 +8,8 @@ import type { EditorThemePreference } from "@/projects/_utils/project-editor-the
 import type { PreviewViewport } from "@/projects/studio/_utils/preview-viewport.ts";
 import type { ProjectContentSearchMatch } from "@/projects/_hooks/use-project-file-search.ts";
 import type { ProjectTerminalSession } from "@/projects/_hooks/use-project-terminal-sessions.ts";
+import type { AiEditWrite } from "@/projects/studio/_utils/ai-edits.ts";
+import type { StudioAi } from "@/projects/studio/_hooks/use-studio-ai.ts";
 import type { EditorDraftState, EditorOpenMode, EditorTabs } from "@/projects/studio/_utils/editor-tabs.ts";
 import type { StudioConsoleEntry } from "@/projects/studio/_utils/preview-console.ts";
 import { ideStyles } from "@/projects/studio/_components/studio-ide-styles.ts";
@@ -52,7 +54,7 @@ export const PREVIEW_APPLY_DELAY_MS = 400;
 export const EMPTY_WORKSPACE_FILES: readonly RuntimeWorkspaceFile[] = [];
 export const INITIAL_SERVER_SAVE_STATUS = "이 세션에서 아직 서버에 저장하지 않음";
 
-export type SidebarPanel = "files" | "search";
+export type SidebarPanel = "ai" | "files" | "search";
 export type BottomPanel = "console" | "ports" | "problems" | "processes" | "output" | "terminal";
 export type FileOperation = "create" | "directory" | "rename";
 
@@ -71,6 +73,14 @@ export interface EditorPositionRequest {
   readonly column: number;
   readonly line: number;
   readonly requestId: number;
+}
+
+/** The primary editor's non-empty selection, in 1-based lines. */
+export interface EditorSelection {
+  readonly path: string;
+  readonly text: string;
+  readonly startLine: number;
+  readonly endLine: number;
 }
 
 export interface StudioMutableRef<T> {
@@ -292,11 +302,16 @@ export interface StudioShellData {
   /** The pane a phone shows; ignored by the tablet and desktop layouts. */
   readonly mobilePane: StudioMobilePane;
   readonly showMobilePane: (pane: StudioMobilePane) => void;
+  readonly editorSelection: EditorSelection | undefined;
+  readonly setEditorSelection: SetState<EditorSelection | undefined>;
 }
 
 export interface StudioShellSession extends StudioShellData {
   /** A collaborator changed a shared file's text. */
   applyRemoteText: (path: string, content: string) => void;
+  /** Assistant state; present once the AI hook has run. */
+  ai: StudioAi;
+  applyAiEdits: (writes: readonly AiEditWrite[]) => readonly string[];
   applyDraftChange: (path: string, content: string) => Promise<void>;
   attachPreviewFrame: (frame: HTMLIFrameElement | null) => void;
   beginBottomPanelResize: (event: ReactPointerEvent<HTMLDivElement>) => void;

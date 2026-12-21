@@ -552,3 +552,39 @@ export type {
   TransferRequestOptions,
   UploadSaveCapabilityOptions
 } from "./projects/saves.ts";
+export {
+  AI_LIMITS,
+  aiProjectPath,
+  getAiSettings,
+  getAiStatus,
+  parseAiSettings,
+  parseAiStatus,
+  requestAiCompletion,
+  updateAiSettings
+} from "./ai/assistant.ts";
+export type {
+  AiCompletionInput,
+  AiProvider,
+  AiSettings,
+  AiSettingsUpdate,
+  AiStatus,
+  AiUsageSummary
+} from "./ai/assistant.ts";
+export {
+  AI_ERROR_CODES,
+  createAiChatEventParser,
+  parseAiFileEdit,
+  streamAiChat,
+  validateAiChatRequest
+} from "./ai/chat-stream.ts";
+export type {
+  AiChatContext,
+  AiChatEvent,
+  AiChatEventParser,
+  AiChatMessage,
+  AiChatRequest,
+  AiChatStreamOptions,
+  AiErrorCode,
+  AiFileEdit,
+  AiPatchBlock
+} from "./ai/chat-stream.ts";

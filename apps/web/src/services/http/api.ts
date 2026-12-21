@@ -1,4 +1,5 @@
 export {
+  ApiAbortError,
   ApiError,
   ApiInvalidResponseError,
   ApiResponseTooLargeError,

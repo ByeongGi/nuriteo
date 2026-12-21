@@ -61,6 +61,8 @@ await import("./runtime/retryable-lazy-feature.test.ts");
 await import("./studio/studio-explorer-files.test.ts");
 await import("./embed/embed-options.test.ts");
 await import("./studio/studio-content-replace.test.ts");
+await import("./studio/studio-ai-edits.test.ts");
+await import("./studio/studio-ai-bff.test.ts");
 await import("./studio/studio-editor-tabs.test.ts");
 await import("./studio/studio-editor-language.test.ts");
 await import("./studio/studio-layout.test.ts");

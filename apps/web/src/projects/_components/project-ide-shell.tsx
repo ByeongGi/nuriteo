@@ -22,6 +22,7 @@ import type { PreviewViewport } from "@/projects/studio/_utils/preview-viewport.
 import { StudioCommandPalette, StudioShortcutSheet } from "@/projects/studio/_components/studio-command-palette.tsx";
 import { applyStudioView, useStudioEmbedHost } from "@/projects/studio/_hooks/studio-embed-host.ts";
 import type { StudioEmbed } from "@/projects/studio/_hooks/studio-embed-host.ts";
+import { useStudioAi } from "@/projects/studio/_hooks/use-studio-ai.ts";
 import { ideStyles } from "@/projects/studio/_components/studio-ide-styles.ts";
 import { workbenchLayoutClass } from "@/projects/studio/_utils/studio-shell-labels.ts";
 import { StudioActivityBar, StudioEditorColumn, StudioFileSidebar } from "@/projects/studio/_components/studio-shell-chrome.tsx";
@@ -34,6 +35,7 @@ import {
   createStudioShellSession,
   type BottomPanel,
   type EditorDiagnostic,
+  type EditorSelection,
   type EditorPositionRequest,
   type FileOperation,
   type SidebarPanel
@@ -108,6 +110,7 @@ export function ProjectIdeShell({ assetRevision, embed, onProjectCommit, onProje
   const [editorDrafts, setEditorDrafts] = useState<EditorDraftState>(createEditorDraftState);
   const [editorContent, setEditorContent] = useState("");
   const [editorDiagnostics, setEditorDiagnostics] = useState<readonly EditorDiagnostic[]>([]);
+  const [editorSelection, setEditorSelection] = useState<EditorSelection>();
   const [previewConsole, setPreviewConsole] = useState<readonly StudioConsoleEntry[]>([]);
   const previewConsoleIdRef = useRef(0);
   const previousServerLogsRef = useRef<readonly string[]>([]);
@@ -499,10 +502,13 @@ export function ProjectIdeShell({ assetRevision, embed, onProjectCommit, onProje
     setIsMobileEditing,
     layout,
     mobilePane,
-    showMobilePane
+    showMobilePane,
+    editorSelection,
+    setEditorSelection
   });
   useStudioEditorActions(session);
   remoteApplierRef.current = session.applyRemoteText;
+  session.ai = useStudioAi(session);
   useStudioPreview(session);
   bindStudioTerminal(session);
   bindStudioServerSave(session);
