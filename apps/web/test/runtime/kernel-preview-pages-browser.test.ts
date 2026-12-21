@@ -2,7 +2,9 @@
  * What ordinary servers answer, in the Studio's preview pane on the virtual kernel, in Chrome: pages
  * loaded after the preview's signed origin expired, a page the guest streams, a page in another
  * charset, pages whose headers forbid framing or allow scripts by nonce, and documents that are not
- * HTML, which the pane's back, reload and address bar must be able to leave.
+ * HTML, which the pane's back, reload and address bar must be able to leave. Then what a login needs:
+ * cookies on the WebSocket handshake and a back button that gets past redirects; the browser's
+ * languages; and the same page in the pop-out window.
  */
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -36,6 +38,11 @@ const server = http.createServer((req, res) => {
       return res.end(Buffer.from(page('\\xb0\\xa1'), 'latin1'));
     case '/framing': return html(page('framing'), { 'x-frame-options': 'SAMEORIGIN', 'content-security-policy': "default-src 'self';frame-ancestors 'self';img-src 'none'" });
     case '/nonce': return html(page('nonce', '<script nonce="n0nce">document.cookie = "seen=1"</script>'), { 'content-security-policy': "script-src 'nonce-n0nce' 'strict-dynamic'; frame-ancestors 'none'" });
+    case '/login': return html(page('login'), { 'set-cookie': ['sid=s1; Path=/; HttpOnly; SameSite=Strict', 'theme=dark; Path=/', 'other=1; Path=/elsewhere'] });
+    case '/admin': res.writeHead(302, { location: '/signin' }); return res.end();
+    case '/signin': return html(page('signin'));
+    case '/guarded': return html(page('guarded', '<script type="module">setTimeout(() => history.replaceState(null, "", "/guest"), 300)</script>'));
+    case '/languages': return html(page(req.headers['accept-language'] ?? 'none'));
     default: res.writeHead(404); return res.end('no ' + req.url);
   }
 });
@@ -43,6 +50,8 @@ server.on('upgrade', (req, socket) => {
   const accept = createHash('sha1').update(req.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
   socket.on('error', () => {});
   socket.write('HTTP/1.1 101 Switching Protocols\\r\\nUpgrade: websocket\\r\\nConnection: Upgrade\\r\\nSec-WebSocket-Accept: ' + accept + '\\r\\n\\r\\n');
+  const cookie = Buffer.from(req.headers.cookie ?? 'none');
+  socket.write(Buffer.concat([Buffer.from([0x81, cookie.length]), cookie]));
 });
 server.listen(${PORT}, '127.0.0.1');
 `;
@@ -138,6 +147,21 @@ try {
   await visit("/two");
   await shows("/two", "two", "#t");
   check("back, reload and the address bar work from a JSON and a plain-text response");
+
+  await visit("/login");
+  await shows("/login", "login", "#t");
+  const socketCookies = (): Promise<string> =>
+    frame.evaluate(
+      () =>
+        new Promise<string>((resolve) => {
+          document.cookie = "page=1; path=/";
+          const socket = new WebSocket(`ws://${location.host}/socket`);
+          socket.onmessage = (event) => resolve(String(event.data));
+          socket.onerror = () => resolve("error");
+        })
+    );
+  assert.match(await socketCookies(), /^(seen=1; )?sid=s1; theme=dark; page=1$/u, "the handshake carries the cookies a fetch would: HttpOnly and Strict ones, one the page just wrote, none of another path");
+  check("a WebSocket handshake carries the preview's cookies");
 } finally {
   await browser.close();
   await server.close();

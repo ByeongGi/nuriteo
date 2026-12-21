@@ -28,6 +28,12 @@ export const COOKIE_WRITES_HEADER = "x-vk-preview-cookie-writes";
 /** Document to worker: page script set a cookie. Worker to documents: the cookies page script may read changed. */
 export const COOKIE_WRITE = "vk-preview-cookie-write";
 export const COOKIES_CHANGED = "vk-preview-cookies";
+/**
+ * Document to worker, with a reply port: the `Cookie` header for a WebSocket handshake to `path`,
+ * which the document writes itself. It names HttpOnly cookies, which page script can already read
+ * in the jar's IndexedDB on this origin.
+ */
+export const COOKIE_HEADER = "vk-preview-cookie-header";
 
 /**
  * Which guest port a preview origin shows. The first DNS label ends in `p<port>`, after a dash

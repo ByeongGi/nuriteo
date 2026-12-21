@@ -6,7 +6,7 @@ import { HOP_BY_HOP, NoResponse } from "../net/http1.ts";
 import type { HeaderList } from "../net/http1.ts";
 import { CookieJar, indexedDbCookies } from "./cookie-jar.ts";
 import type { CookieStorage } from "./cookie-jar.ts";
-import { ASSET_PREFIX, COOKIE_SHIM, COOKIE_WRITE, COOKIE_WRITES_HEADER, COOKIES_CHANGED, COOKIES_HEADER, isGrant, NET_REQUEST, previewPortOf, WEBSOCKET_PRELUDE } from "./protocol.ts";
+import { ASSET_PREFIX, COOKIE_HEADER, COOKIE_SHIM, COOKIE_WRITE, COOKIE_WRITES_HEADER, COOKIES_CHANGED, COOKIES_HEADER, isGrant, NET_REQUEST, previewPortOf, WEBSOCKET_PRELUDE } from "./protocol.ts";
 import type { PageMode } from "./protocol.ts";
 
 type WaitUntilEvent = { waitUntil(promise: Promise<unknown>): void };
@@ -485,6 +485,15 @@ export function servePreview(scope: PreviewWorkerScope, options: PreviewWorkerOp
     if (data?.kind === COOKIE_WRITE) {
       const written = writeFromPage([data]).then(() => announce((event.source as { id?: string } | null)?.id ?? ""));
       (event as unknown as { waitUntil?: (promise: Promise<unknown>) => void }).waitUntil?.(written);
+    }
+    if (data?.kind === COOKIE_HEADER && typeof data.path === "string") {
+      // A handshake from this origin's own page, as same-site as its fetches.
+      const answered = jar.header(data.path, { crossSite: false, method: "GET", navigation: false }).then(
+        (cookie) => event.ports[0]?.postMessage(cookie),
+        () => event.ports[0]?.postMessage(undefined)
+      );
+      (event as unknown as { waitUntil?: (promise: Promise<unknown>) => void }).waitUntil?.(answered);
+      return;
     }
     const granted = event.ports[0];
     if (isGrant(event.data) && granted !== undefined) take(granted);

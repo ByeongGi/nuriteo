@@ -80,6 +80,8 @@ export type WebSocketTarget = {
   readonly port: number;
   readonly protocols: readonly string[];
   readonly connect: () => Promise<KernelConnection>;
+  /** The handshake's `Cookie` header, if any. */
+  readonly cookie?: () => Promise<string | undefined>;
 };
 
 /**
@@ -206,7 +208,7 @@ export class GuestWebSocket extends EventTarget {
   async #open(target: WebSocketTarget): Promise<void> {
     let reader: ByteReader;
     try {
-      const connection = await target.connect();
+      const [connection, cookie] = await Promise.all([target.connect(), target.cookie?.()]);
       this.#connection = connection;
       const key = base64(crypto.getRandomValues(new Uint8Array(16)));
       const host = guestHost(target.port);
@@ -218,6 +220,7 @@ export class GuestWebSocket extends EventTarget {
           ["sec-websocket-key", key],
           ["sec-websocket-version", "13"],
           ["origin", `http://${host}`],
+          ...(cookie === undefined ? [] : [["cookie", cookie] as const]),
           ...(target.protocols.length === 0 ? [] : [["sec-websocket-protocol", target.protocols.join(", ")] as const])
         ]),
         true
@@ -300,6 +303,8 @@ export type WebSocketShimOptions = {
   /** The guest port a socket URL means, or `undefined` for a socket the real `WebSocket` opens. */
   readonly portOf: (url: URL) => number | undefined;
   readonly connect: (port: number) => Promise<KernelConnection>;
+  /** The `Cookie` header for a handshake to `path`, if any. */
+  readonly cookie?: (path: string) => Promise<string | undefined>;
 };
 
 export type WebSocketShim = {
@@ -322,7 +327,7 @@ export function installWebSocketShim(scope: { WebSocket: typeof WebSocket; locat
     const port = options.portOf(resolved);
     const list = protocols === undefined ? [] : typeof protocols === "string" ? [protocols] : protocols;
     if (port === undefined) return new Native(resolved, list);
-    const socket = new GuestWebSocket({ url: resolved, port, protocols: list, connect: () => options.connect(port) });
+    const socket = new GuestWebSocket({ url: resolved, port, protocols: list, connect: () => options.connect(port), cookie: async () => options.cookie?.(resolved.pathname) });
     open.add(socket);
     socket.addEventListener("close", () => open.delete(socket));
     return socket;
