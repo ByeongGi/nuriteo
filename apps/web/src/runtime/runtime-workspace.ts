@@ -496,14 +496,14 @@ export function createRuntimeWorkspace<Owner extends RuntimeWorkspaceOwner>(
       const content = workspaceText.get(from);
       if (
         workspaceState.status !== "ready"
-        || content === undefined
+        || !workspaceState.files.some((file) => file.path === from)
         || !isSafeRuntimeBundlePath(to)
         || workspaceState.files.some((file) => file.path === to)
       ) throw new RuntimeAdapterError("RUNTIME_FILE_RENAME_FAILED", "The Project file could not be renamed safely.");
       try {
         const snapshot = current.controller.renameFile(from, to);
         workspaceText.delete(from);
-        workspaceText.set(to, content);
+        if (content !== undefined) workspaceText.set(to, content);
         workspaceState = {
           ...workspaceState,
           files: workspaceState.files
@@ -520,9 +520,8 @@ export function createRuntimeWorkspace<Owner extends RuntimeWorkspaceOwner>(
     deleteText(path) {
       const current = host.requireReady();
       if (host.localDraftAccess() !== "writer") throw new RuntimeAdapterError("ELEASEHELD", "Another tab owns this Local Draft writer lease.");
-      const content = workspaceText.get(path);
       const file = workspaceState.files.find((candidate) => candidate.path === path);
-      if (workspaceState.status !== "ready" || content === undefined || file?.kind !== "text") {
+      if (workspaceState.status !== "ready" || file === undefined) {
         throw new RuntimeAdapterError("RUNTIME_FILE_DELETE_FAILED", "The Project file could not be deleted safely.");
       }
       try {

@@ -47,6 +47,26 @@ assert.throws(() => workflow.workspace.readText(structuralFile), /No such file/u
 assert.equal(workflow.workspace.readText(renamedStructuralFile), "body { color: red; }\n");
 controller.deleteFile("src/renamed-preview.css");
 assert.throws(() => workflow.workspace.readText(renamedStructuralFile), /No such file/u);
+// Images move, rename and delete like text files, alone or inside a folder.
+const paths = (prefix: string): string[] => controller.exportProjectFiles().filter((file) => file.path.startsWith(prefix)).map((file) => `${file.path} ${file.kind}`);
+const image = Uint8Array.of(0x89, 0x50, 0x00, 0xff);
+controller.createTextFile("img/long-name.txt", "kept\n");
+controller.writeBinaryFile("img/logo.png", image);
+controller.createTextFile("img/z", "z\n");
+controller.movePath("img", "assets");
+assert.deepEqual(paths("img"), []);
+assert.deepEqual(paths("assets"), ["assets/logo.png binary", "assets/long-name.txt text", "assets/z text"]);
+controller.renameFile("assets/logo.png", "assets/icon.png");
+assert.deepEqual(controller.exportProjectFiles().find((file) => file.path === "assets/icon.png")?.bytes, image);
+assert.equal(workflow.workspace.exists(`${workflow.projectRoot}/assets/logo.png`), false);
+controller.createTextFile("other/z", "other\n");
+assert.throws(() => controller.movePath("assets", "other"), /already exists: other\/z/u);
+assert.deepEqual(paths("assets"), ["assets/icon.png binary", "assets/long-name.txt text", "assets/z text"], "a refused move leaves every file in place");
+assert.throws(() => controller.renameFile("assets/icon.png", "assets/z"), /already exists/u);
+controller.deletePath("assets");
+assert.deepEqual(paths("assets"), []);
+assert.equal(workflow.workspace.exists(`${workflow.projectRoot}/assets/icon.png`), false);
+controller.deletePath("other");
 let stopCount = 0;
 const originalStop = workflow.stopDevServer.bind(workflow);
 workflow.stopDevServer = () => {
