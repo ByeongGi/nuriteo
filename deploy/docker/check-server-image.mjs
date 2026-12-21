@@ -43,6 +43,12 @@ assert(
 );
 assert(
   instructions.includes(
+    "COPY release/gates/self-hosted-upgrade-compatibility-v1.json ./release/gates/self-hosted-upgrade-compatibility-v1.json"
+  ),
+  "builder must copy the compile-time upgrade compatibility gate"
+);
+assert(
+  instructions.includes(
     "COPY --from=builder /build/target/release/nuriteo-server /usr/local/bin/nuriteo-server"
   ),
   "runtime stage must copy only the release server binary"
@@ -91,7 +97,10 @@ const expectedIgnoreRules = [
   "!crates/**/src/",
   "!crates/**/src/**",
   "!crates/nuriteo-server/migrations/",
-  "!crates/nuriteo-server/migrations/*.sql"
+  "!crates/nuriteo-server/migrations/*.sql",
+  "!release/",
+  "!release/gates/",
+  "!release/gates/self-hosted-upgrade-compatibility-v1.json"
 ];
 assert(
   JSON.stringify(ignoreRules) === JSON.stringify(expectedIgnoreRules),
@@ -102,6 +111,7 @@ for (const requiredPath of [
   "Cargo.toml",
   "Cargo.lock",
   "compat/project-bundle-admission-v1.json",
+  "release/gates/self-hosted-upgrade-compatibility-v1.json",
   "crates/nuriteo-server/Cargo.toml"
 ]) {
   assert(fs.existsSync(requiredPath), `missing build input: ${requiredPath}`);
