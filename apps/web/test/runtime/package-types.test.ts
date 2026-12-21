@@ -210,3 +210,25 @@ const exportsDiagnostics = (types: PackageTypes | undefined): string[] => diagno
   assert.deepEqual([gone.files.size, gone.typed.size], [0, 0], "with node_modules gone nothing is typed");
   console.log("  ok declarations follow node_modules: a removed package, or all of node_modules, leaves the editor untyped again");
 }
+
+{
+  // As next ships navigation-types/compat, which makes usePathname() nullable for projects with pages/.
+  const manifest = JSON.stringify({ dependencies: { router: "1.0.0" } });
+  const compat = "node_modules/router/compat/navigation.d.ts";
+  const tree = new Map<string, string>([
+    ["package.json", manifest],
+    ["node_modules/router/package.json", JSON.stringify({ name: "router", types: "index.d.ts", files: ["navigation.d.ts", "compat/navigation.d.ts", "client.d.ts"] })],
+    ["node_modules/router/index.d.ts", "export {};\n"],
+    ["node_modules/router/navigation.d.ts", "export declare function usePathname(): string;\n"],
+    [compat, 'import type {} from "router";\ndeclare module "router/navigation" {\n  export function usePathname(): string | null;\n}\n'],
+    ["node_modules/router/client.d.ts", 'declare module "router/virtual" {\n  export const id: number;\n}\n']
+  ]);
+  const source = 'import { usePathname } from "router/navigation";\nimport { id } from "router/virtual";\nexport const path: string = usePathname();\nexport const virtual: number = id;\n';
+  const types = await acquirePackageTypes(manifest, readFrom(tree));
+  assert.ok(!types.files.has(compat), "a file that changes the package's own modules stays out while nothing references it");
+  assert.ok(types.files.has("node_modules/router/client.d.ts"), "one that declares new modules, as vite/client does, comes along");
+  assert.deepEqual(diagnostics(types, { manifest, source }), []);
+  const mixed = await acquirePackageTypes(manifest, readFrom(new Map([...tree, ["next-env.d.ts", '/// <reference types="router/compat/navigation" />\n']])));
+  assert.ok(mixed.files.has(compat), "next-env.d.ts asks for it in a project that needs it");
+  console.log("  ok a package's optional augmentations of its own modules apply only where the project references them");
+}
