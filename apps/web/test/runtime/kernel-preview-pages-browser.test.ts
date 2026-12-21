@@ -162,6 +162,24 @@ try {
     );
   assert.match(await socketCookies(), /^(seen=1; )?sid=s1; theme=dark; page=1$/u, "the handshake carries the cookies a fetch would: HttpOnly and Strict ones, one the page just wrote, none of another path");
   check("a WebSocket handshake carries the preview's cookies");
+
+  const back = page.getByRole("button", { name: "미리보기 뒤로" });
+  await visit("/two");
+  await shows("/two", "two", "#t");
+  await visit("/admin");
+  await shows("/signin", "signin", "#t");
+  await page.waitForFunction(() => (document.querySelector('input[aria-label="미리보기 주소"]') as HTMLInputElement | null)?.value === "/signin", undefined, { timeout: 10_000 });
+  await back.click();
+  await shows("/two", "two", "#t");
+  await visit("/guarded");
+  await page.waitForFunction(() => (document.querySelector('input[aria-label="미리보기 주소"]') as HTMLInputElement | null)?.value === "/guest", undefined, { timeout: 10_000 });
+  await back.click();
+  await shows("/two", "two", "#t");
+  await frame.evaluate(() => location.assign("/signin"));
+  await shows("/signin", "signin", "#t");
+  await back.click();
+  await shows("/two", "two", "#t");
+  check("back passes over an address that redirected, by the server or by history.replaceState, and still returns from a link");
 } finally {
   await browser.close();
   await server.close();

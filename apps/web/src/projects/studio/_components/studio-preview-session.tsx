@@ -63,6 +63,8 @@ export function useStudioPreview(session: StudioShellSession): void {
     workspaceScope
   } = session;
   const initialPathRef = useRef(session.urlOptions.initialPath);
+  /** The pane sent the kernel preview to its current history entry and no guest page has reported from there yet: wherever one does was reached by redirect. */
+  const isArrivingRef = useRef(true);
   const acceptTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const p = useMessages().studioSession.preview;
   function hotUpdatePreviews(path: string, changeKind: PreviewChangeKind = "content"): void {
@@ -105,6 +107,7 @@ export function useStudioPreview(session: StudioShellSession): void {
    * the pane loads `path` into the frame itself.
    */
   function moveMuteFrame(path: string): void {
+    isArrivingRef.current = true;
     const frame = previewFrameRef.current;
     if (session.kernelPreview === undefined || frame === null || !isolatedPreviewUrl) return;
     clearTimeout(acceptTimerRef.current);
@@ -155,6 +158,7 @@ export function useStudioPreview(session: StudioShellSession): void {
       return;
     }
     const origin = new URL(isolatedPreviewUrl).origin;
+    isArrivingRef.current = true;
     const receiveLocation = (event: MessageEvent) => {
       if (event.origin !== origin || event.source !== previewFrameRef.current?.contentWindow) return;
       const data = event.data;
@@ -167,7 +171,9 @@ export function useStudioPreview(session: StudioShellSession): void {
       if (record.type !== "nuriteo-preview:location" || record.version !== 1 || typeof record.path !== "string") return;
       const path = normalizePreviewAddress(record.path);
       if (!path) return;
-      setPreviewHistory((current) => recordPreviewHistory(current, path));
+      const replace = session.kernelPreview !== undefined && (isArrivingRef.current || record.replace === true);
+      isArrivingRef.current = record.waiting === true;
+      setPreviewHistory((current) => recordPreviewHistory(current, path, replace));
       if (!previewAddressEditingRef.current) setPreviewAddress(path);
     };
     globalThis.addEventListener("message", receiveLocation);

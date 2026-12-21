@@ -10,7 +10,9 @@ const app = new URL(import.meta.url).searchParams.get("app");
 const parent = window.parent !== window ? window.parent : null;
 
 if (app !== null && parent !== null) {
-  const report = (): void => parent.postMessage({ type: "nuriteo-preview:location", version: 1, path: `${location.pathname}${location.search}${location.hash}` }, app);
+  // `waiting`: the preview's own page, up until the guest answers this address. `replace`: the page changed its address in place.
+  const waiting = document.querySelector("script[data-vk-preview]") !== null;
+  const report = (replace = false): void => parent.postMessage({ type: "nuriteo-preview:location", version: 1, path: `${location.pathname}${location.search}${location.hash}`, replace, waiting }, app);
   addEventListener("message", (event: MessageEvent) => {
     if (event.source !== parent || event.origin !== app || typeof event.data !== "object" || event.data === null) return;
     const message = event.data as { type?: unknown; version?: unknown; path?: unknown };
@@ -28,10 +30,10 @@ if (app !== null && parent !== null) {
     const original = history[method].bind(history);
     history[method] = (...args: Parameters<History["pushState"]>) => {
       original(...args);
-      report();
+      report(method === "replaceState");
     };
   }
-  addEventListener("popstate", report);
-  addEventListener("hashchange", report);
+  addEventListener("popstate", () => report());
+  addEventListener("hashchange", () => report());
   report();
 }

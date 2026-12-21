@@ -44,10 +44,12 @@ export function normalizePreviewAddress(input: string): string | null {
   return `${parsed.pathname}${parsed.search}${parsed.hash}`;
 }
 
-export function recordPreviewHistory(history: PreviewHistory, path: string): PreviewHistory {
+/** `path` is where the frame is now. With `replace` it takes the current entry's place, as a redirect does in a browser's history. */
+export function recordPreviewHistory(history: PreviewHistory, path: string, replace = false): PreviewHistory {
   const normalized = normalizePreviewAddress(path);
   if (!normalized) return history;
   if (history.entries[history.index] === normalized) return history;
+  if (replace) return { entries: history.entries.with(history.index, normalized), index: history.index };
   const nextIndex = history.index + 1;
   if (history.entries[nextIndex] === normalized) return { entries: history.entries, index: nextIndex };
   return {
