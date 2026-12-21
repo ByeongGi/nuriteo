@@ -7,6 +7,13 @@ const binding = `r-${runtimeId}-p4173`;
 const origin = `https://${binding}.preview.example.test`;
 const listeners = new Map<string, (event: Record<string, unknown>) => void>();
 const ownerMessages: unknown[] = [];
+
+/** Message ports deliver on a later turn of the event loop; on a loaded runner that can take more than one. */
+async function settle(done: () => boolean): Promise<void> {
+  const deadline = Date.now() + 2_000;
+  do await new Promise((resolve) => setTimeout(resolve, 0));
+  while (!done() && Date.now() < deadline);
+}
 const owner = {
   id: "bootstrap-client",
   url: `${origin}/runtime-preview/bootstrap`,
@@ -72,7 +79,7 @@ channel.port2.postMessage({
   generation: runtimeId,
   nonce: "a".repeat(32)
 });
-await new Promise((resolve) => setTimeout(resolve, 0));
+await settle(() => ownerMessages.length >= 1);
 assert.equal(ownerMessages.length, 1);
 channel.port2.postMessage({
   type: "nuriteo-preview:hmr",
@@ -84,7 +91,7 @@ channel.port2.postMessage({
   path: "app/about/page.tsx",
   sequence: 1
 });
-await new Promise((resolve) => setTimeout(resolve, 0));
+await settle(() => (hmrClients[0]?.messages.length ?? 0) >= 1 && (hmrClients[1]?.messages.length ?? 0) >= 1);
 assert.equal(hmrClients[0]?.messages.length, 1);
 assert.equal(hmrClients[1]?.messages.length, 1);
 assert.equal(hmrClients[2]?.messages.length, 0);
@@ -111,7 +118,7 @@ for (let index = 0; index < 20; index += 1) {
     respondWith(value: Promise<Response>) { burstResponses.push(value); }
   });
 }
-await new Promise((resolve) => setTimeout(resolve, 0));
+await settle(() => burstMessages.length >= 8);
 assert.equal(burstMessages.length, 8, "a module burst must wait behind the pending cap instead of failing");
 while (burstMessages.length > 0 || burstResponses.length < 20) {
   const batch = burstMessages.splice(0);
