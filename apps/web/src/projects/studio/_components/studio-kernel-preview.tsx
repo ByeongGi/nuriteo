@@ -126,7 +126,9 @@ export function useKernelPreview(session: StudioShellSession): void {
       await kernel.flushWorkspace();
       // nuriteo-install skips npm when node_modules still matches package.json and the lockfile, restores a
       // snapshot when it does not but one was kept for them, and otherwise runs npm install and keeps one.
-      (await kernel.terminal(current.terminal.activeSessionId, { cols: 80, rows: 24 })).input(`${RUN_COMMAND}\r`);
+      const terminal = await kernel.terminal(current.terminal.activeSessionId, { cols: 80, rows: 24 });
+      await terminal.whenPrompted();
+      terminal.input(`${RUN_COMMAND}\r`);
     } catch {
       current.setError(p.terminalNotReady);
     }

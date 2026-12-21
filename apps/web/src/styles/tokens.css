@@ -67,7 +67,7 @@
 
   /* Product typography */
   --n-font-family-sans: "Pretendard Variable", Pretendard, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --n-font-family-mono: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+  --n-font-family-mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
   --n-font-size-2xs: 0.75rem;
   --n-font-size-xs: 0.8125rem;
   --n-font-size-sm: 0.875rem;
@@ -193,6 +193,22 @@ html[data-theme-mode="system"] {
   --n-color-status-danger-subtle: var(--n-ref-color-cinnabar-50);
   --n-color-status-info: var(--n-ref-color-indigo-700);
   --n-color-status-info-subtle: var(--n-ref-color-indigo-50);
+  --n-color-terminal-black: #1f2430;
+  --n-color-terminal-red: #c4232f;
+  --n-color-terminal-green: #1b7a37;
+  --n-color-terminal-yellow: #8a5a00;
+  --n-color-terminal-blue: #1f56d8;
+  --n-color-terminal-magenta: #8a35c2;
+  --n-color-terminal-cyan: #0b7285;
+  --n-color-terminal-white: #5a6474;
+  --n-color-terminal-bright-black: #6b7585;
+  --n-color-terminal-bright-red: #a3121e;
+  --n-color-terminal-bright-green: #0f5f27;
+  --n-color-terminal-bright-yellow: #6b4500;
+  --n-color-terminal-bright-blue: #123fae;
+  --n-color-terminal-bright-magenta: #6c219e;
+  --n-color-terminal-bright-cyan: #075766;
+  --n-color-terminal-bright-white: #1f2430;
 }
 
 html[data-theme-mode="dark"] {
@@ -230,6 +246,22 @@ html[data-theme-mode="dark"] {
   --n-color-status-danger-subtle: rgb(221 116 101 / 14%);
   --n-color-status-info: var(--n-ref-color-indigo-400);
   --n-color-status-info-subtle: rgb(111 156 194 / 14%);
+  --n-color-terminal-black: #3b4252;
+  --n-color-terminal-red: #ff7b85;
+  --n-color-terminal-green: #7fd88f;
+  --n-color-terminal-yellow: #f2c66d;
+  --n-color-terminal-blue: #7aa7ff;
+  --n-color-terminal-magenta: #cf9bff;
+  --n-color-terminal-cyan: #62d3e0;
+  --n-color-terminal-white: #d5dae3;
+  --n-color-terminal-bright-black: #8791a3;
+  --n-color-terminal-bright-red: #ffa1a8;
+  --n-color-terminal-bright-green: #a6eab1;
+  --n-color-terminal-bright-yellow: #ffdf9e;
+  --n-color-terminal-bright-blue: #a5c4ff;
+  --n-color-terminal-bright-magenta: #e0beff;
+  --n-color-terminal-bright-cyan: #97e6ef;
+  --n-color-terminal-bright-white: #ffffff;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -268,5 +300,21 @@ html[data-theme-mode="dark"] {
     --n-color-status-danger-subtle: rgb(221 116 101 / 14%);
     --n-color-status-info: var(--n-ref-color-indigo-400);
     --n-color-status-info-subtle: rgb(111 156 194 / 14%);
+    --n-color-terminal-black: #3b4252;
+    --n-color-terminal-red: #ff7b85;
+    --n-color-terminal-green: #7fd88f;
+    --n-color-terminal-yellow: #f2c66d;
+    --n-color-terminal-blue: #7aa7ff;
+    --n-color-terminal-magenta: #cf9bff;
+    --n-color-terminal-cyan: #62d3e0;
+    --n-color-terminal-white: #d5dae3;
+    --n-color-terminal-bright-black: #8791a3;
+    --n-color-terminal-bright-red: #ffa1a8;
+    --n-color-terminal-bright-green: #a6eab1;
+    --n-color-terminal-bright-yellow: #ffdf9e;
+    --n-color-terminal-bright-blue: #a5c4ff;
+    --n-color-terminal-bright-magenta: #e0beff;
+    --n-color-terminal-bright-cyan: #97e6ef;
+    --n-color-terminal-bright-white: #ffffff;
   }
 }

@@ -185,7 +185,7 @@ export function ProjectIdeShell({ assetRevision, embed, onProjectCommit, onProje
   const [bottomPanel, setBottomPanel] = useState<BottomPanel>("terminal");
   const [sidebarWidth, setSidebarWidth] = useState(240);
   const [previewWidth, setPreviewWidth] = useState(420);
-  const [bottomPanelHeight, setBottomPanelHeight] = useState(192);
+  const [bottomPanelHeight, setBottomPanelHeight] = useState(256);
   const [isFocusMode, setIsFocusMode] = useState(false);
   const [hasUnpublishedChanges, setHasUnpublishedChanges] = useState(false);
   const [isShortcutSheetOpen, setIsShortcutSheetOpen] = useState(false);

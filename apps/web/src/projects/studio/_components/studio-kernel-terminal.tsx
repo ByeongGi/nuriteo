@@ -8,7 +8,7 @@ import { Button } from "#src/components/ui/button.tsx";
 import { formatMessage } from "#src/i18n/format.ts";
 import { useMessages } from "#src/i18n/i18n-provider.tsx";
 import type { Messages } from "#src/i18n/messages/ko.ts";
-import { fitTerminal, guardRenderServiceDimensions, terminalTheme } from "@/projects/_components/project-terminal-view.tsx";
+import { fitTerminal, guardRenderServiceDimensions, terminalOptions, terminalTheme } from "@/projects/_components/project-terminal-view.tsx";
 import { setProjectPackageReader } from "@/projects/_utils/project-package-files.ts";
 import { applyRuntimeFileChanges, hotUpdateChangedFiles } from "@/projects/studio/_components/studio-terminal-session.tsx";
 import type { StudioShellSession } from "@/projects/studio/_utils/studio-shell-session.ts";
@@ -176,16 +176,7 @@ function KernelTerminalScreen({ beforeCommand, kernel, sessionId, sessionName }:
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
-    const terminal = new Terminal({
-      allowTransparency: false,
-      cursorBlink: true,
-      cursorStyle: "block",
-      fontFamily: "SFMono-Regular, Consolas, 'Liberation Mono', monospace",
-      fontSize: 13,
-      lineHeight: 1.35,
-      scrollback: 5_000,
-      theme: terminalTheme()
-    });
+    const terminal = new Terminal(terminalOptions());
     const fitAddon = new FitAddon();
     terminal.loadAddon(fitAddon);
     guardRenderServiceDimensions(terminal);
@@ -262,5 +253,10 @@ function KernelTerminalScreen({ beforeCommand, kernel, sessionId, sessionName }:
       terminal.dispose();
     };
   }, [kernel, sessionId]);
-  return <div ref={hostRef} className="min-h-0 flex-1 overflow-hidden bg-surface px-3 py-2" role="application" aria-label={formatMessage(k.console, { name: sessionName })} data-terminal-backend="kernel" />;
+  // The fit counts rows over the host's whole height, so the padding is on its parent.
+  return (
+    <div className="flex min-h-0 flex-1 bg-surface px-3 py-2">
+      <div ref={hostRef} className="min-w-0 flex-1 overflow-hidden" role="application" aria-label={formatMessage(k.console, { name: sessionName })} data-terminal-backend="kernel" />
+    </div>
+  );
 }

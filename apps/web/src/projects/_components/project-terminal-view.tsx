@@ -1,7 +1,7 @@
 "use client";
 
 import { FitAddon } from "@xterm/addon-fit";
-import { Terminal, type ITheme } from "@xterm/xterm";
+import { Terminal, type ITerminalOptions, type ITheme } from "@xterm/xterm";
 import { useEffect, useRef } from "react";
 
 import { formatMessage } from "#src/i18n/format.ts";
@@ -45,17 +45,7 @@ export function ProjectTerminalView(props: Props) {
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
-    const terminal = new Terminal({
-      allowTransparency: false,
-      convertEol: true,
-      cursorBlink: true,
-      cursorStyle: "block",
-      fontFamily: "SFMono-Regular, Consolas, 'Liberation Mono', monospace",
-      fontSize: 13,
-      lineHeight: 1.35,
-      scrollback: 5_000,
-      theme: terminalTheme()
-    });
+    const terminal = new Terminal({ ...terminalOptions(), convertEol: true });
     const fitAddon = new FitAddon();
     terminal.loadAddon(fitAddon);
     guardRenderServiceDimensions(terminal);
@@ -159,37 +149,57 @@ export function ProjectTerminalView(props: Props) {
     renderedOutputLengthRef.current = output.length;
   }, [output]);
 
-  return <div ref={hostRef} className="min-h-0 flex-1 overflow-hidden bg-surface px-3 py-2" role="application" aria-label={formatMessage(editorText.terminalLabel, { name: props.sessionName })} />;
+  // The fit counts rows over the host's whole height, so the padding is on its parent.
+  return (
+    <div className="flex min-h-0 flex-1 bg-surface px-3 py-2">
+      <div ref={hostRef} className="min-w-0 flex-1 overflow-hidden" role="application" aria-label={formatMessage(editorText.terminalLabel, { name: props.sessionName })} />
+    </div>
+  );
+}
+
+/** What both Studio terminals share: the editor's font, a thin cursor, and the theme's colors. */
+export function terminalOptions(): ITerminalOptions {
+  return {
+    allowTransparency: false,
+    cursorBlink: true,
+    cursorInactiveStyle: "outline",
+    cursorStyle: "bar",
+    cursorWidth: 2,
+    fontFamily: getComputedStyle(document.documentElement).getPropertyValue("--n-font-family-mono").trim() || "monospace",
+    fontSize: 13,
+    lineHeight: 1.4,
+    // Programs also pick colors outside the 16; xterm shifts any that would be hard to read here.
+    minimumContrastRatio: 4.5,
+    scrollback: 5_000,
+    theme: terminalTheme()
+  };
 }
 
 export function terminalTheme(): ITheme {
   const styles = getComputedStyle(document.documentElement);
   const color = (name: string) => styles.getPropertyValue(`--n-color-${name}`).trim();
-  const ansi = {
-    black: color("fg-default"),
-    blue: color("action-primary"),
-    cyan: color("status-info"),
-    green: color("status-success"),
-    magenta: color("fg-accent"),
-    red: color("status-danger"),
-    white: color("fg-muted"),
-    yellow: color("status-warning")
-  };
   return {
-    ...ansi,
+    black: color("terminal-black"),
+    red: color("terminal-red"),
+    green: color("terminal-green"),
+    yellow: color("terminal-yellow"),
+    blue: color("terminal-blue"),
+    magenta: color("terminal-magenta"),
+    cyan: color("terminal-cyan"),
+    white: color("terminal-white"),
+    brightBlack: color("terminal-bright-black"),
+    brightRed: color("terminal-bright-red"),
+    brightGreen: color("terminal-bright-green"),
+    brightYellow: color("terminal-bright-yellow"),
+    brightBlue: color("terminal-bright-blue"),
+    brightMagenta: color("terminal-bright-magenta"),
+    brightCyan: color("terminal-bright-cyan"),
+    brightWhite: color("terminal-bright-white"),
     background: color("bg-surface"),
-    brightBlack: color("fg-subtle"),
-    brightBlue: ansi.blue,
-    brightCyan: ansi.cyan,
-    brightGreen: ansi.green,
-    brightMagenta: ansi.magenta,
-    brightRed: ansi.red,
-    brightWhite: color("fg-default"),
-    brightYellow: ansi.yellow,
-    cursor: color("fg-default"),
+    cursor: color("action-primary"),
     cursorAccent: color("bg-surface"),
     foreground: color("fg-default"),
-    selectionBackground: `${ansi.blue}55`
+    selectionBackground: `${color("terminal-blue")}55`
   };
 }
 

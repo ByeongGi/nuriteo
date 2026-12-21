@@ -19,7 +19,7 @@ import { asText, decodeBaseline, digest, encodeBaseline, isSyncedPath, reconcile
 
 export const KERNEL_WORKSPACE = "/workspace";
 const BASELINE_PATH = "/home/user/.local/state/nuriteo/studio-baseline.json";
-export const SHELL_ENV = ["PATH=/home/user/.local/bin:/usr/local/bin:/usr/bin:/bin", "HOME=/home/user", "TERM=xterm-256color", "LANG=C.UTF-8"] as const;
+export const SHELL_ENV = ["PATH=/home/user/.local/bin:/usr/local/bin:/usr/bin:/bin", "HOME=/home/user", "TERM=xterm-256color", "LANG=C.UTF-8", "PS1=\\e[1;34m\\w\\e[0m \\$ "] as const;
 /** What "캐시 지우기" removes in the kernel: install snapshots (install-snapshot.ts), npm's cache, and node_modules' install record. */
 const INSTALL_CACHE_PATHS = ["/home/user/.cache/nuriteo/install-snapshots", "/home/user/.npm/_cacache", `/workspace/node_modules/.nuriteo-install.json`] as const;
 /** Output kept for a terminal tab while it is not on screen. */
@@ -93,6 +93,18 @@ export class StudioTerminal {
   /** Whether the shell printed anything; one that exits 127 without printing never started. */
   get printed(): boolean {
     return this.#history.length > 0;
+  }
+
+  /** Resolves once the shell printed its prompt; input before that is echoed twice, by the terminal and by the shell. */
+  whenPrompted(): Promise<void> {
+    if (this.printed) return Promise.resolve();
+    return new Promise((resolve, reject) => {
+      const detach = this.attach(() => {
+        detach();
+        resolve();
+      });
+      this.exited.then(() => reject(new Error("the shell ended before its prompt")), reject);
+    });
   }
 
   /** Replays what the tab printed so far, then streams; returns the function that detaches. */
