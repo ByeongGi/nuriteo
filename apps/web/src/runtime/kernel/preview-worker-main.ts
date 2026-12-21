@@ -4,6 +4,7 @@
  * speaks only that (the worker then loads node-native.wasm from beside it). Bundled to
  * public/__vk_preview/sw.js.
  */
+import { keptAsset } from "@nuriteo/browser-host/preview/kept-assets";
 import { servePreview } from "@nuriteo/browser-host/preview/service-worker";
 import type { PreviewWorkerScope } from "@nuriteo/browser-host/preview/service-worker";
 
@@ -11,9 +12,12 @@ import { KERNEL_PREVIEW_FILES, KERNEL_PREVIEW_ROOT } from "#src/runtime/kernel/k
 
 const scope = self as unknown as PreviewWorkerScope;
 
+// The worker's own query names the app; the client it puts in every page needs it too.
+const clientScript = `${KERNEL_PREVIEW_ROOT}/${KERNEL_PREVIEW_FILES.client}${new URL(scope.location.href).search}`;
+
 servePreview(scope, {
-  // The worker's own query names the app; the client it puts in every page needs it too.
-  clientScript: `${KERNEL_PREVIEW_ROOT}/${KERNEL_PREVIEW_FILES.client}${new URL(scope.location.href).search}`,
+  clientScript,
+  client: () => keptAsset(clientScript),
   embedderPolicy: "require-corp",
   messages: {
     connecting: "미리보기를 프로젝트에 연결하는 중…",
@@ -22,7 +26,7 @@ servePreview(scope, {
     started: (port) => `포트 ${port}에서 서버가 시작되었습니다. 불러오는 중…`
   },
   tlsModule: async () => {
-    const response = await fetch(`${KERNEL_PREVIEW_ROOT}/${KERNEL_PREVIEW_FILES.nodeNative}`);
+    const response = await keptAsset(`${KERNEL_PREVIEW_ROOT}/${KERNEL_PREVIEW_FILES.nodeNative}`);
     if (!response.ok) throw new Error(`${KERNEL_PREVIEW_FILES.nodeNative}: ${response.status}`);
     return WebAssembly.compile(await response.arrayBuffer());
   }

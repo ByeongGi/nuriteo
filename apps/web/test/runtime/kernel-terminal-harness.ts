@@ -196,7 +196,7 @@ async function serveRuntime(response: http.ServerResponse, url: URL, label: stri
 }
 
 /** The app's POST /api/runtime-preview/bindings, without the project check the API makes: origin, CSRF, then a signed binding. */
-async function issueBinding(request: http.IncomingMessage, response: http.ServerResponse, appOrigin: string): Promise<void> {
+async function issueBinding(request: http.IncomingMessage, response: http.ServerResponse, appOrigin: string, ttlMs?: number): Promise<void> {
   const chunks: Buffer[] = [];
   for await (const chunk of request) chunks.push(chunk as Buffer);
   const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as { port?: unknown };
@@ -205,7 +205,7 @@ async function issueBinding(request: http.IncomingMessage, response: http.Server
     response.writeHead(403).end();
     return;
   }
-  const binding = await issueSignedPreviewBinding(TEST_SIGNING_KEY, body.port);
+  const binding = await issueSignedPreviewBinding(TEST_SIGNING_KEY, body.port, Date.now(), ttlMs);
   response.writeHead(201, { "Content-Type": "application/json", "Cache-Control": "no-store" }).end(JSON.stringify({ runtimeId: binding.runtimeId, ttlMs: Math.max(1, binding.expiresAt - Date.now()) }));
 }
 
@@ -229,7 +229,8 @@ async function servePreview(request: http.IncomingMessage, response: http.Server
   else sendFile(response, publicRoot, url.pathname.startsWith(`${KERNEL_PREVIEW_ROOT}/`) ? url.pathname : "/missing");
 }
 
-export async function startServer(fixtureRoot: string): Promise<FixtureServer> {
+/** `previewTtlMs` shortens how long a preview binding is served, for a test of what still works after it. */
+export async function startServer(fixtureRoot: string, options: { readonly previewTtlMs?: number } = {}): Promise<FixtureServer> {
   const requests: string[] = [];
   const runtimeRequests: string[] = [];
   const probes: { cookie: string; site: string }[] = [];
@@ -266,7 +267,7 @@ export async function startServer(fixtureRoot: string): Promise<FixtureServer> {
     }
     requests.push(url.pathname);
     if (url.pathname === "/api/runtime-preview/bindings" && request.method === "POST") {
-      await issueBinding(request, response, appOrigin);
+      await issueBinding(request, response, appOrigin, options.previewTtlMs);
       return;
     }
     if (url.pathname === "/" && url.searchParams.get("isolation") === "off") {
@@ -297,6 +298,18 @@ export async function startServer(fixtureRoot: string): Promise<FixtureServer> {
       response.setHeader("Content-Type", TYPES[".html"] ?? "text/html");
       response.setHeader("Set-Cookie", [`${SESSION_COOKIE}; Path=/; SameSite=Lax; HttpOnly`, `nuriteo_dev_csrf=${CSRF}; Path=/; SameSite=Strict`]);
       response.end(page);
+      return;
+    }
+    if (url.pathname === "/preview-window") {
+      // The document and policy of src/app/(studio)/preview-window/route.ts, around the shipped preview-window.js.
+      response.setHeader("Content-Security-Policy", `default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; frame-src http://*.${PREVIEW_DOMAIN}:${new URL(appOrigin).port}; base-uri 'none'; form-action 'none'`);
+      response.setHeader("Referrer-Policy", "no-referrer");
+      response.setHeader("Content-Type", TYPES[".html"] ?? "text/html");
+      response.end('<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>preview</title></head><body><main id="preview-window"><p>connecting</p></main><script src="/preview-window.js"></script></body></html>');
+      return;
+    }
+    if (url.pathname === "/preview-window.js") {
+      sendFile(response, publicRoot, url.pathname);
       return;
     }
     const root = url.pathname.startsWith("/runtime/") ? publicRoot : url.pathname.startsWith("/node_modules/monaco-editor/") ? webRoot : fixtureRoot;

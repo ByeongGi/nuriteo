@@ -6,7 +6,7 @@ import { HOP_BY_HOP, NoResponse } from "../net/http1.ts";
 import type { HeaderList } from "../net/http1.ts";
 import { CookieJar, indexedDbCookies } from "./cookie-jar.ts";
 import type { CookieStorage } from "./cookie-jar.ts";
-import { ASSET_PREFIX, COOKIE_SHIM, COOKIE_WRITE, COOKIE_WRITES_HEADER, COOKIES_CHANGED, COOKIES_HEADER, isGrant, NET_REQUEST, previewPortOf, WEBSOCKET_PRELUDE } from "./protocol.ts";
+import { ASSET_PREFIX, COOKIE_HEADER, COOKIE_SHIM, COOKIE_WRITE, COOKIE_WRITES_HEADER, COOKIES_CHANGED, COOKIES_HEADER, isGrant, NET_REQUEST, previewPortOf, WEBSOCKET_PRELUDE } from "./protocol.ts";
 import type { PageMode } from "./protocol.ts";
 
 type WaitUntilEvent = { waitUntil(promise: Promise<unknown>): void };
@@ -17,7 +17,7 @@ export type PreviewWorkerScope = {
   readonly location: { readonly href: string };
   readonly clients: { matchAll(options: { type: "window"; includeUncontrolled: boolean }): Promise<readonly WindowClient[]>; claim(): Promise<void> };
   skipWaiting(): Promise<void>;
-  addEventListener(type: "install", listener: () => void): void;
+  addEventListener(type: "install", listener: (event: WaitUntilEvent) => void): void;
   addEventListener(type: "activate", listener: (event: WaitUntilEvent) => void): void;
   addEventListener(type: "message", listener: (event: MessageEvent) => void): void;
   addEventListener(type: "fetch", listener: (event: WaitUntilEvent & { readonly request: Request; respondWith(response: Promise<Response>): void }) => void): void;
@@ -26,6 +26,12 @@ export type PreviewWorkerScope = {
 export type PreviewWorkerOptions = {
   /** The module every preview document loads first: the WebSocket shim and port supply (`client.ts`). */
   readonly clientScript: string;
+  /**
+   * Answers the document's request for `clientScript`, and is called once while the worker installs
+   * so it can keep the script (kept-assets.ts). Without it the script comes from the network, which
+   * must then serve it for as long as the preview is open.
+   */
+  readonly client?: () => Promise<Response>;
   /** Requests the worker leaves to the network besides `ASSET_PREFIX`, such as the lab's TypeScript. */
   readonly passThrough?: (url: URL) => boolean;
   /** `require-corp` (the product's choice) or `credentialless`, for documents an isolated app embeds. */
@@ -212,8 +218,34 @@ const COOKIE_SHIM_SOURCE = `(() => {
 })();
 `;
 
-/** Larger HTML is passed through without the client script rather than buffered. */
-const MAX_INJECTED_HTML = 8 * 1024 * 1024;
+/** The header Chrome writes for these languages: in order of preference, each a tenth below the one before. */
+function acceptLanguage(languages: readonly string[]): string {
+  return languages.map((language, index) => (index === 0 ? language : `${language};q=${Math.max(0.1, 1 - index / 10).toFixed(1)}`)).join(",");
+}
+
+/** How much of a page is held back while looking for its `<head>`; past it the scripts go in front of what arrived. */
+const MAX_HELD_HTML = 64 * 1024;
+
+/**
+ * Each policy of a Content-Security-Policy value without `frame-ancestors`. An app that forbids
+ * framing (helmet does by default, with X-Frame-Options too) means other sites, not the pane that
+ * stands in for the browser's own tab, and Chrome would show an error page there.
+ */
+function withoutFrameAncestors(value: string): string {
+  return value
+    .split(",")
+    .map((policy) => policy.split(";").filter((directive) => !/^\s*frame-ancestors(\s|$)/i.test(directive)).join(";").trim())
+    .filter((policy) => policy !== "")
+    .join(", ");
+}
+
+/** Where the preview's scripts go in `html`, a page or its start as latin1: after `<head>`, else after the doctype. */
+function scriptOffset(html: string, whole: boolean): number | undefined {
+  const head = /<head(\s[^>]*)?>/i.exec(html);
+  if (head !== null) return head.index + head[0].length;
+  if (!whole) return undefined;
+  return /^(\xef\xbb\xbf)?\s*<!doctype[^>]*>/i.exec(html)?.[0].length ?? 0;
+}
 
 function escapeHtml(text: string): string {
   return text.replace(/[&<>"]/g, (char) => `&#${char.charCodeAt(0)};`);
@@ -289,6 +321,8 @@ export function servePreview(scope: PreviewWorkerScope, options: PreviewWorkerOp
       else out.push([name, value]);
     });
     if (request.referrer.startsWith(`${self.origin}/`) && !out.some(([name]) => name === "referer")) out.push(["referer", localOrigin + request.referrer.slice(self.origin.length)]);
+    // A service worker never sees Accept-Language, which the browser adds below it.
+    if (!out.some(([name]) => name === "accept-language") && navigator.languages.length > 0) out.push(["accept-language", acceptLanguage(navigator.languages)]);
     // A service worker never sees Origin; a browser on localhost sends it with unsafe methods.
     if (request.method !== "GET" && request.method !== "HEAD" && !out.some(([name]) => name === "origin")) out.push(["origin", localOrigin]);
     return out;
@@ -305,16 +339,42 @@ export function servePreview(scope: PreviewWorkerScope, options: PreviewWorkerOp
     }
   };
 
-  const inject = async (body: ReadableStream<Uint8Array>): Promise<BodyInit> => {
-    const html = await new Response(body).text();
-    if (html.length > MAX_INJECTED_HTML) return html;
+  /**
+   * The page with the preview's scripts in its head. Only the start is held back, and the bytes are
+   * otherwise the guest's own: a page the guest streams shows as it arrives, in the guest's charset.
+   */
+  const inject = (body: ReadableStream<Uint8Array>, policy: string | null): ReadableStream<Uint8Array> => {
+    // A policy that names a nonce runs only the scripts that carry it.
+    const nonce = /'nonce-([A-Za-z0-9+/_=-]+)'/.exec(policy ?? "")?.[1];
+    const attribute = nonce === undefined ? "" : ` nonce="${nonce}"`;
     // The cookie shim (with the WebSocket prelude) is a classic script so it runs before the page's own scripts.
-    const tag = `<script src="${COOKIE_SHIM}"></script><script type="module" src="${options.clientScript}"></script>`;
-    const head = /<head(\s[^>]*)?>/i.exec(html);
-    if (head !== null) return html.slice(0, head.index + head[0].length) + tag + html.slice(head.index + head[0].length);
-    const doctype = /^\s*<!doctype[^>]*>/i.exec(html);
-    const at = doctype === null ? 0 : doctype[0].length;
-    return html.slice(0, at) + tag + html.slice(at);
+    const tag = new TextEncoder().encode(`<script src="${COOKIE_SHIM}"${attribute}></script><script type="module" src="${options.clientScript}"${attribute}></script>`);
+    let held: Uint8Array | undefined = new Uint8Array(0);
+    const release = (controller: TransformStreamDefaultController<Uint8Array>, bytes: Uint8Array, at: number): void => {
+      held = undefined;
+      for (const part of [bytes.subarray(0, at), tag, bytes.subarray(at)]) if (part.byteLength > 0) controller.enqueue(part);
+    };
+    const latin1 = (bytes: Uint8Array): string => {
+      let text = "";
+      for (let at = 0; at < bytes.byteLength; at += 8192) text += String.fromCharCode(...bytes.subarray(at, at + 8192));
+      return text;
+    };
+    return body.pipeThrough(
+      new TransformStream<Uint8Array, Uint8Array>({
+        transform(chunk, controller) {
+          if (held === undefined) return controller.enqueue(chunk);
+          const joined = new Uint8Array(held.byteLength + chunk.byteLength);
+          joined.set(held);
+          joined.set(chunk, held.byteLength);
+          held = joined;
+          const at = scriptOffset(latin1(joined.subarray(0, MAX_HELD_HTML)), joined.byteLength >= MAX_HELD_HTML);
+          if (at !== undefined) release(controller, joined, at);
+        },
+        flush(controller) {
+          if (held !== undefined) release(controller, held, scriptOffset(latin1(held), true) ?? 0);
+        }
+      })
+    );
   };
 
   /** Started by a page of another site: a navigation from the app's panel, or a form another origin posts. */
@@ -398,8 +458,9 @@ export function servePreview(scope: PreviewWorkerScope, options: PreviewWorkerOp
     const responseHeaders = new Headers(isolation);
     responseHeaders.set(COOKIES_HEADER, encodeURIComponent(JSON.stringify(await jar.forScript())));
     for (const [name, value] of head.headers) {
-      if (HOP_BY_HOP.has(name) || name === "set-cookie" || name.startsWith("cross-origin-")) continue;
-      responseHeaders.append(name, name === "location" ? toPreviewOrigin(value) : value);
+      if (HOP_BY_HOP.has(name) || name === "set-cookie" || name.startsWith("cross-origin-") || name === "x-frame-options") continue;
+      const sent = name === "location" ? toPreviewOrigin(value) : name === "content-security-policy" ? withoutFrameAncestors(value) : value;
+      if (sent !== "") responseHeaders.append(name, sent);
     }
     let body: BodyInit | null = response.body;
     const encoding = responseHeaders.get("content-encoding")?.toLowerCase();
@@ -410,7 +471,7 @@ export function servePreview(scope: PreviewWorkerScope, options: PreviewWorkerOp
     }
     const document = request.destination === "document" || request.destination === "iframe";
     if (document && body instanceof ReadableStream && (responseHeaders.get("content-type") ?? "").startsWith("text/html")) {
-      body = await inject(body);
+      body = inject(body, responseHeaders.get("content-security-policy"));
       responseHeaders.delete("content-length");
     }
     const status = head.status < 200 || head.status > 599 ? 502 : head.status;
@@ -419,13 +480,27 @@ export function servePreview(scope: PreviewWorkerScope, options: PreviewWorkerOp
     return new Response(nullBody ? null : body, { status, statusText: head.statusText, headers: responseHeaders });
   };
 
-  scope.addEventListener("install", () => void scope.skipWaiting());
+  const clientPath = new URL(options.clientScript, self).pathname;
+  scope.addEventListener("install", (event) => {
+    void scope.skipWaiting();
+    // A failure here costs nothing: the first page that asks for the client tries again.
+    if (options.client !== undefined) event.waitUntil(options.client().catch(() => undefined));
+  });
   scope.addEventListener("activate", (event) => event.waitUntil(scope.clients.claim()));
   scope.addEventListener("message", (event) => {
     const data = event.data as { kind?: unknown; text?: unknown; path?: unknown } | null;
     if (data?.kind === COOKIE_WRITE) {
       const written = writeFromPage([data]).then(() => announce((event.source as { id?: string } | null)?.id ?? ""));
       (event as unknown as { waitUntil?: (promise: Promise<unknown>) => void }).waitUntil?.(written);
+    }
+    if (data?.kind === COOKIE_HEADER && typeof data.path === "string") {
+      // A handshake from this origin's own page, as same-site as its fetches.
+      const answered = jar.header(data.path, { crossSite: false, method: "GET", navigation: false }).then(
+        (cookie) => event.ports[0]?.postMessage(cookie),
+        () => event.ports[0]?.postMessage(undefined)
+      );
+      (event as unknown as { waitUntil?: (promise: Promise<unknown>) => void }).waitUntil?.(answered);
+      return;
     }
     const granted = event.ports[0];
     if (isGrant(event.data) && granted !== undefined) take(granted);
@@ -434,6 +509,7 @@ export function servePreview(scope: PreviewWorkerScope, options: PreviewWorkerOp
   scope.addEventListener("fetch", (event) => {
     const url = new URL(event.request.url);
     if (url.origin === self.origin && url.pathname === COOKIE_SHIM) return event.respondWith(cookieShim());
+    if (url.origin === self.origin && url.pathname === clientPath && options.client !== undefined) return event.respondWith(options.client());
     if (url.origin !== self.origin || url.pathname.startsWith(ASSET_PREFIX) || options.passThrough?.(url) === true) return;
     event.respondWith(respond(event.request, (event as { clientId?: string }).clientId ?? ""));
   });

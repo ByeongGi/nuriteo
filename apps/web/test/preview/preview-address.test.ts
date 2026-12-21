@@ -25,6 +25,8 @@ assert.equal(history.entries[history.index], "/one");
 history = recordPreviewHistory(history, "/three");
 assert.deepEqual(history.entries, ["/", "/one", "/three"]);
 assert.equal(movePreviewHistory(history, 1), history);
+history = recordPreviewHistory(movePreviewHistory(history, -1), "/signin", true);
+assert.deepEqual(history, { entries: ["/", "/signin", "/three"], index: 1 }, "a redirect takes the entry it was reached by, and forward stays");
 history = movePreviewHistory(createPreviewHistory(), -1);
 assert.equal(history.index, 0);
 
