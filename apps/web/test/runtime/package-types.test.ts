@@ -232,3 +232,16 @@ const exportsDiagnostics = (types: PackageTypes | undefined): string[] => diagno
   assert.ok(mixed.files.has(compat), "next-env.d.ts asks for it in a project that needs it");
   console.log("  ok a package's optional augmentations of its own modules apply only where the project references them");
 }
+
+{
+  const manifest = JSON.stringify({ devDependencies: { "@types/node": "1.0.0" } });
+  const tree = new Map<string, string>([
+    ["package.json", manifest],
+    ["node_modules/@types/node/package.json", JSON.stringify({ name: "@types/node", types: "index.d.ts" })],
+    ["node_modules/@types/node/index.d.ts", '/// <reference path="path.d.ts" />\ndeclare var process: { cwd(): string };\n'],
+    ["node_modules/@types/node/path.d.ts", 'declare module "node:path" {\n  export function join(...parts: string[]): string;\n}\n']
+  ]);
+  const source = 'import { join } from "node:path";\nexport const at: string = join(process.cwd(), "a");\n';
+  assert.deepEqual(diagnostics(await acquirePackageTypes(manifest, readFrom(tree)), { manifest, source }), []);
+  console.log("  ok an @types package the project lists applies without anything referencing it");
+}

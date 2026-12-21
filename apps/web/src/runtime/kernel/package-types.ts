@@ -7,7 +7,7 @@
  * relative to the project root, so the editor can place them where its own resolution looks:
  * `node_modules/<package>/...`.
  */
-import { packageNamesFromManifest } from "#src/projects/_utils/project-typescript-options.ts";
+import { packageNamesFromManifest, typePackagesFromManifest } from "#src/projects/_utils/project-typescript-options.ts";
 
 /** What acquisition found: file texts by project-relative path, and the dependencies that resolved to them. */
 export type PackageTypes = {
@@ -379,6 +379,8 @@ export async function acquirePackageTypes(manifestText: string | undefined, read
       })]);
     })
   );
+  // @types/node and the like bring globals and modules (`process`, `node:fs`) nothing has to reference.
+  await Promise.all(typePackagesFromManifest(manifestText).map((name) => follow(PROJECT_ROOT_FILE, { kind: "module", specifier: name })));
   const nextEnv = await read(NEXT_ENV);
   if (nextEnv !== null) await Promise.all(declarationReferences(nextEnv).filter((reference) => reference.kind === "types").map((reference) => follow(NEXT_ENV, reference)));
   return { files, typed };

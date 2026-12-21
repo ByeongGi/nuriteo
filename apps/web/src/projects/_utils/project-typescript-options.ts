@@ -49,6 +49,15 @@ export function defaultProjectTypeScriptOptions(): ProjectTypeScriptOptions {
 }
 
 export function packageNamesFromManifest(manifestText: string | undefined): readonly string[] {
+  return dependencyNames(manifestText).filter((name) => !name.startsWith("@types/"));
+}
+
+/** The `@types` packages the project lists; TypeScript applies their globals without an import. */
+export function typePackagesFromManifest(manifestText: string | undefined): readonly string[] {
+  return dependencyNames(manifestText).filter((name) => name.startsWith("@types/"));
+}
+
+function dependencyNames(manifestText: string | undefined): readonly string[] {
   if (manifestText === undefined) return [];
   const manifest = parseJsonRecord(manifestText);
   if (manifest === undefined) return [];
@@ -56,9 +65,7 @@ export function packageNamesFromManifest(manifestText: string | undefined): read
   for (const field of ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"] as const) {
     const dependencies = manifest[field];
     if (!isRecord(dependencies)) continue;
-    for (const name of Object.keys(dependencies)) {
-      if (!name.startsWith("@types/")) names.add(name);
-    }
+    for (const name of Object.keys(dependencies)) names.add(name);
   }
   return [...names].toSorted();
 }
