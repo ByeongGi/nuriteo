@@ -24,6 +24,9 @@ import { createSubdomainPreviewBridge } from "#src/runtime/subdomain-preview-bri
 import type { KernelPreviewPane } from "#src/runtime/kernel/kernel-preview-state.ts";
 import type { PreviewChangeKind, SubdomainPreviewBridge } from "#src/runtime/subdomain-preview-bridge.ts";
 
+/** How long a kernel preview document has to accept a reload or a navigation before the pane moves the frame itself. */
+const PREVIEW_ACCEPT_TIMEOUT_MS = 500;
+
 export function useStudioPreview(session: StudioShellSession): void {
   const {
     adapterRef,
@@ -60,6 +63,7 @@ export function useStudioPreview(session: StudioShellSession): void {
     workspaceScope
   } = session;
   const initialPathRef = useRef(session.urlOptions.initialPath);
+  const acceptTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const p = useMessages().studioSession.preview;
   function hotUpdatePreviews(path: string, changeKind: PreviewChangeKind = "content"): void {
     hotUpdatePreviewBridges(previewBridgeRef.current, previewWindowBridgesRef.current, path, changeKind);
@@ -92,6 +96,21 @@ export function useStudioPreview(session: StudioShellSession): void {
       { type: "nuriteo-preview:reload", version: 1 },
       new URL(isolatedPreviewUrl).origin
     );
+    moveMuteFrame(previewHistory.entries[previewHistory.index] ?? "/");
+  }
+
+  /**
+   * On the kernel, JSON, plain text, an image, another site or Chrome's own error page has no preview
+   * client to hear the pane, and the frame would stay on it for good: unless the document accepts,
+   * the pane loads `path` into the frame itself.
+   */
+  function moveMuteFrame(path: string): void {
+    const frame = previewFrameRef.current;
+    if (session.kernelPreview === undefined || frame === null || !isolatedPreviewUrl) return;
+    clearTimeout(acceptTimerRef.current);
+    acceptTimerRef.current = setTimeout(() => {
+      if (previewFrameRef.current === frame) frame.src = new URL(path, isolatedPreviewUrl).href;
+    }, PREVIEW_ACCEPT_TIMEOUT_MS);
   }
 
   function postPreviewNavigation(path: string): void {
@@ -101,6 +120,7 @@ export function useStudioPreview(session: StudioShellSession): void {
       { path, type: "nuriteo-preview:navigate", version: 1 },
       new URL(isolatedPreviewUrl).origin
     );
+    moveMuteFrame(path);
   }
 
   function submitPreviewAddress(event: FormEvent<HTMLFormElement>): void {
@@ -140,6 +160,10 @@ export function useStudioPreview(session: StudioShellSession): void {
       const data = event.data;
       if (typeof data !== "object" || data === null) return;
       const record = data as Record<string, unknown>;
+      if (record.type === "nuriteo-preview:accepted" && record.version === 1) {
+        clearTimeout(acceptTimerRef.current);
+        return;
+      }
       if (record.type !== "nuriteo-preview:location" || record.version !== 1 || typeof record.path !== "string") return;
       const path = normalizePreviewAddress(record.path);
       if (!path) return;
@@ -147,7 +171,10 @@ export function useStudioPreview(session: StudioShellSession): void {
       if (!previewAddressEditingRef.current) setPreviewAddress(path);
     };
     globalThis.addEventListener("message", receiveLocation);
-    return () => globalThis.removeEventListener("message", receiveLocation);
+    return () => {
+      globalThis.removeEventListener("message", receiveLocation);
+      clearTimeout(acceptTimerRef.current);
+    };
   }, [isolatedPreviewUrl]);
 
   async function stopPreviewPort(port: number): Promise<void> {

@@ -1,7 +1,8 @@
 /**
  * Runs first in every kernel preview document: the preview client (WebSocket shim, kernel port
  * supply), plus the Studio pane's controls the shipped preview has. It answers reload and navigate
- * from the app and reports where the page is. Bundled to public/__vk_preview/client.js.
+ * from the app, saying at once that it will (the pane moves the frame itself when a document has no
+ * client to say so), and reports where the page is. Bundled to public/__vk_preview/client.js.
  */
 import "@nuriteo/browser-host/preview/client";
 
@@ -14,8 +15,14 @@ if (app !== null && parent !== null) {
     if (event.source !== parent || event.origin !== app || typeof event.data !== "object" || event.data === null) return;
     const message = event.data as { type?: unknown; version?: unknown; path?: unknown };
     if (message.version !== 1) return;
-    if (message.type === "nuriteo-preview:reload") location.reload();
-    else if (message.type === "nuriteo-preview:navigate" && typeof message.path === "string" && message.path.startsWith("/") && !message.path.startsWith("//")) location.assign(message.path);
+    const accept = (): void => parent.postMessage({ type: "nuriteo-preview:accepted", version: 1 }, app);
+    if (message.type === "nuriteo-preview:reload") {
+      accept();
+      location.reload();
+    } else if (message.type === "nuriteo-preview:navigate" && typeof message.path === "string" && message.path.startsWith("/") && !message.path.startsWith("//")) {
+      accept();
+      location.assign(message.path);
+    }
   });
   for (const method of ["pushState", "replaceState"] as const) {
     const original = history[method].bind(history);

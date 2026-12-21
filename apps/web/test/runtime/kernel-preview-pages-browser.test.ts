@@ -122,6 +122,22 @@ try {
   assert.equal(await frame.evaluate(() => document.cookie), "seen=1", "the page's own script wrote to the preview's cookies");
   assert.equal(await socketOpens(), "open");
   check("pages that forbid framing (X-Frame-Options, frame-ancestors) show in the pane, and a nonce policy lets the preview's scripts run");
+
+  await visit("/");
+  await shows("/", "home", "#t");
+  await visit("/json");
+  await shows("/json", '{"ok":true}');
+  await page.getByRole("button", { name: "미리보기 뒤로" }).click();
+  await shows("/", "home", "#t");
+  await visit("/text");
+  await shows("/text", "just text");
+  await frame.evaluate(() => Reflect.set(globalThis, "__beforeReload", true));
+  await page.getByRole("button", { name: "미리보기 새로고침" }).click();
+  await frame.waitForFunction(() => Reflect.get(globalThis, "__beforeReload") === undefined, undefined, { polling: 50, timeout: 15_000 });
+  await shows("/text", "just text");
+  await visit("/two");
+  await shows("/two", "two", "#t");
+  check("back, reload and the address bar work from a JSON and a plain-text response");
 } finally {
   await browser.close();
   await server.close();
