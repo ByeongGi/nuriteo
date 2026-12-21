@@ -216,12 +216,16 @@ export const en: Messages = {
       "vite-vue": "A web app built from Vue 3 single-file components (.vue). HMR keeps state as you edit.",
       "vite-svelte": "A lightweight web app built from Svelte 5 components. Edits show up in the preview right away.",
       "node-express": "An HTTP API server. The port it opens shows in the preview, and it restarts when you save.",
-      "vite-vanilla": "Start from TypeScript, HTML and CSS without a framework."
+      "vite-vanilla": "Start from TypeScript, HTML and CSS without a framework.",
+      "next-dashboard": "An admin app to search, create and update orders, built on server components and server actions.",
+      "react-kanban": "A task board with drag and drop, undo, search and saving in the browser.",
+      "express-chat": "A chat server with rooms. Messages arrive instantly and are kept in a file."
     },
     groups: {
       "framework": "Frameworks",
       "backend": "Backend",
-      "basic": "Basic"
+      "basic": "Basic",
+      "example": "Examples"
     },
     legend: "Starter template",
     recommended: "Recommended",

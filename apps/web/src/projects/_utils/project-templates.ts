@@ -1,6 +1,6 @@
 import type { ProjectTemplateId } from "@nuriteo/api-client";
 
-export type ProjectTemplateGroup = "framework" | "backend" | "basic";
+export type ProjectTemplateGroup = "framework" | "backend" | "basic" | "example";
 
 export interface ProjectTemplateOption {
   readonly id: ProjectTemplateId;
@@ -23,7 +23,8 @@ export const DEFAULT_PROJECT_TEMPLATE: ProjectTemplateId = "vite-react";
 export const PROJECT_TEMPLATE_GROUPS: readonly { readonly id: ProjectTemplateGroup; readonly label: string }[] = [
   { id: "framework", label: "프레임워크" },
   { id: "backend", label: "백엔드" },
-  { id: "basic", label: "기본" }
+  { id: "basic", label: "기본" },
+  { id: "example", label: "예제" }
 ];
 
 export const PROJECT_TEMPLATES: readonly ProjectTemplateOption[] = [
@@ -80,12 +81,42 @@ export const PROJECT_TEMPLATES: readonly ProjectTemplateOption[] = [
     mark: "TS",
     kernelOnly: true,
     keywords: ["vanilla", "바닐라", "typescript", "타입스크립트", "html", "css"]
+  },
+  {
+    id: "next-dashboard",
+    name: "Next.js Orders Dashboard",
+    description: "주문을 검색하고 만들고 상태를 바꾸는 관리자 화면. 서버 컴포넌트와 서버 액션을 씁니다.",
+    group: "example",
+    mark: "OD",
+    kernelOnly: true,
+    keywords: ["next", "넥스트", "admin", "관리자", "주문", "대시보드", "예제"]
+  },
+  {
+    id: "react-kanban",
+    name: "React Kanban Board",
+    description: "카드를 끌어 옮기는 할 일 보드. 되돌리기, 검색, 브라우저 저장이 있습니다.",
+    group: "example",
+    mark: "KB",
+    kernelOnly: true,
+    keywords: ["리액트", "칸반", "보드", "todo", "drag", "typescript", "예제"]
+  },
+  {
+    id: "express-chat",
+    name: "Express Realtime Chat",
+    description: "방을 나눠 대화하는 채팅 서버. 새 메시지가 바로 도착하고 대화가 파일에 남습니다.",
+    group: "example",
+    mark: "CH",
+    kernelOnly: true,
+    keywords: ["node", "노드", "익스프레스", "sse", "채팅", "실시간", "예제"]
   }
 ];
 
 export const PROJECT_TEMPLATE_NAMES: Record<ProjectTemplateId, string> = {
+  "express-chat": "Express Realtime Chat",
   "next-app": "Next.js",
+  "next-dashboard": "Next.js Orders Dashboard",
   "node-express": "Node.js + Express",
+  "react-kanban": "React Kanban Board",
   "vite-react": "Vite + React",
   "vite-svelte": "Vite + Svelte",
   "vite-vanilla": "Vite + TypeScript",

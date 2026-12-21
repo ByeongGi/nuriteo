@@ -26,6 +26,12 @@ pub enum ProjectTemplate {
     ViteVanilla,
     #[serde(rename = "node-express")]
     NodeExpress,
+    #[serde(rename = "next-dashboard")]
+    NextDashboard,
+    #[serde(rename = "react-kanban")]
+    ReactKanban,
+    #[serde(rename = "express-chat")]
+    ExpressChat,
 }
 
 impl ProjectTemplate {
@@ -38,6 +44,9 @@ impl ProjectTemplate {
             Self::ViteSvelte => "vite-svelte",
             Self::ViteVanilla => "vite-vanilla",
             Self::NodeExpress => "node-express",
+            Self::NextDashboard => "next-dashboard",
+            Self::ReactKanban => "react-kanban",
+            Self::ExpressChat => "express-chat",
         }
     }
 
@@ -49,6 +58,9 @@ impl ProjectTemplate {
             "vite-svelte" => Ok(Self::ViteSvelte),
             "vite-vanilla" => Ok(Self::ViteVanilla),
             "node-express" => Ok(Self::NodeExpress),
+            "next-dashboard" => Ok(Self::NextDashboard),
+            "react-kanban" => Ok(Self::ReactKanban),
+            "express-chat" => Ok(Self::ExpressChat),
             _ => Err(ProjectError::InvalidTemplate),
         }
     }

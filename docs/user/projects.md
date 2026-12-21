@@ -22,8 +22,13 @@
 | 프레임워크 | **Vite + Svelte** | Svelte 5 컴포넌트로 만드는 웹 앱입니다. |
 | 백엔드 | **Node.js + Express** | HTTP API 서버입니다. 서버가 연 포트가 미리보기에 나오고, `src` 폴더의 파일을 저장하면 서버가 다시 시작됩니다. |
 | 기본 | **Vite + TypeScript** | 프레임워크 없이 TypeScript와 HTML, CSS로 시작합니다. |
+| 예제 | **Next.js Orders Dashboard** | 주문을 검색하고 만들고 상태를 바꾸는 관리자 화면입니다. 서버 컴포넌트, 서버 액션, CSV 내려받기를 볼 수 있습니다. |
+| 예제 | **React Kanban Board** | 카드를 끌거나 키보드로 옮기는 할 일 보드입니다. 되돌리기, 검색, 브라우저 저장을 볼 수 있습니다. |
+| 예제 | **Express Realtime Chat** | 방을 나눠 대화하는 채팅 서버입니다. 서명한 토큰, 실시간 전송, 파일 저장, 테스트를 볼 수 있습니다. |
 
-Vite + Vue, Vite + Svelte, Node.js + Express, Vite + TypeScript는 가상 커널 런타임에서만 실행되므로, 서버에서 가상 커널(`NURITEO_VIRTUAL_KERNEL=1`)을 켠 경우에만 목록에 나옵니다. 모든 템플릿은 Studio의 **미리보기 실행**을 누르면 `npm install`과 `npm run dev`를 차례로 실행합니다.
+예제는 바로 돌아가는 완성된 앱입니다. 코드를 읽는 순서와 바꿔 볼 만한 곳은 프로젝트의 `README.md`에 있습니다.
+
+Vite + React와 Next.js를 뺀 템플릿은 가상 커널 런타임에서만 실행되므로, 서버에서 가상 커널(`NURITEO_VIRTUAL_KERNEL=1`)을 켠 경우에만 목록에 나옵니다. 모든 템플릿은 Studio의 **미리보기 실행**을 누르면 `npm install`과 `npm run dev`를 차례로 실행합니다.
 
 **프로젝트 만들기**를 누르면 바로 Studio가 열립니다.
 

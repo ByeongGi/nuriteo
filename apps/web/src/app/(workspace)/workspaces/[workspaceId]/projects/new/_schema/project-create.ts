@@ -13,6 +13,6 @@ export function createProjectCreateSchema(t: Pick<Messages, "projectCreate">) {
       .min(1, t.projectCreate.slugRequired)
       .max(63, t.projectCreate.slugTooLong)
       .regex(projectSlugPattern, t.projectCreate.slugPattern),
-    templateId: z.enum(["vite-react", "next-app", "vite-vue", "vite-svelte", "vite-vanilla", "node-express"], t.projectCreate.templateRequired)
+    templateId: z.enum(["vite-react", "next-app", "vite-vue", "vite-svelte", "vite-vanilla", "node-express", "next-dashboard", "react-kanban", "express-chat"], t.projectCreate.templateRequired)
   });
 }

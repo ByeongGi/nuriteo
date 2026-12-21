@@ -25772,7 +25772,10 @@
           "vite-vue",
           "vite-svelte",
           "vite-vanilla",
-          "node-express"
+          "node-express",
+          "next-dashboard",
+          "react-kanban",
+          "express-chat"
         ]
       },
       "ProjectTreeComparisonView": {
