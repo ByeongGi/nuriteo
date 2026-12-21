@@ -4,6 +4,7 @@ import fs from "node:fs";
 import { editorLanguageForPath, editorLanguageLabel } from "../../src/projects/_utils/project-editor-language.ts";
 import { DEFAULT_EDITOR_SETTINGS, parseEditorFontSize, parseEditorSettings } from "../../src/projects/_utils/project-editor-settings.ts";
 import { DEPENDENCY_DECLARATION_LIMIT, PROJECT_TYPESCRIPT_MODEL_LIMIT, selectTypeScriptModelPaths } from "../../src/projects/_utils/project-typescript-models.ts";
+import { jsonDeclaration, jsonDeclarationPath } from "../../src/projects/_utils/project-json-declarations.ts";
 import { packageNamesFromManifest, projectTypeScriptOptionsFromWorkspace, resolveModulePaths, stripJsonComments } from "../../src/projects/_utils/project-typescript-options.ts";
 import { localizeSource } from "../i18n/localized-source.ts";
 
@@ -155,5 +156,12 @@ const projectUrl = "file:///nuriteo/project%3A1/";
 assert.deepEqual(resolveModulePaths({ baseUrl: undefined, paths: { "@/*": ["./*"] } }, projectUrl), { baseUrl: undefined, paths: { "@/*": [`${projectUrl}*`] } });
 assert.deepEqual(resolveModulePaths({ baseUrl: "src/", paths: { "~/*": ["*"] } }, projectUrl), { baseUrl: `${projectUrl}src/`, paths: { "~/*": [`${projectUrl}src/*`] } });
 assert.deepEqual(resolveModulePaths({ baseUrl: ".", paths: undefined }, projectUrl), { baseUrl: projectUrl, paths: undefined });
+
+assert.equal(jsonDeclarationPath("src/data.json"), "src/data.d.json.ts");
+assert.equal(
+  jsonDeclaration('{ "a-b": 1, "list": [{ "id": 1 }, { "id": "x", "note": null }], "none": [] }'),
+  'declare const data: { "a-b": number; "list": ({ "id": number | string; "note"?: null })[]; "none": never[] };\nexport = data;\n'
+);
+assert.equal(jsonDeclaration("{,"), "declare const data: any;\nexport = data;\n");
 
 console.log("studio editor language ok");
