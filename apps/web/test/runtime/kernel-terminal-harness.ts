@@ -456,7 +456,8 @@ export async function openInStudio(page: Page, file: string): Promise<void> {
   const parts = file.split("/");
   for (let attempt = 0; new URL(page.url()).searchParams.get("file") !== file; attempt += 1) {
     assert.ok(attempt < 20, `the Studio never opened ${file}: ${page.url()}`);
-    const leaf = tree.getByRole("button", { name: parts.at(-1) ?? file, exact: true });
+    // A file row's title is its path: two files of one name (app/page.tsx, app/about/page.tsx) stay apart.
+    const leaf = tree.locator(`button[title=${JSON.stringify(file)}]`);
     if (await leaf.isVisible()) await leaf.click();
     else await tree.getByRole("button", { name: parts.at(-2) ?? "", exact: true }).click();
     await page.waitForTimeout(150);

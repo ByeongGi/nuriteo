@@ -25768,7 +25768,11 @@
         "type": "string",
         "enum": [
           "vite-react",
-          "next-app"
+          "next-app",
+          "vite-vue",
+          "vite-svelte",
+          "vite-vanilla",
+          "node-express"
         ]
       },
       "ProjectTreeComparisonView": {

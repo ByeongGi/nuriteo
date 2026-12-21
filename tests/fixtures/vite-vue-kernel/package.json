@@ -1,0 +1,13 @@
+{
+  "name": "vite-vue-kernel",
+  "description": "The vite-vue project template's kernel manifest (packages/browser-host/src/onboarding/templates.ts), whose pinned tarballs test:kernel-templates-chrome installs with the kernel's npm.",
+  "private": true,
+  "dependencies": {
+    "vite": "8.2.0",
+    "typescript": "6.0.3",
+    "vue": "3.5.48",
+    "lightningcss-wasm": "1.33.0",
+    "@vitejs/plugin-vue": "6.1.2"
+  },
+  "devDependencies": {}
+}

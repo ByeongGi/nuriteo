@@ -17,6 +17,8 @@ export default async function NewProjectPage({ params, searchParams }: Readonly<
   searchParams: Promise<{ source?: string | string[] }>;
 }>) {
   const [{ workspaceId }, query] = await Promise.all([params, searchParams]);
+  // Kernel-only templates (Vue, Svelte, vanilla TypeScript, Express) are offered only when the Studio
+  // runs on the virtual kernel; the shipped runtime cannot start them.
   // ?source=zip opens the form on the zip import, as the first-project guide links it.
   const initialSource = query.source === "zip" ? "zip" : "template";
   try {
@@ -31,7 +33,7 @@ export default async function NewProjectPage({ params, searchParams }: Readonly<
           description={`${workspace.displayLabel}에 만들고 바로 Studio를 엽니다.`}
           title="새 프로젝트"
         />
-        <PageForm><ProjectCreateForm initialSource={initialSource} workspace={workspace} /></PageForm>
+        <PageForm><ProjectCreateForm initialSource={initialSource} virtualKernel={process.env.NURITEO_VIRTUAL_KERNEL === "1"} workspace={workspace} /></PageForm>
       </Page>
     );
   } catch (error) {

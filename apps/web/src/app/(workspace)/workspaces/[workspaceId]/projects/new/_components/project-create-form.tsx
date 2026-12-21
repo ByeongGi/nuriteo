@@ -25,7 +25,7 @@ const PENDING_LABELS = {
   uploading: "파일을 올리는 중…"
 } as const;
 
-export function ProjectCreateForm({ initialSource = "template", workspace }: Readonly<{ initialSource?: ProjectSource; workspace: Workspace }>) {
+export function ProjectCreateForm({ initialSource = "template", virtualKernel, workspace }: Readonly<{ initialSource?: ProjectSource; virtualKernel: boolean; workspace: Workspace }>) {
   const [source, setSource] = useState<ProjectSource>(initialSource);
   const { create, createdHref, error, isPending, needsReconciliation, phase } = useProjectCreateForm(workspace);
   const listHref = `/workspaces/${encodeURIComponent(workspace.storageScopeId)}`;
@@ -43,7 +43,7 @@ export function ProjectCreateForm({ initialSource = "template", workspace }: Rea
           slugPlaceholder="customer-portal"
         />
         <RadioCardGroup disabled={isPending} label="시작 방식" layout="columns" name="source" options={SOURCE_OPTIONS} value={source} onValueChange={setSource} />
-        {source === "zip" ? <ProjectZipImportField disabled={isPending} /> : <ProjectTemplatePicker disabled={isPending} />}
+        {source === "zip" ? <ProjectZipImportField disabled={isPending} /> : <ProjectTemplatePicker disabled={isPending} virtualKernel={virtualKernel} />}
         {error === undefined ? null : (
           <Feedback action={recoveryAction} tone="error">{error}</Feedback>
         )}

@@ -1,5 +1,6 @@
 import type { Project } from "@nuriteo/api-client";
 
+import { PROJECT_TEMPLATE_NAMES } from "@/projects/_utils/project-templates.ts";
 import type { StudioConsoleEntry } from "@/projects/studio/_utils/preview-console.ts";
 import type { RuntimeRecoveryActionKind, RuntimeViewState } from "#src/runtime/runtime-adapter.ts";
 
@@ -92,7 +93,7 @@ export function previewConsoleLevelLabel(level: StudioConsoleEntry["level"]): st
 }
 
 export function projectTemplateLabel(templateId: Project["templateId"]): string {
-  return templateId === "next-app" ? "Next.js" : "Vite + React";
+  return PROJECT_TEMPLATE_NAMES[templateId];
 }
 
 export function serverSavePhaseLabel(value: string): string {

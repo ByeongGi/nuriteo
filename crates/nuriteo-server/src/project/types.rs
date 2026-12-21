@@ -18,6 +18,14 @@ pub enum ProjectTemplate {
     ViteReact,
     #[serde(rename = "next-app")]
     NextApp,
+    #[serde(rename = "vite-vue")]
+    ViteVue,
+    #[serde(rename = "vite-svelte")]
+    ViteSvelte,
+    #[serde(rename = "vite-vanilla")]
+    ViteVanilla,
+    #[serde(rename = "node-express")]
+    NodeExpress,
 }
 
 impl ProjectTemplate {
@@ -26,6 +34,10 @@ impl ProjectTemplate {
         match self {
             Self::ViteReact => "vite-react",
             Self::NextApp => "next-app",
+            Self::ViteVue => "vite-vue",
+            Self::ViteSvelte => "vite-svelte",
+            Self::ViteVanilla => "vite-vanilla",
+            Self::NodeExpress => "node-express",
         }
     }
 
@@ -33,6 +45,10 @@ impl ProjectTemplate {
         match value {
             "vite-react" => Ok(Self::ViteReact),
             "next-app" => Ok(Self::NextApp),
+            "vite-vue" => Ok(Self::ViteVue),
+            "vite-svelte" => Ok(Self::ViteSvelte),
+            "vite-vanilla" => Ok(Self::ViteVanilla),
+            "node-express" => Ok(Self::NodeExpress),
             _ => Err(ProjectError::InvalidTemplate),
         }
     }

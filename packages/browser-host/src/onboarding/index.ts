@@ -12,12 +12,16 @@ export type {
 
 export {
   getProjectTemplate,
+  listKernelOnlyTemplates,
   listProjectTemplates,
+  templateRunsOnShippedRuntime,
   workflowTemplateForProjectTemplate
 } from "./templates.ts";
 export type {
   ProjectTemplate,
   TemplateFile,
+  KernelOnlyTemplateId,
+  ShippedTemplateId,
   TemplateId,
   TemplateRuntime
 } from "./templates.ts";

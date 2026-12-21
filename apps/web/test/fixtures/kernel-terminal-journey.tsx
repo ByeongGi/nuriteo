@@ -2,6 +2,7 @@ import React from "react";
 import { createRoot } from "react-dom/client";
 
 import { ProjectIdeShell } from "../../src/projects/_components/project-ide-shell.tsx";
+import { PROJECT_TEMPLATES } from "../../src/projects/_utils/project-templates.ts";
 import { createRuntimeAdapter as createBrowserRuntimeAdapter } from "../../src/runtime/runtime-adapter.ts";
 import { StudioKernel } from "../../src/runtime/kernel/studio-kernel.ts";
 import { FramedWorkbench } from "../../src/runtime/kernel/kernel-frame.ts";
@@ -33,7 +34,7 @@ const project = {
   storageScopeId: "0199ee6c-c777-7000-8000-00000000c001",
   slug: "kernel-terminal",
   name: "Kernel Terminal",
-  templateId: template === "next-app" ? ("next-app" as const) : ("vite-react" as const),
+  templateId: PROJECT_TEMPLATES.find((entry) => entry.id === template)?.id ?? "vite-react",
   state: "active" as const,
   createdAt: "2026-12-11T00:00:00Z",
   updatedAt: "2026-12-11T00:00:00Z",

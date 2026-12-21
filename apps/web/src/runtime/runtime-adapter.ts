@@ -176,7 +176,10 @@ export interface RuntimeRecoveryPort {
   run(kind: RuntimeRecoveryActionKind): Promise<RuntimeViewState>;
 }
 
-export type RuntimeStarterTemplate = "vite-react" | "next-app";
+/** Every project template; the virtual kernel starts each of them (kernel/kernel-starter.ts). */
+export type RuntimeStarterTemplate = ShippedStarterTemplate | "vite-vue" | "vite-svelte" | "vite-vanilla" | "node-express";
+/** The templates the shipped runtime materializes; the others run only on the virtual kernel. */
+export type ShippedStarterTemplate = "vite-react" | "next-app";
 
 export interface RuntimeWorkspaceFile {
   path: string;
@@ -207,7 +210,7 @@ export interface RuntimeWorkspaceSnapshot {
 }
 
 export interface RuntimeWorkspacePort {
-  materializeTemplate(template: RuntimeStarterTemplate): Promise<RuntimeWorkspaceState>;
+  materializeTemplate(template: ShippedStarterTemplate): Promise<RuntimeWorkspaceState>;
   materializeBundle(files: readonly RuntimeBundleFile[]): Promise<RuntimeWorkspaceState>;
   exportBundleFiles(): readonly RuntimeBundleFile[];
   snapshotBundleFiles(): RuntimeWorkspaceSnapshot;

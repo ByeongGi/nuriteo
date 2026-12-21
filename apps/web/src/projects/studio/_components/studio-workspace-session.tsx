@@ -159,6 +159,7 @@ export function bindStudioWorkspace(session: StudioShellSession): void {
         const { kernelStarterFiles } = await import("#src/runtime/kernel/kernel-starter.ts");
         materialized = await adapter.workspace.materializeBundle(kernelStarterFiles(project.templateId));
       } else if (source === "template") {
+        if (project.templateId !== "vite-react" && project.templateId !== "next-app") throw Object.assign(new Error(`${project.templateId} runs only on the virtual kernel`), { code: "RUNTIME_TEMPLATE_NEEDS_KERNEL" });
         materialized = await adapter.workspace.materializeTemplate(project.templateId);
       } else {
         if (savedContent === undefined) throw new Error("Saved project content is unavailable.");
@@ -191,9 +192,13 @@ export function bindStudioWorkspace(session: StudioShellSession): void {
       const contentCode = projectContentErrorCode(caught);
       const runtimeCode = runtimeErrorCode(caught);
       const runtimeCodeSuffix = runtimeCode ? (` (${runtimeCode})`) : ("");
-      setError(contentCode === null
-        ? `브라우저 워크스페이스를 안전하게 시작하지 못했습니다.${runtimeCodeSuffix}`
-        : resumeErrorMessage(contentCode));
+      if (runtimeCode === "RUNTIME_TEMPLATE_NEEDS_KERNEL") {
+        setError(`${projectTemplateLabel(project.templateId)} 템플릿은 가상 커널 런타임에서만 실행됩니다. 관리자에게 가상 커널(NURITEO_VIRTUAL_KERNEL)을 켜 달라고 요청하세요.`);
+      } else {
+        setError(contentCode === null
+          ? `브라우저 워크스페이스를 안전하게 시작하지 못했습니다.${runtimeCodeSuffix}`
+          : resumeErrorMessage(contentCode));
+      }
       setResumeStatus(undefined);
       await releaseAdapter();
     } finally {

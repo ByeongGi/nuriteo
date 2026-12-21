@@ -1,0 +1,9 @@
+{
+  "name": "node-express-kernel",
+  "description": "The node-express project template's kernel manifest (packages/browser-host/src/onboarding/templates.ts), whose pinned tarballs test:kernel-templates-chrome installs with the kernel's npm.",
+  "private": true,
+  "dependencies": {
+    "express": "5.3.0"
+  },
+  "devDependencies": {}
+}

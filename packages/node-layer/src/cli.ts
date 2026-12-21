@@ -2,7 +2,7 @@ import { CLI_ALIASES, CLI_OPTIONS } from "./generated/node-data.ts";
 import type { CliOption, CliOptionValue } from "./generated/node-data.ts";
 
 /** The `lib/internal/main/*` module node.cc's StartExecution picks for a command line. */
-export type NodeMain = "run_main_module" | "eval_string" | "eval_stdin";
+export type NodeMain = "run_main_module" | "watch_mode" | "eval_string" | "eval_stdin";
 
 /** A parsed `node [options] [script | -e code | -] [args]`. */
 export type NodeCommand = {
@@ -127,7 +127,13 @@ export function parseNodeCommand(argv: readonly string[], nodeOptions = ""): Nod
   checkOpenSSLOptions(argv0, options);
   const rest = argv.slice(at);
   if (options.has("--eval")) return { argv: [argv0, ...rest], execArgv, options, main: "eval_string" };
-  if (rest.length > 0 && rest[0] !== "-") return { argv: [argv0, ...rest], execArgv, options, main: "run_main_module" };
+  if (rest.length > 0 && rest[0] !== "-") {
+    // node.cc StartExecution: `--watch` (or `--watch-path`) runs lib/internal/main/watch_mode.js, which
+    // spawns the script as a child without the watch options and restarts it when a file it loaded changes.
+    const paths = options.get("--watch-path");
+    const watching = options.get("--watch") === true || (Array.isArray(paths) && paths.length > 0);
+    return { argv: [argv0, ...rest], execArgv, options, main: watching ? "watch_mode" : "run_main_module" };
+  }
   return { argv: [argv0, ...rest], execArgv, options, main: "eval_stdin" };
 }
 

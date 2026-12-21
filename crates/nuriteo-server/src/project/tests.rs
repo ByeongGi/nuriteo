@@ -14,6 +14,26 @@ const ORGANIZATION_ID: &str = "0199ee6c-c777-7000-8000-000000002003";
 const STORAGE_SCOPE_ID: &str = "0199ee6c-c777-7000-8000-000000002004";
 
 #[test]
+fn templates_round_trip_through_their_wire_names() {
+    for (template, wire) in [
+        (ProjectTemplate::ViteReact, "vite-react"),
+        (ProjectTemplate::NextApp, "next-app"),
+        (ProjectTemplate::ViteVue, "vite-vue"),
+        (ProjectTemplate::ViteSvelte, "vite-svelte"),
+        (ProjectTemplate::ViteVanilla, "vite-vanilla"),
+        (ProjectTemplate::NodeExpress, "node-express"),
+    ] {
+        assert_eq!(template.as_str(), wire);
+        assert_eq!(ProjectTemplate::parse(wire), Ok(template));
+        assert_eq!(serde_json::to_value(template).ok(), Some(json!(wire)));
+    }
+    assert_eq!(
+        ProjectTemplate::parse("vite-solid"),
+        Err(ProjectError::InvalidTemplate)
+    );
+}
+
+#[test]
 fn identifiers_are_uuid_v7_and_serialize_canonically() {
     for _ in 0..128 {
         let id = ProjectId::new();

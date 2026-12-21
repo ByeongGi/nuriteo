@@ -464,11 +464,12 @@ function testProjectSourceContracts() {
   assert.match(projectCreation, /<ProjectZipImportField disabled=\{isPending\} \/>/u, "a Project can start from a zip");
   assert.match(projectCreation, /saveCurrentProject\(/u, "imported files are saved through the Studio Save path");
   assert.match(projectCreation, /만든 프로젝트 열기/u, "a failed first Save offers the Project that was created");
-  assert.match(projectCreation, /<ProjectTemplatePicker disabled=\{isPending\} \/>/u);
+  assert.match(projectCreation, /<ProjectTemplatePicker disabled=\{isPending\} virtualKernel=\{virtualKernel\} \/>/u);
   assert.match(projectCreation, /templateId: parsed\.data\.templateId/u);
   assert.match(templatePicker, /name="templateId"/u);
-  assert.match(templatePicker, /id: "vite-react"[\s\S]+recommended: true/u);
-  assert.match(templatePicker, /id: "next-app"/u);
+  assert.match(templatePicker, /defaultValue=\{DEFAULT_PROJECT_TEMPLATE\}/u);
+  assert.match(templatePicker, /availableProjectTemplates\(virtualKernel\)/u);
+  assert.match(templatePicker, /label="템플릿 검색"/u);
   assert.match(templatePicker, /프로젝트 생성 후 변경할 수 없습니다/u);
   assert.match(projectLifecycle, /title="이 프로젝트를 삭제할까요\?"/u);
   assert.match(projectLifecycle, /이 작업은 되돌릴 수 없습니다/u);

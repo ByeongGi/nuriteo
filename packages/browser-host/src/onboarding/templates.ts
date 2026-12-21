@@ -1,6 +1,10 @@
+import { listKernelOnlyTemplates, type KernelOnlyTemplateId } from "./kernel-templates.ts";
 import type { SupportedPackageManager } from "./package-detect.ts";
 
-export type TemplateId = "vite-react" | "vite-ts" | "minimal-npm" | "minimal-pnpm" | "next-app";
+export type ShippedTemplateId = "vite-react" | "vite-ts" | "minimal-npm" | "minimal-pnpm" | "next-app";
+export type TemplateId = ShippedTemplateId | KernelOnlyTemplateId;
+export type { KernelOnlyTemplateId };
+export { listKernelOnlyTemplates };
 
 export interface TemplateFile {
   path: string;
@@ -16,6 +20,7 @@ export interface ProjectTemplate {
   files: TemplateFile[];
 }
 
+/** The templates the shipped runtime runs; kernel-only ones are in kernel-templates.ts. */
 export function listProjectTemplates(): ProjectTemplate[] {
   return [
     createViteReactTemplate(),
@@ -35,9 +40,19 @@ export function listProjectTemplates(): ProjectTemplate[] {
 export type TemplateRuntime = "shipped" | "kernel";
 
 export function getProjectTemplate(id: TemplateId, runtime: TemplateRuntime = "shipped"): ProjectTemplate {
+  const kernelOnly = listKernelOnlyTemplates().find((entry) => entry.id === id);
+  if (kernelOnly !== undefined) {
+    if (runtime === "shipped") throw new Error(`Project template ${id} runs only on the virtual kernel`);
+    return kernelOnly;
+  }
   const template = listProjectTemplates().find((entry) => entry.id === id);
   if (!template) throw new Error(`Unknown project template: ${id}`);
   return runtime === "kernel" ? kernelVariant(template) : template;
+}
+
+/** Whether the shipped runtime (the Studio with the virtual kernel off) can run `id`. */
+export function templateRunsOnShippedRuntime(id: TemplateId): boolean {
+  return listProjectTemplates().some((entry) => entry.id === id);
 }
 
 /**
