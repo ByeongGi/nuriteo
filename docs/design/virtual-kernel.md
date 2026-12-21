@@ -704,7 +704,7 @@ Node 계층은 샌드박스가 아니다. 게스트 워커가 앱과 같은 출�
 
 **다른 사이트여야 한다.** 출처만 다르면 SameSite 쿠키, 저장소 분할, Chrome의 사이트 격리가 앱과 같은 묶음으로 본다. 그래서 런타임 도메인은 앱과 다른 등록 가능 도메인이어야 한다. 검사는 런타임 도메인이 앱 호스트와 같거나, 앱 호스트를 품거나, 그 하위이거나, 마지막 두 레이블이 같으면 거절한다. 등록 가능 도메인은 레이블이 둘 이상이므로 같은 등록 가능 도메인의 두 이름은 늘 마지막 두 레이블이 같고, 공개 접미사 목록 없이도 같은 사이트를 받아들이지 않는다. 대가로 `co.uk` 같은 다단 접미사 아래의 서로 다른 사이트도 거절한다. 미리보기 도메인도 같은 규칙으로 앱과 다른 사이트여야 하고, 런타임과 미리보기 도메인은 같거나 한쪽이 다른 쪽 아래이면 거절한다. `localhost` 앱과 `*.runtime.localhost`는 Chrome에서 서로 다른 사이트다(`Sec-Fetch-Site: cross-site`로 확인).
 
-**교차 출처 격리와 저장소.** 앱 페이지는 COOP `same-origin`, COEP `require-corp`다. iframe은 `allow="cross-origin-isolated"`와 `sandbox="allow-scripts allow-same-origin"`을 단다. `sandbox`는 최상위 탐색, 팝업, 폼을 막는다. 런타임 프레임과 워커 문서는 COEP `require-corp`, CORP `cross-origin`으로 응답한다. `credentialless` iframe은 쓰지 않는다. 그 iframe은 일회용 저장소 분할을 받아 OPFS가 페이지와 함께 사라진다(추론, 사양). Chrome 158에서 확인한 것은 다음과 같다(앱 `127.0.0.1`, 런타임 `k-….runtime.localhost`).
+**교차 출처 격리와 저장소.** 앱 페이지는 COOP `same-origin`, COEP `require-corp`다. iframe은 `allow="cross-origin-isolated"`와 `sandbox="allow-scripts allow-same-origin"`을 단다. `sandbox`는 최상위 탐색, 팝업, 폼을 막는다. 미리보기 iframe만 `allow-forms`를 더한다. 사용자의 앱이 폼을 제출할 수 있어야 하고, 스크립트가 이미 `fetch`로 어디든 요청을 보낼 수 있어 새로 열리는 권한이 거의 없다. 런타임 프레임과 워커 문서는 COEP `require-corp`, CORP `cross-origin`으로 응답한다. `credentialless` iframe은 쓰지 않는다. 그 iframe은 일회용 저장소 분할을 받아 OPFS가 페이지와 함께 사라진다(추론, 사양). Chrome 158에서 확인한 것은 다음과 같다(앱 `127.0.0.1`, 런타임 `k-….runtime.localhost`).
 
 - 런타임 프레임과 그 워커에서 `crossOriginIsolated`가 참이고, `SharedArrayBuffer`와 워커의 OPFS `createSyncAccessHandle`이 되며, 런타임 프레임에서 서비스 워커를 등록할 수 있다. `sandbox`가 있어도 같다.
 - 런타임 프레임이 앱에 보낸 요청은 `Sec-Fetch-Site: cross-site`이고 `SameSite=Lax` 쿠키가 실리지 않는다. 응답은 앱의 CORP `same-origin` 때문에 읽히지 않는다.

@@ -37,7 +37,7 @@ function mountPreview(message) {
   const frame = document.createElement("iframe");
   frame.allow = "cross-origin-isolated";
   frame.referrerPolicy = "no-referrer";
-  frame.setAttribute("sandbox", "allow-scripts allow-same-origin");
+  frame.setAttribute("sandbox", "allow-scripts allow-same-origin allow-forms");
   frame.src = message.url;
   frame.title = "프로젝트 미리보기";
   previewFrame = frame;

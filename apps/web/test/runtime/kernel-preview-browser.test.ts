@@ -56,7 +56,7 @@ try {
   const iframe = page.locator('section[aria-label="미리보기"] iframe');
   const src = (await iframe.getAttribute("src")) ?? "";
   assert.match(src, /^http:\/\/r-[a-z2-7]{45}-p5173\.preview\.localhost:\d+\/$/u, "the pane loads the port's signed preview origin");
-  assert.equal(await iframe.getAttribute("sandbox"), "allow-scripts allow-same-origin");
+  assert.equal(await iframe.getAttribute("sandbox"), "allow-scripts allow-same-origin allow-forms");
   assert.equal(await iframe.getAttribute("allow"), "cross-origin-isolated");
   check(`Vite's dev server started in the terminal renders "${label}:1" in the Studio's preview pane (${timings.coldLoad} ms from the server listening)`);
 
