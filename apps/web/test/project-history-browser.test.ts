@@ -32,7 +32,8 @@ let restoreAttempt = 0;
 
 await build({
   bundle: true,
-    plugins: [monacoFilePaths],
+  loader: { ".ttf": "dataurl" },
+  plugins: [monacoFilePaths],
   entryPoints: [path.join(webRoot, "test/fixtures/project-history-journey.tsx")],
   format: "esm",
   jsx: "automatic",
