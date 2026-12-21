@@ -14,7 +14,7 @@ const treeStyles = tv({
   slots: {
     root: "m-0 grid list-none gap-px p-0",
     children: "m-0 ml-4 grid list-none gap-px border-l border-muted-border p-0",
-    row: "flex min-h-7 w-full items-center justify-start gap-1.5 rounded-sm border-0 px-1 text-left text-xs font-normal text-muted-foreground hover:text-foreground aria-[current=page]:bg-selected aria-[current=page]:font-medium aria-[current=page]:text-foreground focus-visible:ring-inset focus-visible:ring-offset-0 max-[48rem]:min-h-10"
+    row: "flex min-h-7 w-full items-center justify-start gap-1.5 rounded-sm border-0 px-1 text-left text-xs font-normal text-muted-foreground hover:text-foreground aria-[current=page]:bg-selected aria-[current=page]:font-medium aria-[current=page]:text-foreground focus-visible:ring-inset focus-visible:ring-offset-0 max-[48rem]:min-h-10 pointer-coarse:min-h-11 pointer-coarse:select-none"
   }
 })();
 const rowClass = treeStyles.row();
@@ -52,9 +52,14 @@ interface Props {
   readonly onUploadInDirectory: (directoryPath: string) => void;
   readonly onSelect: (path: string) => void;
   readonly selectedPath?: string | undefined;
+  /**
+   * A touch screen opens the row menu with a long press. Rows are not draggable there: iOS lifts a
+   * draggable element on long press, which would take the press from the menu.
+   */
+  readonly touch?: boolean | undefined;
 }
 
-export const ProjectFileTree = memo(function ProjectFileTree({ canWrite, directories, dirtyPaths, files, onCopyPath, onCreateDirectory, onCreateInDirectory, onDelete, onDropFiles, onMove, onOpenInSplit, onPin, onRename, onSelect, onUploadInDirectory, selectedPath }: Props) {
+export const ProjectFileTree = memo(function ProjectFileTree({ canWrite, directories, dirtyPaths, files, onCopyPath, onCreateDirectory, onCreateInDirectory, onDelete, onDropFiles, onMove, onOpenInSplit, onPin, onRename, onSelect, onUploadInDirectory, selectedPath, touch = false }: Props) {
   const tree = useMemo(() => buildTree(files, directories), [directories, files]);
   const [collapsedPaths, setCollapsedPaths] = useState<ReadonlySet<string>>(() => new Set());
 
@@ -67,7 +72,7 @@ export const ProjectFileTree = memo(function ProjectFileTree({ canWrite, directo
     });
   };
 
-  const shared: SharedTreeProps = { canWrite, collapsedPaths, dirtyPaths, onCopyPath, onCreateDirectory, onCreateInDirectory, onDelete, onDropFiles, onMove, onOpenInSplit, onPin, onRename, onSelect, onUploadInDirectory, selectedPath, toggleDirectory };
+  const shared: SharedTreeProps = { canDrag: canWrite && !touch, canWrite, collapsedPaths, dirtyPaths, onCopyPath, onCreateDirectory, onCreateInDirectory, onDelete, onDropFiles, onMove, onOpenInSplit, onPin, onRename, onSelect, onUploadInDirectory, selectedPath, toggleDirectory };
   return (
     <ul className={treeStyles.root()} onDragOver={(event) => allowDrop(event, canWrite)} onDrop={(event) => dropOnDirectory(event, "", shared)}>
       {tree.map((node) => <TreeItem key={nodePath(node)} node={node} shared={shared} />)}
@@ -75,7 +80,8 @@ export const ProjectFileTree = memo(function ProjectFileTree({ canWrite, directo
   );
 });
 
-type SharedTreeProps = Omit<Props, "directories" | "files"> & {
+type SharedTreeProps = Omit<Props, "directories" | "files" | "touch"> & {
+  readonly canDrag: boolean;
   readonly collapsedPaths: ReadonlySet<string>;
   readonly toggleDirectory: (path: string) => void;
 };
@@ -89,14 +95,14 @@ function TreeItem({ node, shared }: Readonly<{ node: TreeNode; shared: SharedTre
 }
 
 function FileTreeItem({ node, ...shared }: SharedTreeProps & { readonly node: FileNode }) {
-  const { canWrite, dirtyPaths, onCopyPath, onDelete, onOpenInSplit, onPin, onRename, onSelect, selectedPath } = shared;
+  const { canDrag, canWrite, dirtyPaths, onCopyPath, onDelete, onOpenInSplit, onPin, onRename, onSelect, selectedPath } = shared;
   const { name, path, kind } = node.file;
   const parentDirectory = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
   return (
     <li>
       <ContextMenuRoot>
         <ContextMenuTrigger className="block w-full text-left">
-          <Button className={rowClass} type="button" variant="ghost" size="sm" title={path} aria-current={selectedPath === path ? "page" : undefined} draggable={canWrite} onDragStart={(event) => event.dataTransfer.setData("text/plain", path)} onDragOver={(event) => { if (carriesOsFiles(event.dataTransfer)) allowDrop(event, canWrite); }} onDrop={(event) => { if (carriesOsFiles(event.dataTransfer)) dropOnDirectory(event, parentDirectory, shared); }} onClick={() => onSelect(node.file.path)} onDoubleClick={() => onPin(node.file.path)}>
+          <Button className={rowClass} type="button" variant="ghost" size="sm" title={path} aria-current={selectedPath === path ? "page" : undefined} draggable={canDrag} onDragStart={(event) => event.dataTransfer.setData("text/plain", path)} onDragOver={(event) => { if (carriesOsFiles(event.dataTransfer)) allowDrop(event, canWrite); }} onDrop={(event) => { if (carriesOsFiles(event.dataTransfer)) dropOnDirectory(event, parentDirectory, shared); }} onClick={() => onSelect(node.file.path)} onDoubleClick={() => onPin(node.file.path)}>
             <span className="size-4 shrink-0" aria-hidden="true" />
             <StudioFileIcon path={path} />
             <span className="min-w-0 flex-1 truncate">{name}</span>
@@ -121,13 +127,13 @@ function FileTreeItem({ node, ...shared }: SharedTreeProps & { readonly node: Fi
 }
 
 function DirectoryTreeItem({ node, shared }: Readonly<{ node: DirectoryNode; shared: SharedTreeProps }>) {
-  const { canWrite, collapsedPaths, onCopyPath, onCreateDirectory, onCreateInDirectory, onDelete, onUploadInDirectory, toggleDirectory } = shared;
+  const { canDrag, canWrite, collapsedPaths, onCopyPath, onCreateDirectory, onCreateInDirectory, onDelete, onUploadInDirectory, toggleDirectory } = shared;
   const collapsed = collapsedPaths.has(node.path);
   return (
     <li>
       <ContextMenuRoot>
         <ContextMenuTrigger className="block w-full text-left">
-          <Button className={rowClass} type="button" variant="ghost" size="sm" aria-expanded={!collapsed} draggable={canWrite} onDragStart={(event) => event.dataTransfer.setData("text/plain", node.path)} onDragOver={(event) => allowDrop(event, canWrite)} onDrop={(event) => dropOnDirectory(event, node.path, shared)} onClick={() => toggleDirectory(node.path)}>
+          <Button className={rowClass} type="button" variant="ghost" size="sm" aria-expanded={!collapsed} draggable={canDrag} onDragStart={(event) => event.dataTransfer.setData("text/plain", node.path)} onDragOver={(event) => allowDrop(event, canWrite)} onDrop={(event) => dropOnDirectory(event, node.path, shared)} onClick={() => toggleDirectory(node.path)}>
             <StudioIcon name={collapsed ? "chevronRight" : "chevronDown"} />
             <StudioIcon className="size-4 shrink-0 text-subtle-foreground" name="folder" />
             <span className="truncate">{node.name}</span>

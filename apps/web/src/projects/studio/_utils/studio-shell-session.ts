@@ -24,6 +24,7 @@ import type { StudioKernel } from "#src/runtime/kernel/studio-kernel.ts";
 import type { KernelPreviewState } from "#src/runtime/kernel/kernel-preview-state.ts";
 import type { VirtualKernelConfiguration } from "@/projects/studio/_components/studio-kernel-terminal.tsx";
 import type { StudioEmbed } from "@/projects/studio/_hooks/studio-embed-host.ts";
+import type { StudioLayout, StudioMobilePane } from "@/projects/studio/_utils/studio-layout.ts";
 
 export const EMPTY_RUNTIME_STATE: RuntimeViewState = {
   generation: 0,
@@ -114,6 +115,8 @@ export interface StudioShellData {
   readonly editorDraftsRef: StudioMutableRef<EditorDraftState>;
   readonly editorFormatRequestId: number | undefined;
   readonly editorLineCount: number;
+  /** True while the draft is read-only, and on a phone until the user turns editing on. */
+  readonly editorReadOnly: boolean;
   readonly editorPositionRequest: EditorPositionRequest | undefined;
   readonly editorStatus: string;
   readonly editorTabs: EditorTabs;
@@ -279,6 +282,12 @@ export interface StudioShellData {
   /** The preview pane's device size, remembered per project. */
   readonly previewViewport: PreviewViewport;
   readonly setPreviewViewport: SetState<PreviewViewport>;
+  readonly isMobileEditing: boolean;
+  readonly setIsMobileEditing: SetState<boolean>;
+  readonly layout: StudioLayout;
+  /** The pane a phone shows; ignored by the tablet and desktop layouts. */
+  readonly mobilePane: StudioMobilePane;
+  readonly showMobilePane: (pane: StudioMobilePane) => void;
 }
 
 export interface StudioShellSession extends StudioShellData {

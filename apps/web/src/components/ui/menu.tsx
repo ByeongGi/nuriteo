@@ -9,7 +9,7 @@ const menuStyles = tv({
   slots: {
     positioner: "z-[110] outline-none",
     popup: "min-w-48 max-w-[calc(100vw-2rem)] origin-[var(--transform-origin)] rounded-lg border border-border bg-raised p-1 text-foreground shadow-overlay outline-none transition-[opacity,transform] duration-fast data-[ending-style]:scale-95 data-[ending-style]:opacity-0 data-[starting-style]:scale-95 data-[starting-style]:opacity-0 motion-reduce:transition-none",
-    item: "grid min-h-9 cursor-default grid-cols-[1rem_minmax(0,1fr)_auto] items-center gap-2 rounded-md px-2.5 py-1.5 text-sm outline-none data-[highlighted]:bg-hover data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
+    item: "grid min-h-9 pointer-coarse:min-h-11 cursor-default grid-cols-[1rem_minmax(0,1fr)_auto] items-center gap-2 rounded-md px-2.5 py-1.5 text-sm outline-none data-[highlighted]:bg-hover data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
     indicator: "grid size-4 place-items-center text-primary",
     groupLabel: "px-2.5 py-1.5 text-xs font-semibold text-muted-foreground",
     separator: "my-1 h-px bg-border",

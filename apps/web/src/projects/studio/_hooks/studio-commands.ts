@@ -3,6 +3,7 @@ import { EDITOR_THEME_OPTIONS } from "@/projects/_utils/project-editor-theme.ts"
 import { PREVIEW_DEVICE_PRESETS, PREVIEW_ZOOMS, previewZoomLabel, rotatePreviewViewport, selectPreviewDevice, togglePreviewDeviceMode } from "@/projects/studio/_utils/preview-viewport.ts";
 import type { EditorShortcutId, StudioShortcutId } from "@/projects/studio/_utils/studio-shortcuts.ts";
 import { FILE_LIST_BATCH_SIZE, type StudioShellSession } from "@/projects/studio/_utils/studio-shell-session.ts";
+import { isPhoneHiddenCommand, phonePaneForCommand } from "@/projects/studio/_utils/studio-layout.ts";
 
 export type StudioCommandGroup = "파일" | "편집기" | "보기" | "터미널" | "실행" | "미리보기 크기" | "이동" | "도움말";
 
@@ -146,7 +147,16 @@ export function studioCommands(session: StudioShellSession, navigationLinks: rea
     ...navigationLinks.map((link, index): StudioCommand => ({ group: "이동", href: link.href, id: `navigate.${index}`, keywords: "go navigate", kind: "link", label: link.label })),
     { group: "도움말", id: "help.shortcuts", keywords: "keyboard shortcuts keybindings help", kind: "action", label: "키보드 단축키", run: () => { session.setIsQuickOpenOpen(false); session.setIsShortcutSheetOpen(true); }, shortcut: "shortcuts" }
   ];
-  return commands;
+  return session.layout === "phone" ? phoneCommands(session, commands) : commands;
+}
+
+/** On a phone, drops commands for desktop panes and shows the pane where a command's result appears. */
+function phoneCommands(session: StudioShellSession, commands: readonly StudioCommand[]): readonly StudioCommand[] {
+  return commands.filter((command) => !isPhoneHiddenCommand(command.id)).map((command) => {
+    const pane = phonePaneForCommand(command.id);
+    if (command.kind !== "action" || pane === undefined) return command;
+    return { ...command, run: () => { command.run(); session.showMobilePane(pane); } };
+  });
 }
 
 /** The command a Studio shortcut runs; the palette itself has its own entry points. */

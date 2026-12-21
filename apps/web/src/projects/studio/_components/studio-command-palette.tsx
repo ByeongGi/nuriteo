@@ -71,7 +71,8 @@ export function StudioCommandPalette({ session }: { readonly session: StudioShel
     selectFile,
     setIsQuickOpenOpen,
     setQuickOpenIndex,
-    setQuickOpenQuery
+    setQuickOpenQuery,
+    showMobilePane
   } = session;
   const styles = paletteStyles();
   const navigation = useContext(StudioNavigationContext);
@@ -130,7 +131,7 @@ export function StudioCommandPalette({ session }: { readonly session: StudioShel
                 const nameStart = item.file.path.lastIndexOf("/") + 1;
                 return (
                   <li key={item.file.path}>
-                    <Button className={css.quickOpenItem()} data-palette-index={index} type="button" size="sm" variant="ghost" aria-current={current} onMouseEnter={() => setQuickOpenIndex(index)} onClick={() => { selectFile(item.file.path); setIsQuickOpenOpen(false); }}>
+                    <Button className={css.quickOpenItem()} data-palette-index={index} type="button" size="sm" variant="ghost" aria-current={current} onMouseEnter={() => setQuickOpenIndex(index)} onClick={() => { selectFile(item.file.path); showMobilePane("editor"); setIsQuickOpenOpen(false); }}>
                       <StudioFileIcon path={item.file.path} />
                       <strong><Highlighted offset={nameStart} positions={item.positions} text={item.file.path.slice(nameStart)} /></strong>
                       <small><Highlighted positions={item.positions} text={item.file.path} /></small>
