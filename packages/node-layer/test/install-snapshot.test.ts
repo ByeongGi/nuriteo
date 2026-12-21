@@ -21,7 +21,7 @@ for (const [field, changed] of Object.entries({ platform: "darwin", arch: "arm64
 }
 // Length prefixes: moving bytes between fields is a different key.
 assert.notEqual(installKey({ ...base, manifest: Buffer.from("{}{"), lockfile: Buffer.from("}") }), installKey({ ...base, manifest: Buffer.from("{}"), lockfile: Buffer.from("{}") }));
-assert.equal(SNAPSHOT_FORMAT, 1);
+assert.equal(SNAPSHOT_FORMAT, 2);
 console.log("  ok the install key covers package.json, the lockfile, .npmrc, platform, Node and npm");
 
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "nuriteo-install-"));

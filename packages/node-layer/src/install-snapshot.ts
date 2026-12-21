@@ -12,7 +12,7 @@ import os from "node:os";
 import path from "node:path";
 
 /** Bumped when the snapshot layout or the key's inputs change; older snapshots are then never matched. */
-export const SNAPSHOT_FORMAT = 1;
+export const SNAPSHOT_FORMAT = 2;
 /** node_modules' record of the key it was installed or restored for. */
 export const MARKER = ".nuriteo-install.json";
 /** In node_modules while npm works on it; one still there on the next run means that install never finished. */
