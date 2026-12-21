@@ -31,6 +31,13 @@ const YAML_SERVER_PRETTIER = /^prettier\/(?:standalone|plugins\/(?:estree|yaml))
 const YAML_SERVER_PACKAGE = /[\\/]yaml-language-server[\\/]/u;
 const YAML_SERVER_PRETTIER_STUB = "src/projects/_utils/project-yaml-prettier-stub.ts";
 
+/**
+ * Digits in a production module id. With webpack's own five, two of the app's modules hash to the
+ * same id, and which one keeps it follows the order they were built in: the same source then gives
+ * different chunks, and the reproducible image check fails.
+ */
+const MODULE_ID_DIGITS = 9;
+
 const nextConfig: NextConfig = {
   distDir: process.env.NURITEO_NEXT_DIST_DIR ?? ".next",
   experimental: {
@@ -70,7 +77,7 @@ const nextConfig: NextConfig = {
   // Bundle styling recipes into the server output. Leaving these ESM-only
   // packages external produces missing vendor chunks in Next standalone mode.
   transpilePackages: ["tailwind-merge", "tailwind-variants"],
-  webpack(config: { context: string; ignoreWarnings?: unknown[]; module: { rules: unknown[] }; plugins: unknown[]; resolve: { alias?: Record<string, unknown> } }, { isServer, webpack }) {
+  webpack(config: { context: string; ignoreWarnings?: unknown[]; module: { rules: unknown[] }; optimization: { moduleIds?: unknown }; plugins: unknown[]; resolve: { alias?: Record<string, unknown> } }, { dev, isServer, webpack }) {
     // Both compilations: the server one also bundles the client components the editor sits in.
     config.resolve.alias = {
       ...config.resolve.alias,
@@ -81,6 +88,10 @@ const nextConfig: NextConfig = {
     config.plugins.push(new webpack.NormalModuleReplacementPlugin(YAML_SERVER_PRETTIER, (resource: { context?: string; request: string }) => {
       if (YAML_SERVER_PACKAGE.test(resource.context ?? "")) resource.request = prettierStub;
     }));
+    if (!dev) {
+      config.optimization.moduleIds = false;
+      config.plugins.push(new webpack.ids.DeterministicModuleIdsPlugin({ maxLength: MODULE_ID_DIGITS }));
+    }
     if (isServer) return config;
     // Its native-parser loader requires a computed path, which only Node's experimental backend takes.
     config.ignoreWarnings = [...(config.ignoreWarnings ?? []), { module: /@typescript-eslint[\\/]typescript-estree[\\/]dist[\\/]nativeParserRegistry/u }];
