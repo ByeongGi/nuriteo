@@ -1,9 +1,10 @@
 "use client";
 
+import { useMessages } from "#src/i18n/i18n-provider.tsx";
 import { useRouter } from "next/navigation";
 import { useDeferredValue, useMemo, useState } from "react";
 
-import { teamProjectAddSchema, teamProjectRoleSchema } from "@/app/(workspace)/workspaces/[workspaceId]/teams/[teamId]/projects/_schema/team-project.ts";
+import { createTeamProjectAddSchema, createTeamProjectRoleSchema } from "@/app/(workspace)/workspaces/[workspaceId]/teams/[teamId]/projects/_schema/team-project.ts";
 import { teamErrorMessage, teamProjectRoleEtag } from "@/app/(workspace)/workspaces/[workspaceId]/teams/_utils/team-error.ts";
 import { readCsrfCredential } from "@/lib/api/browser-security.ts";
 import { createBrowserApiClient } from "@/lib/api/browser-client.ts";
@@ -26,6 +27,7 @@ export function useTeamProjectManager({
 }) {
   const mutation = useExclusiveMutation();
   const router = useRouter();
+  const w = useMessages().workspacePages;
   const [query, setQuery] = useState("");
   const [error, setError] = useState<string>();
   const [status, setStatus] = useState<string>();
@@ -51,7 +53,7 @@ export function useTeamProjectManager({
         setStatus(message);
         router.refresh();
       } catch (cause) {
-        setError(teamErrorMessage(cause));
+        setError(teamErrorMessage(cause, w));
       }
     });
   }
@@ -59,25 +61,25 @@ export function useTeamProjectManager({
   async function add(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
-    const parsed = teamProjectAddSchema.safeParse({
+    const parsed = createTeamProjectAddSchema(w).safeParse({
       projectId: String(data.get("projectId") ?? ""),
       role: String(data.get("role") ?? "")
     });
     if (!parsed.success) {
-      setError(parsed.error.issues[0]?.message ?? "입력값을 확인하세요.");
+      setError(parsed.error.issues[0]?.message ?? w.common.checkInput);
       return;
     }
-    await run(async () => { await addTeamProjectRole(createBrowserApiClient(), { organizationId, teamId: team.id, projectId: parsed.data.projectId, role: parsed.data.role }, { csrfToken: readCsrfCredential() }); }, "프로젝트를 연결했습니다. 팀원이 바로 사용할 수 있습니다.");
+    await run(async () => { await addTeamProjectRole(createBrowserApiClient(), { organizationId, teamId: team.id, projectId: parsed.data.projectId, role: parsed.data.role }, { csrfToken: readCsrfCredential() }); }, w.teams.projects.connected);
   }
 
   async function changeRole(grant: TeamProjectRole, role: string) {
-    const parsed = teamProjectRoleSchema.safeParse({ role });
+    const parsed = createTeamProjectRoleSchema(w).safeParse({ role });
     if (!parsed.success) {
-      setError(parsed.error.issues[0]?.message ?? "입력값을 확인하세요.");
+      setError(parsed.error.issues[0]?.message ?? w.common.checkInput);
       return;
     }
     if (grant.role === parsed.data.role) return;
-    await run(async () => { await changeTeamProjectRole(createBrowserApiClient(), { organizationId, teamId: team.id, projectId: grant.projectId, etag: teamProjectRoleEtag(grant.version), role: parsed.data.role }, { csrfToken: readCsrfCredential() }); }, "프로젝트 권한을 저장했습니다.");
+    await run(async () => { await changeTeamProjectRole(createBrowserApiClient(), { organizationId, teamId: team.id, projectId: grant.projectId, etag: teamProjectRoleEtag(grant.version), role: parsed.data.role }, { csrfToken: readCsrfCredential() }); }, w.teams.projects.roleSaved);
   }
 
   async function remove() {
@@ -86,7 +88,7 @@ export function useTeamProjectManager({
     setPendingRemoval(undefined);
     await run(async () => {
       await removeTeamProjectRole(createBrowserApiClient(), { organizationId, teamId: team.id, projectId: grant.projectId, etag: teamProjectRoleEtag(grant.version) }, { csrfToken: readCsrfCredential() });
-    }, "프로젝트 연결을 해제했습니다.");
+    }, w.teams.projects.disconnected);
   }
 
   return {

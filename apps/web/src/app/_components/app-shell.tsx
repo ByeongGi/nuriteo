@@ -16,6 +16,8 @@ import { buttonVariants } from "#src/components/ui/button.styles.ts";
 import { DialogClose, DialogPopup, DialogPortal, DialogRoot, DialogTitle, DialogTrigger } from "#src/components/ui/dialog.tsx";
 import { LoadingShell } from "#src/components/ui/loading-shell.tsx";
 import { Page } from "#src/components/ui/page.tsx";
+import { formatMessage } from "#src/i18n/format.ts";
+import { useMessages } from "#src/i18n/i18n-provider.tsx";
 import type { ThemeMode } from "#src/lib/theme.ts";
 
 const appShellStyles = tv({
@@ -53,6 +55,7 @@ interface AppShellProps {
 
 export function AppShell(props: AppShellProps) {
   const styles = appShellStyles();
+  const t = useMessages();
   const pathname = usePathname();
   const [menuPath, setMenuPath] = useState<string>();
   const [isPaletteOpen, setIsPaletteOpen] = useState(false);
@@ -72,13 +75,13 @@ export function AppShell(props: AppShellProps) {
       <header className={styles.mobileHeader()}>
         <ShellBrand area={props.area} />
         <DialogRoot open={menuPath === pathname} onOpenChange={(open) => setMenuPath(open ? pathname : undefined)}>
-          <DialogTrigger className={buttonVariants({ className: styles.mobileTrigger() })}><AppIcon name="menu" />메뉴</DialogTrigger>
+          <DialogTrigger className={buttonVariants({ className: styles.mobileTrigger() })}><AppIcon name="menu" />{t.shell.menu}</DialogTrigger>
           <DialogPortal>
             <DialogPopup className={styles.mobilePanel()}>
-              <DialogTitle className="sr-only">메뉴</DialogTitle>
+              <DialogTitle className="sr-only">{t.shell.menu}</DialogTitle>
               <div className={styles.mobileBar()}>
                 <ShellBrand area={props.area} />
-                <DialogClose className={buttonVariants({ className: styles.mobileTrigger() })}><AppIcon name="close" />닫기</DialogClose>
+                <DialogClose className={buttonVariants({ className: styles.mobileTrigger() })}><AppIcon name="close" />{t.common.close}</DialogClose>
               </div>
               <ShellMenu {...props} onOpenPalette={openPalette} />
             </DialogPopup>
@@ -90,8 +93,8 @@ export function AppShell(props: AppShellProps) {
       <div className={styles.content()}>
         {props.maintenanceReadOnly ? (
           <aside className={styles.maintenance()} role="status">
-            <strong>점검 중</strong>
-            <span>관리 작업이 끝날 때까지 프로젝트는 읽기 전용입니다.</span>
+            <strong>{t.shell.maintenanceTitle}</strong>
+            <span>{t.shell.maintenanceDescription}</span>
           </aside>
         ) : null}
         {props.children}
@@ -102,12 +105,13 @@ export function AppShell(props: AppShellProps) {
 
 function ShellBrand({ area }: Readonly<{ area: AppShellProps["area"] }>) {
   const styles = appShellStyles();
+  const t = useMessages();
   return (
     <Link className={styles.brand()} href={area === "admin" ? "/admin/operations" : "/workspaces"}>
       <span aria-hidden="true" className={styles.brandMark()}>N</span>
       <span>NURITEO</span>
-      {area === "admin" ? <span className={styles.brandArea()}>관리자</span> : null}
-      <span className="sr-only">홈</span>
+      {area === "admin" ? <span className={styles.brandArea()}>{t.shell.admin}</span> : null}
+      <span className="sr-only">{t.shell.home}</span>
     </Link>
   );
 }
@@ -115,6 +119,7 @@ function ShellBrand({ area }: Readonly<{ area: AppShellProps["area"] }>) {
 function ShellMenu({ area, displayName, email, isInstanceAdmin, navigation, onOpenPalette, themeMode, unreadCount, workspace, workspaces }: AppShellProps & { readonly onOpenPalette: () => void }) {
   const styles = appShellStyles();
   const links = appNavigationStyles();
+  const t = useMessages();
   const pathname = usePathname();
   const unreadLabel = unreadCount > 99 ? "99+" : String(unreadCount);
 
@@ -126,21 +131,21 @@ function ShellMenu({ area, displayName, email, isInstanceAdmin, navigation, onOp
       <div className={styles.footer()}>
         <Link aria-current={pathname.startsWith("/help") ? "page" : undefined} className={links.link()} href="/help">
           <AppIcon className={links.icon()} name="help" />
-          <span className={links.text()}>도움말</span>
+          <span className={links.text()}>{t.shell.help}</span>
         </Link>
         <Link aria-current={pathname === "/notifications" ? "page" : undefined} className={links.link()} href="/notifications">
           <AppIcon className={links.icon()} name="notification" />
-          <span className={links.text()}>알림</span>
-          {unreadCount > 0 ? <span aria-label={`읽지 않은 알림 ${unreadCount}개`} className={links.badge()}>{unreadLabel}</span> : null}
+          <span className={links.text()}>{t.shell.notifications}</span>
+          {unreadCount > 0 ? <span aria-label={formatMessage(t.shell.unreadNotifications, { count: unreadCount })} className={links.badge()}>{unreadLabel}</span> : null}
         </Link>
         {area === "admin" ? (
           <Link className={links.link()} href="/workspaces">
-            <AppIcon className={links.icon()} name="home" /><span className={links.text()}>워크스페이스로 돌아가기</span>
+            <AppIcon className={links.icon()} name="home" /><span className={links.text()}>{t.shell.backToWorkspaces}</span>
           </Link>
         ) : null}
         {area !== "admin" && isInstanceAdmin ? (
           <Link className={links.link()} href="/admin/operations">
-            <AppIcon className={links.icon()} name="admin" /><span className={links.text()}>관리자 콘솔</span>
+            <AppIcon className={links.icon()} name="admin" /><span className={links.text()}>{t.shell.adminConsole}</span>
           </Link>
         ) : null}
         <AccountMenu displayName={displayName} email={email} themeMode={themeMode} />

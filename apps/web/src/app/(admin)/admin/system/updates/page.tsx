@@ -5,14 +5,18 @@ import { UpdateReadinessConsole } from "@/app/(admin)/admin/system/updates/_comp
 import { getAdminUpdateReadiness } from "@/app/(admin)/admin/system/updates/_utils/update-model.ts";
 import { safeRequestReference } from "#src/lib/api/presentation-error.ts";
 import { createServerApiClient } from "#src/lib/api/server-client.ts";
+import { getMessages } from "#src/i18n/server.ts";
 
-export const metadata: Metadata = { title: "버전 관리" };
+export async function generateMetadata(): Promise<Metadata> {
+  return { title: (await getMessages()).admin.pages.systemUpdates.title };
+}
 
 export default async function AdminUpdatesPage() {
   try {
     const readiness = await getAdminUpdateReadiness(await createServerApiClient());
     return <UpdateReadinessConsole readiness={readiness} />;
   } catch (error) {
-    return <EntryUnavailable embedded title="업데이트 준비 상태를 불러올 수 없습니다" description="승인되거나 시작된 업데이트는 없습니다. 잠시 뒤 다시 시도하세요." reference={safeRequestReference(error)} retryHref="/admin/system/updates" />;
+    const copy = (await getMessages()).admin.pages.systemUpdates;
+    return <EntryUnavailable embedded title={copy.unavailableTitle} description={copy.unavailableDescription} reference={safeRequestReference(error)} retryHref="/admin/system/updates" />;
   }
 }

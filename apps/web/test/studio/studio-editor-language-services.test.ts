@@ -386,8 +386,8 @@ assert.equal(parseVsCodeTheme(`{"name": "icons"}`).ok, false);
 assert.equal(normalizeColor("#abc"), "#AABBCC");
 assert.equal(normalizeColor("rgb(0,0,0)"), undefined);
 assert.equal(parseEditorThemePreference("custom"), "custom");
-assert.deepEqual(editorThemeOptions("Night Owl").at(-1), { label: "Night Owl", value: "custom" });
-assert.equal(editorThemeOptions(undefined).some((option) => option.value === "custom"), false);
+assert.deepEqual(editorThemeOptions(undefined, "Night Owl").at(-1), { label: "Night Owl", value: "custom" });
+assert.equal(editorThemeOptions().some((option) => option.value === "custom"), false);
 
 // --- Key bindings setting --------------------------------------------------------------------
 

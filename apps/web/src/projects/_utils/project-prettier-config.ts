@@ -5,6 +5,11 @@
  */
 import { ancestorDirectories, exportedObjectLiteral, isConfigRecord, isIgnoredByRules, joinPath, matchesGlob, parseFlatYaml, parseRelaxedJson } from "@/projects/_utils/project-config-text.ts";
 import type { ConfigRecord } from "@/projects/_utils/project-config-text.ts";
+import { formatMessage } from "#src/i18n/format.ts";
+import type { Messages } from "#src/i18n/messages/index.ts";
+
+/** Editor tooling text in the viewer's language. */
+export type ToolingCopy = Messages["embed"]["tooling"];
 
 /** Reads a project-relative file; undefined when the project has no such file. */
 export type ReadProjectText = (path: string) => string | undefined;
@@ -201,15 +206,15 @@ function relativeTo(directory: string, path: string): string {
   return directory === "" ? path : path.slice(directory.length + 1);
 }
 
-export function prettierConfigProblemMessage(configPath: string, reason: PrettierConfigProblem): string {
+export function prettierConfigProblemMessage(configPath: string, reason: PrettierConfigProblem, copy: ToolingCopy): string {
   switch (reason) {
     case "dynamic":
-      return `${configPath}는 객체를 바로 내보내는 형태만 읽을 수 있습니다. import나 함수 호출이 있으면 .prettierrc(JSON)로 옮겨 주세요.`;
+      return formatMessage(copy.configNotObject, { path: configPath });
     case "shared-config":
-      return `${configPath}가 공유 설정 패키지를 가리킵니다. 편집기에서는 공유 설정을 읽을 수 없어 서식을 맞추지 않았습니다.`;
+      return formatMessage(copy.configShared, { path: configPath });
     case "toml":
-      return `${configPath}(TOML)는 아직 읽을 수 없습니다. .prettierrc(JSON)로 옮겨 주세요.`;
+      return formatMessage(copy.configToml, { path: configPath });
     case "unreadable":
-      return `${configPath}를 해석하지 못했습니다. 문법을 확인해 주세요.`;
+      return formatMessage(copy.configInvalid, { path: configPath });
   }
 }

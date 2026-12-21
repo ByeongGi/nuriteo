@@ -1,10 +1,16 @@
 import type { TeamMember } from "@nuriteo/api-client";
 
-export const TEAM_ROLE_OPTIONS = [
-  { value: "member", label: "팀원" },
-  { value: "maintainer", label: "팀 관리자" }
-] as const;
+import type { WorkspacePagesMessages } from "#src/i18n/messages/areas/workspace-pages.ts";
 
-export function teamRoleLabel(role: TeamMember["role"]): string {
-  return role === "maintainer" ? "팀 관리자" : "팀원";
+type TeamRoleMessages = Pick<WorkspacePagesMessages, "teams">;
+
+export function teamRoleOptions(w: TeamRoleMessages) {
+  return [
+    { value: "member", label: w.teams.roles.member },
+    { value: "maintainer", label: w.teams.roles.maintainer }
+  ] as const;
+}
+
+export function teamRoleLabel(role: TeamMember["role"], w: TeamRoleMessages): string {
+  return role === "maintainer" ? w.teams.roles.maintainer : w.teams.roles.member;
 }

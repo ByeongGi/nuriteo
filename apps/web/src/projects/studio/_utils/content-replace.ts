@@ -1,3 +1,6 @@
+import { ko } from "#src/i18n/messages/ko.ts";
+import type { Messages } from "#src/i18n/messages/ko.ts";
+
 export interface ProjectReplaceFile {
   readonly kind: string;
   readonly path: string;
@@ -25,9 +28,9 @@ interface PlanProjectContentReplaceInput {
   readonly useRegularExpression: boolean;
 }
 
-export function planProjectContentReplace(input: PlanProjectContentReplaceInput): ProjectReplacePlan {
+export function planProjectContentReplace(input: PlanProjectContentReplaceInput, t: Pick<Messages, "studioSession"> = ko): ProjectReplacePlan {
   if (input.query.length === 0) return { updates: [] };
-  if (input.useRegularExpression) return planRegularExpressionReplace(input);
+  if (input.useRegularExpression) return planRegularExpressionReplace(input, t);
   return planLiteralReplace(input);
 }
 
@@ -47,15 +50,15 @@ function planLiteralReplace(input: PlanProjectContentReplaceInput): ProjectRepla
   return { updates };
 }
 
-function planRegularExpressionReplace(input: PlanProjectContentReplaceInput): ProjectReplacePlan {
+function planRegularExpressionReplace(input: PlanProjectContentReplaceInput, t: Pick<Messages, "studioSession">): ProjectReplacePlan {
   let expression: RegExp;
   try {
     expression = new RegExp(input.query, input.matchCase ? "gu" : "giu");
   } catch {
-    return { error: "올바른 정규식을 입력하세요.", updates: [] };
+    return { error: t.studioSession.labels.regexInvalid, updates: [] };
   }
   if (new RegExp(input.query, input.matchCase ? "u" : "iu").exec("")?.[0] === "") {
-    return { error: "빈 문자열에 일치하는 정규식은 바꿀 수 없습니다.", updates: [] };
+    return { error: t.studioSession.labels.regexEmptyMatch, updates: [] };
   }
   const updates: ProjectReplaceUpdate[] = [];
   for (const file of textFiles(input)) {

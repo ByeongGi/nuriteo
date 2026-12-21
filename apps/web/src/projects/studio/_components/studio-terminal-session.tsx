@@ -3,6 +3,10 @@
 import type { ReactNode } from "react";
 
 import { Button } from "#src/components/ui/button.tsx";
+import { formatMessage } from "#src/i18n/format.ts";
+import { useMessages } from "#src/i18n/i18n-provider.tsx";
+import { ko } from "#src/i18n/messages/ko.ts";
+import type { Messages } from "#src/i18n/messages/ko.ts";
 import { ProjectTerminalView } from "@/projects/_components/project-terminal-view.tsx";
 import { StudioIcon } from "@/projects/studio/_components/studio-icon.tsx";
 import { StudioIconButton } from "@/projects/studio/_components/studio-icon-button.tsx";
@@ -17,10 +21,13 @@ const MONACO_ERROR_SEVERITY = 8;
 
 export function bindStudioTerminal(session: StudioShellSession): void {
   const { adapterRef, setError, terminal } = session;
+  // Runs during the shell's render, like the hooks beside it, so it can read the dictionary.
+  const t = useMessages();
+  const m = t.studioSession.terminal;
   async function runCommand(command: string, history?: readonly string[]): Promise<void> {
     if (!command) return;
     if (command.length > MAX_TERMINAL_COMMAND_CHARS) {
-      setError("터미널 명령어가 너무 깁니다.");
+      setError(m.commandTooLong);
       return;
     }
     setError(undefined);
@@ -36,9 +43,9 @@ export function bindStudioTerminal(session: StudioShellSession): void {
       if (/^(?:npm|pnpm|yarn)\s+(?:install|i|add|update|up)(?:\s|$)/u.test(command.trim()) && result.exitCode === 0) {
         session.hotUpdatePreviews(previewModuleRefreshPath(adapter.workspace.getState().files.map((file) => file.path)));
       }
-      applyRuntimeFileChanges(session, adapter, changedFiles);
+      applyRuntimeFileChanges(session, adapter, changedFiles, t);
     } catch {
-      setError("터미널 명령을 완료하지 못했습니다.");
+      setError(m.commandFailed);
     }
   }
 
@@ -47,7 +54,7 @@ export function bindStudioTerminal(session: StudioShellSession): void {
     if (!adapter) return;
     setError(undefined);
     if (!adapter.terminal.signal("SIGTERM", terminalId)) {
-      setError("이미 종료됐거나 찾을 수 없는 프로세스입니다.");
+      setError(m.processGone);
     }
   }
   session.runCommand = runCommand;
@@ -61,7 +68,13 @@ export function hotUpdateChangedFiles(session: StudioShellSession, changedFiles:
 }
 
 /** Brings the file tree, tabs, drafts and open buffers up to date with files a terminal changed in the workspace. */
-export function applyRuntimeFileChanges(session: StudioShellSession, adapter: RuntimeAdapter, changedFiles: readonly RuntimeTerminalFileChange[]): void {
+export function applyRuntimeFileChanges(
+  session: StudioShellSession,
+  adapter: RuntimeAdapter,
+  changedFiles: readonly RuntimeTerminalFileChange[],
+  t: Pick<Messages, "studioSession"> = ko
+): void {
+  const m = t.studioSession.terminal;
   const {
     editorDraftsRef,
     editorTabsRef,
@@ -111,11 +124,11 @@ export function applyRuntimeFileChanges(session: StudioShellSession, adapter: Ru
       setEditorTabs(nextTabs);
       setSelectedPath(selectedRename.path);
       session.showEditorText(adapter.workspace.readText(selectedRename.path));
-      setEditorStatus("터미널에서 파일 이름 변경됨 · 로컬 초안");
+      setEditorStatus(m.renamed);
     } else if (selectedPath && changedFiles.some((change) => change.path === selectedPath && change.kind === "content")) {
       setEditorTabs(nextTabs);
       session.showEditorText(adapter.workspace.readText(selectedPath));
-      setEditorStatus("터미널 변경 반영됨 · 로컬 초안");
+      setEditorStatus(m.changed);
     } else if (selectedPath && changedFiles.some((change) => change.path === selectedPath && change.kind === "delete")) {
       const availablePaths = new Set(nextWorkspace.files.filter((file) => file.kind === "text").map((file) => file.path));
       const fallback = nextTabs.openPaths.at(-1) ?? nextWorkspace.files.find((file) => file.kind === "text")?.path;
@@ -125,7 +138,7 @@ export function applyRuntimeFileChanges(session: StudioShellSession, adapter: Ru
       setSelectedPath(nextPath);
       session.showEditorText(nextPath ? adapter.workspace.readText(nextPath) : "");
       setEditorDiagnostics([]);
-      setEditorStatus("터미널에서 파일 삭제됨 · 로컬 초안");
+      setEditorStatus(m.deleted);
     } else {
       setEditorTabs(nextTabs);
     }
@@ -166,32 +179,33 @@ export function StudioTerminalDock({
     stopTerminalProcess,
     terminal
   } = session;
+  const m = useMessages().studioSession.terminal;
   if (!isTerminalOpen) return null;
   const isPhone = layout === "phone";
   const panels = [
-    { count: editorDiagnostics.length, id: "problems", label: "문제" },
-    { count: previewConsole.length, id: "console", label: "콘솔" },
-    { count: 0, id: "output", label: "출력" },
-    { count: session.kernelPreview?.ports.length ?? runtime.ports.length, id: "ports", label: "포트" },
-    { count: runtime.processes.length, id: "processes", label: "프로세스" }
+    { count: editorDiagnostics.length, id: "problems", label: m.tabProblems },
+    { count: previewConsole.length, id: "console", label: m.tabConsole },
+    { count: 0, id: "output", label: m.tabOutput },
+    { count: session.kernelPreview?.ports.length ?? runtime.ports.length, id: "ports", label: m.tabPorts },
+    { count: runtime.processes.length, id: "processes", label: m.tabProcesses }
   ] as const;
   return (
-    <section className={css.terminal()} aria-label="하단 도구 패널" data-studio-tour="terminal" style={isPhone ? undefined : { height: bottomPanelHeight }}>
-      {isPhone ? null : <div className={studioSplitterStyles({ edge: "top" })} role="separator" aria-label="하단 패널 높이 조절" aria-orientation="horizontal" aria-valuemin={120} aria-valuemax={480} aria-valuenow={bottomPanelHeight} onPointerDown={beginBottomPanelResize} />}
+    <section className={css.terminal()} aria-label={m.dock} data-studio-tour="terminal" style={isPhone ? undefined : { height: bottomPanelHeight }}>
+      {isPhone ? null : <div className={studioSplitterStyles({ edge: "top" })} role="separator" aria-label={m.resizeHeight} aria-orientation="horizontal" aria-valuemin={120} aria-valuemax={480} aria-valuenow={bottomPanelHeight} onPointerDown={beginBottomPanelResize} />}
       <div className={css.terminalToolbar()}>
-        <div className={css.terminalTabs()} role="toolbar" aria-label="하단 패널">
+        <div className={css.terminalTabs()} role="toolbar" aria-label={m.panel}>
           {terminal.sessions.map((terminalSession) => <Button className={css.terminalTab()} key={terminalSession.id} type="button" size="sm" variant="ghost" aria-pressed={bottomPanel === "terminal" && terminal.activeSessionId === terminalSession.id} onClick={() => { terminal.setActiveSessionId(terminalSession.id); setBottomPanel("terminal"); }}>{terminalSession.name}</Button>)}
           {panels.map((panel) => <Button className={css.terminalTab()} key={panel.id} type="button" size="sm" variant="ghost" aria-pressed={bottomPanel === panel.id} onClick={() => setBottomPanel(panel.id)}>{panel.count > 0 ? `${panel.label} ${panel.count}` : panel.label}</Button>)}
         </div>
         <div className={css.terminalActions()}>
           {bottomPanel === "terminal" ? (
             <>
-              <StudioIconButton icon="plus" label="새 터미널" onClick={() => { terminal.create(); setBottomPanel("terminal"); }} />
-              <StudioIconButton icon="clear" label="터미널 내용 지우기" shortcut="Ctrl+L" onClick={() => terminal.clear()} />
+              <StudioIconButton icon="plus" label={m.newTerminal} onClick={() => { terminal.create(); setBottomPanel("terminal"); }} />
+              <StudioIconButton icon="clear" label={m.clear} shortcut="Ctrl+L" onClick={() => terminal.clear()} />
             </>
           ) : null}
           {consoleActions}
-          {isPhone ? null : <StudioIconButton icon="close" label="하단 패널 닫기" onClick={() => setIsTerminalOpen(false)} />}
+          {isPhone ? null : <StudioIconButton icon="close" label={m.closePanel} onClick={() => setIsTerminalOpen(false)} />}
         </div>
       </div>
       {bottomPanel === "problems" && (
@@ -202,7 +216,7 @@ export function StudioTerminalDock({
                 const isError = diagnostic.severity >= MONACO_ERROR_SEVERITY;
                 return (
                   <li className={css.problem()} key={`${diagnostic.line}:${diagnostic.column}:${index}`}>
-                    <span className={isError ? "flex items-center gap-1 text-danger" : "flex items-center gap-1 text-warning"}><StudioIcon name={isError ? "error" : "warning"} />{isError ? "오류" : "경고"}</span>
+                    <span className={isError ? "flex items-center gap-1 text-danger" : "flex items-center gap-1 text-warning"}><StudioIcon name={isError ? "error" : "warning"} />{isError ? m.error : m.warning}</span>
                     <span>{diagnostic.message}{diagnosticOrigin(diagnostic) ? <span className="ml-1 text-muted-foreground">{diagnosticOrigin(diagnostic)}</span> : null}</span>
                     <Button className={css.runtimeAction({ className: "font-mono" })} type="button" size="sm" variant="ghost" onClick={() => setEditorPositionRequest({ column: diagnostic.column, line: diagnostic.line, requestId: Date.now() })}>{selectedFileName}:{diagnostic.line}:{diagnostic.column}</Button>
                   </li>
@@ -210,28 +224,28 @@ export function StudioTerminalDock({
               })}
             </ul>
           )}
-          {editorDiagnostics.length === 0 && <p className={css.panelEmpty()}>현재 파일에서 발견된 문제가 없습니다.</p>}
+          {editorDiagnostics.length === 0 && <p className={css.panelEmpty()}>{m.noProblems}</p>}
         </div>
       )}
       {consolePanel}
-      {bottomPanel === "output" ? <pre className={css.panelBody({ className: "m-0 whitespace-pre-wrap font-mono" })} aria-live="polite">{terminal.activeSession.output || "실행 출력을 기다리고 있습니다."}</pre> : null}
+      {bottomPanel === "output" ? <pre className={css.panelBody({ className: "m-0 whitespace-pre-wrap font-mono" })} aria-live="polite">{terminal.activeSession.output || m.waitingOutput}</pre> : null}
       {portList}
       {bottomPanel === "processes" && (
         <div className={css.panelBody()}>
           {runtime.processes.length > 0 && (
-            <ul className={css.runtimeList()} aria-label="실행 중 프로세스">
+            <ul className={css.runtimeList()} aria-label={m.processes}>
               {runtime.processes.map((process) => {
                 const size = process.terminalSize ? ` · ${process.terminalSize.cols}×${process.terminalSize.rows}` : "";
                 return (
                   <li key={`${process.terminalId}:${process.pid}:${process.generation ?? 0}`}>
                     <div className="grid min-w-0"><strong>{process.command}</strong><span>PID {process.pid} · {process.terminalId} · {process.cwd}{size}</span></div>
-                    <Button className={css.runtimeAction()} type="button" size="sm" aria-label={`${process.command} 프로세스 종료`} onClick={() => stopTerminalProcess(process.terminalId)}>종료</Button>
+                    <Button className={css.runtimeAction()} type="button" size="sm" aria-label={formatMessage(m.stopProcess, { command: process.command })} onClick={() => stopTerminalProcess(process.terminalId)}>{m.stop}</Button>
                   </li>
                 );
               })}
             </ul>
           )}
-          {runtime.processes.length === 0 && <p className={css.panelEmpty()}>실행 중인 터미널 프로세스가 없습니다.</p>}
+          {runtime.processes.length === 0 && <p className={css.panelEmpty()}>{m.noProcesses}</p>}
         </div>
       )}
       {bottomPanel === "terminal" && session.kernel !== undefined ? (

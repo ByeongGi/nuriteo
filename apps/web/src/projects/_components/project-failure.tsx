@@ -1,5 +1,6 @@
 "use client";
 
+import { useMessages } from "#src/i18n/i18n-provider.tsx";
 import { Button } from "@/components/ui/button.tsx";
 import { Feedback } from "@/projects/_components/feedback.tsx";
 
@@ -9,9 +10,10 @@ export function ProjectFailure({ error, needsReconciliation, onReconcile }: Read
   needsReconciliation: boolean;
   onReconcile: () => void;
 }>) {
+  const reloadLabel = useMessages().projectPanels.common.reloadLatestProject;
   if (error === undefined) return null;
   return (
-    <Feedback action={needsReconciliation ? <Button onClick={onReconcile}>최신 프로젝트 불러오기</Button> : undefined} tone="error">
+    <Feedback action={needsReconciliation ? <Button onClick={onReconcile}>{reloadLabel}</Button> : undefined} tone="error">
       {error}
     </Feedback>
   );

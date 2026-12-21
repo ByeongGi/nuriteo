@@ -4,14 +4,16 @@ import type { ProjectFileChange, ProjectFileDiff } from "@nuriteo/api-client";
 import dynamic from "next/dynamic";
 import { useEffect, useState } from "react";
 
+import { formatMessage } from "#src/i18n/format.ts";
+import { useMessages } from "#src/i18n/i18n-provider.tsx";
 import { Badge } from "@/components/ui/badge.tsx";
 import { Button } from "@/components/ui/button.tsx";
 import { EmptyState } from "@/components/ui/empty-state.tsx";
 import { SegmentedControl } from "@/components/ui/segmented-control.tsx";
 import { Feedback } from "@/projects/_components/feedback.tsx";
 import {
-  CHANGE_STATUS_LABEL,
   CHANGE_STATUS_TONE,
+  changeStatusLabel,
   changeFailureMessage,
   diffSideText,
   formatChangeSize,
@@ -22,21 +24,21 @@ import type { DiffLayout } from "@/projects/_utils/project-changes.ts";
 const ProjectDiffEditor = dynamic(
   () => import("@/projects/_components/project-diff-editor.tsx").then((module) => module.ProjectDiffEditor),
   {
-    loading: () => <p className="m-0 text-sm text-muted-foreground" role="status">비교 화면을 준비하는 중…</p>,
+    loading: () => <DiffEditorLoading />,
     ssr: false
   }
 );
 
-const LAYOUT_OPTIONS = [
-  { label: "나란히", value: "side-by-side" },
-  { label: "한 줄로", value: "inline" }
-] as const;
+function DiffEditorLoading() {
+  const d = useMessages().gitWorkflow.diff;
+  return <p className="m-0 text-sm text-muted-foreground" role="status">{d.preparing}</p>;
+}
 
 interface Props {
   readonly emptyText: string;
   readonly files: readonly ProjectFileChange[];
   readonly loadFile: (path: string) => Promise<ProjectFileDiff>;
-  /** Labels for the two panes, e.g. 기준 커밋 / 서버 저장본. */
+  /** Labels for the two panes, e.g. the base commit and the server save. */
   readonly sideLabels: readonly [string, string];
   readonly revert?: {
     readonly disabled: boolean;
@@ -46,6 +48,12 @@ interface Props {
 
 /** A changed-file list with a Monaco diff of the selected file. */
 export function ProjectChangesView({ emptyText, files, loadFile, revert, sideLabels }: Props) {
+  const t = useMessages();
+  const d = useMessages().gitWorkflow.diff;
+  const layoutOptions = [
+    { label: d.sideBySide, value: "side-by-side" },
+    { label: d.inline, value: "inline" }
+  ] as const;
   const [selected, setSelected] = useState<string>();
   const [diff, setDiff] = useState<ProjectFileDiff>();
   const [loading, setLoading] = useState(false);
@@ -69,17 +77,17 @@ export function ProjectChangesView({ emptyText, files, loadFile, revert, sideLab
     try {
       setDiff(await loadFile(file.path));
     } catch (cause) {
-      setError(changeFailureMessage(cause));
+      setError(changeFailureMessage(cause, t));
     } finally {
       setLoading(false);
     }
   }
 
-  if (files.length === 0) return <EmptyState title="변경된 파일이 없습니다">{emptyText}</EmptyState>;
+  if (files.length === 0) return <EmptyState title={d.emptyTitle}>{emptyText}</EmptyState>;
 
   return (
     <div className="grid min-w-0 gap-4">
-      <ol aria-label="변경된 파일" className="m-0 grid max-h-72 list-none overflow-y-auto rounded-md border border-muted-border p-0">
+      <ol aria-label={d.fileList} className="m-0 grid max-h-72 list-none overflow-y-auto rounded-md border border-muted-border p-0">
         {files.map((file) => (
           <li className="[&+&]:border-t [&+&]:border-muted-border" key={file.path}>
             <Button
@@ -88,24 +96,24 @@ export function ProjectChangesView({ emptyText, files, loadFile, revert, sideLab
               variant="ghost"
               onClick={() => void open(file)}
             >
-              <Badge size="sm" tone={CHANGE_STATUS_TONE[file.status]} variant="status">{CHANGE_STATUS_LABEL[file.status]}</Badge>
+              <Badge size="sm" tone={CHANGE_STATUS_TONE[file.status]} variant="status">{changeStatusLabel(file.status, t)}</Badge>
               <span className="min-w-0 flex-1 truncate font-mono text-xs" title={file.path}>{file.path}</span>
-              {file.binary ? <Badge size="sm">바이너리</Badge> : null}
+              {file.binary ? <Badge size="sm">{d.binary}</Badge> : null}
               <span className="shrink-0 text-xs text-muted-foreground">{formatChangeSize(file)}</span>
             </Button>
           </li>
         ))}
       </ol>
       {selectedFile === undefined ? (
-        <p className="m-0 text-sm text-muted-foreground">파일을 선택하면 줄 단위 차이를 보여 줍니다.</p>
+        <p className="m-0 text-sm text-muted-foreground">{d.selectFile}</p>
       ) : (
-        <section aria-label={`${selectedFile.path} 비교`} className="grid min-w-0 gap-3">
+        <section aria-label={formatMessage(d.fileCompare, { path: selectedFile.path })} className="grid min-w-0 gap-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <strong className="min-w-0 truncate font-mono text-sm" title={selectedFile.path}>{selectedFile.path}</strong>
             <div className="flex flex-wrap items-center gap-2">
-              <SegmentedControl aria-label="비교 방식" options={LAYOUT_OPTIONS} value={layout} onValueChange={setLayout} />
+              <SegmentedControl aria-label={d.layout} options={layoutOptions} value={layout} onValueChange={setLayout} />
               {revert !== undefined && (
-                <Button disabled={revert.disabled} size="sm" variant="ghost" onClick={() => revert.onRevert(selectedFile.path)}>이 파일 되돌리기</Button>
+                <Button disabled={revert.disabled} size="sm" variant="ghost" onClick={() => revert.onRevert(selectedFile.path)}>{d.revertFile}</Button>
               )}
             </div>
           </div>
@@ -124,10 +132,12 @@ function FileDiffBody({ binary, diff, error, layout, loading, sideLabels }: Read
   loading: boolean;
   sideLabels: readonly [string, string];
 }>) {
-  if (binary) return <p className="m-0 text-sm text-muted-foreground">바이너리 파일이라 줄 단위로 비교할 수 없습니다.</p>;
+  const t = useMessages();
+  const d = useMessages().gitWorkflow.diff;
+  if (binary) return <p className="m-0 text-sm text-muted-foreground">{d.binaryUnreadable}</p>;
   if (error !== undefined) return <Feedback tone="error">{error}</Feedback>;
-  if (loading || diff === undefined) return <p className="m-0 text-sm text-muted-foreground" role="status">파일을 불러오는 중…</p>;
-  const unreadable = unreadableSideMessage(diff.base, diff.current);
+  if (loading || diff === undefined) return <p className="m-0 text-sm text-muted-foreground" role="status">{d.loadingFile}</p>;
+  const unreadable = unreadableSideMessage(diff.base, diff.current, t);
   const original = diffSideText(diff.base);
   const modified = diffSideText(diff.current);
   if (unreadable !== undefined || original === undefined || modified === undefined) {

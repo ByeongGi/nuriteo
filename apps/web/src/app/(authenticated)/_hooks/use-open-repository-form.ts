@@ -3,9 +3,10 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
-import { openRepositorySchema } from "@/app/(authenticated)/_schema/open-repository.ts";
-import { defaultWorkspace, OPEN_INPUT_ERROR, openRepositoryError } from "@/app/(authenticated)/_utils/open-repository.ts";
+import { createOpenRepositorySchema } from "@/app/(authenticated)/_schema/open-repository.ts";
+import { defaultWorkspace, openRepositoryError } from "@/app/(authenticated)/_utils/open-repository.ts";
 import type { RepositoryRoute } from "@/app/(authenticated)/_utils/repository-route.ts";
+import { useMessages } from "@/i18n/i18n-provider.tsx";
 import { createBrowserApiClient } from "@/lib/api/browser-client.ts";
 import { readCsrfCredential } from "@/lib/api/browser-security.ts";
 import { openGitRepository } from "@/services/git/api.ts";
@@ -15,6 +16,7 @@ import type { Workspace } from "@nuriteo/api-client";
 import type { FormEvent } from "react";
 
 export function useOpenRepositoryForm(route: RepositoryRoute, workspaces: readonly Workspace[]) {
+  const t = useMessages();
   const router = useRouter();
   const [selectedScope, setSelectedScope] = useState(defaultWorkspace(workspaces)?.storageScopeId ?? "");
   const [error, setError] = useState<string>();
@@ -26,12 +28,12 @@ export function useOpenRepositoryForm(route: RepositoryRoute, workspaces: readon
     const workspace = workspaces.find((item) => item.storageScopeId === selectedScope);
     if (workspace === undefined || pending) return;
     const data = new FormData(event.currentTarget);
-    const parsed = openRepositorySchema.safeParse({
+    const parsed = createOpenRepositorySchema(t).safeParse({
       slug: String(data.get("slug") ?? ""),
       name: String(data.get("name") ?? "")
     });
     if (!parsed.success) {
-      setError(parsed.error.issues[0]?.message ?? OPEN_INPUT_ERROR);
+      setError(parsed.error.issues[0]?.message ?? t.accountPages.openRepository.errors.invalidInput);
       setSessionEnded(false);
       return;
     }
@@ -52,7 +54,7 @@ export function useOpenRepositoryForm(route: RepositoryRoute, workspaces: readon
       );
     } catch (cause) {
       setSessionEnded(cause instanceof ApiError && cause.status === 401);
-      setError(openRepositoryError(cause));
+      setError(openRepositoryError(cause, t));
       setPending(false);
     }
   }

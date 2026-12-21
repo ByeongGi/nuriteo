@@ -13,13 +13,16 @@ import { buttonVariants } from "#src/components/ui/button.styles.ts";
 import { safeRequestReference } from "#src/lib/api/presentation-error.ts";
 import { createServerApiClient } from "#src/lib/api/server-client.ts";
 import { previewOriginConfiguration } from "#src/lib/preview/config.ts";
+import { getMessages } from "#src/i18n/server.ts";
 
 // A share link is a bearer credential: never cache or index the page, and keep the URL out of referrers.
-export const metadata: Metadata = {
-  referrer: "no-referrer",
-  robots: { follow: false, index: false },
-  title: "공유된 프로젝트"
-};
+export async function generateMetadata(): Promise<Metadata> {
+  return {
+    referrer: "no-referrer",
+    robots: { follow: false, index: false },
+    title: (await getMessages()).publicPages.share.metadataTitle
+  };
+}
 export const dynamic = "force-dynamic";
 
 interface Props {
@@ -35,30 +38,31 @@ export default async function SharedProjectPage({ params }: Props) {
     const { data: project } = await getSharedProject(await createServerApiClient(), { token });
     return <SharedProjectScreen previewConfiguration={previewOriginConfiguration()} project={project} token={token} />;
   } catch (error) {
+    const s = (await getMessages()).publicPages.share;
     if (error instanceof ApiError && error.status === 401) {
       return (
         <SystemState
-          actions={<Link className={buttonVariants({ className: "no-underline", variant: "primary" })} href={signInHref(returnTo)}>로그인하고 보기</Link>}
-          description="이 프로젝트는 조직 멤버에게만 공유되었습니다. 조직 계정으로 로그인하면 바로 이 화면으로 돌아옵니다."
-          title="로그인이 필요합니다"
+          actions={<Link className={buttonVariants({ className: "no-underline", variant: "primary" })} href={signInHref(returnTo)}>{s.signInAndView}</Link>}
+          description={s.signInRequiredDescription}
+          title={s.signInRequiredTitle}
         />
       );
     }
     if (error instanceof ApiError && error.status === 404) {
       return (
         <SystemState
-          actions={<Link className={buttonVariants({ className: "no-underline", variant: "primary" })} href="/">홈으로 가기</Link>}
-          description="링크가 폐기되었거나 만료되었습니다. 조직 멤버에게만 공유된 링크라면 그 조직 계정으로 로그인해야 합니다. 공유한 사람에게 새 링크를 요청하세요."
-          title="공유 링크를 열 수 없습니다"
+          actions={<Link className={buttonVariants({ className: "no-underline", variant: "primary" })} href="/">{s.goHome}</Link>}
+          description={s.linkUnavailableDescription}
+          title={s.linkUnavailableTitle}
         />
       );
     }
     return (
       <EntryUnavailable
-        description="서버가 잠시 응답하지 않습니다. 잠시 후 다시 시도하세요."
+        description={s.unavailableDescription}
         reference={safeRequestReference(error)}
         retryHref={returnTo}
-        title="공유된 프로젝트를 불러오지 못했습니다"
+        title={s.unavailableTitle}
       />
     );
   }

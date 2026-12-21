@@ -1,12 +1,16 @@
 import type { OrganizationMember } from "@nuriteo/api-client";
 
-export const MEMBER_ROLE_OPTIONS = [
-  { value: "member", label: "멤버" },
-  { value: "owner", label: "소유자" }
-] as const;
+import type { WorkspacePagesMessages } from "#src/i18n/messages/areas/workspace-pages.ts";
 
-export const MEMBER_ROLE_HELP = "멤버는 허용된 프로젝트에서 일합니다. 소유자는 모든 프로젝트와 멤버, 팀을 관리합니다.";
+type RoleMessages = Pick<WorkspacePagesMessages, "roles">;
 
-export function memberRoleLabel(role: OrganizationMember["role"]): string {
-  return role === "owner" ? "소유자" : "멤버";
+export function memberRoleOptions(w: RoleMessages) {
+  return [
+    { value: "member", label: w.roles.member },
+    { value: "owner", label: w.roles.owner }
+  ] as const;
+}
+
+export function memberRoleLabel(role: OrganizationMember["role"], w: RoleMessages): string {
+  return role === "owner" ? w.roles.owner : w.roles.member;
 }

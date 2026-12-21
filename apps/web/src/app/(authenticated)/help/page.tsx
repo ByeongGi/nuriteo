@@ -1,4 +1,6 @@
 import type { Metadata } from "next";
+
+import { getMessages } from "#src/i18n/server.ts";
 import Link from "next/link";
 import { unstable_rethrow } from "next/navigation";
 
@@ -11,14 +13,17 @@ import { helpPageHref } from "@/help/help-links.ts";
 import { StudioTourReset } from "@/help/studio-tour-reset.tsx";
 import { getCurrentUser } from "@/services/session/api.ts";
 
-export const metadata: Metadata = { title: "도움말" };
+export async function generateMetadata(): Promise<Metadata> {
+  return { title: (await getMessages()).accountPages.help.title };
+}
 
 export default async function HelpPage() {
+  const m = (await getMessages()).accountPages.help;
   const userId = await currentUserId();
   return (
     <Page>
-      <PageHeader description="NURITEO로 프로젝트를 만들고, 브라우저에서 편집하고 실행하고, 저장하고 공유하는 방법입니다." title="도움말" />
-      <nav aria-label="도움말 주제">
+      <PageHeader description={m.description} title={m.title} />
+      <nav aria-label={m.topicsLabel}>
         <ul className="m-0 grid list-none grid-cols-[repeat(auto-fill,minmax(16rem,1fr))] gap-3 p-0">
           {HELP_PAGES.map((page) => (
             <li key={page.slug}>
@@ -31,7 +36,7 @@ export default async function HelpPage() {
         </ul>
       </nav>
       {userId === undefined ? null : (
-        <Panel description="처음 Studio를 열 때 나온 안내를 다시 볼 수 있습니다." title="Studio 둘러보기">
+        <Panel description={m.tourDescription} title={m.tourTitle}>
           <StudioTourReset userId={userId} />
         </Panel>
       )}

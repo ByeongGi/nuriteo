@@ -1,5 +1,9 @@
 import { z } from "zod";
 
-export const memberRoleSchema = z.object({
-  role: z.enum(["member", "owner"], "역할을 선택하세요.")
-});
+import type { WorkspacePagesMessages } from "#src/i18n/messages/areas/workspace-pages.ts";
+
+export function createMemberRoleSchema(w: Pick<WorkspacePagesMessages, "roles">) {
+  return z.object({
+    role: z.enum(["member", "owner"], w.roles.selectRole)
+  });
+}

@@ -2,6 +2,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { localizeSource } from "../i18n/localized-source.ts";
+
 const webRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
 const studioShellSources = [
@@ -19,5 +21,5 @@ const studioShellSources = [
 ];
 
 export function readStudioShellSources(): string {
-  return studioShellSources.map((relative) => fs.readFileSync(path.join(webRoot, relative), "utf8")).join("\n");
+  return studioShellSources.map((relative) => localizeSource(fs.readFileSync(path.join(webRoot, relative), "utf8"))).join("\n");
 }

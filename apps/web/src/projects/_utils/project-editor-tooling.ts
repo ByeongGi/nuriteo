@@ -10,7 +10,9 @@ import { resolveEslintSetup } from "@/projects/_utils/project-eslint-config.ts";
 import { disableNextLineEdit, eslintMarker, fixEdit, MARKER_SEVERITY_ERROR, nonOverlappingFixes } from "@/projects/_utils/project-eslint-markers.ts";
 import type { EslintFix, EslintLintMessage, EslintMarkerData } from "@/projects/_utils/project-eslint-markers.ts";
 import type { EslintWorkerReply, EslintWorkerRequest } from "@/projects/_utils/project-eslint-protocol.ts";
-import type { ReadProjectText } from "@/projects/_utils/project-prettier-config.ts";
+import type { ReadProjectText, ToolingCopy } from "@/projects/_utils/project-prettier-config.ts";
+import { formatMessage } from "#src/i18n/format.ts";
+import { ko } from "#src/i18n/messages/ko.ts";
 
 type CodeEditor = monaco.editor.ICodeEditor;
 
@@ -38,6 +40,13 @@ let installed = false;
 let quietFormatting = false;
 
 /** Gives the formatter and linter the project's files; `readText` answers undefined for a missing file. */
+/** Text for formatter and lint messages; the editor sets it to the viewer's language. */
+let toolingCopy: ToolingCopy = ko.embed.tooling;
+
+export function setProjectToolingCopy(copy: ToolingCopy): void {
+  toolingCopy = copy;
+}
+
 export function setProjectToolingReader(projectKey: string, readText: ReadProjectText | undefined): void {
   if (readText === undefined) projectReaders.delete(projectKey);
   else projectReaders.set(projectKey, readText);
@@ -78,7 +87,7 @@ async function formatModel(model: monaco.editor.ITextModel): Promise<monaco.lang
   const versionId = model.getVersionId();
   monaco.editor.setModelMarkers(model, PRETTIER_OWNER, []);
   const { formatWithPrettier } = await import("@/projects/_utils/project-prettier.ts");
-  const result = await formatWithPrettier({ path: context.path, projectKey: context.projectKey, readText: context.readText, text: model.getValue() });
+  const result = await formatWithPrettier({ path: context.path, projectKey: context.projectKey, readText: context.readText, text: model.getValue(), copy: toolingCopy });
   if (model.isDisposed() || model.getVersionId() !== versionId) return [];
   if (result.kind === "formatted") return result.text === model.getValue() ? [] : [{ range: model.getFullModelRange(), text: result.text }];
   if (result.kind === "skipped") {
@@ -136,7 +145,7 @@ function lintWorker(): Worker {
     pendingLints.delete(event.data.id);
   });
   eslintWorker.addEventListener("error", () => {
-    for (const resolve of pendingLints.values()) resolve({ id: 0, kind: "failed", message: "ESLint 작업자를 시작하지 못했습니다." });
+    for (const resolve of pendingLints.values()) resolve({ id: 0, kind: "failed", message: toolingCopy.eslintWorkerFailed });
     pendingLints.clear();
     eslintWorker?.terminate();
     eslintWorker = undefined;
@@ -248,7 +257,7 @@ function eslintCodeActions(model: monaco.editor.ITextModel, markers: readonly mo
     const message = result.messages.find((candidate) => candidate.line === marker.startLineNumber && candidate.column === marker.startColumn && candidate.message === marker.message);
     if (message === undefined) continue;
     const rule = message.ruleId;
-    if (message.fix !== undefined) actions.push(fixAction(model, result.text, `${rule ?? "ESLint"}: 문제 고치기`, [message.fix], marker, true));
+    if (message.fix !== undefined) actions.push(fixAction(model, result.text, formatMessage(toolingCopy.fixProblem, { rule: rule ?? "ESLint" }), [message.fix], marker, true));
     for (const suggestion of message.suggestions ?? []) actions.push(fixAction(model, result.text, suggestion.desc, [suggestion.fix], marker, false));
     if (rule !== null && !disabled.has(`${message.line}:${rule}`)) {
       disabled.add(`${message.line}:${rule}`);
@@ -256,7 +265,7 @@ function eslintCodeActions(model: monaco.editor.ITextModel, markers: readonly mo
         diagnostics: [marker],
         edit: { edits: [textEdit(model, disableNextLineEdit(result.text, message.line, rule))] },
         kind: "quickfix",
-        title: `이 줄에서 ${rule} 끄기`
+        title: formatMessage(toolingCopy.disableRuleOnLine, { rule })
       });
     }
   }
@@ -265,7 +274,7 @@ function eslintCodeActions(model: monaco.editor.ITextModel, markers: readonly mo
     actions.push({
       edit: { edits: nonOverlappingFixes(fixes).map((fix) => textEdit(model, fixEdit(result.text, fix))) },
       kind: "source.fixAll.eslint",
-      title: "ESLint로 고칠 수 있는 문제 모두 고치기"
+      title: toolingCopy.fixAll
     });
   }
   return actions;

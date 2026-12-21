@@ -1,3 +1,6 @@
+import { ko } from "#src/i18n/messages/ko.ts";
+import type { Messages } from "#src/i18n/messages/ko.ts";
+
 const WEB_LANGUAGE_BY_EXTENSION: Readonly<Record<string, string>> = {
   astro: "astro",
   cjs: "javascript",
@@ -45,7 +48,6 @@ const LANGUAGE_LABEL: Readonly<Record<string, string>> = {
   less: "Less",
   markdown: "Markdown",
   mdx: "MDX",
-  plaintext: "텍스트",
   scss: "SCSS",
   svelte: "Svelte",
   typescript: "TypeScript",
@@ -73,14 +75,15 @@ export function editorLanguageForPath(path: string): string {
   return WEB_LANGUAGE_BY_EXTENSION[extension] ?? "plaintext";
 }
 
-export function editorLanguageLabel(path: string | undefined): string {
-  if (path === undefined) return "텍스트";
+export function editorLanguageLabel(path: string | undefined, t: Pick<Messages, "projectPanels"> = ko): string {
+  const plainText = t.projectPanels.editor.plainText;
+  if (path === undefined) return plainText;
   const fileName = path.split("/").at(-1)?.toLocaleLowerCase() ?? "";
   const extension = fileName.split(".").at(-1);
   if (extension !== undefined && extension !== fileName) {
     const frameworkLabel = FRAMEWORK_LABEL_BY_EXTENSION[extension];
     if (frameworkLabel !== undefined) return frameworkLabel;
   }
-  if (fileName === ".env" || fileName.startsWith(".env.")) return "환경 변수";
-  return LANGUAGE_LABEL[editorLanguageForPath(path)] ?? "텍스트";
+  if (fileName === ".env" || fileName.startsWith(".env.")) return t.projectPanels.editor.environment;
+  return LANGUAGE_LABEL[editorLanguageForPath(path)] ?? plainText;
 }

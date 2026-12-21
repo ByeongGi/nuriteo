@@ -1,5 +1,6 @@
 "use client";
 
+import { useMessages } from "#src/i18n/i18n-provider.tsx";
 import type { Project } from "@nuriteo/api-client";
 
 import { useHistoryScreen } from "@/app/(workspace)/workspaces/[workspaceId]/projects/[projectId]/history/_hooks/use-history-screen.ts";
@@ -10,10 +11,11 @@ import type { ProjectHistoryState } from "@/projects/_components/project-history
 
 export function ProjectHistoryScreen({ initialState, project, projectEtag }: Readonly<{ initialState: ProjectHistoryState; project: Project; projectEtag: string }>) {
   const { currentProject, etag, reloadProject, updateHead } = useHistoryScreen(project, projectEtag);
+  const h = useMessages().workspacePages.project.history;
 
   return (
     <>
-      <SectionHeader description="이름을 붙여 남긴 버전이나 자동으로 저장된 복구 지점으로 되돌립니다." title="버전과 복구" />
+      <SectionHeader description={h.description} title={h.title} />
       <ProjectHistoryPanel
         hasLocalDraft={false}
         initialState={initialState}

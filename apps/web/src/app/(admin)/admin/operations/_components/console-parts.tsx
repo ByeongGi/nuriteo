@@ -1,3 +1,5 @@
+"use client";
+
 import type { ReactNode } from "react";
 import { tv } from "tailwind-variants";
 
@@ -11,6 +13,8 @@ import {
   CollapsibleTrigger
 } from "#src/components/ui/collapsible.tsx";
 import { Panel } from "#src/components/ui/panel.tsx";
+import { formatMessage } from "#src/i18n/format.ts";
+import { useMessages } from "#src/i18n/i18n-provider.tsx";
 
 const partStyles = tv({
   slots: {
@@ -169,14 +173,19 @@ interface ListPaginationProps {
 }
 
 /** Panel footer for cursor lists. Returns undefined for a single page so the panel drops its footer. */
-export function listPagination({ busy, hasNext, hasPrevious, label, onNext, onPrevious, page }: ListPaginationProps): ReactNode {
-  if (!hasNext && !hasPrevious) return undefined;
+export function listPagination(props: ListPaginationProps): ReactNode {
+  if (!props.hasNext && !props.hasPrevious) return undefined;
+  return <ListPagination {...props} />;
+}
+
+function ListPagination({ busy, hasNext, hasPrevious, label, onNext, onPrevious, page }: ListPaginationProps) {
+  const copy = useMessages().admin.common;
   return (
     <nav aria-label={label} className={css.pagination()}>
-      <span aria-live="polite">{page}페이지</span>
+      <span aria-live="polite">{formatMessage(copy.page, { page })}</span>
       <span className="flex gap-2">
-        <Button type="button" disabled={!hasPrevious || busy} onClick={onPrevious}>이전</Button>
-        <Button type="button" disabled={!hasNext || busy} onClick={onNext}>{busy ? "불러오는 중…" : "다음"}</Button>
+        <Button type="button" disabled={!hasPrevious || busy} onClick={onPrevious}>{copy.previous}</Button>
+        <Button type="button" disabled={!hasNext || busy} onClick={onNext}>{busy ? copy.loading : copy.next}</Button>
       </span>
     </nav>
   );

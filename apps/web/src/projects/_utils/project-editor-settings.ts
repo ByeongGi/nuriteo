@@ -1,3 +1,6 @@
+import { ko } from "#src/i18n/messages/ko.ts";
+import type { Messages } from "#src/i18n/messages/ko.ts";
+
 export const EDITOR_FONT_SIZES = [12, 13, 14, 16, 18] as const;
 
 export type EditorFontSize = (typeof EDITOR_FONT_SIZES)[number];
@@ -6,11 +9,15 @@ export const EDITOR_KEYBINDINGS = ["default", "vim", "emacs"] as const;
 /** The key bindings mode: Monaco's own (VS Code's), Vim (monaco-vim) or Emacs (monaco-emacs). */
 export type EditorKeybindings = (typeof EDITOR_KEYBINDINGS)[number];
 
-export const EDITOR_KEYBINDING_OPTIONS: readonly { readonly label: string; readonly value: EditorKeybindings }[] = [
-  { label: "기본", value: "default" },
-  { label: "Vim", value: "vim" },
-  { label: "Emacs", value: "emacs" }
-];
+export function editorKeybindingOptions(t: Pick<Messages, "studioFeatures"> = ko): readonly { readonly label: string; readonly value: EditorKeybindings }[] {
+  return [
+    { label: t.studioFeatures.editor.keybindingsDefault, value: "default" },
+    { label: "Vim", value: "vim" },
+    { label: "Emacs", value: "emacs" }
+  ];
+}
+
+export const EDITOR_KEYBINDING_OPTIONS = editorKeybindingOptions();
 
 export interface EditorSettings {
   readonly fontSize: EditorFontSize;

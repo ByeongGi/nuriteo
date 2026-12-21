@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { POST as issuePersonal } from "../../src/app/api/v1/access-tokens/route.ts";
 import { DELETE as revokePersonal } from "../../src/app/api/v1/access-tokens/[tokenId]/route.ts";
 import { POST as rotateProject } from "../../src/app/api/v1/projects/[projectId]/access-tokens/[tokenId]/rotate/route.ts";
+import { localizeSource } from "../i18n/localized-source.ts";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const TOKEN = "0199ee6c-c777-7000-8000-000000040001";
@@ -88,5 +89,5 @@ function mutationRequest(pathname: string, method: "DELETE" | "POST", body?: unk
   });
 }
 
-function read(relative: string) { return fs.readFileSync(path.join(root, relative), "utf8"); }
+function read(relative: string) { return localizeSource(fs.readFileSync(path.join(root, relative), "utf8")); }
 export {};

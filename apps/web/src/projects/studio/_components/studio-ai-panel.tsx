@@ -9,6 +9,9 @@ import { Button } from "#src/components/ui/button.tsx";
 import { CheckboxField } from "#src/components/ui/checkbox.tsx";
 import { Input } from "#src/components/ui/input.tsx";
 import { Textarea } from "#src/components/ui/textarea.tsx";
+import { formatMessage } from "#src/i18n/format.ts";
+import { useMessages } from "#src/i18n/i18n-provider.tsx";
+import type { Messages } from "#src/i18n/messages/index.ts";
 import type { AiProposal, AiTranscriptEntry, StudioAi } from "@/projects/studio/_hooks/use-studio-ai.ts";
 import { StudioIconButton } from "@/projects/studio/_components/studio-icon-button.tsx";
 import { StudioFileIcon } from "@/projects/studio/_components/studio-icon.tsx";
@@ -17,7 +20,7 @@ import type { StudioShellSession } from "@/projects/studio/_utils/studio-shell-s
 
 const StudioAiDiff = dynamic(
   () => import("@/projects/studio/_components/studio-ai-diff.tsx").then((module) => module.StudioAiDiff),
-  { loading: () => <p className="m-0 text-xs text-muted-foreground" role="status">변경 내용을 준비하는 중…</p>, ssr: false }
+  { loading: () => <DiffLoading />, ssr: false }
 );
 
 const styles = tv({
@@ -47,22 +50,28 @@ const styles = tv({
   }
 });
 
-const PROPOSAL_STATE_SUFFIX: Record<AiProposal["state"], string> = {
-  applied: " · 적용됨",
-  pending: "",
-  rejected: " · 거절됨"
-};
+function DiffLoading() {
+  const a = useMessages().ai.panel;
+  return <p className="m-0 text-xs text-muted-foreground" role="status">{a.preparingDiff}</p>;
+}
+
+function proposalStateSuffix(state: AiProposal["state"], a: Messages["ai"]["panel"]): string {
+  if (state === "applied") return a.applied;
+  if (state === "rejected") return a.rejected;
+  return "";
+}
 
 export function StudioAiPanel({ session }: { readonly session: StudioShellSession }) {
+  const a = useMessages().ai.panel;
   const { ai, css } = session;
   const css2 = styles();
   const status = ai.status;
   return (
     <>
       <div className={css.panelHeading()}>
-        <h2 className={css.panelTitle()}>AI 어시스턴트{status?.model ? <span className="ml-1.5 font-normal text-muted-foreground">{status.model}</span> : null}</h2>
+        <h2 className={css.panelTitle()}>{a.title}{status?.model ? <span className="ml-1.5 font-normal text-muted-foreground">{status.model}</span> : null}</h2>
         <div className={css.fileActions()}>
-          <StudioIconButton icon="trash" label="대화 지우기" disabled={ai.transcript.length === 0} onClick={ai.clear} />
+          <StudioIconButton icon="trash" label={a.clear} disabled={ai.transcript.length === 0} onClick={ai.clear} />
         </div>
       </div>
       {status?.enabled === true ? (
@@ -70,17 +79,18 @@ export function StudioAiPanel({ session }: { readonly session: StudioShellSessio
           <Transcript ai={ai} session={session} />
           <Composer ai={ai} session={session} />
         </div>
-      ) : <p className={css.fileEmpty()}>AI 어시스턴트를 사용할 수 없습니다. 인스턴스 관리자가 시스템 관리의 AI 어시스턴트에서 켜야 합니다.</p>}
+      ) : <p className={css.fileEmpty()}>{a.unavailable}</p>}
     </>
   );
 }
 
 function Transcript({ ai, session }: { readonly ai: StudioAi; readonly session: StudioShellSession }) {
+  const a = useMessages().ai.panel;
   const css = styles();
   if (ai.transcript.length === 0) {
     return (
       <div className={css.transcript()}>
-        <p className={css.empty()}>열린 파일과 선택 영역을 참고해 코드를 설명하거나 고칩니다. 파일을 바꾸자는 제안은 변경 내용을 확인한 뒤 적용할 때만 로컬 초안에 반영됩니다.</p>
+        <p className={css.empty()}>{a.empty}</p>
       </div>
     );
   }
@@ -94,6 +104,7 @@ function Transcript({ ai, session }: { readonly ai: StudioAi; readonly session: 
 }
 
 function AssistantMessage({ ai, entry, session }: { readonly ai: StudioAi; readonly entry: AiTranscriptEntry; readonly session: StudioShellSession }) {
+  const a = useMessages().ai.panel;
   const css = styles();
   const proposals = entry.proposalIds.map((id) => ai.proposals.get(id)).filter((proposal) => proposal !== undefined);
   const pendingIds = proposals.filter((proposal) => proposal.state === "pending").map((proposal) => proposal.id);
@@ -101,16 +112,16 @@ function AssistantMessage({ ai, entry, session }: { readonly ai: StudioAi; reado
   return (
     <div className={css.message()}>
       <div className={css.assistant()}>
-        {entry.text.length === 0 && entry.streaming ? <p className={css.notice()} role="status">답변을 준비하는 중…</p> : <MessageText text={entry.text} />}
+        {entry.text.length === 0 && entry.streaming ? <p className={css.notice()} role="status">{a.preparingAnswer}</p> : <MessageText text={entry.text} />}
         {proposals.length > 0 ? (
-          <ul className={css.proposals()} aria-label="제안한 파일 변경">
+          <ul className={css.proposals()} aria-label={a.proposals}>
             {proposals.map((proposal) => <ProposalItem ai={ai} canWrite={canWrite} key={proposal.id} proposal={proposal} session={session} />)}
           </ul>
         ) : null}
         {pendingIds.length > 1 ? (
           <div className={css.proposalActions()}>
-            <Button className={css.action()} size="sm" variant="primary" disabled={!canWrite || entry.streaming} onClick={() => ai.accept(pendingIds)}>모두 적용</Button>
-            <Button className={css.action()} size="sm" variant="ghost" onClick={() => ai.reject(pendingIds)}>모두 거절</Button>
+            <Button className={css.action()} size="sm" variant="primary" disabled={!canWrite || entry.streaming} onClick={() => ai.accept(pendingIds)}>{a.applyAll}</Button>
+            <Button className={css.action()} size="sm" variant="ghost" onClick={() => ai.reject(pendingIds)}>{a.rejectAll}</Button>
           </div>
         ) : null}
         {entry.error === undefined ? null : <p className={css.error()} role="alert">{entry.error}</p>}
@@ -121,6 +132,8 @@ function AssistantMessage({ ai, entry, session }: { readonly ai: StudioAi; reado
 }
 
 function ProposalItem({ ai, canWrite, proposal, session }: { readonly ai: StudioAi; readonly canWrite: boolean; readonly proposal: AiProposal; readonly session: StudioShellSession }) {
+  const t = useMessages();
+  const a = useMessages().ai.panel;
   const css = styles();
   const [showDiff, setShowDiff] = useState(true);
   const pending = proposal.state === "pending";
@@ -131,7 +144,7 @@ function ProposalItem({ ai, canWrite, proposal, session }: { readonly ai: Studio
       <div className={css.proposalHead()}>
         <StudioFileIcon path={proposal.edit.path} />
         <strong title={proposal.edit.path}>{proposal.edit.path}</strong>
-        <span className={css.proposalMeta()}>{aiEditOperationLabel(proposal.edit.op)}{PROPOSAL_STATE_SUFFIX[proposal.state]}</span>
+        <span className={css.proposalMeta()}>{aiEditOperationLabel(proposal.edit.op, t)}{proposalStateSuffix(proposal.state, a)}</span>
       </div>
       {proposal.edit.description === undefined ? null : <p className={css.notice()}>{proposal.edit.description}</p>}
       {error === undefined ? null : <p className={css.error()} role="alert">{error}</p>}
@@ -140,9 +153,9 @@ function ProposalItem({ ai, canWrite, proposal, session }: { readonly ai: Studio
         : null}
       {pending && (
         <div className={css.proposalActions()}>
-          <Button className={css.action()} size="sm" variant="primary" disabled={!canWrite || preview?.ok !== true} title={canWrite ? undefined : "로컬 초안을 쓸 수 있는 탭에서만 적용할 수 있습니다"} onClick={() => ai.accept([proposal.id])}>적용</Button>
-          <Button className={css.action()} size="sm" variant="ghost" onClick={() => ai.reject([proposal.id])}>거절</Button>
-          {preview?.ok === true && <Button className={css.action()} size="sm" variant="ghost" aria-pressed={showDiff} onClick={() => setShowDiff((current) => !current)}>{showDiff ? "변경 내용 숨기기" : "변경 내용 보기"}</Button>}
+          <Button className={css.action()} size="sm" variant="primary" disabled={!canWrite || preview?.ok !== true} title={canWrite ? undefined : a.applyOnlyWriter} onClick={() => ai.accept([proposal.id])}>{a.apply}</Button>
+          <Button className={css.action()} size="sm" variant="ghost" onClick={() => ai.reject([proposal.id])}>{a.reject}</Button>
+          {preview?.ok === true && <Button className={css.action()} size="sm" variant="ghost" aria-pressed={showDiff} onClick={() => setShowDiff((current) => !current)}>{showDiff ? a.hideDiff : a.showDiff}</Button>}
         </div>
       )}
     </li>
@@ -162,12 +175,13 @@ function MessageText({ text }: { readonly text: string }) {
   });
 }
 
-function lineRangeLabel(startLine: number, endLine: number): string {
-  if (startLine === endLine) return `${startLine}줄`;
-  return `${startLine}–${endLine}줄`;
+function lineRangeLabel(startLine: number, endLine: number, a: Messages["ai"]["panel"]): string {
+  if (startLine === endLine) return formatMessage(a.line, { line: startLine });
+  return formatMessage(a.lineRange, { end: endLine, start: startLine });
 }
 
 function Composer({ ai, session }: { readonly ai: StudioAi; readonly session: StudioShellSession }) {
+  const a = useMessages().ai.panel;
   const css = styles();
   const [text, setText] = useState("");
   const [attachPath, setAttachPath] = useState("");
@@ -202,42 +216,42 @@ function Composer({ ai, session }: { readonly ai: StudioAi; readonly session: St
 
   return (
     <div className={css.composer()}>
-      <div className={css.chips()} role="group" aria-label="함께 보낼 내용">
+      <div className={css.chips()} role="group" aria-label={a.context}>
         {selectedPath === undefined ? null : (
           <Button className={css.chip()} size="sm" variant="ghost" aria-pressed={ai.contextOptions.openFile} title={selectedPath} onClick={() => ai.setContextOption("openFile", !ai.contextOptions.openFile)}>
-            <span>열린 파일 · {selectedPath.split("/").at(-1)}</span>
+            <span>{formatMessage(a.openFile, { name: selectedPath.split("/").at(-1) ?? selectedPath })}</span>
           </Button>
         )}
         {selection !== undefined && (
           <Button className={css.chip()} size="sm" variant="ghost" aria-pressed={ai.contextOptions.selection} onClick={() => ai.setContextOption("selection", !ai.contextOptions.selection)}>
-            <span>선택 영역 · {lineRangeLabel(selection.startLine, selection.endLine)}</span>
+            <span>{formatMessage(a.selection, { range: lineRangeLabel(selection.startLine, selection.endLine, a) })}</span>
           </Button>
         )}
         <Button className={css.chip()} size="sm" variant="ghost" aria-pressed={ai.contextOptions.fileTree} onClick={() => ai.setContextOption("fileTree", !ai.contextOptions.fileTree)}>
-          <span>파일 트리</span>
+          <span>{a.fileTree}</span>
         </Button>
         {ai.attachments.map((path) => (
-          <Button className={css.chip()} size="sm" variant="ghost" aria-pressed key={path} title={`${path} 첨부 빼기`} onClick={() => ai.setAttachments(ai.attachments.filter((candidate) => candidate !== path))}>
+          <Button className={css.chip()} size="sm" variant="ghost" aria-pressed key={path} title={formatMessage(a.removeAttachment, { path })} onClick={() => ai.setAttachments(ai.attachments.filter((candidate) => candidate !== path))}>
             <span>{path.split("/").at(-1)}</span><span aria-hidden="true">×</span>
           </Button>
         ))}
       </div>
       <form className={css.attach()} onSubmit={attach}>
-        <Input className={session.css.sidebarInput()} aria-label="첨부할 파일 경로" list={attachListId} placeholder="파일 첨부 (경로 입력)" autoComplete="off" spellCheck={false} value={attachPath} onChange={(event) => setAttachPath(event.currentTarget.value)} />
+        <Input className={session.css.sidebarInput()} aria-label={a.attachPathLabel} list={attachListId} placeholder={a.attachPlaceholder} autoComplete="off" spellCheck={false} value={attachPath} onChange={(event) => setAttachPath(event.currentTarget.value)} />
         <datalist id={attachListId}>{textFiles.slice(0, 500).map((file) => <option key={file.path} value={file.path} />)}</datalist>
-        <Button className="min-h-8 px-2.5" size="sm" type="submit" disabled={!textFiles.some((file) => file.path === attachPath.trim())}>첨부</Button>
+        <Button className="min-h-8 px-2.5" size="sm" type="submit" disabled={!textFiles.some((file) => file.path === attachPath.trim())}>{a.attach}</Button>
       </form>
       <form className="grid gap-1.5" onSubmit={submit}>
-        <Textarea className={css.input()} aria-label="AI에게 보낼 메시지" placeholder="무엇을 만들거나 고칠까요? (Enter로 보내기, Shift+Enter로 줄바꿈)" value={text} onChange={(event) => setText(event.currentTarget.value)} onKeyDown={onKeyDown} />
+        <Textarea className={css.input()} aria-label={a.messageLabel} placeholder={a.messagePlaceholder} value={text} onChange={(event) => setText(event.currentTarget.value)} onKeyDown={onKeyDown} />
         <div className={css.footer()}>
-          <span>{status === undefined ? null : `이번 시간 ${status.usage.requestsLastHour}/${status.requestsPerHour}회 · 오늘 ${status.usage.tokensToday.toLocaleString("ko-KR")}/${status.tokensPerDay.toLocaleString("ko-KR")} 토큰`}</span>
+          <span>{status === undefined ? null : formatMessage(a.usage, { requestLimit: status.requestsPerHour, requests: status.usage.requestsLastHour, tokenLimit: status.tokensPerDay.toLocaleString(a.numberLocale), tokens: status.usage.tokensToday.toLocaleString(a.numberLocale) })}</span>
           {ai.isStreaming
-            ? <Button className="min-h-7 px-2.5 text-xs" size="sm" type="button" onClick={ai.stop}>중지</Button>
-            : <Button className="min-h-7 px-2.5 text-xs" size="sm" type="submit" variant="primary" disabled={text.trim().length === 0}>보내기</Button>}
+            ? <Button className="min-h-7 px-2.5 text-xs" size="sm" type="button" onClick={ai.stop}>{a.stop}</Button>
+            : <Button className="min-h-7 px-2.5 text-xs" size="sm" type="submit" variant="primary" disabled={text.trim().length === 0}>{a.send}</Button>}
         </div>
       </form>
       {status?.inlineCompletionEnabled ? (
-        <CheckboxField label="편집기에서 AI 인라인 완성 사용" checked={ai.inlinePreference} onCheckedChange={(checked) => ai.setInlinePreference(checked)} />
+        <CheckboxField label={a.inlineCompletion} checked={ai.inlinePreference} onCheckedChange={(checked) => ai.setInlinePreference(checked)} />
       ) : null}
     </div>
   );

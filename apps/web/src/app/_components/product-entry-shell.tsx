@@ -1,7 +1,10 @@
+"use client";
+
 import Link from "next/link";
 import type { ReactNode } from "react";
 
 import { productEntryStyles } from "#src/app/_components/product-entry-shell.styles.ts";
+import { useMessages } from "#src/i18n/i18n-provider.tsx";
 
 interface ProductEntryShellProps {
   readonly children?: ReactNode;
@@ -13,8 +16,9 @@ interface ProductEntryShellProps {
 
 export function ProductBrand({ href = "/" }: Readonly<{ href?: string }>) {
   const styles = productEntryStyles();
+  const t = useMessages();
   return (
-    <Link aria-label="NURITEO 홈" className={styles.brand()} href={href}>
+    <Link aria-label={t.common.brandHome} className={styles.brand()} href={href}>
       <span aria-hidden="true" className={styles.brandMark()}>N</span>
       <span>NURITEO</span>
     </Link>

@@ -1,6 +1,8 @@
 import { LoadingShell } from "#src/components/ui/loading-shell.tsx";
 import { Page } from "#src/components/ui/page.tsx";
+import { getMessages } from "#src/i18n/server.ts";
 
-export default function AdminLoading() {
-  return <Page aria-busy="true"><LoadingShell label="관리자 화면을 불러오는 중" /></Page>;
+export default async function AdminLoading() {
+  const t = await getMessages();
+  return <Page aria-busy="true"><LoadingShell label={t.admin.shell.loadingScreen} /></Page>;
 }

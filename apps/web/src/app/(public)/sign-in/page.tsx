@@ -7,15 +7,16 @@ import { redirect } from "next/navigation";
 import { EntryUnavailable } from "#src/app/_components/entry-unavailable.tsx";
 import { SignInForm } from "@/app/(public)/sign-in/_components/sign-in-form.tsx";
 import { safeReturnTo } from "@/app/(public)/sign-in/_utils/return-to.ts";
+import { getMessages } from "#src/i18n/server.ts";
 import { createServerApiClient } from "#src/lib/api/server-client.ts";
 import {
   isExplicitlySignedOut,
   safeRequestReference
 } from "#src/lib/api/presentation-error.ts";
 
-export const metadata: Metadata = {
-  title: "로그인"
-};
+export async function generateMetadata(): Promise<Metadata> {
+  return { title: (await getMessages()).signIn.metadataTitle };
+}
 
 interface SignInSearchParams {
   readonly activated?: string;
@@ -43,12 +44,13 @@ export default async function SignInPage({ searchParams }: { readonly searchPara
       }
     }
 
+    const t = await getMessages();
     return (
       <EntryUnavailable
-        description="서버가 잠시 응답하지 않습니다. 계정과 저장된 작업에는 영향이 없습니다. 잠시 후 다시 시도하세요."
+        description={t.signIn.unavailableDescription}
         reference={safeRequestReference(error)}
         retryHref="/sign-in"
-        title="지금은 로그인할 수 없습니다"
+        title={t.signIn.unavailableTitle}
       />
     );
   }

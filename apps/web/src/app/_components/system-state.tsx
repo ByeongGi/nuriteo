@@ -1,9 +1,12 @@
+"use client";
+
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { tv } from "tailwind-variants";
 
 import { ProductBrand } from "#src/app/_components/product-entry-shell.tsx";
 import { buttonVariants } from "#src/components/ui/button.styles.ts";
+import { useMessages } from "#src/i18n/i18n-provider.tsx";
 
 interface SystemStateProps {
   readonly actions: ReactNode;
@@ -38,13 +41,14 @@ const stateStyles = tv({
 
 export function SystemState({ actions, alert = false, description, embedded = false, reference, title }: SystemStateProps) {
   const styles = stateStyles({ embedded });
+  const t = useMessages();
   const Title = embedded ? "h2" : "h1";
   const body = (
     <div className={styles.body()} role={alert ? "alert" : undefined}>
       <Title className={styles.title()}>{title}</Title>
       <p className={styles.description()}>{description}</p>
       <div className={styles.actions()}>{actions}</div>
-      {reference ? <p className={styles.reference()}>관리자에게 문의할 때 알려 주세요. 오류 번호 <code>{reference}</code></p> : null}
+      {reference ? <p className={styles.reference()}>{t.errors.referenceForAdmin} <code>{reference}</code></p> : null}
     </div>
   );
   if (embedded) return <section className={styles.page()}>{body}</section>;
@@ -56,12 +60,13 @@ export function SystemState({ actions, alert = false, description, embedded = fa
   );
 }
 
-export function NotFoundState({ homeHref = "/", homeLabel = "홈으로 가기" }: Readonly<{ homeHref?: string; homeLabel?: string }>) {
+export function NotFoundState({ homeHref = "/", homeLabel }: Readonly<{ homeHref?: string; homeLabel?: string }>) {
+  const t = useMessages();
   return (
     <SystemState
-      actions={<Link className={buttonVariants({ className: "no-underline", variant: "primary" })} href={homeHref}>{homeLabel}</Link>}
-      description="주소가 바뀌었거나 삭제되었을 수 있습니다. 볼 권한이 없는 페이지도 이렇게 표시됩니다."
-      title="페이지를 찾을 수 없습니다"
+      actions={<Link className={buttonVariants({ className: "no-underline", variant: "primary" })} href={homeHref}>{homeLabel ?? t.errors.goHome}</Link>}
+      description={t.errors.notFoundDescription}
+      title={t.errors.notFoundTitle}
     />
   );
 }

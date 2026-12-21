@@ -4,6 +4,9 @@ import { FitAddon } from "@xterm/addon-fit";
 import { Terminal, type ITheme } from "@xterm/xterm";
 import { useEffect, useRef } from "react";
 
+import { formatMessage } from "#src/i18n/format.ts";
+import { useMessages } from "#src/i18n/i18n-provider.tsx";
+
 import { appendTerminalHistory, readTerminalHistory, writeTerminalHistory } from "@/projects/_utils/terminal-history.ts";
 import { TerminalLineEditor, type TerminalCompletion } from "@/projects/_utils/terminal-line-editor.ts";
 
@@ -28,6 +31,7 @@ const CONTINUATION_PROMPT = "\x1b[2m>\x1b[0m ";
 const CLEAR_HISTORY = /^history\s+-c\s*$/u;
 
 export function ProjectTerminalView(props: Props) {
+  const editorText = useMessages().projectPanels.editor;
   const { output } = props;
   const hostRef = useRef<HTMLDivElement>(null);
   const terminalRef = useRef<Terminal | null>(null);
@@ -155,7 +159,7 @@ export function ProjectTerminalView(props: Props) {
     renderedOutputLengthRef.current = output.length;
   }, [output]);
 
-  return <div ref={hostRef} className="min-h-0 flex-1 overflow-hidden bg-surface px-3 py-2" role="application" aria-label={`${props.sessionName} 콘솔`} />;
+  return <div ref={hostRef} className="min-h-0 flex-1 overflow-hidden bg-surface px-3 py-2" role="application" aria-label={formatMessage(editorText.terminalLabel, { name: props.sessionName })} />;
 }
 
 export function terminalTheme(): ITheme {

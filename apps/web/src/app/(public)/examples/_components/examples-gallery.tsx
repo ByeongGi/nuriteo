@@ -10,8 +10,11 @@ import { EmptyState } from "@/components/ui/empty-state.tsx";
 import { Panel } from "@/components/ui/panel.tsx";
 import { SearchField } from "@/components/ui/search-field.tsx";
 import { SegmentedControl } from "@/components/ui/segmented-control.tsx";
+import { formatMessage } from "#src/i18n/format.ts";
+import { useMessages } from "#src/i18n/i18n-provider.tsx";
 
 export function ExamplesGallery({ examples }: { readonly examples: readonly PublicPublishedExample[] }) {
+  const e = useMessages().publicPages.examples;
   const styles = examplesStyles();
   const {
     clearFilters,
@@ -29,30 +32,30 @@ export function ExamplesGallery({ examples }: { readonly examples: readonly Publ
   return (
     <>
       {showSearch || showVisibility ? (
-        <div className={styles.toolbar()} role="group" aria-label="공개 예제 검색 및 필터">
-          {showSearch && <SearchField label="예제 검색" value={query} onChange={onQueryChange} placeholder="예제 이름 검색" />}
+        <div className={styles.toolbar()} role="group" aria-label={e.filtersLabel}>
+          {showSearch && <SearchField label={e.searchLabel} value={query} onChange={onQueryChange} placeholder={e.searchPlaceholder} />}
           {showVisibility && (
             <SegmentedControl
-              aria-label="공개 범위"
+              aria-label={e.visibilityLabel}
               className="w-fit max-w-full"
               value={visibility}
               onValueChange={onVisibilityChange}
               options={[
-                { value: "all", label: `전체 ${examples.length}` },
-                { value: "public", label: `전체 공개 ${visibilityCounts.public}` },
-                { value: "unlisted", label: `링크 공개 ${visibilityCounts.unlisted}` }
+                { value: "all", label: formatMessage(e.visibilityAll, { count: examples.length }) },
+                { value: "public", label: formatMessage(e.visibilityPublic, { count: visibilityCounts.public }) },
+                { value: "unlisted", label: formatMessage(e.visibilityUnlisted, { count: visibilityCounts.unlisted }) }
               ]}
             />
           )}
         </div>
       ) : null}
-      <p className="sr-only" aria-live="polite" aria-atomic="true">{isFiltering ? "" : `예제 ${visibleExamples.length}개`}</p>
+      <p className="sr-only" aria-live="polite" aria-atomic="true">{isFiltering ? "" : formatMessage(e.resultCount, { count: visibleExamples.length })}</p>
       {visibleExamples.length === 0 ? (
         <Panel flush>
-          <EmptyState title="조건에 맞는 예제가 없습니다" action={<Button onClick={clearFilters}>검색 조건 지우기</Button>}>다른 이름으로 찾아보세요.</EmptyState>
+          <EmptyState title={e.noMatchTitle} action={<Button onClick={clearFilters}>{e.clearFilters}</Button>}>{e.noMatchDescription}</EmptyState>
         </Panel>
       ) : (
-        <ul className={styles.grid()} aria-label="공개 예제" aria-busy={isFiltering}>
+        <ul className={styles.grid()} aria-label={e.listLabel} aria-busy={isFiltering}>
           {visibleExamples.map((example) => <li className="grid" key={example.publicId}><ExampleCard example={example} /></li>)}
         </ul>
       )}

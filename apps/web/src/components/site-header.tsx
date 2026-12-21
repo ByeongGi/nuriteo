@@ -4,8 +4,10 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { tv } from "tailwind-variants";
 
+import { LanguageSelector } from "#src/components/language-selector.tsx";
 import { ThemeSelector } from "#src/components/theme-selector.tsx";
 import { buttonVariants } from "#src/components/ui/button.styles.ts";
+import { useMessages } from "#src/i18n/i18n-provider.tsx";
 import type { ThemeMode } from "#src/lib/theme.ts";
 
 interface SiteHeaderProps {
@@ -28,6 +30,7 @@ const siteHeaderStyles = tv({
 export function SiteHeader({ themeMode }: SiteHeaderProps) {
   const pathname = usePathname();
   const styles = siteHeaderStyles();
+  const t = useMessages();
   const isExamples = pathname.startsWith("/examples");
 
   if (pathname !== "/" && !isExamples) return null;
@@ -35,15 +38,16 @@ export function SiteHeader({ themeMode }: SiteHeaderProps) {
   return (
     <header className={styles.root()} data-slot="site-header">
       <div className={styles.inner()}>
-        <Link className={styles.brand()} href="/" aria-label="NURITEO 홈">
+        <Link className={styles.brand()} href="/" aria-label={t.common.brandHome}>
           <span className={styles.mark()} aria-hidden="true">N</span>
           <span className={styles.brandName()}>NURITEO</span>
         </Link>
         <div className={styles.actions()}>
-          <nav aria-label="공개 메뉴" className={styles.navigation()}>
-            <Link aria-current={isExamples ? "page" : undefined} className={buttonVariants({ className: styles.link(), variant: "ghost" })} href="/examples">예제</Link>
-            <Link className={buttonVariants({ className: styles.link(), variant: "ghost" })} href="/workspaces">내 워크스페이스</Link>
+          <nav aria-label={t.siteHeader.publicMenu} className={styles.navigation()}>
+            <Link aria-current={isExamples ? "page" : undefined} className={buttonVariants({ className: styles.link(), variant: "ghost" })} href="/examples">{t.siteHeader.examples}</Link>
+            <Link className={buttonVariants({ className: styles.link(), variant: "ghost" })} href="/workspaces">{t.siteHeader.myWorkspaces}</Link>
           </nav>
+          <LanguageSelector labelHidden />
           <ThemeSelector initialMode={themeMode} />
         </div>
       </div>

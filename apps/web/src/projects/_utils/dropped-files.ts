@@ -34,7 +34,7 @@ async function walkEntries(roots: readonly FileSystemEntry[]): Promise<readonly 
   for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
     visited += 1;
     if (visited > PROJECT_IMPORT_LIMITS.maxArchiveEntries) {
-      throw new ProjectImportError("TOO_MANY_FILES", "끌어다 놓은 폴더에 파일이 너무 많습니다. node_modules 같은 큰 폴더를 빼고 다시 올리세요.");
+      throw new ProjectImportError("TOO_MANY_FILES", "droppedTooManyFiles");
     }
     const { entry, path } = next;
     if (entry.isFile) {

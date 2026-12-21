@@ -2,6 +2,7 @@
 
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 
+import { useMessages } from "#src/i18n/i18n-provider.tsx";
 import { createBrowserApiClient } from "@/lib/api/browser-client.ts";
 import { projectError } from "@/lib/api/browser-security.ts";
 import { listProjects } from "@/services/projects/api.ts";
@@ -9,6 +10,7 @@ import { listProjects } from "@/services/projects/api.ts";
 import type { Project, ProjectCollection, ProjectListState, Workspace } from "@nuriteo/api-client";
 
 export function useProjectList(initialCollection: ProjectCollection, state: ProjectListState, workspace: Workspace) {
+  const messages = useMessages();
   const [projects, setProjects] = useState<readonly Project[]>(initialCollection.items);
   const [cursor, setCursor] = useState(initialCollection.nextCursor);
   const [projectQuery, setProjectQuery] = useState("");
@@ -41,7 +43,7 @@ export function useProjectList(initialCollection: ProjectCollection, state: Proj
       setProjects((items) => [...items, ...result.data.items]);
       setCursor(result.data.nextCursor);
     } catch (cause) {
-      setError(projectError(cause, "project-profile").message);
+      setError(projectError(cause, "project-profile", messages).message);
     } finally {
       if (paginationAbort.current === controller) paginationAbort.current = undefined;
       setIsLoadingMore(false);

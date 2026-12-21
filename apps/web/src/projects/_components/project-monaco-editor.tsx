@@ -3,6 +3,8 @@
 import Editor, { loader } from "@monaco-editor/react";
 import type { OnMount } from "@monaco-editor/react";
 import * as monaco from "monaco-editor";
+import { formatMessage } from "#src/i18n/format.ts";
+import { useMessages } from "#src/i18n/i18n-provider.tsx";
 import "../../../node_modules/monaco-editor/esm/vs/language/css/monaco.contribution.js";
 import "../../../node_modules/monaco-editor/esm/vs/language/html/monaco.contribution.js";
 import "../../../node_modules/monaco-editor/esm/vs/language/json/monaco.contribution.js";
@@ -20,7 +22,7 @@ import { attachEditorKeybindings } from "@/projects/_utils/project-editor-keybin
 import { editorLanguageForPath } from "@/projects/_utils/project-editor-language.ts";
 import { DEFAULT_EDITOR_SETTINGS } from "@/projects/_utils/project-editor-settings.ts";
 import type { EditorSettings } from "@/projects/_utils/project-editor-settings.ts";
-import { attachEslint, formatEditorForSave, installProjectEditorTooling, setProjectToolingReader, trackToolingModel } from "@/projects/_utils/project-editor-tooling.ts";
+import { attachEslint, formatEditorForSave, installProjectEditorTooling, setProjectToolingCopy, setProjectToolingReader, trackToolingModel } from "@/projects/_utils/project-editor-tooling.ts";
 import { EDITOR_THEME_CHANGE_EVENT, parseEditorThemePreference } from "@/projects/_utils/project-editor-theme.ts";
 import type { EditorThemePreference } from "@/projects/_utils/project-editor-theme.ts";
 import { installJsonLanguage } from "@/projects/_utils/project-json-language.ts";
@@ -146,6 +148,10 @@ export interface EditorPositionRequest {
 }
 
 export function ProjectMonacoEditor({ collaboration, editorSettings = DEFAULT_EDITOR_SETTINGS, formatRequestId, inlineCompletion, layout = "desktop", onChange, onSelectionChange, onDiagnosticsChange, path, priorityPaths = [], projectKey, readOnly, readWorkspaceText, revealPosition, saveFormatterRef, themePreference, value, workspaceFiles }: Props) {
+  const editorText = useMessages().projectPanels.editor;
+  const toolingCopy = useMessages().embed.tooling;
+  const featureText = useMessages().studioFeatures.editor;
+  useEffect(() => setProjectToolingCopy(toolingCopy), [toolingCopy]);
   const editorRef = useRef<Parameters<OnMount>[0] | null>(null);
   const mountedMonacoRef = useRef<Parameters<OnMount>[1] | null>(null);
   const hostRef = useRef<HTMLDivElement>(null);
@@ -412,7 +418,7 @@ export function ProjectMonacoEditor({ collaboration, editorSettings = DEFAULT_ED
       <Editor
         height={keybindings === "default" ? "100%" : `calc(100% - ${KEYBINDING_STATUS_HEIGHT}px)`}
         language={editorLanguageForPath(path)}
-        loading={<div className="grid h-full place-items-center bg-surface text-sm text-muted-foreground" role="status">코드 편집기를 준비하는 중…</div>}
+        loading={<div className="grid h-full place-items-center bg-surface text-sm text-muted-foreground" role="status">{editorText.loading}</div>}
         defaultValue={value}
         onChange={(nextValue) => emitChange(nextValue ?? "")}
         onValidate={(markers) => onDiagnosticsChange?.(markers.map((marker) => ({
@@ -426,7 +432,7 @@ export function ProjectMonacoEditor({ collaboration, editorSettings = DEFAULT_ED
         onMount={onMount}
         options={{
           ...editorOptions(editorSettings, isCompact, layout),
-          ariaLabel: `${path} 편집기`,
+          ariaLabel: formatMessage(editorText.ariaLabel, { path }),
           // A read-only textarea keeps a tap from raising the on-screen keyboard.
           domReadOnly: readOnly && layout !== "desktop",
           inlineSuggest: { enabled: hasInlineCompletion },
@@ -438,7 +444,7 @@ export function ProjectMonacoEditor({ collaboration, editorSettings = DEFAULT_ED
         theme={theme}
       />
       <div
-        aria-label={keybindings === "vim" ? "Vim 상태" : "Emacs 상태"}
+        aria-label={keybindings === "vim" ? featureText.vimStatus : featureText.emacsStatus}
         aria-live="polite"
         className="box-border overflow-hidden border-t border-border bg-surface px-3 py-0.5 font-mono text-xs text-muted-foreground [&_input]:bg-transparent [&_input]:text-foreground [&_input]:outline-none"
         data-keybindings={keybindings}

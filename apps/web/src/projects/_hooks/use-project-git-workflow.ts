@@ -2,9 +2,11 @@
 
 import { useCallback, useEffect, useState } from "react";
 
+import { formatMessage } from "#src/i18n/format.ts";
+import { useMessages } from "#src/i18n/i18n-provider.tsx";
 import { createBrowserApiClient } from "@/lib/api/browser-client.ts";
 import { readCsrfCredential } from "@/lib/api/browser-security.ts";
-import { gitCreateBranchSchema, gitPullRequestSchema } from "@/projects/_schema/project-git.ts";
+import { gitSchemas } from "@/projects/_schema/project-git.ts";
 import { changeFailureMessage } from "@/projects/_utils/project-changes.ts";
 import { GitWorkflowError, gitFailureMessage, gitWorkflowFailureMessage } from "@/projects/_utils/project-git.ts";
 import {
@@ -34,6 +36,9 @@ interface WorkflowInput {
  * works on the server-saved files; unsaved Studio drafts are not included.
  */
 export function useProjectGitWorkflow({ onRemoteChange, projectId, remote, remoteEtag, run }: WorkflowInput) {
+  const t = useMessages();
+  const r = useMessages().gitWorkflow.results;
+  const { gitCreateBranchSchema, gitPullRequestSchema } = gitSchemas(t);
   const [changes, setChanges] = useState<ProjectChanges>();
   const [changesError, setChangesError] = useState<string>();
   const [branches, setBranches] = useState<readonly GitBranch[]>();
@@ -48,9 +53,9 @@ export function useProjectGitWorkflow({ onRemoteChange, projectId, remote, remot
       const result = await listProjectChanges(createBrowserApiClient(), projectId, signal === undefined ? {} : { signal });
       setChanges(result.data);
     } catch (error) {
-      if (signal?.aborted !== true) setChangesError(changeFailureMessage(error));
+      if (signal?.aborted !== true) setChangesError(changeFailureMessage(error, t));
     }
-  }, [projectId]);
+  }, [projectId, t]);
 
   const loadBranches = useCallback(async (signal?: AbortSignal) => {
     setBranchesError(undefined);
@@ -58,9 +63,9 @@ export function useProjectGitWorkflow({ onRemoteChange, projectId, remote, remot
       const result = await listGitBranches(createBrowserApiClient(), projectId, signal === undefined ? {} : { signal });
       setBranches(result.data.branches);
     } catch (error) {
-      if (signal?.aborted !== true) setBranchesError(gitFailureMessage(error));
+      if (signal?.aborted !== true) setBranchesError(gitFailureMessage(error, t));
     }
-  }, [projectId]);
+  }, [projectId, t]);
 
   const loadPullRequests = useCallback(async (signal?: AbortSignal) => {
     try {
@@ -104,10 +109,10 @@ export function useProjectGitWorkflow({ onRemoteChange, projectId, remote, remot
         }, { csrfToken: readCsrfCredential() });
         onRemoteChange(result.data.remote, result.etag);
         return discardChanges
-          ? `${branch} 브랜치로 전환했습니다. 이전 서버 저장본은 버전 기록의 복구 지점에 남아 있습니다.`
-          : `${branch} 브랜치로 전환했습니다. Studio를 다시 열면 이 브랜치의 파일로 작업합니다.`;
+          ? formatMessage(r.switchedDiscarded, { branch })
+          : formatMessage(r.switched, { branch });
       } catch (error) {
-        throw new GitWorkflowError(gitWorkflowFailureMessage(error, "switch"));
+        throw new GitWorkflowError(gitWorkflowFailureMessage(error, "switch", t));
       }
     });
   }
@@ -119,7 +124,7 @@ export function useProjectGitWorkflow({ onRemoteChange, projectId, remote, remot
     const input = new FormData(form);
     const parsed = gitCreateBranchSchema.safeParse({ name: String(input.get("name") ?? ""), checkout: input.get("checkout") === "on" });
     if (!parsed.success) {
-      await run(async () => { throw new GitWorkflowError(parsed.error.issues[0]?.message ?? "입력값을 확인하세요."); });
+      await run(async () => { throw new GitWorkflowError(parsed.error.issues[0]?.message ?? r.checkInput); });
       return;
     }
     await run(async () => {
@@ -131,10 +136,10 @@ export function useProjectGitWorkflow({ onRemoteChange, projectId, remote, remot
         form.reset();
         void loadBranches();
         return parsed.data.checkout
-          ? `${parsed.data.name} 브랜치를 만들고 이 프로젝트를 그 브랜치에 연결했습니다.`
-          : `${parsed.data.name} 브랜치를 만들었습니다.`;
+          ? formatMessage(r.branchCreatedLinked, { branch: parsed.data.name })
+          : formatMessage(r.branchCreated, { branch: parsed.data.name });
       } catch (error) {
-        throw new GitWorkflowError(gitWorkflowFailureMessage(error, "branch"));
+        throw new GitWorkflowError(gitWorkflowFailureMessage(error, "branch", t));
       }
     });
   }
@@ -146,9 +151,9 @@ export function useProjectGitWorkflow({ onRemoteChange, projectId, remote, remot
       try {
         await revertProjectChanges(createBrowserApiClient(), { projectId, etag: remoteEtag, paths: [path] }, { csrfToken: readCsrfCredential() });
         await loadChanges();
-        return `${path} 파일을 마지막 동기화 커밋 상태로 되돌렸습니다. 이전 서버 저장본은 복구 지점에 남아 있습니다.`;
+        return formatMessage(r.reverted, { path });
       } catch (error) {
-        throw new GitWorkflowError(gitWorkflowFailureMessage(error, "revert"));
+        throw new GitWorkflowError(gitWorkflowFailureMessage(error, "revert", t));
       }
     });
   }
@@ -163,7 +168,7 @@ export function useProjectGitWorkflow({ onRemoteChange, projectId, remote, remot
       targetBranch: String(input.get("targetBranch") ?? "")
     });
     if (!parsed.success) {
-      await run(async () => { throw new GitWorkflowError(parsed.error.issues[0]?.message ?? "입력값을 확인하세요."); });
+      await run(async () => { throw new GitWorkflowError(parsed.error.issues[0]?.message ?? r.checkInput); });
       return;
     }
     await run(async () => {
@@ -171,9 +176,9 @@ export function useProjectGitWorkflow({ onRemoteChange, projectId, remote, remot
         const result = await createGitPullRequest(createBrowserApiClient(), { projectId, ...parsed.data }, { csrfToken: readCsrfCredential() });
         setPullRequests((items) => [result.data, ...items.filter((item) => item.id !== result.data.id)]);
         form.reset();
-        return `#${result.data.number} 요청을 열었습니다.`;
+        return formatMessage(r.pullRequestOpened, { number: result.data.number });
       } catch (error) {
-        throw new GitWorkflowError(gitWorkflowFailureMessage(error, "pull-request"));
+        throw new GitWorkflowError(gitWorkflowFailureMessage(error, "pull-request", t));
       }
     });
   }

@@ -9,9 +9,14 @@ import {
   type AccessTokenScopePreset
 } from "@/app/(authenticated)/account/tokens/_schema/access-token.ts";
 
+import { formatMessage } from "@/i18n/format.ts";
+import { useMessages } from "@/i18n/i18n-provider.tsx";
+import type { Messages } from "@/i18n/messages/index.ts";
+
 import type { AccessTokenScope } from "@nuriteo/api-client";
 
 export function useTokenIssueForm() {
+  const m = useMessages().accountPages.tokens;
   const [expiryWindow] = useState(createExpiryWindow);
   const [expiresOn, setExpiresOn] = useState(expiryWindow.defaultValue);
   const [scopePreset, setScopePreset] = useState<AccessTokenScopePreset>("development");
@@ -38,7 +43,7 @@ export function useTokenIssueForm() {
   return {
     advancedOpen,
     expiresOn,
-    expiryDescription: formatExpiryDescription(expiresOn),
+    expiryDescription: formatExpiryDescription(expiresOn, m),
     expiryWindow,
     scopePreset,
     scopes,
@@ -64,8 +69,8 @@ export function calculateExpiryDays(value: Date | string): number | undefined {
   return differenceInCalendarDays(expiry, startOfDay(new Date()));
 }
 
-function formatExpiryDescription(value: Date): string {
+function formatExpiryDescription(value: Date, m: Messages["accountPages"]["tokens"]): string {
   const days = calculateExpiryDays(value);
-  if (days === 0) return "24시간 동안 쓸 수 있습니다";
-  return `${days ?? 0}일 뒤에 만료됩니다. 최대 1년까지 정할 수 있습니다.`;
+  if (days === 0) return m.expiresInADay;
+  return formatMessage(m.expiresInDays, { days: days ?? 0 });
 }

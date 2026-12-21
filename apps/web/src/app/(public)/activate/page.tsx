@@ -3,12 +3,16 @@ import { Suspense } from "react";
 
 import { ActivationForm } from "@/app/(public)/activate/_components/activation-form.tsx";
 import { ProductEntryLoading } from "@/app/_components/product-entry-shell.tsx";
+import { getMessages } from "#src/i18n/server.ts";
 
-export const metadata: Metadata = { title: "계정 활성화" };
+export async function generateMetadata(): Promise<Metadata> {
+  return { title: (await getMessages()).publicPages.activate.metadataTitle };
+}
 
-export default function ActivatePage() {
+export default async function ActivatePage() {
+  const t = await getMessages();
   return (
-    <Suspense fallback={<ProductEntryLoading label="계정 활성화를 준비하는 중" />}>
+    <Suspense fallback={<ProductEntryLoading label={t.publicPages.activate.loading} />}>
       <ActivationForm />
     </Suspense>
   );

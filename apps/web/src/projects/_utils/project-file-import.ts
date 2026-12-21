@@ -1,5 +1,9 @@
 import { PROJECT_CONTENT_LIMITS } from "@nuriteo/workspace-runtime/project-limits";
 
+import { formatMessage } from "#src/i18n/format.ts";
+import type { MessageValues } from "#src/i18n/format.ts";
+import { ko } from "#src/i18n/messages/ko.ts";
+import type { Messages } from "#src/i18n/messages/ko.ts";
 import { listZipEntries, readZipEntry, ZipArchiveError } from "#src/bundles/zip-archive.ts";
 import { formatByteLimit } from "#src/projects/_utils/project-limits.ts";
 import type { RuntimeBundleFile, RuntimeWorkspaceFile } from "#src/runtime/runtime-adapter.ts";
@@ -39,15 +43,28 @@ export type ProjectImportErrorCode =
   | "TOTAL_TOO_LARGE"
   | "EMPTY";
 
-/** An import failure whose message is ready to show to the user. */
+export type ProjectImportMessageKey = Exclude<keyof Messages["projectPanels"]["fileImport"], "zipHint" | "zipLabel">;
+
+/**
+ * An import failure. `message` is the Korean sentence; `projectImportErrorMessage` renders the
+ * same failure in the viewer's language from `messageKey` and `values`.
+ */
 export class ProjectImportError extends Error {
   readonly code: ProjectImportErrorCode;
+  readonly messageKey: ProjectImportMessageKey;
+  readonly values: MessageValues;
 
-  constructor(code: ProjectImportErrorCode, message: string) {
-    super(message);
+  constructor(code: ProjectImportErrorCode, messageKey: ProjectImportMessageKey, values: MessageValues = {}) {
+    super(formatMessage(ko.projectPanels.fileImport[messageKey], values));
     this.name = "ProjectImportError";
     this.code = code;
+    this.messageKey = messageKey;
+    this.values = values;
   }
+}
+
+export function projectImportErrorMessage(error: ProjectImportError, t: Pick<Messages, "projectPanels"> = ko): string {
+  return formatMessage(t.projectPanels.fileImport[error.messageKey], error.values);
 }
 
 export interface ProjectImportResult {
@@ -87,7 +104,7 @@ export function sanitizeImportPath(raw: string): string | null {
     segments.length > PROJECT_IMPORT_LIMITS.maxDepth
     || encoder.encode(path).byteLength > PROJECT_IMPORT_LIMITS.maxPathBytes
     || segments.some((segment) => encoder.encode(segment).byteLength > PROJECT_IMPORT_LIMITS.maxSegmentBytes)
-  ) throw new ProjectImportError("UNSAFE_PATH", `경로가 너무 길거나 깊습니다: ${raw}`);
+  ) throw new ProjectImportError("UNSAFE_PATH", "pathTooLong", { path: raw });
   return path;
 }
 
@@ -112,7 +129,7 @@ export function classifyImportedBytes(bytes: Uint8Array): RuntimeBundleFile["kin
 /** Reads a zip into Project files, checking paths and limits before inflating any entry. */
 export async function readProjectZip(archive: Uint8Array): Promise<ProjectImportResult> {
   if (archive.byteLength > PROJECT_IMPORT_LIMITS.maxArchiveBytes) {
-    throw new ProjectImportError("ARCHIVE_TOO_LARGE", `zip 파일이 너무 큽니다. ${formatByteLimit(PROJECT_IMPORT_LIMITS.maxArchiveBytes)} 이하의 파일만 올릴 수 있습니다.`);
+    throw new ProjectImportError("ARCHIVE_TOO_LARGE", "archiveTooLarge", { limit: formatByteLimit(PROJECT_IMPORT_LIMITS.maxArchiveBytes) });
   }
   try {
     const entries = listZipEntries(archive, { maxEntries: PROJECT_IMPORT_LIMITS.maxArchiveEntries });
@@ -125,7 +142,7 @@ export async function readProjectZip(archive: Uint8Array): Promise<ProjectImport
         skippedCount += 1;
         continue;
       }
-      if (entry.isSymlink) throw new ProjectImportError("SYMLINK", `심볼릭 링크는 가져올 수 없습니다: ${entry.name}`);
+      if (entry.isSymlink) throw new ProjectImportError("SYMLINK", "symlink", { path: entry.name });
       kept.push({ path, entry });
     }
     const strippedFolder = sharedTopFolder(kept.map((item) => item.path));
@@ -211,7 +228,7 @@ export function planProjectUpload(
   let replacedBytes = 0;
   for (const file of files) {
     const clash = existing.find((candidate) => candidate.path.startsWith(`${file.path}/`) || file.path.startsWith(`${candidate.path}/`));
-    if (clash !== undefined) throw new ProjectImportError("DUPLICATE_PATH", `같은 이름의 파일과 폴더가 겹칩니다: ${file.path}`);
+    if (clash !== undefined) throw new ProjectImportError("DUPLICATE_PATH", "pathClash", { path: file.path });
     const size = existingSizes.get(file.path);
     if (size === undefined) additions.push(file.path);
     else {
@@ -234,43 +251,43 @@ function assertWithinLimits(
   existingBytes: number,
   checks: { readonly checkCount?: boolean; readonly checkTotal?: boolean } = {}
 ): void {
-  if (files.length === 0) throw new ProjectImportError("EMPTY", "가져올 파일이 없습니다. node_modules와 .git 폴더는 가져오지 않습니다.");
+  if (files.length === 0) throw new ProjectImportError("EMPTY", "empty");
   const seen = new Set<string>();
   let total = existingBytes;
   for (const file of files) {
-    if (seen.has(file.path)) throw new ProjectImportError("DUPLICATE_PATH", `같은 경로의 파일이 두 번 들어 있습니다: ${file.path}`);
+    if (seen.has(file.path)) throw new ProjectImportError("DUPLICATE_PATH", "duplicatePath", { path: file.path });
     seen.add(file.path);
     if (file.size > PROJECT_IMPORT_LIMITS.maxFileBytes) throw fileTooLarge(file.path);
     total += file.size;
   }
   const count = existingCount + files.length;
   if (checks.checkCount !== false && count > PROJECT_IMPORT_LIMITS.maxFiles) {
-    throw new ProjectImportError("TOO_MANY_FILES", `파일이 너무 많습니다. 프로젝트에는 파일을 ${PROJECT_IMPORT_LIMITS.maxFiles.toLocaleString("ko-KR")}개까지 둘 수 있는데 ${count.toLocaleString("ko-KR")}개가 됩니다.`);
+    throw new ProjectImportError("TOO_MANY_FILES", "tooManyFiles", { count, limit: PROJECT_IMPORT_LIMITS.maxFiles });
   }
   if (checks.checkTotal !== false && total > PROJECT_IMPORT_LIMITS.maxTotalBytes) {
-    throw new ProjectImportError("TOTAL_TOO_LARGE", `파일 크기 합계가 너무 큽니다. 프로젝트 전체는 ${formatByteLimit(PROJECT_IMPORT_LIMITS.maxTotalBytes)}까지 둘 수 있습니다.`);
+    throw new ProjectImportError("TOTAL_TOO_LARGE", "totalTooLarge", { limit: formatByteLimit(PROJECT_IMPORT_LIMITS.maxTotalBytes) });
   }
 }
 
 function fileTooLarge(path: string): ProjectImportError {
-  return new ProjectImportError("FILE_TOO_LARGE", `파일이 너무 큽니다: ${path}. 파일 하나는 ${formatByteLimit(PROJECT_IMPORT_LIMITS.maxFileBytes)}까지 올릴 수 있습니다.`);
+  return new ProjectImportError("FILE_TOO_LARGE", "fileTooLarge", { limit: formatByteLimit(PROJECT_IMPORT_LIMITS.maxFileBytes), path });
 }
 
 function unsafePath(raw: string): ProjectImportError {
-  return new ProjectImportError("UNSAFE_PATH", `안전하지 않은 경로는 가져올 수 없습니다: ${raw}`);
+  return new ProjectImportError("UNSAFE_PATH", "unsafePath", { path: raw });
 }
 
 function translateZipError(error: unknown): unknown {
   if (!(error instanceof ZipArchiveError)) return error;
   switch (error.code) {
     case "ZIP_ENCRYPTED":
-      return new ProjectImportError("ARCHIVE_ENCRYPTED", "암호가 걸린 zip 파일은 열 수 없습니다. 암호 없이 다시 압축하세요.");
+      return new ProjectImportError("ARCHIVE_ENCRYPTED", "archiveEncrypted");
     case "ZIP_UNSUPPORTED":
-      return new ProjectImportError("ARCHIVE_UNSUPPORTED", "지원하지 않는 zip 형식입니다. 일반 zip 형식(4GB 미만, 기본 압축)으로 다시 압축하세요.");
+      return new ProjectImportError("ARCHIVE_UNSUPPORTED", "archiveUnsupported");
     case "ZIP_TOO_MANY_ENTRIES":
-      return new ProjectImportError("TOO_MANY_FILES", `zip 파일에 항목이 너무 많습니다. ${PROJECT_IMPORT_LIMITS.maxArchiveEntries.toLocaleString("ko-KR")}개 이하로 줄여 주세요.`);
+      return new ProjectImportError("TOO_MANY_FILES", "archiveTooManyEntries", { limit: PROJECT_IMPORT_LIMITS.maxArchiveEntries.toLocaleString("en-US") });
     default:
-      return new ProjectImportError("ARCHIVE_INVALID", "zip 파일을 읽을 수 없습니다. 파일이 손상되지 않았는지 확인하세요.");
+      return new ProjectImportError("ARCHIVE_INVALID", "archiveInvalid");
   }
 }
 

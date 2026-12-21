@@ -13,6 +13,8 @@ import type { AppIconName } from "#src/app/_components/app-icon.tsx";
 import { AutocompleteCollection, AutocompleteEmpty, AutocompleteGroup, AutocompleteGroupLabel, AutocompleteInput, AutocompleteItem, AutocompleteList, AutocompleteRoot } from "#src/components/ui/autocomplete.tsx";
 import { Button } from "#src/components/ui/button.tsx";
 import { DialogBackdrop, DialogPopup, DialogPortal, DialogRoot, DialogTitle, DialogViewport } from "#src/components/ui/dialog.tsx";
+import { useMessages } from "#src/i18n/i18n-provider.tsx";
+import type { Messages } from "#src/i18n/messages/index.ts";
 import { createBrowserApiClient } from "#src/lib/api/browser-client.ts";
 import { workspaceOwnerLabel } from "#src/lib/workspace-selection.ts";
 import { projectStudioHref } from "@/projects/_utils/project-links.ts";
@@ -57,19 +59,21 @@ interface CommandPaletteProps {
 
 export function CommandPaletteTrigger({ onOpen }: Readonly<{ onOpen: () => void }>) {
   const styles = commandPaletteStyles();
+  const t = useMessages();
   const [shortcut, setShortcut] = useState<string>();
 
   useEffect(() => setShortcut(/Mac|iPhone|iPad/u.test(navigator.platform) ? "⌘K" : "Ctrl K"), []);
 
   return (
     <Button className={styles.trigger()} type="button" variant="ghost" onClick={onOpen}>
-      <AppIcon name="search" /><span>빠른 이동</span><kbd className={styles.shortcut()}>{shortcut}</kbd>
+      <AppIcon name="search" /><span>{t.commandPalette.trigger}</span><kbd className={styles.shortcut()}>{shortcut}</kbd>
     </Button>
   );
 }
 
 export function CommandPalette({ isInstanceAdmin, onOpenChange, open, workspace, workspaces }: CommandPaletteProps) {
   const styles = commandPaletteStyles();
+  const t = useMessages();
   const searched = [...workspaces].sort((left, right) => Number(right === workspace) - Number(left === workspace)).slice(0, MAX_WORKSPACES_TO_SEARCH);
   const projects = useQuery({
     enabled: open,
@@ -89,8 +93,8 @@ export function CommandPalette({ isInstanceAdmin, onOpenChange, open, workspace,
   }, [onOpenChange, open]);
 
   const groups = [
-    { items: projects.data?.items ?? [], value: "프로젝트" },
-    ...staticGroups(workspace, workspaces, isInstanceAdmin)
+    { items: projects.data?.items ?? [], value: t.commandPalette.projects },
+    ...staticGroups(workspace, workspaces, isInstanceAdmin, t)
   ].filter((group) => group.items.length > 0);
 
   return (
@@ -99,7 +103,7 @@ export function CommandPalette({ isInstanceAdmin, onOpenChange, open, workspace,
         <DialogBackdrop />
         <DialogViewport className={styles.viewport()}>
           <DialogPopup className={styles.popup()}>
-            <DialogTitle className="sr-only">빠른 이동</DialogTitle>
+            <DialogTitle className="sr-only">{t.commandPalette.title}</DialogTitle>
             <AutocompleteRoot
               autoHighlight="always"
               inline
@@ -109,9 +113,9 @@ export function CommandPalette({ isInstanceAdmin, onOpenChange, open, workspace,
             >
               <div className={styles.search()}>
                 <AppIcon name="search" />
-                <AutocompleteInput aria-label="이동할 곳 검색" className={styles.input()} placeholder="프로젝트, 워크스페이스, 메뉴 검색" />
+                <AutocompleteInput aria-label={t.commandPalette.searchLabel} className={styles.input()} placeholder={t.commandPalette.searchPlaceholder} />
               </div>
-              <AutocompleteEmpty className="empty:hidden">일치하는 곳이 없습니다. 다른 이름으로 검색하세요.</AutocompleteEmpty>
+              <AutocompleteEmpty className="empty:hidden">{t.commandPalette.empty}</AutocompleteEmpty>
               <AutocompleteList className={styles.list()}>
                 {(group: DestinationGroup) => (
                   <AutocompleteGroup items={group.items} key={group.value}>
@@ -139,9 +143,10 @@ export function CommandPalette({ isInstanceAdmin, onOpenChange, open, workspace,
 
 function PaletteNote({ failed, loading }: Readonly<{ failed: boolean; loading: boolean }>) {
   const styles = commandPaletteStyles();
-  if (loading) return <p className={styles.note()} role="status">프로젝트를 불러오는 중…</p>;
-  if (failed) return <p className={styles.note()} role="status">일부 프로젝트는 여기에 없습니다. 프로젝트 목록에서 찾아보세요.</p>;
-  return <p className={styles.note({ className: "max-[48rem]:hidden" })}>↑↓로 고르고 Enter로 이동, Esc로 닫기</p>;
+  const t = useMessages();
+  if (loading) return <p className={styles.note()} role="status">{t.commandPalette.loadingProjects}</p>;
+  if (failed) return <p className={styles.note()} role="status">{t.commandPalette.incompleteProjects}</p>;
+  return <p className={styles.note({ className: "max-[48rem]:hidden" })}>{t.commandPalette.keyboardHint}</p>;
 }
 
 async function loadProjects(workspaces: readonly Workspace[], signal: AbortSignal): Promise<{ readonly incomplete: boolean; readonly items: readonly Destination[] }> {
@@ -165,37 +170,38 @@ async function loadProjects(workspaces: readonly Workspace[], signal: AbortSigna
   };
 }
 
-function staticGroups(workspace: Workspace | undefined, workspaces: readonly Workspace[], isInstanceAdmin: boolean): readonly DestinationGroup[] {
+function staticGroups(workspace: Workspace | undefined, workspaces: readonly Workspace[], isInstanceAdmin: boolean, t: Messages): readonly DestinationGroup[] {
   return [
     {
       items: workspace === undefined ? [] : [
-        { href: `/workspaces/${encodeURIComponent(workspace.storageScopeId)}/projects/new`, icon: "plus", label: "새 프로젝트" },
-        ...workspaceNavigationItems(workspace.storageScopeId, workspace.ownerType === "organization")
+        { href: `/workspaces/${encodeURIComponent(workspace.storageScopeId)}/projects/new`, icon: "plus", label: t.commandPalette.newProject },
+        ...workspaceNavigationItems(workspace.storageScopeId, workspace.ownerType === "organization", t)
       ],
-      value: workspace?.displayLabel ?? "현재 워크스페이스"
+      value: workspace?.displayLabel ?? t.commandPalette.currentWorkspace
     },
     {
       items: workspaces.filter((item) => item !== workspace).map((item) => ({
-        detail: workspaceOwnerLabel(item),
+        detail: workspaceOwnerLabel(item, t),
         href: `/workspaces/${encodeURIComponent(item.storageScopeId)}`,
         icon: "home",
         label: item.displayLabel
       })),
-      value: "워크스페이스"
+      value: t.commandPalette.workspaces
     },
     {
       items: [
-        { href: "/account/security", icon: "mfa", label: "보안과 2단계 인증" },
-        { href: "/account/identities", icon: "oidc", label: "연결된 로그인" },
-        { href: "/account/tokens", icon: "recovery", label: "개인 토큰" },
-        { href: "/account/notifications", icon: "email", label: "알림 설정" },
-        { href: "/notifications", icon: "notification", label: "알림" }
+        { href: "/account/security", icon: "mfa", label: t.commandPalette.accountSecurity },
+        { href: "/account/identities", icon: "oidc", label: t.commandPalette.accountIdentities },
+        { href: "/account/tokens", icon: "recovery", label: t.commandPalette.accountTokens },
+        { href: "/account/notifications", icon: "email", label: t.commandPalette.accountNotifications },
+        { href: "/account/language", icon: "settings", label: t.commandPalette.accountLanguage },
+        { href: "/notifications", icon: "notification", label: t.commandPalette.notifications }
       ],
-      value: "내 계정"
+      value: t.commandPalette.myAccount
     },
     {
-      items: isInstanceAdmin ? adminNavigationSections.flatMap((section) => section.items.map((item) => ({ ...item, detail: "관리자" }))) : [],
-      value: "관리자 콘솔"
+      items: isInstanceAdmin ? adminNavigationSections(t).flatMap((section) => section.items.map((item) => ({ ...item, detail: t.commandPalette.admin }))) : [],
+      value: t.commandPalette.adminConsole
     }
   ];
 }

@@ -5,8 +5,10 @@ import { Feedback } from "@/projects/_components/feedback.tsx";
 import { NameAndSlugFields } from "@/app/(workspace)/_components/name-and-slug-fields.tsx";
 import { Button } from "@/components/ui/button.tsx";
 import { Panel } from "@/components/ui/panel.tsx";
+import { useMessages } from "@/i18n/i18n-provider.tsx";
 
 export function WorkspaceCreateForm() {
+  const m = useMessages().accountPages.workspaceCreate;
   const { create, error, isPending } = useWorkspaceCreateForm();
   return (
     <Panel>
@@ -14,13 +16,13 @@ export function WorkspaceCreateForm() {
         <NameAndSlugFields
           disabled={isPending}
           nameField="displayName"
-          nameLabel="워크스페이스 이름"
-          namePlaceholder="누리터 팀"
-          slugLabel="워크스페이스 주소"
+          nameLabel={m.nameLabel}
+          namePlaceholder={m.namePlaceholder}
+          slugLabel={m.slugLabel}
           slugPlaceholder="nuriteo-team"
         />
         {error === undefined ? null : <Feedback tone="error">{error}</Feedback>}
-        <Button className="justify-self-start" disabled={isPending} type="submit" variant="primary">{isPending ? "만드는 중…" : "워크스페이스 만들기"}</Button>
+        <Button className="justify-self-start" disabled={isPending} type="submit" variant="primary">{isPending ? m.creating : m.create}</Button>
       </form>
     </Panel>
   );

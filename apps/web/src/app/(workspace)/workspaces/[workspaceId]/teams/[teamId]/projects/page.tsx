@@ -1,3 +1,4 @@
+import { getMessages } from "#src/i18n/server.ts";
 import type { Metadata } from "next";
 import { redirect, unstable_rethrow } from "next/navigation";
 
@@ -6,17 +7,20 @@ import { TeamProjectManager } from "@/app/(workspace)/workspaces/[workspaceId]/t
 import { loadTeamContext } from "@/app/(workspace)/workspaces/[workspaceId]/teams/_utils/team-page-data.ts";
 import { isExplicitlySignedOut, safeRequestReference } from "#src/lib/api/presentation-error.ts";
 
-export const metadata: Metadata = { title: "팀 프로젝트 접근" };
+export async function generateMetadata(): Promise<Metadata> {
+  return { title: (await getMessages()).workspacePages.teams.projects.metadataTitle };
+}
 
 export default async function TeamProjectsPage({ params }: { readonly params: Promise<{ workspaceId: string; teamId: string }> }) {
   const { teamId, workspaceId } = await params;
   const href = `/workspaces/${encodeURIComponent(workspaceId)}/teams/${encodeURIComponent(teamId)}/projects`;
+  const w = (await getMessages()).workspacePages;
   try {
     const context = await loadTeamContext(workspaceId, teamId);
     return <TeamProjectManager canManage={context.canManageProjects} grants={context.projectRoles} organizationId={context.organization.id} projects={context.projects} team={context.team} workspaceId={workspaceId} />;
   } catch (error) {
     unstable_rethrow(error);
     if (isExplicitlySignedOut(error)) redirect("/sign-in");
-    return <EntryUnavailable embedded title="프로젝트 접근을 불러올 수 없습니다" description="잠시 후 다시 시도하세요." reference={safeRequestReference(error)} retryHref={href} />;
+    return <EntryUnavailable embedded title={w.teams.projects.loadFailed} description={w.common.tryAgainLater} reference={safeRequestReference(error)} retryHref={href} />;
   }
 }

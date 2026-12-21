@@ -1,3 +1,4 @@
+import { getMessages } from "#src/i18n/server.ts";
 import { ApiError } from "@/services/http/api.ts";
 import { listOrganizationMembers } from "@/services/organizations/api.ts";
 import { listDirectProjectRoles } from "@/services/projects/api.ts";
@@ -10,16 +11,19 @@ import { EmptyState } from "#src/components/ui/empty-state.tsx";
 import { Panel } from "#src/components/ui/panel.tsx";
 import { SectionHeader } from "#src/components/ui/section-header.tsx";
 
-export const metadata: Metadata = { title: "접근 권한" };
+export async function generateMetadata(): Promise<Metadata> {
+  return { title: (await getMessages()).workspacePages.project.access.title };
+}
 
 export default async function AccessSettingsPage({ params }: { readonly params: Promise<{ projectId: string; workspaceId: string }> }) {
   const { projectId, workspaceId } = await params;
   const { client, project, workspace } = await loadProjectContext(workspaceId, projectId);
+  const a = (await getMessages()).workspacePages.project.access;
   if (workspace.ownerType !== "organization") {
     return (
       <>
-        <SectionHeader title="접근 권한" />
-        <Panel><EmptyState title="나만 볼 수 있는 프로젝트입니다">개인 워크스페이스의 프로젝트는 공유할 수 없습니다. 함께 작업하려면 공유 워크스페이스에 프로젝트를 만드세요.</EmptyState></Panel>
+        <SectionHeader title={a.title} />
+        <Panel><EmptyState title={a.personalTitle}>{a.personalDescription}</EmptyState></Panel>
       </>
     );
   }
@@ -36,9 +40,9 @@ export default async function AccessSettingsPage({ params }: { readonly params: 
   }
   return (
     <>
-      <SectionHeader description="이 프로젝트를 누가 열고 편집할 수 있는지 정합니다. 소유자는 항상 관리할 수 있습니다." title="접근 권한" />
+      <SectionHeader description={a.description} title={a.title} />
       {roleManagement === undefined ? (
-        <Panel><EmptyState title="권한을 볼 수 없습니다">프로젝트 권한은 워크스페이스 소유자만 확인하고 바꿀 수 있습니다. 필요한 권한이 있다면 소유자에게 요청하세요.</EmptyState></Panel>
+        <Panel><EmptyState title={a.hiddenTitle}>{a.hiddenDescription}</EmptyState></Panel>
       ) : (
         <ProjectAccess
           initialEtag={project.etag}

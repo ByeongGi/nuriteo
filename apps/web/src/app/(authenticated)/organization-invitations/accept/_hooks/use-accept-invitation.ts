@@ -3,13 +3,16 @@
 import { useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
 
-import { invitationTokenSchema } from "@/app/(authenticated)/organization-invitations/accept/_schema/invitation.ts";
+import { createInvitationTokenSchema } from "@/app/(authenticated)/organization-invitations/accept/_schema/invitation.ts";
+import { useMessages } from "@/i18n/i18n-provider.tsx";
 import { collaborationError, readCsrfCredential } from "@/lib/api/browser-security.ts";
 import { createBrowserApiClient } from "@/lib/api/browser-client.ts";
 import { useExclusiveMutation } from "@/lib/use-exclusive-mutation.ts";
 import { acceptInvitedOrganization, declineInvitedOrganization } from "@/services/organization-invitations/api.ts";
 
 export function useAcceptInvitation() {
+  const t = useMessages();
+  const invitationTokenSchema = createInvitationTokenSchema(t);
   const router = useRouter();
   const token = useSearchParams().get("token");
   const mutation = useExclusiveMutation();
@@ -18,7 +21,7 @@ export function useAcceptInvitation() {
   async function respond(action: "accept" | "decline") {
     const parsed = invitationTokenSchema.safeParse({ token: token ?? "" });
     if (!parsed.success) {
-      setError(parsed.error.issues[0]?.message ?? "초대 링크가 없거나 올바르지 않습니다.");
+      setError(parsed.error.issues[0]?.message ?? t.accountPages.invitation.invalidToken);
       return;
     }
     await mutation.run(async () => {
@@ -35,7 +38,7 @@ export function useAcceptInvitation() {
         );
         router.refresh();
       } catch (cause) {
-        setError(collaborationError(cause, "organization-invitation-terminal"));
+        setError(collaborationError(cause, "organization-invitation-terminal", t));
       }
     });
   }

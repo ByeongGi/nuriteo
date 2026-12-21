@@ -9,6 +9,7 @@ import { tv } from "tailwind-variants";
 import { FieldMessages, fieldVariants } from "#src/components/ui/text-field.tsx";
 import type { SharedFieldProps } from "#src/components/ui/text-field.tsx";
 import { useConstraintMessage } from "#src/components/ui/use-constraint-message.ts";
+import { useMessages } from "#src/i18n/i18n-provider.tsx";
 
 interface SelectOption {
   readonly disabled?: boolean;
@@ -63,7 +64,7 @@ function SelectField({
   name,
   onValueChange,
   options,
-  placeholder = "선택하세요",
+  placeholder,
   readOnly,
   required,
   triggerClassName,
@@ -73,7 +74,8 @@ function SelectField({
   const id = providedId ?? generatedId;
   const fieldStyles = fieldVariants({ density, layout });
   const selectStyles = selectFieldStyles();
-  const constraint = useConstraintMessage(value, "항목을 선택하세요.");
+  const t = useMessages();
+  const constraint = useConstraintMessage(value, t.forms.selectRequired);
   const message = error || constraint.message;
 
   return (
@@ -109,7 +111,7 @@ function SelectField({
         }}
       >
         <Select.Trigger className={fieldStyles.control({ className: selectStyles.trigger({ className: ["group", triggerClassName].filter(Boolean).join(" ") }) })}>
-          <Select.Value className={selectStyles.value()} placeholder={placeholder} />
+          <Select.Value className={selectStyles.value()} placeholder={placeholder ?? t.forms.selectPlaceholder} />
           <Select.Icon className={selectStyles.icon()} aria-hidden="true">
             <ChevronIcon />
           </Select.Icon>

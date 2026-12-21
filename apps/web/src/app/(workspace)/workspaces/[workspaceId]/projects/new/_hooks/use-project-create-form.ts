@@ -3,13 +3,17 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
-import { projectCreateSchema } from "@/app/(workspace)/workspaces/[workspaceId]/projects/new/_schema/project-create.ts";
+import { createProjectCreateSchema } from "@/app/(workspace)/workspaces/[workspaceId]/projects/new/_schema/project-create.ts";
 import type { ProjectSource } from "@/app/(workspace)/workspaces/[workspaceId]/projects/new/_schema/project-create.ts";
+import { formatMessage } from "@/i18n/format.ts";
+import { useMessages } from "@/i18n/i18n-provider.tsx";
+import type { WorkspacePagesMessages } from "@/i18n/messages/areas/workspace-pages.ts";
+import type { Messages } from "@/i18n/messages/index.ts";
 import { createBrowserApiClient } from "@/lib/api/browser-client.ts";
 import { readCsrfCredential } from "@/lib/api/browser-security.ts";
 import { PROJECT_ARCHIVE_FIELD } from "@/projects/_components/project-zip-import-field.tsx";
 import { useProjectMutation } from "@/projects/_hooks/use-project-mutation.ts";
-import { inferProjectTemplate, PROJECT_IMPORT_LIMITS, ProjectImportError, readProjectZip } from "@/projects/_utils/project-file-import.ts";
+import { inferProjectTemplate, PROJECT_IMPORT_LIMITS, ProjectImportError, projectImportErrorMessage, readProjectZip } from "@/projects/_utils/project-file-import.ts";
 import { formatByteLimit } from "@/projects/_utils/project-limits.ts";
 import { projectStudioHref } from "@/projects/_utils/project-links.ts";
 import { createProject } from "@/services/projects/api.ts";
@@ -22,6 +26,7 @@ type CreatePhase = "creating" | "uploading";
 
 export function useProjectCreateForm(workspace: Workspace) {
   const router = useRouter();
+  const t = useMessages();
   const { error, isPending, mutate, needsReconciliation, reject } = useProjectMutation();
   const [phase, setPhase] = useState<CreatePhase>("creating");
   const [createdHref, setCreatedHref] = useState<string>();
@@ -32,14 +37,14 @@ export function useProjectCreateForm(workspace: Workspace) {
     const data = new FormData(event.currentTarget);
     let imported: readonly RuntimeBundleFile[] | undefined;
     if (source === "zip") {
-      const read = await readArchiveField(data.get(PROJECT_ARCHIVE_FIELD));
+      const read = await readArchiveField(data.get(PROJECT_ARCHIVE_FIELD), t.workspacePages.project.create, t);
       if (typeof read === "string") {
         reject(read);
         return;
       }
       imported = read;
     }
-    const parsed = projectCreateSchema.safeParse({
+    const parsed = createProjectCreateSchema(t).safeParse({
       name: String(data.get("name") ?? ""),
       slug: String(data.get("slug") ?? ""),
       templateId: imported === undefined ? data.get("templateId") : inferProjectTemplate(imported)
@@ -65,7 +70,7 @@ export function useProjectCreateForm(workspace: Workspace) {
         } catch {
           // The Project exists; only its first Save failed. Offer to open it rather than create it again.
           setCreatedHref(href);
-          reject("프로젝트는 만들었지만 zip 파일 내용을 서버에 저장하지 못했습니다. 프로젝트를 열어 다시 올리거나, 잠시 후 다른 주소로 다시 만드세요.");
+          reject(t.workspacePages.project.create.zipSaveFailed);
           return;
         }
       }
@@ -77,15 +82,15 @@ export function useProjectCreateForm(workspace: Workspace) {
 }
 
 /** Returns the archive's files, or a message to show when the archive cannot be used. */
-async function readArchiveField(value: FormDataEntryValue | null): Promise<readonly RuntimeBundleFile[] | string> {
-  if (!(value instanceof File) || value.size === 0) return "가져올 zip 파일을 선택하세요.";
+async function readArchiveField(value: FormDataEntryValue | null, c: WorkspacePagesMessages["project"]["create"], t: Pick<Messages, "projectPanels">): Promise<readonly RuntimeBundleFile[] | string> {
+  if (!(value instanceof File) || value.size === 0) return c.zipRequired;
   if (value.size > PROJECT_IMPORT_LIMITS.maxArchiveBytes) {
-    return `zip 파일이 너무 큽니다. ${formatByteLimit(PROJECT_IMPORT_LIMITS.maxArchiveBytes)} 이하의 파일만 올릴 수 있습니다.`;
+    return formatMessage(c.zipTooLarge, { limit: formatByteLimit(PROJECT_IMPORT_LIMITS.maxArchiveBytes) });
   }
   try {
     return (await readProjectZip(new Uint8Array(await value.arrayBuffer()))).files;
   } catch (cause) {
-    return cause instanceof ProjectImportError ? cause.message : "zip 파일을 읽지 못했습니다. 파일이 손상되지 않았는지 확인하세요.";
+    return cause instanceof ProjectImportError ? projectImportErrorMessage(cause, t) : c.zipUnreadable;
   }
 }
 

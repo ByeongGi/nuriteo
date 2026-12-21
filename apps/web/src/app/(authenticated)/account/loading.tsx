@@ -1,5 +1,7 @@
 import { tv } from "tailwind-variants";
 
+import { getMessages } from "#src/i18n/server.ts";
+
 const accountLoadingStyles = tv({
   slots: {
     root: "grid gap-6",
@@ -8,11 +10,12 @@ const accountLoadingStyles = tv({
   }
 });
 
-export default function AccountLoading() {
+export default async function AccountLoading() {
   const styles = accountLoadingStyles();
+  const t = await getMessages();
   return (
     <div className={styles.root()} aria-busy="true">
-      <span className="sr-only" aria-live="polite">계정 설정을 불러오는 중</span>
+      <span className="sr-only" aria-live="polite">{t.account.loading}</span>
       <span className={styles.title()} aria-hidden="true" />
       <span className={styles.panel()} aria-hidden="true" />
     </div>

@@ -4,6 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { parseThemeMode, THEME_MODES } from "../../src/lib/theme.ts";
+import { localizeSource } from "../i18n/localized-source.ts";
 
 const webRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -226,5 +227,5 @@ function findFiles(directory: string): string[] {
 }
 
 function read(relativePath: string): string {
-  return fs.readFileSync(path.join(webRoot, relativePath), "utf8");
+  return localizeSource(fs.readFileSync(path.join(webRoot, relativePath), "utf8"));
 }

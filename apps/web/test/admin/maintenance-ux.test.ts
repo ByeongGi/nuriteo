@@ -4,6 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { GET, PUT } from "../../src/app/api/v1/admin/maintenance/route.ts";
+import { localizeSource } from "../i18n/localized-source.ts";
 
 const webRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const originalFetch = globalThis.fetch;
@@ -89,7 +90,7 @@ function request(method: "GET" | "PUT", body?: unknown): Request {
 }
 
 function readSource(relativePath: string): string {
-  return fs.readFileSync(path.join(webRoot, relativePath), "utf8");
+  return localizeSource(fs.readFileSync(path.join(webRoot, relativePath), "utf8"));
 }
 
 console.log("maintenance control UX contract ok");

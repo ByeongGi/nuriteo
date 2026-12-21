@@ -1,3 +1,10 @@
 import { z } from "zod";
 
-export const projectVersionNameSchema = z.string().max(200, "버전 이름은 200자 이하여야 합니다.");
+import { ko } from "#src/i18n/messages/ko.ts";
+import type { Messages } from "#src/i18n/messages/ko.ts";
+
+export function versionNameSchema(t: Pick<Messages, "projectPanels"> = ko) {
+  return z.string().max(200, t.projectPanels.history.versionNameTooLong);
+}
+
+export const projectVersionNameSchema = versionNameSchema();

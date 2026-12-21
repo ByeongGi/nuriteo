@@ -3,6 +3,8 @@
 import { useState } from "react";
 
 import { SelectField } from "#src/components/ui/field.tsx";
+import { useMessages } from "#src/i18n/i18n-provider.tsx";
+import type { Messages } from "#src/i18n/messages/index.ts";
 import { MenuGroupLabel, MenuRadioGroup, MenuRadioItem, MenuRadioItemIndicator } from "#src/components/ui/menu.tsx";
 import { parseThemeMode, THEME_COOKIE_NAME, THEME_MODES } from "#src/lib/theme.ts";
 import type { ThemeMode } from "#src/lib/theme.ts";
@@ -30,13 +32,14 @@ function useThemeMode(initialMode: ThemeMode) {
 
 export function ThemeMenuGroup({ initialMode }: Readonly<{ initialMode: ThemeMode }>) {
   const { mode, updateTheme } = useThemeMode(initialMode);
+  const t = useMessages();
   return (
     <MenuRadioGroup value={mode} onValueChange={updateTheme}>
-      <MenuGroupLabel>화면 테마</MenuGroupLabel>
+      <MenuGroupLabel>{t.theme.label}</MenuGroupLabel>
       {THEME_MODES.map((themeMode) => (
         <MenuRadioItem key={themeMode} value={themeMode}>
           <span className="grid size-4 place-items-center"><MenuRadioItemIndicator>✓</MenuRadioItemIndicator></span>
-          <span>{themeLabel(themeMode)}</span>
+          <span>{themeLabel(themeMode, t)}</span>
         </MenuRadioItem>
       ))}
     </MenuRadioGroup>
@@ -45,13 +48,14 @@ export function ThemeMenuGroup({ initialMode }: Readonly<{ initialMode: ThemeMod
 
 export function ThemeSelector({ className, initialMode, triggerClassName }: ThemeSelectorProps) {
   const { mode, updateTheme } = useThemeMode(initialMode);
+  const t = useMessages();
   return (
     <SelectField
       {...(className === undefined ? {} : { className })}
       density="compact"
-      label="화면 테마"
+      label={t.theme.label}
       labelHidden
-      options={THEME_MODES.map((themeMode) => ({ value: themeMode, label: themeLabel(themeMode) }))}
+      options={THEME_MODES.map((themeMode) => ({ value: themeMode, label: themeLabel(themeMode, t) }))}
       {...(triggerClassName === undefined ? {} : { triggerClassName })}
       value={mode}
       onValueChange={updateTheme}
@@ -59,8 +63,6 @@ export function ThemeSelector({ className, initialMode, triggerClassName }: Them
   );
 }
 
-function themeLabel(mode: ThemeMode): string {
-  if (mode === "light") return "밝은 테마";
-  if (mode === "dark") return "어두운 테마";
-  return "시스템 테마";
+function themeLabel(mode: ThemeMode, t: Messages): string {
+  return t.theme[mode];
 }

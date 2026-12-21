@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 
 import { PATCH as patchPolicy } from "../../src/app/api/v1/admin/mfa-policy/route.ts";
 import { POST as challenge } from "../../src/app/api/v1/mfa/challenge/route.ts";
+import { localizeSource } from "../i18n/localized-source.ts";
 
 const webRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const originalFetch = globalThis.fetch;
@@ -104,4 +105,4 @@ function request(pathname: string, body: unknown, etag?: string): Request {
   });
 }
 
-function read(relativePath: string): string { return fs.readFileSync(path.join(webRoot, relativePath), "utf8"); }
+function read(relativePath: string): string { return localizeSource(fs.readFileSync(path.join(webRoot, relativePath), "utf8")); }

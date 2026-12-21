@@ -1,5 +1,6 @@
 "use client";
 
+import { useMessages } from "#src/i18n/i18n-provider.tsx";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
@@ -14,6 +15,7 @@ import type { Team } from "@nuriteo/api-client";
 export function useTeamDeletion(organizationId: string, team: Team, teamEtag: string, workspaceId: string) {
   const mutation = useExclusiveMutation();
   const router = useRouter();
+  const w = useMessages().workspacePages;
   const [error, setError] = useState<string>();
   const [isConfirming, setIsConfirming] = useState(false);
   const base = `/workspaces/${encodeURIComponent(workspaceId)}/teams`;
@@ -25,7 +27,7 @@ export function useTeamDeletion(organizationId: string, team: Team, teamEtag: st
       try {
         await deleteTeam(createBrowserApiClient(), { organizationId, teamId: team.id, etag: teamEtag }, { csrfToken: readCsrfCredential() });
         router.push(base);
-      } catch (cause) { setError(teamErrorMessage(cause)); }
+      } catch (cause) { setError(teamErrorMessage(cause, w)); }
     });
   }
 

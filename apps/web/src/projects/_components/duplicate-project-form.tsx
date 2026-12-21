@@ -3,6 +3,7 @@
 import type { Workspace } from "@nuriteo/api-client";
 import Link from "next/link";
 
+import { useMessages } from "#src/i18n/i18n-provider.tsx";
 import { signInHref } from "@/app/(public)/sign-in/_utils/return-to.ts";
 import { SystemStateMessage } from "@/app/_components/system-state-message.tsx";
 import { buttonVariants } from "@/components/ui/button.styles.ts";
@@ -23,60 +24,63 @@ export interface DuplicateProjectFormProps {
 }
 
 export function DuplicateProjectForm({ initialWorkspaces, returnTo, source, sourceName, sourceSlug }: DuplicateProjectFormProps) {
+  const t = useMessages();
+  const d = t.projectPanels.duplicate;
   const { duplicate, error, pending, selectedScope, sessionEnded, setSelectedScope, status, workspaces } =
     useDuplicateProjectForm(source, initialWorkspaces);
 
   if (status === "loading") {
-    return <p aria-live="polite" className={textClass}>내 워크스페이스를 확인하는 중…</p>;
+    return <p aria-live="polite" className={textClass}>{d.loadingWorkspaces}</p>;
   }
   if (status === "signed-out") {
     return (
       <div className="grid gap-3">
-        <p className={textClass}>복제할 워크스페이스를 고르려면 로그인하세요. 로그인하면 이 화면으로 돌아옵니다.</p>
-        <Link className={buttonVariants({ className: "w-fit no-underline", variant: "primary" })} href={signInHref(returnTo)}>로그인하고 복제</Link>
+        <p className={textClass}>{d.signInPrompt}</p>
+        <Link className={buttonVariants({ className: "w-fit no-underline", variant: "primary" })} href={signInHref(returnTo)}>{d.signInAndDuplicate}</Link>
       </div>
     );
   }
   if (status === "unavailable") {
-    return <SystemStateMessage tone="danger">내 워크스페이스를 불러오지 못했습니다. 페이지를 새로고침해 다시 시도하세요.</SystemStateMessage>;
+    return <SystemStateMessage tone="danger">{d.workspacesUnavailable}</SystemStateMessage>;
   }
   if (workspaces?.length === 0) {
-    return <p className={textClass}>복제할 수 있는 워크스페이스가 없습니다.</p>;
+    return <p className={textClass}>{d.noWorkspaces}</p>;
   }
 
   return (
     <form aria-busy={pending} className="grid min-w-0 gap-4" onSubmit={duplicate}>
       <SelectField
         disabled={pending}
-        label="워크스페이스"
+        label={d.workspace}
         onValueChange={setSelectedScope}
         options={(workspaces ?? []).map((workspace) => ({ value: workspace.storageScopeId, label: workspace.displayLabel }))}
         required
         value={selectedScope}
       />
-      <TextField defaultValue={suggestedDuplicateName(sourceName)} disabled={pending} label="프로젝트 이름" maxLength={200} name="name" required />
+      <TextField defaultValue={suggestedDuplicateName(sourceName, t)} disabled={pending} label={d.name} maxLength={200} name="name" required />
       <TextField
         defaultValue={suggestedDuplicateSlug(sourceSlug ?? sourceName)}
-        description="영문 소문자, 숫자, 하이픈(-)만 쓸 수 있습니다."
+        description={d.slugDescription}
         disabled={pending}
-        label="프로젝트 주소"
+        label={d.slug}
         maxLength={63}
         name="slug"
         pattern="[a-z0-9](?:[a-z0-9\\-]{0,61}[a-z0-9])?"
         required
       />
-      <p className={textClass}>마지막으로 저장한 파일과 템플릿만 복사됩니다. 멤버, 권한, 토큰, Git 연결, 공유 링크는 복사되지 않습니다.</p>
+      <p className={textClass}>{d.whatIsCopied}</p>
       {error === undefined ? null : <DuplicateFailure message={error} returnTo={returnTo} sessionEnded={sessionEnded} />}
       <Button className="justify-self-start" disabled={pending || selectedScope === ""} type="submit" variant="primary">
-        {pending ? "복제하는 중…" : "복제해서 열기"}
+        {pending ? d.duplicating : d.duplicateAndOpen}
       </Button>
     </form>
   );
 }
 
 function DuplicateFailure({ message, returnTo, sessionEnded }: Readonly<{ message: string; returnTo: string; sessionEnded: boolean }>) {
+  const d = useMessages().projectPanels.duplicate;
   const signIn = sessionEnded
-    ? <Link className="w-fit font-medium underline underline-offset-4" href={signInHref(returnTo)}>로그인하고 계속</Link>
+    ? <Link className="w-fit font-medium underline underline-offset-4" href={signInHref(returnTo)}>{d.signInAndContinue}</Link>
     : null;
   return (
     <SystemStateMessage tone="danger">

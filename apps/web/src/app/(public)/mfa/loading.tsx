@@ -1,5 +1,7 @@
 import { ProductEntryLoading } from "#src/app/_components/product-entry-shell.tsx";
+import { getMessages } from "#src/i18n/server.ts";
 
-export default function MfaLoading() {
-  return <ProductEntryLoading label="계정 보안 상태를 확인하는 중" />;
+export default async function MfaLoading() {
+  const t = await getMessages();
+  return <ProductEntryLoading label={t.publicPages.mfa.loading} />;
 }

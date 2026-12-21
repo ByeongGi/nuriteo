@@ -10,8 +10,11 @@ import {
   safeRequestReference
 } from "#src/lib/api/presentation-error.ts";
 import { createServerApiClient } from "#src/lib/api/server-client.ts";
+import { getMessages } from "#src/i18n/server.ts";
 
-export const metadata: Metadata = { title: "계정 보안" };
+export async function generateMetadata(): Promise<Metadata> {
+  return { title: (await getMessages()).publicPages.mfa.metadataTitle };
+}
 
 export default async function LegacyMfaPage() {
   let status: Awaited<ReturnType<typeof getMfaStatus>>;
@@ -19,10 +22,11 @@ export default async function LegacyMfaPage() {
     status = await getMfaStatus(await createServerApiClient());
   } catch (error) {
     if (isExplicitlySignedOut(error)) redirect(signInHref("/mfa"));
+    const m = (await getMessages()).publicPages.mfa;
     return (
       <EntryUnavailable
-        title="보안 설정을 불러오지 못했습니다"
-        description="2단계 인증 설정은 바뀌지 않았습니다. 잠시 후 다시 시도하세요."
+        title={m.loadFailedTitle}
+        description={m.loadFailedDescription}
         reference={safeRequestReference(error)}
         retryHref="/mfa"
       />

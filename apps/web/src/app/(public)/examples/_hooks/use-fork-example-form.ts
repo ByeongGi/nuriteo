@@ -3,7 +3,9 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
-import { forkExampleSchema } from "@/app/(public)/examples/_schema/fork-example.ts";
+import { createForkExampleSchema } from "@/app/(public)/examples/_schema/fork-example.ts";
+import { useMessages } from "#src/i18n/i18n-provider.tsx";
+import type { Messages } from "#src/i18n/messages/index.ts";
 import { createBrowserApiClient } from "@/lib/api/browser-client.ts";
 import { readCsrfCredential } from "@/lib/api/browser-security.ts";
 import { ApiError } from "@/services/http/api.ts";
@@ -18,12 +20,13 @@ interface Attempt {
   readonly signature: string;
 }
 
-const forkInputError = "프로젝트 이름과 주소를 확인하고 다시 시도하세요.";
+type ExampleMessages = Messages["publicPages"]["examples"];
 
 export function useForkExampleForm(
   example: PublicPublishedExample,
   initialWorkspaces: readonly Workspace[] | undefined
 ) {
+  const t = useMessages();
   const router = useRouter();
   const [workspaces, setWorkspaces] = useState<readonly Workspace[] | undefined>(initialWorkspaces);
   const [selectedScope, setSelectedScope] = useState(initialWorkspaces?.[0]?.storageScopeId ?? "");
@@ -56,12 +59,12 @@ export function useForkExampleForm(
     const workspace = workspaces?.find((item) => item.storageScopeId === selectedScope);
     if (workspace === undefined || pending) return;
     const data = new FormData(event.currentTarget);
-    const parsed = forkExampleSchema.safeParse({
+    const parsed = createForkExampleSchema(t).safeParse({
       slug: String(data.get("slug") ?? ""),
       name: String(data.get("name") ?? "")
     });
     if (!parsed.success) {
-      setError(parsed.error.issues[0]?.message ?? forkInputError);
+      setError(parsed.error.issues[0]?.message ?? t.publicPages.examples.forkInputError);
       setForkSessionEnded(false);
       return;
     }
@@ -90,7 +93,7 @@ export function useForkExampleForm(
       );
     } catch (cause) {
       setForkSessionEnded(cause instanceof ApiError && cause.status === 401);
-      setError(forkError(cause));
+      setError(forkError(cause, t.publicPages.examples));
     } finally {
       setPending(false);
     }
@@ -108,16 +111,16 @@ export function useForkExampleForm(
   };
 }
 
-function forkError(error: unknown): string {
+function forkError(error: unknown, e: ExampleMessages): string {
   if (error instanceof ApiError) {
     if (error.code === "COMMIT_OUTCOME_UNKNOWN") {
-      return "복제가 완료되었을 수 있습니다. 같은 값으로 다시 시도해 안전하게 결과를 확인하세요.";
+      return e.forkOutcomeUnknown;
     }
-    if (error.status === 401) return "세션이 종료되어 로그아웃되었습니다. 다시 로그인한 뒤 복제하세요.";
-    if (error.status === 403) return "이 워크스페이스에 프로젝트를 만들 권한이 없습니다. 다른 워크스페이스를 고르세요.";
-    if (error.status === 404) return "이 예제는 더 이상 공개되어 있지 않습니다.";
-    if (error.status === 409) return "이미 있는 프로젝트 주소이거나 워크스페이스에 더 만들 수 없습니다. 주소를 바꾸거나 다른 워크스페이스를 고르세요.";
-    if (error.status === 400 || error.status === 422) return "프로젝트 이름과 주소를 확인하고 다시 시도하세요.";
+    if (error.status === 401) return e.forkSessionEnded;
+    if (error.status === 403) return e.forkForbidden;
+    if (error.status === 404) return e.forkNotFound;
+    if (error.status === 409) return e.forkConflict;
+    if (error.status === 400 || error.status === 422) return e.forkInputError;
   }
-  return "복제하지 못했습니다. 잠시 후 같은 값으로 다시 시도하세요.";
+  return e.forkFailed;
 }

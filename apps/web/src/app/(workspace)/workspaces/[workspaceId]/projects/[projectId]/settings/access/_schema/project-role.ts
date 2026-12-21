@@ -1,6 +1,10 @@
 import { z } from "zod";
 
-export const projectRoleGrantSchema = z.object({
-  userId: z.string().min(1, "멤버를 선택하세요."),
-  role: z.enum(["read", "write", "admin"], "프로젝트 권한을 선택하세요.")
-});
+import type { WorkspacePagesMessages } from "#src/i18n/messages/areas/workspace-pages.ts";
+
+export function createProjectRoleGrantSchema(w: Pick<WorkspacePagesMessages, "project">) {
+  return z.object({
+    userId: z.string().min(1, w.project.access.memberRequired),
+    role: z.enum(["read", "write", "admin"], w.project.access.roleRequired)
+  });
+}

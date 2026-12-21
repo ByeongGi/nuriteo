@@ -1,5 +1,7 @@
 import { WorkspacePageLoading } from "#src/app/_components/workspace-page-loading.tsx";
+import { getMessages } from "#src/i18n/server.ts";
 
-export default function TeamsLoading() {
-  return <WorkspacePageLoading cardCount={2} label="팀 정보를 불러오는 중" />;
+export default async function TeamsLoading() {
+  const t = await getMessages();
+  return <WorkspacePageLoading cardCount={2} label={t.accountPages.legacy.teamsLoading} />;
 }

@@ -1,3 +1,6 @@
+import { ko } from "#src/i18n/messages/ko.ts";
+import type { Messages } from "#src/i18n/messages/ko.ts";
+
 export type KeyPlatform = "mac" | "other";
 
 /**
@@ -15,7 +18,7 @@ export interface KeyChord {
   readonly outsideText?: boolean;
 }
 
-export type StudioShortcutGroup = "일반" | "파일" | "보기" | "편집기";
+export type StudioShortcutGroup = "general" | "file" | "view" | "editor";
 
 /** Shortcuts the Studio handles itself. */
 export type StudioShortcutId =
@@ -50,7 +53,6 @@ export interface ShortcutDefinition<Id extends string> {
   readonly id: Id;
   /** The chords per platform; the first is the one shown on buttons. */
   readonly keys: Readonly<Record<KeyPlatform, readonly KeyChord[]>>;
-  readonly label: string;
 }
 
 function everywhere(...keys: KeyChord[]): Readonly<Record<KeyPlatform, readonly KeyChord[]>> {
@@ -58,34 +60,34 @@ function everywhere(...keys: KeyChord[]): Readonly<Record<KeyPlatform, readonly 
 }
 
 export const STUDIO_SHORTCUTS: readonly ShortcutDefinition<StudioShortcutId>[] = [
-  { group: "일반", id: "commandPalette", keys: everywhere({ key: "p", mod: true, shift: true }), label: "명령 팔레트" },
-  { group: "일반", id: "quickOpen", keys: everywhere({ key: "p", mod: true }), label: "파일 빨리 열기" },
-  { group: "일반", id: "shortcuts", keys: everywhere({ key: "?", outsideText: true }, { key: "/", mod: true, outsideText: true }), label: "키보드 단축키" },
-  { group: "파일", id: "saveToServer", keys: everywhere({ key: "s", mod: true }), label: "서버에 저장" },
-  { group: "보기", id: "toggleSidebar", keys: everywhere({ key: "b", mod: true }), label: "파일 패널 열기·닫기" },
-  { group: "보기", id: "showExplorer", keys: everywhere({ key: "e", mod: true, shift: true }), label: "프로젝트 파일 보기" },
-  { group: "보기", id: "showSearch", keys: everywhere({ key: "f", mod: true, shift: true }), label: "프로젝트 코드 검색" },
-  { group: "보기", id: "togglePreview", keys: everywhere({ key: "j", mod: true }), label: "미리보기 패널 열기·닫기" },
-  { group: "보기", id: "toggleTerminal", keys: everywhere({ ctrl: true, key: "`" }), label: "하단 패널 열기·닫기" },
-  { group: "편집기", id: "toggleSplit", keys: everywhere({ key: "\\", mod: true }), label: "편집기 분할" }
+  { group: "general", id: "commandPalette", keys: everywhere({ key: "p", mod: true, shift: true }) },
+  { group: "general", id: "quickOpen", keys: everywhere({ key: "p", mod: true }) },
+  { group: "general", id: "shortcuts", keys: everywhere({ key: "?", outsideText: true }, { key: "/", mod: true, outsideText: true }) },
+  { group: "file", id: "saveToServer", keys: everywhere({ key: "s", mod: true }) },
+  { group: "view", id: "toggleSidebar", keys: everywhere({ key: "b", mod: true }) },
+  { group: "view", id: "showExplorer", keys: everywhere({ key: "e", mod: true, shift: true }) },
+  { group: "view", id: "showSearch", keys: everywhere({ key: "f", mod: true, shift: true }) },
+  { group: "view", id: "togglePreview", keys: everywhere({ key: "j", mod: true }) },
+  { group: "view", id: "toggleTerminal", keys: everywhere({ ctrl: true, key: "`" }) },
+  { group: "editor", id: "toggleSplit", keys: everywhere({ key: "\\", mod: true }) }
 ];
 
 export const EDITOR_SHORTCUTS: readonly ShortcutDefinition<EditorShortcutId>[] = [
-  { group: "편집기", id: "editorCommands", keys: everywhere({ key: "F1" }), label: "편집기 명령 (Monaco)" },
-  { group: "편집기", id: "formatDocument", keys: everywhere({ alt: true, key: "f", shift: true }), label: "문서 서식 정리" },
-  { group: "편집기", id: "find", keys: everywhere({ key: "f", mod: true }), label: "파일에서 찾기" },
-  { group: "편집기", id: "replace", keys: { mac: [{ alt: true, key: "f", mod: true }], other: [{ key: "h", mod: true }] }, label: "파일에서 바꾸기" },
-  { group: "편집기", id: "toggleComment", keys: everywhere({ key: "/", mod: true }), label: "줄 주석 켜기·끄기" },
-  { group: "편집기", id: "undo", keys: everywhere({ key: "z", mod: true }), label: "실행 취소" },
-  { group: "편집기", id: "redo", keys: { mac: [{ key: "z", mod: true, shift: true }], other: [{ key: "y", mod: true }, { key: "z", mod: true, shift: true }] }, label: "다시 실행" },
-  { group: "편집기", id: "addNextOccurrence", keys: everywhere({ key: "d", mod: true }), label: "다음 일치 항목 선택 추가" },
-  { group: "편집기", id: "moveLine", keys: everywhere({ alt: true, key: "ArrowUp" }, { alt: true, key: "ArrowDown" }), label: "줄 위·아래로 옮기기" },
-  { group: "편집기", id: "copyLine", keys: everywhere({ alt: true, key: "ArrowDown", shift: true }), label: "줄 아래로 복사" },
-  { group: "편집기", id: "goToDefinition", keys: everywhere({ key: "F12" }), label: "정의로 이동" },
-  { group: "편집기", id: "renameSymbol", keys: everywhere({ key: "F2" }), label: "기호 이름 바꾸기" }
+  { group: "editor", id: "editorCommands", keys: everywhere({ key: "F1" }) },
+  { group: "editor", id: "formatDocument", keys: everywhere({ alt: true, key: "f", shift: true }) },
+  { group: "editor", id: "find", keys: everywhere({ key: "f", mod: true }) },
+  { group: "editor", id: "replace", keys: { mac: [{ alt: true, key: "f", mod: true }], other: [{ key: "h", mod: true }] } },
+  { group: "editor", id: "toggleComment", keys: everywhere({ key: "/", mod: true }) },
+  { group: "editor", id: "undo", keys: everywhere({ key: "z", mod: true }) },
+  { group: "editor", id: "redo", keys: { mac: [{ key: "z", mod: true, shift: true }], other: [{ key: "y", mod: true }, { key: "z", mod: true, shift: true }] } },
+  { group: "editor", id: "addNextOccurrence", keys: everywhere({ key: "d", mod: true }) },
+  { group: "editor", id: "moveLine", keys: everywhere({ alt: true, key: "ArrowUp" }, { alt: true, key: "ArrowDown" }) },
+  { group: "editor", id: "copyLine", keys: everywhere({ alt: true, key: "ArrowDown", shift: true }) },
+  { group: "editor", id: "goToDefinition", keys: everywhere({ key: "F12" }) },
+  { group: "editor", id: "renameSymbol", keys: everywhere({ key: "F2" }) }
 ];
 
-export const SHORTCUT_GROUPS: readonly StudioShortcutGroup[] = ["일반", "파일", "보기", "편집기"];
+export const SHORTCUT_GROUPS: readonly StudioShortcutGroup[] = ["general", "file", "view", "editor"];
 
 /** Keys typed with Shift on common layouts; their chords ignore the Shift state. */
 const SHIFTED_SYMBOLS = new Set(["?"]);
@@ -117,6 +119,11 @@ export function formatChord(chord: KeyChord, platform: KeyPlatform): string {
 }
 
 type ShortcutLookup = StudioShortcutId | EditorShortcutId;
+
+/** What a shortcut does, for the shortcut sheet; the names live in the studio dictionary. */
+export function shortcutName(id: ShortcutLookup, t: Pick<Messages, "studioSession"> = ko): string {
+  return t.studioSession.shortcuts[id];
+}
 
 function findDefinition(id: ShortcutLookup): ShortcutDefinition<ShortcutLookup> | undefined {
   return STUDIO_SHORTCUTS.find((shortcut) => shortcut.id === id) ?? EDITOR_SHORTCUTS.find((shortcut) => shortcut.id === id);

@@ -52,7 +52,8 @@ export const PREVIEW_WINDOW_CLOSED_POLL_MS = 1_000;
 export const FILE_LIST_BATCH_SIZE = 200;
 export const PREVIEW_APPLY_DELAY_MS = 400;
 export const EMPTY_WORKSPACE_FILES: readonly RuntimeWorkspaceFile[] = [];
-export const INITIAL_SERVER_SAVE_STATUS = "이 세션에서 아직 서버에 저장하지 않음";
+/** No server save has run in this session yet, so the status region announces nothing. */
+export const INITIAL_SERVER_SAVE_STATUS = "";
 
 export type SidebarPanel = "ai" | "files" | "search";
 export type BottomPanel = "console" | "ports" | "problems" | "processes" | "output" | "terminal";

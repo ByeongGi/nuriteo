@@ -17,14 +17,16 @@ import {
   safeRequestReference
 } from "#src/lib/api/presentation-error.ts";
 import { createServerApiClient } from "#src/lib/api/server-client.ts";
+import { getMessages } from "#src/i18n/server.ts";
 import { parseThemeMode, THEME_COOKIE_NAME } from "#src/lib/theme.ts";
 
-export default function WorkspaceLayout({
+export default async function WorkspaceLayout({
   children,
   params
 }: Readonly<{ children: ReactNode; params: Promise<{ workspaceId: string }> }>) {
+  const t = await getMessages();
   return (
-    <Suspense fallback={<AppShellLoading label="워크스페이스를 불러오는 중" />}>
+    <Suspense fallback={<AppShellLoading label={t.shell.loadingWorkspaces} />}>
       <WorkspaceSessionBoundary params={params}>{children}</WorkspaceSessionBoundary>
     </Suspense>
   );
@@ -86,12 +88,13 @@ async function WorkspaceSessionBoundary({
       redirect(signInHref(requestPath));
     }
 
+    const t = await getMessages();
     return (
       <EntryUnavailable
-        description="서버와 연결하지 못했습니다. 저장된 작업은 그대로입니다. 잠시 후 다시 시도하세요."
+        description={t.errors.workspaceUnavailableDescription}
         reference={safeRequestReference(error)}
         retryHref="/workspaces"
-        title="워크스페이스를 일시적으로 사용할 수 없습니다"
+        title={t.errors.workspaceUnavailableTitle}
       />
     );
   }

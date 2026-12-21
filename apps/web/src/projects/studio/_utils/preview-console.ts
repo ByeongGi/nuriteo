@@ -1,3 +1,6 @@
+import { ko } from "#src/i18n/messages/ko.ts";
+import type { Messages } from "#src/i18n/messages/ko.ts";
+
 export type StudioConsoleSource = "page" | "server";
 
 export interface StudioConsoleEntry {
@@ -10,8 +13,8 @@ export interface StudioConsoleEntry {
 
 const CONSOLE_SOURCE_CAP = 100;
 
-export function studioConsoleSourceLabel(source: StudioConsoleSource): string {
-  return source === "server" ? "개발 서버" : "페이지";
+export function studioConsoleSourceLabel(source: StudioConsoleSource, t: Pick<Messages, "studioSession"> = ko): string {
+  return source === "server" ? t.studioSession.labels.consoleSourceServer : t.studioSession.labels.consoleSourcePage;
 }
 
 export function appendStudioConsole(current: readonly StudioConsoleEntry[], entry: StudioConsoleEntry): readonly StudioConsoleEntry[] {

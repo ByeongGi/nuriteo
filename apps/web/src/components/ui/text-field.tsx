@@ -7,6 +7,7 @@ import { tv } from "tailwind-variants";
 import type { VariantProps } from "tailwind-variants";
 
 import { useConstraintMessage } from "#src/components/ui/use-constraint-message.ts";
+import { useMessages } from "#src/i18n/i18n-provider.tsx";
 
 const fieldVariants = tv({
   slots: {
@@ -77,6 +78,7 @@ function TextField({
   type,
   ...controlProps
 }: TextFieldProps) {
+  const t = useMessages();
   const styles = fieldVariants({ density, layout });
   const constraint = useConstraintMessage(controlProps.value);
   const [isRevealed, setIsRevealed] = useState(false);
@@ -103,7 +105,7 @@ function TextField({
       {isSecret ? (
         <div className={styles.secret()}>
           {control}
-          <button aria-label="입력 내용 표시" aria-pressed={isRevealed} className={styles.reveal()} disabled={disabled} type="button" onClick={() => setIsRevealed((current) => !current)}>
+          <button aria-label={t.forms.revealInput} aria-pressed={isRevealed} className={styles.reveal()} disabled={disabled} type="button" onClick={() => setIsRevealed((current) => !current)}>
             <EyeIcon crossed={isRevealed} />
           </button>
         </div>

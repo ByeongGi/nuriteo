@@ -8,6 +8,7 @@ import type { ReactNode } from "react";
 import { EntryUnavailable } from "#src/app/_components/entry-unavailable.tsx";
 import { signInHref } from "@/app/(public)/sign-in/_utils/return-to.ts";
 import { isExplicitlySignedOut, safeRequestReference } from "#src/lib/api/presentation-error.ts";
+import { getMessages } from "#src/i18n/server.ts";
 import { createServerApiClient } from "#src/lib/api/server-client.ts";
 
 export default async function StudioLayout({ children }: Readonly<{ children: ReactNode }>) {
@@ -22,10 +23,11 @@ export default async function StudioLayout({ children }: Readonly<{ children: Re
       const requestPath = (await headers()).get("x-nuriteo-request-path") ?? "/workspaces";
       redirect(signInHref(requestPath));
     }
+    const t = await getMessages();
     return (
       <EntryUnavailable
-        title="Studio를 열 수 없습니다"
-        description="세션을 확인하지 못했습니다. 잠시 후 다시 시도해주세요."
+        title={t.studio.unavailableTitle}
+        description={t.studio.sessionUnavailableDescription}
         reference={safeRequestReference(error)}
         retryHref="/workspaces"
       />

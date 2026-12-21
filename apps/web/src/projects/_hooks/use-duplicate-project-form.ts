@@ -3,9 +3,10 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
+import { useMessages } from "#src/i18n/i18n-provider.tsx";
 import { createBrowserApiClient } from "@/lib/api/browser-client.ts";
 import { readCsrfCredential } from "@/lib/api/browser-security.ts";
-import { projectDuplicateSchema } from "@/projects/_schema/project-duplicate.ts";
+import { duplicateSchema } from "@/projects/_schema/project-duplicate.ts";
 import { duplicateError, duplicateIdempotencyKey, studioHref, type DuplicateSource } from "@/projects/_utils/project-duplicate.ts";
 import { ApiError } from "@/services/http/api.ts";
 import { duplicateProject, duplicateSharedProject } from "@/services/project-sharing/api.ts";
@@ -22,6 +23,7 @@ interface Attempt {
 }
 
 export function useDuplicateProjectForm(source: DuplicateSource, initialWorkspaces?: readonly Workspace[]) {
+  const t = useMessages();
   const router = useRouter();
   const [workspaces, setWorkspaces] = useState<readonly Workspace[] | undefined>(initialWorkspaces);
   const [selectedScope, setSelectedScope] = useState(initialWorkspaces?.[0]?.storageScopeId ?? "");
@@ -52,7 +54,7 @@ export function useDuplicateProjectForm(source: DuplicateSource, initialWorkspac
     const workspace = workspaces?.find((item) => item.storageScopeId === selectedScope);
     if (workspace === undefined || pending) return;
     const data = new FormData(event.currentTarget);
-    const parsed = projectDuplicateSchema.safeParse({
+    const parsed = duplicateSchema(t).safeParse({
       slug: String(data.get("slug") ?? ""),
       name: String(data.get("name") ?? "")
     });
@@ -85,7 +87,7 @@ export function useDuplicateProjectForm(source: DuplicateSource, initialWorkspac
       router.push(studioHref(workspace.storageScopeId, result.data.project.id));
     } catch (cause) {
       setSessionEnded(cause instanceof ApiError && cause.status === 401);
-      setError(duplicateError(cause, source));
+      setError(duplicateError(cause, source, t));
     } finally {
       setPending(false);
     }

@@ -1,10 +1,16 @@
 import { z } from "zod";
 
-export const activationSchema = z.object({
-  token: z.string().trim().min(1, "활성화 링크가 없거나 올바르지 않습니다."),
-  email: z.string().trim().max(320).pipe(z.email("이메일을 입력하세요.")),
-  displayName: z.string().trim().min(1, "표시 이름을 입력하세요.").max(200),
-  password: z.string().min(1, "비밀번호를 입력하세요.")
-});
+import { ko } from "#src/i18n/messages/ko.ts";
+import type { Messages } from "#src/i18n/messages/index.ts";
 
-export type ActivationValues = z.infer<typeof activationSchema>;
+export function createActivationSchema(t: Pick<Messages, "publicPages"> = ko) {
+  const m = t.publicPages.activate;
+  return z.object({
+    token: z.string().trim().min(1, m.tokenMissing),
+    email: z.string().trim().max(320).pipe(z.email(m.emailRequired)),
+    displayName: z.string().trim().min(1, m.displayNameRequired).max(200),
+    password: z.string().min(1, m.passwordRequired)
+  });
+}
+
+export type ActivationValues = z.infer<ReturnType<typeof createActivationSchema>>;

@@ -7,7 +7,7 @@ import { tv } from "tailwind-variants";
 import { Details, Disclosure, Row, Rows, StatusSummary } from "#src/app/(admin)/admin/operations/_components/console-parts.tsx";
 import { SettingEditor } from "#src/app/(admin)/admin/system/settings/_components/setting-editor.tsx";
 import { useAdminSettings } from "#src/app/(admin)/admin/system/settings/_hooks/use-admin-settings.ts";
-import { applyModeLabel, SETTING_CATEGORIES, settingCategory, settingDescriptor, settingValueLabel } from "#src/app/(admin)/admin/system/settings/_utils/setting-copy.ts";
+import { applyModeLabel, settingCategories, settingCategory, settingDescriptor, settingValueLabel } from "#src/app/(admin)/admin/system/settings/_utils/setting-copy.ts";
 import { Badge } from "#src/components/ui/badge.tsx";
 import { Button } from "#src/components/ui/button.tsx";
 import { EmptyState } from "#src/components/ui/empty-state.tsx";
@@ -16,6 +16,9 @@ import { PageHeader } from "#src/components/ui/page-header.tsx";
 import { Page } from "#src/components/ui/page.tsx";
 import { Panel } from "#src/components/ui/panel.tsx";
 import { SearchField } from "#src/components/ui/search-field.tsx";
+import { formatMessage } from "#src/i18n/format.ts";
+import { useMessages } from "#src/i18n/i18n-provider.tsx";
+import type { Messages } from "#src/i18n/messages/index.ts";
 
 const settingsStyles = tv({
   slots: {
@@ -35,39 +38,41 @@ export function AdminSettings({ initialCategory, settings, status }: {
   readonly settings: AdminSettingCollection;
   readonly status: AdminStatus;
 }) {
-  const groups = SETTING_CATEGORIES
+  const t = useMessages();
+  const copy = t.admin.settings.page;
+  const groups = settingCategories(t)
     .map((category) => ({ ...category, settings: settings.items.filter((setting) => settingCategory(setting) === category.value) }))
     .filter((group) => group.settings.length > 0);
   const firstCategory = groups.find((group) => group.value === initialCategory)?.value ?? groups[0]?.value ?? "security";
   const { category, onCategory, onQueryChange, onRestartRequired, query, restartRequired } = useAdminSettings(status, firstCategory);
-  const normalizedQuery = query.trim().toLocaleLowerCase("ko-KR");
+  const normalizedQuery = query.trim().toLocaleLowerCase(t.admin.format.numberLocale);
   const searching = normalizedQuery.length > 0;
-  const isVisible = (setting: AdminSetting) => searching ? matches(setting, normalizedQuery) : settingCategory(setting) === category;
+  const isVisible = (setting: AdminSetting) => searching ? matches(setting, normalizedQuery, t) : settingCategory(setting) === category;
 
   return (
     <Page>
-      <PageHeader title="인스턴스 설정" description="서버 전체에 적용되는 기본값과 제한을 정합니다. 값을 바꾸면 영향을 먼저 보여 주고, 적용한 변경은 감사 로그에 남습니다." />
+      <PageHeader title={copy.title} description={copy.description} />
       {restartRequired ? (
-        <StatusSummary badge="재시작 필요" tone="warning" title="서버를 다시 시작해야 적용되는 변경이 있습니다" description="다시 시작하기 전까지는 이전 값으로 작동합니다. 사용자가 적은 시간에 서버를 다시 시작하세요." />
+        <StatusSummary badge={copy.restartBadge} tone="warning" title={copy.restartTitle} description={copy.restartDescription} />
       ) : null}
       <div className={css.layout()}>
         <div className={css.finder()}>
-          <SearchField label="설정 검색" placeholder="설정 검색" value={query} onChange={onQueryChange} />
-          <nav aria-label="설정 분류" className={css.categories()}>
+          <SearchField label={copy.search} placeholder={copy.search} value={query} onChange={onQueryChange} />
+          <nav aria-label={copy.categoriesLabel} className={css.categories()}>
             {groups.map((group) => (
               <Button aria-current={!searching && group.value === category} className={css.category()} key={group.value} type="button" variant="ghost" onClick={() => onCategory(group.value)}>{group.label}</Button>
             ))}
           </nav>
-          {searching ? null : <SelectField className="min-[64rem]:hidden" label="설정 분류" labelHidden options={groups} value={category} onValueChange={onCategory} />}
+          {searching ? null : <SelectField className="min-[64rem]:hidden" label={copy.categoriesLabel} labelHidden options={groups} value={category} onValueChange={onCategory} />}
         </div>
         <div className={css.groups()}>
           {searching && !settings.items.some(isVisible) ? (
-            <Panel><EmptyState title="검색 결과가 없습니다">다른 이름으로 검색하거나 검색어를 지우고 분류에서 찾아보세요.</EmptyState></Panel>
+            <Panel><EmptyState title={copy.noResultsTitle}>{copy.noResultsBody}</EmptyState></Panel>
           ) : null}
           {/* Every editor stays mounted so switching categories or searching keeps unsaved values. */}
           {groups.map((group) => (
             <div hidden={!group.settings.some(isVisible)} key={group.value}>
-              <Panel flush title={group.label} description={groupNote(group.value)}>
+              <Panel flush title={group.label} description={groupNote(group.value, t)}>
                 <ul className="m-0 list-none p-0 [&>li:not([hidden])~li]:border-t [&>li]:border-border">
                   {group.settings.map((setting) => (
                     <li hidden={!isVisible(setting)} key={setting.key}>
@@ -86,48 +91,53 @@ export function AdminSettings({ initialCategory, settings, status }: {
 }
 
 function SettingEntry({ onRestartRequired, setting }: { readonly onRestartRequired: () => void; readonly setting: AdminSetting }) {
-  const descriptor = settingDescriptor(setting);
-  const value = <span className={css.value()}>{settingValueLabel(setting, setting.value)}</span>;
+  const t = useMessages();
+  const copy = t.admin.settings.page;
+  const descriptor = settingDescriptor(setting, t);
+  const value = <span className={css.value()}>{settingValueLabel(setting, setting.value, t)}</span>;
   if (setting.key === "security.mfa_enforcement" || setting.key === "security.mfa_grace_period_days") {
     return (
       <Rows>
         <Row title={descriptor.label} description={descriptor.description}>
           {value}
-          <Button aria-label={`${descriptor.label} 정책 화면에서 변경`} render={<Link href="/admin/authentication/mfa" />}>정책 화면에서 변경</Button>
+          <Button aria-label={formatMessage(copy.changeInPolicy, { label: descriptor.label })} render={<Link href="/admin/authentication/mfa" />}>{copy.policyLink}</Button>
         </Row>
       </Rows>
     );
   }
   if (settingCategory(setting) === "smtp") return <Rows><Row title={descriptor.label} description={descriptor.description}>{value}</Row></Rows>;
   if (setting.policyCategory === null) {
-    return <Rows><Row title={descriptor.label} description={descriptor.description}>{value}<Badge size="sm" tone="warning" variant="status">웹 업데이트 필요</Badge></Row></Rows>;
+    return <Rows><Row title={descriptor.label} description={descriptor.description}>{value}<Badge size="sm" tone="warning" variant="status">{copy.webUpdate}</Badge></Row></Rows>;
   }
   return <SettingEditor descriptor={descriptor} initial={setting} onRestartRequired={onRestartRequired} />;
 }
 
 function TechnicalDetails({ settings, status }: { readonly settings: readonly AdminSetting[]; readonly status: AdminStatus }) {
+  const t = useMessages();
+  const copy = t.admin.settings.page;
   return (
-    <Disclosure title="기술 정보">
+    <Disclosure title={copy.technical}>
       <Details items={[
-        { label: "설치된 버전", value: status.releaseVersion },
-        { label: "데이터베이스 버전", value: status.schemaVersion },
-        { label: "설정 형식 버전", value: `${status.settingRegistryVersion} (설정 ${status.settingCount}개)` },
+        { label: copy.installedVersion, value: status.releaseVersion },
+        { label: copy.schemaVersion, value: status.schemaVersion },
+        { label: copy.registryVersion, value: formatMessage(copy.registryValue, { count: status.settingCount, version: status.settingRegistryVersion }) },
         ...settings.map((setting) => ({
-          label: settingDescriptor(setting).label,
-          value: <><code>{setting.key}</code><br />{applyModeLabel(setting.applyMode)} · 변경 버전 {setting.version}</>
+          label: settingDescriptor(setting, t).label,
+          value: <><code>{setting.key}</code><br />{formatMessage(copy.versionSuffix, { mode: applyModeLabel(setting.applyMode, t), version: setting.version })}</>
         }))
       ]} />
     </Disclosure>
   );
 }
 
-function groupNote(category: string): string | undefined {
-  if (category === "smtp") return "현재 값을 확인만 할 수 있습니다. 변경은 서버 설정에서 합니다.";
-  if (category === "unsupported") return "서버가 이 웹 화면보다 새 버전이어서 읽기 전용으로 표시합니다. 웹을 업데이트하면 변경할 수 있습니다.";
+function groupNote(category: string, t: Messages): string | undefined {
+  const copy = t.admin.settings.page;
+  if (category === "smtp") return copy.smtpNote;
+  if (category === "unsupported") return copy.unsupportedNote;
   return undefined;
 }
 
-function matches(setting: AdminSetting, query: string): boolean {
-  const { description, label } = settingDescriptor(setting);
-  return `${label} ${description} ${setting.key}`.toLocaleLowerCase("ko-KR").includes(query);
+function matches(setting: AdminSetting, query: string, t: Messages): boolean {
+  const { description, label } = settingDescriptor(setting, t);
+  return `${label} ${description} ${setting.key}`.toLocaleLowerCase(t.admin.format.numberLocale).includes(query);
 }

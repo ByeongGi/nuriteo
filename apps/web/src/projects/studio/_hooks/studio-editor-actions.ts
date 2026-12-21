@@ -3,6 +3,8 @@
 import type { FormEvent, PointerEvent as ReactPointerEvent } from "react";
 import { useEffect } from "react";
 
+import { formatMessage } from "#src/i18n/format.ts";
+import { useMessages } from "#src/i18n/i18n-provider.tsx";
 import { parseEditorThemePreference, writeEditorThemePreference } from "@/projects/_utils/project-editor-theme.ts";
 import type { AiEditWrite } from "@/projects/studio/_utils/ai-edits.ts";
 import { planProjectContentReplace } from "@/projects/studio/_utils/content-replace.ts";
@@ -73,6 +75,10 @@ export function useStudioEditorActions(session: StudioShellSession): void {
     workbenchRef,
     workspace
   } = session;
+  const t = useMessages();
+  const e = t.studioSession.editor;
+  const w = t.studioSession.workspace;
+  const labels = t.studioSession.labels;
   useEffect(() => {
     if (runtime.localDraftAccess !== "writer" || editorDrafts.pending.size === 0) return;
     const snapshot = [...editorDrafts.pending.entries()];
@@ -133,7 +139,7 @@ export function useStudioEditorActions(session: StudioShellSession): void {
     setWorkspace(adapter.workspace.getState());
     setEditorDrafts(editorDraftsRef.current);
     if (selectedPathRef.current && !editorDraftsRef.current.dirtyPaths.has(selectedPathRef.current)) {
-      setEditorStatus((status) => status === "저장하지 않은 로컬 변경" ? "로컬 초안 저장됨" : status);
+      setEditorStatus((status) => status === e.unsaved ? labels.draftSaved : status);
     }
   }
 
@@ -147,8 +153,8 @@ export function useStudioEditorActions(session: StudioShellSession): void {
     editorDraftsRef.current = settleEditorDraft(editorDraftsRef.current, path, content);
     setEditorDrafts(editorDraftsRef.current);
     if (path === selectedPathRef.current) {
-      const savedDraftLabel = next.hmrState === "connected" ? ("로컬 초안 저장됨 · HMR 적용됨") : ("로컬 초안 저장됨");
-      setEditorStatus((status) => status === "저장하지 않은 로컬 변경" ? (savedDraftLabel) : status);
+      const savedDraftLabel = next.hmrState === "connected" ? labels.draftSavedHmr : labels.draftSaved;
+      setEditorStatus((status) => status === e.unsaved ? savedDraftLabel : status);
     }
   }
 
@@ -157,7 +163,7 @@ export function useStudioEditorActions(session: StudioShellSession): void {
     if (file?.kind !== "text") {
       showEditorText("");
       setSelectedPath(path);
-      setError("바이너리 파일과 지원하지 않는 파일은 텍스트 편집기에서 열 수 없습니다.");
+      setError(e.binaryUnsupported);
       return;
     }
     try {
@@ -185,12 +191,12 @@ export function useStudioEditorActions(session: StudioShellSession): void {
       setEditorDiagnostics([]);
       setEditorPositionRequest(undefined);
       setError(undefined);
-      if (editorDraftsRef.current.dirtyPaths.has(path)) setEditorStatus("저장하지 않은 로컬 변경");
-      else setEditorStatus((status) => status === "저장하지 않은 로컬 변경" ? "로컬 초안" : status);
+      if (editorDraftsRef.current.dirtyPaths.has(path)) setEditorStatus(e.unsaved);
+      else setEditorStatus((status) => status === e.unsaved ? w.localDraft : status);
     } catch {
       showEditorText("");
       setSelectedPath(path);
-      setError("이 파일을 텍스트로 열 수 없습니다.");
+      setError(e.notText);
     }
   }
 
@@ -199,7 +205,7 @@ export function useStudioEditorActions(session: StudioShellSession): void {
     if (!selectedPath || nextValue === appliedEditorContentRef.current) return;
     appliedEditorContentRef.current = nextValue;
     setEditorContent(nextValue);
-    setEditorStatus("저장하지 않은 로컬 변경");
+    setEditorStatus(e.unsaved);
     setHasUnpublishedChanges(true);
     noteEditorDraftChange(selectedPath, nextValue);
   }
@@ -249,7 +255,7 @@ export function useStudioEditorActions(session: StudioShellSession): void {
     const adapter = adapterRef.current;
     const file = workspace?.files.find((candidate) => candidate.path === path);
     if (!adapter || file?.kind !== "text") {
-      setError("바이너리 파일과 지원하지 않는 파일은 분할 편집기에서 열 수 없습니다.");
+      setError(e.splitBinaryUnsupported);
       return;
     }
     try {
@@ -260,7 +266,7 @@ export function useStudioEditorActions(session: StudioShellSession): void {
       setEditorTabs((current) => openEditorFile(current, path, "pin", { keepPath: path }));
       setError(undefined);
     } catch {
-      setError("이 파일을 분할 편집기에서 열 수 없습니다.");
+      setError(e.splitFailed);
     }
   }
 
@@ -284,7 +290,7 @@ export function useStudioEditorActions(session: StudioShellSession): void {
 
   function copyExplorerPath(path: string): void {
     void navigator.clipboard.writeText(path).catch(() => {
-      setError("파일 경로를 복사하지 못했습니다.");
+      setError(e.copyPathFailed);
     });
   }
 
@@ -335,26 +341,26 @@ export function useStudioEditorActions(session: StudioShellSession): void {
       // package-lock.json of "product-fixture" stand-ins, which syncs to the kernel and npm then refuses.
       if (path !== "package.json" || session.virtualKernel !== undefined) {
         session.hotUpdatePreviews(path);
-        if (wroteActive) setEditorStatus(savedDraftStatus({ hmrState: next.hmrState, onKernel: session.virtualKernel !== undefined }));
+        if (wroteActive) setEditorStatus(savedDraftStatus({ hmrState: next.hmrState, onKernel: session.virtualKernel !== undefined }, t));
         setError(undefined);
         return;
       }
       const generation = ++packageSyncGenerationRef.current;
-      if (wroteActive) setEditorStatus("추가한 패키지를 설치하는 중");
+      if (wroteActive) setEditorStatus(e.installingPackages);
       const synced = await adapter.workflow.syncDeclaredPackages();
       if (generation !== packageSyncGenerationRef.current || unmountedRef.current) return;
       const stillActive = path === selectedPathRef.current && editorContentRef.current === content;
       if (synced.added.length > 0) {
         session.hotUpdatePreviews(previewModuleRefreshPath(workspaceState.files.map((file) => file.path)));
-        if (stillActive) setEditorStatus("패키지 설치됨 · 미리보기에 반영됨");
+        if (stillActive) setEditorStatus(e.packagesInstalled);
       } else {
         session.hotUpdatePreviews(path);
-        if (stillActive) setEditorStatus(savedDraftStatus({ hmrState: next.hmrState, onKernel: session.virtualKernel !== undefined }));
+        if (stillActive) setEditorStatus(savedDraftStatus({ hmrState: next.hmrState, onKernel: session.virtualKernel !== undefined }, t));
       }
       setError(undefined);
     } catch {
       if (unmountedRef.current) return;
-      setError(path === "package.json" ? "추가한 패키지를 미리보기에 설치하지 못했습니다." : "텍스트 변경사항을 미리보기에 적용하지 못했습니다.");
+      setError(path === "package.json" ? e.packagesFailed : e.applyFailed);
     }
   }
 
@@ -375,8 +381,8 @@ export function useStudioEditorActions(session: StudioShellSession): void {
       const content = readBufferedText(adapter, nextPath);
       showEditorText(content);
       setSelectedPath(nextPath);
-      if (editorDraftsRef.current.dirtyPaths.has(nextPath)) setEditorStatus("저장하지 않은 로컬 변경");
-      else setEditorStatus((status) => status === "저장하지 않은 로컬 변경" ? "로컬 초안" : status);
+      if (editorDraftsRef.current.dirtyPaths.has(nextPath)) setEditorStatus(e.unsaved);
+      else setEditorStatus((status) => status === e.unsaved ? w.localDraft : status);
       return;
     }
     closeSplit();
@@ -418,7 +424,7 @@ export function useStudioEditorActions(session: StudioShellSession): void {
     const content = adapter ? readBufferedText(adapter, nextPath) : editorDraftsRef.current.pending.get(nextPath) ?? "";
     showEditorText(content);
     setSelectedPath(nextPath);
-    if (editorDraftsRef.current.dirtyPaths.has(nextPath)) setEditorStatus("저장하지 않은 로컬 변경");
+    if (editorDraftsRef.current.dirtyPaths.has(nextPath)) setEditorStatus(e.unsaved);
   }
 
   function changeEditorThemePreference(value: unknown): void {
@@ -468,14 +474,14 @@ export function useStudioEditorActions(session: StudioShellSession): void {
       setEditorTabs((current) => renameEditorPath(current, previousPath, nextPath));
       if (splitPath === previousPath) setSplitPath(nextPath);
       setSelectedPath(nextPath);
-      setEditorStatus("파일 이름 변경됨 · 로컬 초안");
+      setEditorStatus(e.renamed);
       setFileOperation(undefined);
       setFileOperationValue("");
       setHasUnpublishedChanges(true);
       session.hotUpdatePreviews(nextPath, "rename");
     } catch {
-      const fileOperationError = fileOperation === "directory" ? ("새 폴더를 만들지 못했습니다. 경로와 중복 여부를 확인하세요.") : ("새 파일을 만들지 못했습니다. 경로와 중복 여부를 확인하세요.");
-      setError(fileOperation === "rename" ? "파일 이름을 변경하지 못했습니다. 경로와 중복 여부를 확인하세요." : fileOperationError);
+      const fileOperationError = fileOperation === "directory" ? e.createFolderFailed : e.createFileFailed;
+      setError(fileOperation === "rename" ? e.renameFailed : fileOperationError);
     }
   }
 
@@ -499,12 +505,12 @@ export function useStudioEditorActions(session: StudioShellSession): void {
       if (selectedPath && (selectedPath === from || selectedPath.startsWith(`${from}/`))) {
         setSelectedPath(`${destination}${selectedPath.slice(from.length)}`);
       }
-      setEditorStatus("파일을 옮겼습니다 · 로컬 초안");
+      setEditorStatus(e.moved);
       setHasUnpublishedChanges(true);
       setError(undefined);
       session.hotUpdatePreviews(destination, "rename");
     } catch {
-      setError("파일이나 폴더를 옮기지 못했습니다. 경로와 중복 여부를 확인하세요.");
+      setError(e.moveFailed);
     }
   }
 
@@ -537,14 +543,14 @@ export function useStudioEditorActions(session: StudioShellSession): void {
         showEditorText(nextPath ? readBufferedText(adapter, nextPath) : "");
         setEditorDiagnostics([]);
         setEditorPositionRequest(undefined);
-        setEditorStatus("폴더 삭제됨 · 로컬 초안");
+        setEditorStatus(e.folderDeleted);
         setHasUnpublishedChanges(true);
         setConfirmingFileDelete(false);
         setPendingDeletePath(undefined);
         session.hotUpdatePreviews(deletedPath, "delete");
       } catch {
         setConfirmingFileDelete(false);
-        setError("폴더를 삭제하지 못했습니다.");
+        setError(e.folderDeleteFailed);
       }
       return;
     }
@@ -566,14 +572,14 @@ export function useStudioEditorActions(session: StudioShellSession): void {
       showEditorText(nextPath ? readBufferedText(adapter, nextPath) : "");
       setEditorDiagnostics([]);
       setEditorPositionRequest(undefined);
-      setEditorStatus("파일 삭제됨 · 로컬 초안");
+      setEditorStatus(e.fileDeleted);
       setHasUnpublishedChanges(true);
       setConfirmingFileDelete(false);
       setPendingDeletePath(undefined);
       session.hotUpdatePreviews(deletedPath, "delete");
     } catch {
       setConfirmingFileDelete(false);
-      setError("파일을 삭제하지 못했습니다.");
+      setError(e.fileDeleteFailed);
     }
   }
 
@@ -633,9 +639,9 @@ export function useStudioEditorActions(session: StudioShellSession): void {
       session.hotUpdatePreviews(selectedPath);
       editorDraftsRef.current = settleEditorDraft(editorDraftsRef.current, selectedPath, content);
       setEditorDrafts(editorDraftsRef.current);
-      setEditorStatus(savedDraftStatus({ hmrState: next.hmrState, onKernel: session.virtualKernel !== undefined }));
+      setEditorStatus(savedDraftStatus({ hmrState: next.hmrState, onKernel: session.virtualKernel !== undefined }, t));
     } catch {
-      setError("텍스트 변경사항을 안전하게 저장하지 못했습니다.");
+      setError(e.saveFailed);
     } finally {
       setIsSaving(false);
     }
@@ -659,13 +665,13 @@ export function useStudioEditorActions(session: StudioShellSession): void {
       selectedContent: editorContent,
       selectedPath,
       useRegularExpression: useFileRegularExpression
-    });
+    }, t);
     if (plan.error) {
       setError(plan.error);
       return;
     }
     if (plan.updates.length === 0) {
-      setError("바꿀 코드가 없습니다.");
+      setError(e.nothingToReplace);
       return;
     }
     try {
@@ -685,11 +691,11 @@ export function useStudioEditorActions(session: StudioShellSession): void {
       for (const update of plan.updates) editorDraftsRef.current = forgetEditorDraft(editorDraftsRef.current, update.path);
       setEditorDrafts(editorDraftsRef.current);
       const count = plan.updates.reduce((total, update) => total + update.replacements, 0);
-      setEditorStatus(next.hmrState === "connected" ? `${count}곳을 바꿨습니다 · HMR 적용됨` : `${count}곳을 로컬 초안에서 바꿨습니다`);
+      setEditorStatus(formatMessage(next.hmrState === "connected" ? e.replacedHmr : e.replacedDraft, { count }));
       setHasUnpublishedChanges(true);
       setError(undefined);
     } catch {
-      setError("코드 바꾸기를 완료하지 못했습니다.");
+      setError(e.replaceFailed);
     }
   }
   /**
@@ -748,7 +754,7 @@ export function useStudioEditorActions(session: StudioShellSession): void {
     const applied = writes.length - failed.length;
     if (applied > 0) {
       setHasUnpublishedChanges(true);
-      setEditorStatus(next.hmrState === "connected" ? `AI 제안 ${applied}개를 적용했습니다 · HMR 적용됨` : `AI 제안 ${applied}개를 로컬 초안에 적용했습니다`);
+      setEditorStatus(formatMessage(next.hmrState === "connected" ? t.studioFeatures.editor.aiAppliedHmr : t.studioFeatures.editor.aiAppliedDraft, { count: applied }));
       setError(undefined);
     }
     return failed;

@@ -6,14 +6,18 @@ import { EntryUnavailable } from "#src/app/_components/entry-unavailable.tsx";
 import { OidcProviderList } from "@/app/(admin)/admin/authentication/oidc/_components/provider-console.tsx";
 import { createServerApiClient } from "#src/lib/api/server-client.ts";
 import { safeRequestReference } from "#src/lib/api/presentation-error.ts";
+import { getMessages } from "#src/i18n/server.ts";
 
-export const metadata: Metadata = { title: "로그인 제공자" };
+export async function generateMetadata(): Promise<Metadata> {
+  return { title: (await getMessages()).admin.pages.authenticationOidc.title };
+}
 
 export default async function OidcProvidersPage() {
   try {
     const providers = await listAdminOidcProviders(await createServerApiClient());
     return <OidcProviderList providers={providers.data} />;
   } catch (error) {
-    return <EntryUnavailable title="로그인 제공자를 일시적으로 사용할 수 없습니다" description="변경된 제공자 설정이나 자격 증명은 없습니다." reference={safeRequestReference(error)} retryHref="/admin/authentication/oidc" />;
+    const copy = (await getMessages()).admin.pages.authenticationOidc;
+    return <EntryUnavailable title={copy.unavailableTitle} description={copy.unavailableDescription} reference={safeRequestReference(error)} retryHref="/admin/authentication/oidc" />;
   }
 }

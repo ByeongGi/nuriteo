@@ -9,6 +9,9 @@ import { readCsrfCredential } from "@/lib/api/browser-security.ts";
 import { useExclusiveMutation } from "@/lib/use-exclusive-mutation.ts";
 import { previewAdminPolicyChange, updateAdminSetting } from "@/services/admin/api.ts";
 import { ApiError } from "@/services/http/api.ts";
+import { formatMessage } from "#src/i18n/format.ts";
+import { useMessages } from "#src/i18n/i18n-provider.tsx";
+import type { Messages } from "#src/i18n/messages/index.ts";
 
 import type { ChangeEvent, FormEvent } from "react";
 import type { AdminPolicyImpact, AdminSetting, AdminSettingValue, AdminStatus } from "@nuriteo/api-client";
@@ -41,6 +44,8 @@ export function useSettingEditor({
   readonly label: string;
   readonly onRestartRequired: () => void;
 }) {
+  const t = useMessages();
+  const copy = t.admin.settings.hook;
   const router = useRouter();
   const mutation = useExclusiveMutation();
   const [setting, setSetting] = useState(initial);
@@ -62,16 +67,16 @@ export function useSettingEditor({
         setImpact({ signature: valueSignature(value), value: result.data });
       } catch (error) {
         setImpact(undefined);
-        setFeedback(settingFailure(error));
+        setFeedback(settingFailure(error, t));
       }
     });
   }
 
   async function review() {
     try {
-      await preview(parseSettingDraft(setting.constraint, draft, unlimited));
+      await preview(parseSettingDraft(setting.constraint, draft, unlimited, t));
     } catch (error) {
-      setFeedback(settingFailure(error));
+      setFeedback(settingFailure(error, t));
     }
   }
 
@@ -88,10 +93,10 @@ export function useSettingEditor({
     await mutation.run(async () => {
       setFeedback(undefined);
       try {
-        const value = parseSettingDraft(setting.constraint, draft, unlimited);
+        const value = parseSettingDraft(setting.constraint, draft, unlimited, t);
         if (impact?.signature !== valueSignature(value)) {
           setFeedback({
-            message: "변경을 적용하기 전에 영향을 먼저 확인하세요.",
+            message: copy.reviewFirst,
             reconcile: false,
             tone: "error"
           });
@@ -107,9 +112,9 @@ export function useSettingEditor({
         setUnlimited(result.data.value === null);
         setImpact(undefined);
         if (result.data.applyMode === "server_restart") onRestartRequired();
-        setFeedback({ message: `${label} 설정을 저장했습니다.${result.data.applyMode === "server_restart" ? " 서버를 다시 시작하면 적용됩니다." : ""}`, reconcile: false, tone: "success" });
+        setFeedback({ message: `${formatMessage(copy.saved, { label })}${result.data.applyMode === "server_restart" ? copy.restartNote : ""}`, reconcile: false, tone: "success" });
       } catch (error) {
-        setFeedback(settingFailure(error));
+        setFeedback(settingFailure(error, t));
       }
     });
   }
@@ -151,32 +156,33 @@ function valueSignature(value: AdminSettingValue): string {
   return JSON.stringify(value);
 }
 
-function settingFailure(error: unknown): { message: string; reconcile: boolean; tone: "error" } {
+function settingFailure(error: unknown, t: Messages): { message: string; reconcile: boolean; tone: "error" } {
+  const copy = t.admin.settings.hook;
   if (error instanceof ApiError) {
     if (error.status === 412 || error.status === 428) {
       return {
-        message: "다른 곳에서 설정이 변경되었습니다. 최신 값을 불러온 뒤 다시 변경하세요.",
+        message: copy.conflict,
         reconcile: true,
         tone: "error"
       };
     }
     if (error.code === "REAUTHENTICATION_REQUIRED") {
       return {
-        message: "보안을 위해 다시 로그인한 뒤 변경하세요.",
+        message: copy.reauth,
         reconcile: false,
         tone: "error"
       };
     }
     if (error.status === 403) {
       return {
-        message: "이 설정을 변경할 권한이 없습니다.",
+        message: copy.forbidden,
         reconcile: false,
         tone: "error"
       };
     }
     if (error.status === 400 || error.status === 422) {
       return {
-        message: "사용할 수 없는 값입니다. 다른 설정과 충돌하지 않는지 확인하세요.",
+        message: copy.invalid,
         reconcile: false,
         tone: "error"
       };
@@ -185,7 +191,7 @@ function settingFailure(error: unknown): { message: string; reconcile: boolean; 
   return {
     message: error instanceof TypeError
       ? error.message
-      : "저장됐는지 확인하지 못했습니다. 페이지를 새로 고쳐 현재 값을 확인하세요.",
+      : copy.unknown,
     reconcile: false,
     tone: "error"
   };

@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 
 import { collectHelpPages, GENERATED_HELP_CONTENT_PATH, HELP_INDEX_FILE, helpPageSlug, renderHelpContentModule } from "../../src/help/help-content-build.ts";
 import { HELP_PAGES } from "../../src/help/help-content.generated.ts";
+import { localizeSource } from "../i18n/localized-source.ts";
 import { REPOSITORY_BLOB_URL, resolveHelpHref } from "../../src/help/help-links.ts";
 import { headingId, helpLinks, parseHelpInline, parseHelpMarkdown } from "../../src/help/help-markdown.ts";
 import {
@@ -79,7 +80,7 @@ for (const step of STUDIO_TOUR_STEPS) {
   assert.match(studioSources, new RegExp(`data-studio-tour="${step.target}"`, "u"), `the ${step.target} step needs a region to point at`);
 }
 assert.match(readWeb("src/projects/_components/project-ide-shell.tsx"), /<StudioTour onShowTarget=\{showTourTarget\} \/>/u);
-assert.match(readWeb("src/projects/studio/_components/studio-shell-header.tsx"), /tour\.dispatch\("start"\)[\s\S]+Studio 둘러보기/u, "the Studio menu reopens the tour");
+assert.match(localizeSource(readWeb("src/projects/studio/_components/studio-shell-header.tsx")), /tour\.dispatch\("start"\)[\s\S]+Studio 둘러보기/u, "the Studio menu reopens the tour");
 
 // The Markdown subset.
 const sample = parseHelpMarkdown([
@@ -154,15 +155,15 @@ for (const [from, document] of [["README", index] as const, ...documents]) {
 // The way in: /help, the app sidebar and account menu, the Studio menu, and both READMEs.
 assert.match(readWeb("src/app/(authenticated)/help/page.tsx"), /HELP_PAGES\.map[\s\S]+helpPageHref\(page\.slug\)/u);
 assert.match(readWeb("src/app/(authenticated)/help/[slug]/page.tsx"), /notFound\(\)/u);
-assert.match(readWeb("src/app/_components/app-shell.tsx"), /href="\/help"[\s\S]{0,200}도움말/u);
-assert.match(readWeb("src/app/_components/account-menu.tsx"), /href="\/help"[\s\S]{0,200}도움말/u);
-assert.match(readWeb("src/app/(studio)/projects/[projectId]/studio/_components/project-studio-screen.tsx"), /href="\/help"[^>]*target="_blank"[^>]*>도움말/u, "help opens beside the Studio so its draft stays");
+assert.match(localizeSource(readWeb("src/app/_components/app-shell.tsx")), /href="\/help"[\s\S]{0,200}도움말/u);
+assert.match(localizeSource(readWeb("src/app/_components/account-menu.tsx")), /href="\/help"[\s\S]{0,200}도움말/u);
+assert.match(localizeSource(readWeb("src/app/(studio)/projects/[projectId]/studio/_components/project-studio-screen.tsx")), /href="\/help"[^>]*target="_blank"[^>]*>도움말/u, "help opens beside the Studio so its draft stays");
 for (const readme of ["README.md", "README.ko.md"]) {
   assert.match(readFileSync(path.join(repositoryRoot, readme), "utf8"), /\(\.\/docs\/user\/README\.md\)/u, `${readme} links to the user docs`);
 }
 
 // The first-run guide on an empty workspace.
-const projectList = readWeb("src/app/(workspace)/workspaces/[workspaceId]/_components/project-list.tsx");
+const projectList = localizeSource(readWeb("src/app/(workspace)/workspaces/[workspaceId]/_components/project-list.tsx"));
 assert.match(projectList, /label: "템플릿으로 시작"/u);
 assert.match(projectList, /href: "\/examples"/u);
 assert.match(projectList, /href: "\/help\/getting-started"/u);

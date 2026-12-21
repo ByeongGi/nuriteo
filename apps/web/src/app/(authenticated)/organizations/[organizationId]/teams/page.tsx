@@ -1,13 +1,17 @@
 import { getCurrentWorkspaces } from "@/services/workspaces/api.ts";
 
 import type { Metadata } from "next";
+
+import { getMessages } from "#src/i18n/server.ts";
 import { redirect, unstable_rethrow } from "next/navigation";
 
 import { EntryUnavailable } from "#src/app/_components/entry-unavailable.tsx";
 import { isExplicitlySignedOut, safeRequestReference } from "#src/lib/api/presentation-error.ts";
 import { createServerApiClient } from "#src/lib/api/server-client.ts";
 
-export const metadata: Metadata = { title: "워크스페이스 팀" };
+export async function generateMetadata(): Promise<Metadata> {
+  return { title: (await getMessages()).accountPages.legacy.teamsTitle };
+}
 
 interface LegacyTeamsPageProps {
   readonly params: Promise<{ organizationId: string }>;
@@ -16,6 +20,7 @@ interface LegacyTeamsPageProps {
 
 export default async function LegacyTeamsPage({ params, searchParams }: LegacyTeamsPageProps) {
   const { organizationId } = await params;
+  const t = await getMessages();
   try {
     const collection = await getCurrentWorkspaces(await createServerApiClient());
     const workspace = collection.data.workspaces.find(
@@ -31,8 +36,8 @@ export default async function LegacyTeamsPage({ params, searchParams }: LegacyTe
     if (isExplicitlySignedOut(error)) redirect("/sign-in");
     return (
       <EntryUnavailable
-        title="팀 주소를 연결할 수 없습니다"
-        description="기존 조직 주소를 현재 워크스페이스 팀 주소로 연결하지 못했습니다."
+        title={t.accountPages.legacy.teamsUnavailableTitle}
+        description={t.accountPages.legacy.teamsUnavailableDescription}
         reference={safeRequestReference(error)}
         retryHref="/workspaces"
       />

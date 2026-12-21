@@ -1,17 +1,24 @@
+import { ko } from "#src/i18n/messages/ko.ts";
+import type { Messages } from "#src/i18n/messages/ko.ts";
+
 export const EDITOR_THEME_PREFERENCES = ["system", "stackblitz-dark", "stackblitz-light", "custom"] as const;
 
 export type EditorThemePreference = (typeof EDITOR_THEME_PREFERENCES)[number];
 
 export const EDITOR_THEME_CHANGE_EVENT = "nuriteo:studio-editor-theme-change";
 
-export const EDITOR_THEME_OPTIONS: readonly {
+export function editorThemeOptions(t: Pick<Messages, "projectPanels"> = ko, customThemeName?: string): readonly {
   readonly label: string;
   readonly value: EditorThemePreference;
-}[] = [
-  { label: "시스템 설정", value: "system" },
-  { label: "StackBlitz Dark", value: "stackblitz-dark" },
-  { label: "StackBlitz Light", value: "stackblitz-light" }
-];
+}[] {
+  return [
+    { label: t.projectPanels.editor.themeSystem, value: "system" },
+    { label: "StackBlitz Dark", value: "stackblitz-dark" },
+    { label: "StackBlitz Light", value: "stackblitz-light" },
+    ...(customThemeName === undefined ? [] : [{ label: customThemeName, value: "custom" as const }])
+  ];
+}
+
 
 /** The theme imported from a VS Code theme file, if any: `custom` among the preferences. */
 export interface StoredEditorTheme {
@@ -22,12 +29,6 @@ export interface StoredEditorTheme {
 
 const EDITOR_THEME_STORAGE_KEY = "nuriteo:studio-editor-theme:v1";
 const CUSTOM_EDITOR_THEME_STORAGE_KEY = "nuriteo:studio-editor-custom-theme:v1";
-
-/** The theme options, with the imported theme when there is one. */
-export function editorThemeOptions(customThemeName: string | undefined): typeof EDITOR_THEME_OPTIONS {
-  if (customThemeName === undefined) return EDITOR_THEME_OPTIONS;
-  return [...EDITOR_THEME_OPTIONS, { label: customThemeName, value: "custom" }];
-}
 
 export function readStoredEditorTheme(): StoredEditorTheme | undefined {
   if (typeof globalThis.localStorage === "undefined") return undefined;

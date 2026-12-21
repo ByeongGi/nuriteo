@@ -8,6 +8,7 @@ import { POST as previewImpact } from "../../src/app/api/v1/admin/settings/[key]
 import { GET as previewCleanup } from "../../src/app/api/v1/admin/policy-cleanup/preview/route.ts";
 import { GET as getOperations } from "../../src/app/api/v1/admin/operations/route.ts";
 import { GET as getSupportBundle } from "../../src/app/api/v1/admin/support-bundle/route.ts";
+import { localizeSource } from "../i18n/localized-source.ts";
 
 const webRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const originalFetch = globalThis.fetch;
@@ -265,5 +266,5 @@ function settingRequest(etag: string | undefined): Request {
 }
 
 function read(relativePath: string): string {
-  return fs.readFileSync(path.join(webRoot, relativePath), "utf8");
+  return localizeSource(fs.readFileSync(path.join(webRoot, relativePath), "utf8"));
 }

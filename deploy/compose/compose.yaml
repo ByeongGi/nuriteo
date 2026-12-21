@@ -276,6 +276,7 @@ services:
       NURITEO_PREVIEW_SIGNING_KEY_FILE: /run/secrets/preview_signing_key
       NURITEO_PREVIEW_WILDCARD_READY: ${NURITEO_PREVIEW_WILDCARD_READY:-false}
       NURITEO_EMBED_ALLOWED_ORIGINS: ${NURITEO_EMBED_ALLOWED_ORIGINS:-}
+      NURITEO_DEFAULT_LOCALE: ${NURITEO_DEFAULT_LOCALE:-ko}
     secrets:
       - preview_signing_key
     ports:

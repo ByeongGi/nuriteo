@@ -4,6 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { forwardProjectHistoryRequest } from "../../src/lib/api/history-bff.ts";
+import { localizeSource } from "../i18n/localized-source.ts";
 import { readStudioShellSources } from "../studio/shell-sources.ts";
 
 const webRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
@@ -72,7 +73,7 @@ function testHistoryUiContract(): void {
     read("src/projects/_hooks/use-project-history-panel.ts"),
     read("src/projects/_utils/project-history.ts"),
     read("src/projects/_schema/project-history.ts")
-  ].join("\n");
+  ].map(localizeSource).join("\n");
   const shell = readStudioShellSources();
   const confirmationDialog = read("src/components/ui/confirmation-dialog.tsx");
   assert.match(panel, /<ConfirmationDialog/u);
@@ -83,7 +84,7 @@ function testHistoryUiContract(): void {
   assert.match(panel, /로컬 초안은 바꾸지 않았습니다/u);
   assert.match(panel, /보관됨 · 읽기 전용/u);
   assert.match(panel, /reconcileProjectHistory/u);
-  assert.match(panel, /`버전 \$\{VERSION_PAGE_SIZE\}개 더 보기`/u);
+  assert.match(panel, /formatMessage\("버전 \{count\}개 더 보기", \{ count: VERSION_PAGE_SIZE \}\)/u);
   assert.match(shell, /서버 저장 다시 시도/u);
   assert.match(shell, /서버 최신본 열기/u);
   assert.match(shell, /open=\{choice === "discard"\}/u, "opening the server copy must confirm before dropping local edits");

@@ -3,6 +3,8 @@
 import { useContext } from "react";
 
 import { Button } from "#src/components/ui/button.tsx";
+import { formatMessage } from "#src/i18n/format.ts";
+import { useMessages } from "#src/i18n/i18n-provider.tsx";
 import { createRetryableLazyFeature } from "#src/lib/retryable-lazy-feature.ts";
 import { StudioBootPanel } from "@/projects/studio/_components/studio-boot-panel.tsx";
 import { StudioNavigationContext } from "@/projects/studio/_components/studio-navigation.ts";
@@ -85,9 +87,12 @@ export function bindStudioWorkspace(session: StudioShellSession): void {
     workspaceScope,
     workspaceStartOperationRef
   } = session;
+  // Runs during the shell's render, like the hooks beside it, so it can read the dictionary.
+  const t = useMessages();
+  const w = t.studioSession.workspace;
   async function startWorkspace() {
     if (adapterRef.current !== undefined) {
-      setError("완전히 종료되지 않은 워크스페이스입니다. 프로젝트를 새로고침한 뒤 다시 시도하세요.");
+      setError(w.notReleased);
       return;
     }
     const operation = workspaceStartOperationRef.current + 1;
@@ -96,7 +101,7 @@ export function bindStudioWorkspace(session: StudioShellSession): void {
     setServerSaveFailure(undefined);
     setServerSaveStatus(INITIAL_SERVER_SAVE_STATUS);
     setIsStarting(true);
-    setResumeStatus("현재 서버 저장본을 확인하는 중…");
+    setResumeStatus(w.checking);
     try {
       manifestAbortRef.current?.abort();
       const manifestAbort = new AbortController();
@@ -123,7 +128,7 @@ export function bindStudioWorkspace(session: StudioShellSession): void {
       processEnvironmentRef.current = await environmentPromise;
       if (unmountedRef.current || workspaceStartOperationRef.current !== operation) return;
       const source = savedContent === undefined ? "template" : "saved";
-      setResumeStatus(source === "saved" ? "검증 완료. 저장된 프로젝트를 여는 중…" : "저장본이 없어 시작 템플릿을 만드는 중…");
+      setResumeStatus(source === "saved" ? w.openingSaved : w.creatingTemplate);
       const adapter = createRuntimeAdapter();
       adapterRef.current = adapter;
       unsubscribeRef.current();
@@ -173,16 +178,16 @@ export function bindStudioWorkspace(session: StudioShellSession): void {
       setEditorTabs(createEditorTabs());
       if (source === "template") {
         setHasUnpublishedChanges(true);
-        setEditorStatus("로컬 초안");
-        setResumeStatus("이 브라우저에 시작 템플릿을 준비했습니다.");
+        setEditorStatus(w.localDraft);
+        setResumeStatus(w.templateReady);
       } else {
         if (savedContent === undefined) throw new Error("Saved project content is unavailable.");
         setHasUnpublishedChanges(false);
         const version = savedContent.descriptor.projectVersion;
         // An embedded published example is a copy of a published version, not a saved project.
-        const label = session.embed?.readOnlySource === true ? `게시 버전 v${version}` : `서버 저장본 v${version}`;
-        setEditorStatus(`${label} 복원됨`);
-        setResumeStatus(`이 브라우저에 ${label}을 준비했습니다.`);
+        const label = formatMessage(session.embed?.readOnlySource === true ? w.publishedVersion : w.savedVersion, { version });
+        setEditorStatus(formatMessage(w.restoredLabel, { label }));
+        setResumeStatus(formatMessage(w.readyLabel, { label }));
       }
       openStudioFiles(session, initialFiles, materialized);
       // With the virtual kernel the pane follows the kernel's listeners (studio-kernel-preview.tsx), not the shipped runtime.
@@ -193,11 +198,11 @@ export function bindStudioWorkspace(session: StudioShellSession): void {
       const runtimeCode = runtimeErrorCode(caught);
       const runtimeCodeSuffix = runtimeCode ? (` (${runtimeCode})`) : ("");
       if (runtimeCode === "RUNTIME_TEMPLATE_NEEDS_KERNEL") {
-        setError(`${projectTemplateLabel(project.templateId)} 템플릿은 가상 커널 런타임에서만 실행됩니다. 관리자에게 가상 커널(NURITEO_VIRTUAL_KERNEL)을 켜 달라고 요청하세요.`);
+        setError(formatMessage(w.needsKernel, { template: projectTemplateLabel(project.templateId) }));
       } else {
         setError(contentCode === null
-          ? `브라우저 워크스페이스를 안전하게 시작하지 못했습니다.${runtimeCodeSuffix}`
-          : resumeErrorMessage(contentCode));
+          ? `${w.startFailed}${runtimeCodeSuffix}`
+          : resumeErrorMessage(contentCode, t));
       }
       setResumeStatus(undefined);
       await releaseAdapter();
@@ -214,7 +219,7 @@ export function bindStudioWorkspace(session: StudioShellSession): void {
     const adapter = adapterRef.current;
     await releaseAdapter();
     if (adapter?.getState().lifecycle === "failed") {
-      setError("브라우저 워크스페이스가 일부 자원을 종료하지 못했습니다. 새로고침한 뒤 다시 시도하세요.");
+      setError(w.stopFailed);
       return;
     }
     setWorkspace(undefined);
@@ -232,7 +237,7 @@ export function bindStudioWorkspace(session: StudioShellSession): void {
     setReplaceQuery("");
     setEditorPositionRequest(undefined);
     terminal.reset();
-    setEditorStatus("로컬 초안");
+    setEditorStatus(w.localDraft);
     setResumeStatus(undefined);
     setFileQuery("");
     setFileListLimit(FILE_LIST_BATCH_SIZE);
@@ -277,18 +282,20 @@ export function bindStudioWorkspace(session: StudioShellSession): void {
 export function StudioWorkspaceStart({ session }: { readonly session: StudioShellSession }) {
   const { error, isStarting, project, resumeStatus, startWorkspace } = session;
   const navigation = useContext(StudioNavigationContext);
+  const t = useMessages();
+  const w = t.studioSession.workspace;
   if (isStarting) {
     return (
-      <StudioBootPanel busy title="Studio를 준비하고 있습니다">
+      <StudioBootPanel busy title={w.preparingTitle}>
         <p role="status" aria-live="polite">{resumeStatus}</p>
-        <p>아직 저장한 적이 없으면 {projectTemplateLabel(project.templateId)} 시작 템플릿으로 엽니다.</p>
+        <p>{formatMessage(w.templateNote, { template: projectTemplateLabel(project.templateId) })}</p>
       </StudioBootPanel>
     );
   }
   if (project.state !== "active") {
     return (
-      <StudioBootPanel title="보관된 프로젝트입니다">
-        <p>보관된 프로젝트는 읽기 전용이라 Studio에서 열 수 없습니다. 편집하려면 프로젝트 관리에서 먼저 복원하세요.</p>
+      <StudioBootPanel title={w.archivedTitle}>
+        <p>{w.archivedBody}</p>
         {navigation?.restoreLink}
       </StudioBootPanel>
     );
@@ -296,23 +303,23 @@ export function StudioWorkspaceStart({ session }: { readonly session: StudioShel
   if (session.embed !== undefined && !error) {
     return (
       <StudioBootPanel title={project.name}>
-        <p>눌러서 프로젝트를 불러옵니다. 브라우저 안에서 실행되며 이 페이지에 설치되는 것은 없습니다.</p>
-        <Button className="mt-3 justify-self-center" type="button" variant="primary" onClick={() => void startWorkspace()}>프로젝트 불러오기</Button>
+        <p>{w.embedLoadHint}</p>
+        <Button className="mt-3 justify-self-center" type="button" variant="primary" onClick={() => void startWorkspace()}>{w.embedLoad}</Button>
       </StudioBootPanel>
     );
   }
   if (error) {
     return (
-      <StudioBootPanel title="Studio를 준비하지 못했습니다">
+      <StudioBootPanel title={w.failedTitle}>
         <p role="alert">{error}</p>
-        <Button className="mt-3 justify-self-center" type="button" variant="primary" onClick={() => void startWorkspace()}>다시 시도</Button>
+        <Button className="mt-3 justify-self-center" type="button" variant="primary" onClick={() => void startWorkspace()}>{t.common.retry}</Button>
       </StudioBootPanel>
     );
   }
   return (
-    <StudioBootPanel title="Studio를 종료했습니다">
-      <p>다시 열면 마지막으로 서버에 저장한 내용이 나옵니다. 저장한 적이 없으면 시작 템플릿으로 엽니다.</p>
-      <Button className="mt-3 justify-self-center" type="button" variant="primary" onClick={() => void startWorkspace()}>Studio 열기</Button>
+    <StudioBootPanel title={w.closedTitle}>
+      <p>{w.closedBody}</p>
+      <Button className="mt-3 justify-self-center" type="button" variant="primary" onClick={() => void startWorkspace()}>{w.open}</Button>
     </StudioBootPanel>
   );
 }

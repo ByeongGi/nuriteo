@@ -5,6 +5,7 @@ import { editorLanguageForPath, editorLanguageLabel } from "../../src/projects/_
 import { DEFAULT_EDITOR_SETTINGS, parseEditorFontSize, parseEditorSettings } from "../../src/projects/_utils/project-editor-settings.ts";
 import { DEPENDENCY_DECLARATION_LIMIT, PROJECT_TYPESCRIPT_MODEL_LIMIT, selectTypeScriptModelPaths } from "../../src/projects/_utils/project-typescript-models.ts";
 import { packageNamesFromManifest, projectTypeScriptOptionsFromWorkspace, stripJsonComments } from "../../src/projects/_utils/project-typescript-options.ts";
+import { localizeSource } from "../i18n/localized-source.ts";
 
 assert.equal(editorLanguageForPath("src/App.tsx"), "typescript");
 assert.equal(editorLanguageForPath("src/main.mts"), "typescript");
@@ -129,7 +130,7 @@ assert.match(editorSource, /definitions\/graphql\/register\.js/u);
 assert.match(editorSource, /definitions\/mdx\/register\.js/u);
 assert.doesNotMatch(editorSource, /definitions\/(?:python|rust|go|java|php|ruby|dockerfile|cpp|csharp)\//u);
 
-const chromeSource = fs.readFileSync(new URL("../../src/projects/studio/_components/studio-shell-chrome.tsx", import.meta.url), "utf8");
+const chromeSource = localizeSource(fs.readFileSync(new URL("../../src/projects/studio/_components/studio-shell-chrome.tsx", import.meta.url), "utf8"));
 assert.match(chromeSource, /글자 크기/u);
 assert.match(chromeSource, /줄바꿈/u);
 assert.match(chromeSource, /미니맵/u);

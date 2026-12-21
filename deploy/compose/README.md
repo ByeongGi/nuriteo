@@ -30,6 +30,8 @@ The Compose file has no credential defaults. Protect every credential and privat
 
 Optional settings are `NURITEO_WEB_BIND_IP` (default `127.0.0.1`), `NURITEO_WEB_PORT` (default `3000`), `NURITEO_POSTGRES_IMAGE`, `NURITEO_SERVER_IMAGE`, and `NURITEO_WEB_IMAGE`.
 
+`NURITEO_DEFAULT_LOCALE` sets the interface language for people who have not picked one in account settings: `ko` (default), `en`, or `browser` to follow each browser's `Accept-Language` header. A language picked under 계정 설정 → 언어 is kept in a cookie and always wins.
+
 ## Persistent local development
 
 For edit-and-refresh development, run `pnpm dev` from the repository root. PostgreSQL and RustFS run in containers and publish development-only loopback ports through `compose.dev.yaml`; Core runs natively and restarts after Rust, migration, or Cargo input changes; Web runs with Next.js HMR. The local TLS certificates include both Compose DNS identities and the loopback identity. Ctrl-C stops Core and Web while preserving the infrastructure and data for the next run. Run `pnpm dev:stack:down` when the infrastructure should also stop.

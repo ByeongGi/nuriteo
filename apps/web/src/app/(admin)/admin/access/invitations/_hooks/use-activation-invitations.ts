@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useDeferredValue, useState } from "react";
 
-import { activationInvitationSchema } from "@/app/(admin)/admin/access/invitations/_schema/activation-invitation.ts";
+import { createActivationInvitationSchema } from "@/app/(admin)/admin/access/invitations/_schema/activation-invitation.ts";
 import { createBrowserApiClient } from "@/lib/api/browser-client.ts";
 import { collaborationError, readCsrfCredential } from "@/lib/api/browser-security.ts";
 import { useExclusiveMutation } from "@/lib/use-exclusive-mutation.ts";
@@ -11,8 +11,12 @@ import { issueActivationInvitation, listActivationInvitations, reissueActivation
 
 import type { ChangeEvent, FormEvent } from "react";
 import type { ActivationInvitation, ActivationInvitationCollection } from "@nuriteo/api-client";
+import { useMessages } from "#src/i18n/i18n-provider.tsx";
+import { formatMessage } from "#src/i18n/format.ts";
 
 export function useActivationInvitations(initial: ActivationInvitationCollection) {
+  const messages = useMessages();
+  const inviteCopy = useMessages().admin.invitations.hook;
   const router = useRouter();
   const mutation = useExclusiveMutation();
   const [oneTimeUrl, setOneTimeUrl] = useState<string>();
@@ -47,11 +51,11 @@ export function useActivationInvitations(initial: ActivationInvitationCollection
           setPages([refreshed.data]);
           setPageIndex(0);
         } catch {
-          setError("요청은 처리되었지만 최신 초대 내역을 불러오지 못했습니다. 페이지를 새로고침해 주세요.");
+          setError(inviteCopy.refreshFailed);
         }
         router.refresh();
       } catch (cause) {
-        setError(collaborationError(cause, operation));
+        setError(collaborationError(cause, operation, messages));
       }
     });
   }
@@ -64,7 +68,7 @@ export function useActivationInvitations(initial: ActivationInvitationCollection
         { csrfToken: readCsrfCredential() }
       );
       if (result.data.delivery === "email_queued") {
-        setDeliveryNotice("새 계정 활성화 이메일을 전송 대기열에 추가했습니다. 이전 링크는 더 이상 쓸 수 없습니다.");
+        setDeliveryNotice(inviteCopy.reissued);
       } else {
         setOneTimeUrl(result.data.activationUrl.consume());
       }
@@ -79,7 +83,7 @@ export function useActivationInvitations(initial: ActivationInvitationCollection
         revokeTarget.id,
         { csrfToken: readCsrfCredential() }
       );
-      setDeliveryNotice(`${revokeTarget.email} 초대를 취소했습니다.`);
+      setDeliveryNotice(formatMessage(inviteCopy.revoked, { email: revokeTarget.email }));
     });
     setRevokeTarget(undefined);
   }
@@ -97,7 +101,7 @@ export function useActivationInvitations(initial: ActivationInvitationCollection
       setPages((current) => [...current, result.data]);
       setPageIndex((current) => current + 1);
     } catch (cause) {
-      setError(collaborationError(cause, "activation-invitation-terminal"));
+      setError(collaborationError(cause, "activation-invitation-terminal", messages));
     } finally {
       setPageLoading(false);
     }
@@ -136,6 +140,8 @@ export function useActivationInvitations(initial: ActivationInvitationCollection
 }
 
 export function useNewActivationInvitation() {
+  const t = useMessages();
+  const inviteCopy = t.admin.invitations.hook;
   const mutation = useExclusiveMutation();
   const [oneTimeUrl, setOneTimeUrl] = useState<string>();
   const [deliveryNotice, setDeliveryNotice] = useState<string>();
@@ -145,12 +151,12 @@ export function useNewActivationInvitation() {
     event.preventDefault();
     const form = event.currentTarget;
     const data = new FormData(form);
-    const parsed = activationInvitationSchema.safeParse({
+    const parsed = createActivationInvitationSchema(t).safeParse({
       email: String(data.get("email") ?? ""),
       expiresInSeconds: Number(data.get("expiresInSeconds"))
     });
     if (!parsed.success) {
-      setError(parsed.error.issues[0]?.message ?? "이메일을 입력하세요.");
+      setError(parsed.error.issues[0]?.message ?? t.admin.invitations.schema.emailRequired);
       return;
     }
     await mutation.run(async () => {
@@ -167,13 +173,13 @@ export function useNewActivationInvitation() {
           { csrfToken: readCsrfCredential() }
         );
         if (result.data.delivery === "email_queued") {
-          setDeliveryNotice("계정 활성화 이메일을 전송 대기열에 추가했습니다.");
+          setDeliveryNotice(inviteCopy.queued);
         } else {
           setOneTimeUrl(result.data.activationUrl.consume());
         }
         form.reset();
       } catch (cause) {
-        setError(collaborationError(cause, "activation-invitation-issue"));
+        setError(collaborationError(cause, "activation-invitation-issue", t));
       }
     });
   }

@@ -13,6 +13,7 @@ import {
 } from "../../src/lib/api/collaboration-bff.ts";
 import { DELETE as revokeActivationRoute } from "../../src/app/api/v1/admin/activation-invitations/[invitationId]/route.ts";
 import { POST as issueOrganizationInvitationRoute } from "../../src/app/api/v1/organizations/[organizationId]/invitations/route.ts";
+import { localizeSource } from "../i18n/localized-source.ts";
 import { createSecretChunkScanner } from "../secret-chunk-scanner.ts";
 import {
   createSecretSafeOutputDiagnostics,
@@ -436,5 +437,5 @@ function findRoutes(directory: string): string[] {
 }
 
 function read(relative: string): string {
-  return fs.readFileSync(path.join(webRoot, relative), "utf8");
+  return localizeSource(fs.readFileSync(path.join(webRoot, relative), "utf8"));
 }

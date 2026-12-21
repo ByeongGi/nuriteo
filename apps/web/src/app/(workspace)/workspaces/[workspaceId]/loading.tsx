@@ -1,5 +1,7 @@
 import { WorkspacePageLoading } from "#src/app/_components/workspace-page-loading.tsx";
+import { getMessages } from "#src/i18n/server.ts";
 
-export default function WorkspaceLoading() {
-  return <WorkspacePageLoading cardCount={1} label="워크스페이스를 불러오는 중" />;
+export default async function WorkspaceLoading() {
+  const t = await getMessages();
+  return <WorkspacePageLoading cardCount={1} label={t.shell.loadingWorkspaces} />;
 }

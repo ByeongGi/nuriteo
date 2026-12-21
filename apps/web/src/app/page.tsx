@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 
 import { EntryUnavailable } from "#src/app/_components/entry-unavailable.tsx";
 import { HomeEntry } from "#src/app/_components/home-entry.tsx";
+import { getMessages } from "#src/i18n/server.ts";
 import { createServerApiClient } from "#src/lib/api/server-client.ts";
 import {
   isExplicitlySignedOut,
@@ -37,13 +38,14 @@ export default async function HomePage() {
   return <HomeEntry />;
 }
 
-function HomeServiceUnavailable({ error }: { readonly error: unknown }) {
+async function HomeServiceUnavailable({ error }: { readonly error: unknown }) {
+  const t = await getMessages();
   return (
     <EntryUnavailable
-      description="서버가 시작 중이거나 잠시 응답하지 않습니다. 저장된 프로젝트와 설정은 그대로 있습니다. 잠시 후 다시 시도하세요."
+      description={t.errors.homeUnavailableDescription}
       reference={safeRequestReference(error)}
       retryHref="/"
-      title="NURITEO에 연결할 수 없습니다"
+      title={t.errors.homeUnavailableTitle}
     />
   );
 }

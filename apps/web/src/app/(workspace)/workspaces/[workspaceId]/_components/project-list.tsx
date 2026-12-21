@@ -17,6 +17,9 @@ import { Page } from "@/components/ui/page.tsx";
 import { Panel } from "@/components/ui/panel.tsx";
 import { SearchField } from "@/components/ui/search-field.tsx";
 import { RelativeTime } from "@/components/relative-time.tsx";
+import { formatMessage } from "@/i18n/format.ts";
+import { useMessages } from "@/i18n/i18n-provider.tsx";
+import type { Messages } from "@/i18n/messages/index.ts";
 import { DuplicateProjectDialog } from "@/projects/_components/duplicate-project-dialog.tsx";
 import { Feedback } from "@/projects/_components/feedback.tsx";
 import { projectDetailHref, projectHref, projectStudioHref } from "@/projects/_utils/project-links.ts";
@@ -30,10 +33,15 @@ const projectListStyles = tv({
 });
 
 const STATE_FILTERS = [
-  { label: "활성", state: "active" },
-  { label: "보관됨", state: "archived" },
-  { label: "전체", state: "all" }
-] as const;
+  { label: "filterActive", state: "active" },
+  { label: "filterArchived", state: "archived" },
+  { label: "filterAll", state: "all" }
+] as const satisfies readonly { readonly label: keyof Messages["projects"]; readonly state: ProjectListState }[];
+
+function projectListTitle(t: Messages, state: ProjectListState, count: number, hasMore: boolean): string {
+  if (state === "archived") return formatMessage(hasMore ? t.projects.archivedListTitleMore : t.projects.archivedListTitle, { count });
+  return formatMessage(hasMore ? t.projects.listTitleMore : t.projects.listTitle, { count });
+}
 
 interface ProjectListProps {
   readonly canCreate: boolean;
@@ -45,42 +53,43 @@ interface ProjectListProps {
 export function ProjectList({ canCreate, initialCollection, state, workspace }: ProjectListProps) {
   const { error, hasMore, isLoadingMore, isSearchPending, loadMore, projectCount, projectQuery, setProjectQuery, visibleProjects } = useProjectList(initialCollection, state, workspace);
   const styles = projectListStyles();
+  const t = useMessages();
   const [duplicating, setDuplicating] = useState<Project>();
   const scope = workspace.storageScopeId;
   const isEmpty = projectCount === 0;
   const isSearchable = projectCount >= SEARCHABLE_LIST_SIZE || hasMore;
   const showToolbar = isSearchable || state !== "active";
   const hasVisibleProjects = visibleProjects.length > 0;
-  const listTitle = `${state === "archived" ? "보관된 프로젝트" : "프로젝트"} ${visibleProjects.length}개${hasMore ? " 이상" : ""}`;
-  const loadMoreHint = projectQuery.trim() === "" ? "아직 불러오지 않은 프로젝트가 있습니다." : "검색은 현재 불러온 프로젝트에 적용됩니다. 더 불러오면 검색 범위가 넓어집니다.";
+  const listTitle = projectListTitle(t, state, visibleProjects.length, hasMore);
+  const loadMoreHint = projectQuery.trim() === "" ? t.projects.loadMoreHint : t.projects.loadMoreSearchHint;
   const newProject = canCreate
-    ? <Link className={buttonVariants({ variant: "primary" })} href={`/workspaces/${encodeURIComponent(scope)}/projects/new`}>새 프로젝트</Link>
+    ? <Link className={buttonVariants({ variant: "primary" })} href={`/workspaces/${encodeURIComponent(scope)}/projects/new`}>{t.projects.newProject}</Link>
     : undefined;
 
   return (
     <Page>
-      <PageHeader actions={newProject} description="프로젝트를 선택하면 Studio에서 바로 이어서 작업합니다." title="프로젝트" />
+      <PageHeader actions={newProject} description={t.projects.description} title={t.projects.title} />
       {showToolbar && (
-        <section aria-label="프로젝트 검색 및 상태 필터" className={styles.toolbar()}>
-          {isSearchable && <SearchField autoComplete="off" className="flex-1" label="프로젝트 검색" placeholder="이름 또는 주소로 검색" value={projectQuery} onChange={(event) => setProjectQuery(event.currentTarget.value)} />}
-          <nav aria-label="프로젝트 상태" className={styles.filters()}>
+        <section aria-label={t.projects.toolbarLabel} className={styles.toolbar()}>
+          {isSearchable && <SearchField autoComplete="off" className="flex-1" label={t.projects.searchLabel} placeholder={t.projects.searchPlaceholder} value={projectQuery} onChange={(event) => setProjectQuery(event.currentTarget.value)} />}
+          <nav aria-label={t.projects.stateLabel} className={styles.filters()}>
             {STATE_FILTERS.map((filter) => (
-              <Link aria-current={state === filter.state ? "page" : undefined} className={styles.filter()} href={projectHref(scope, filter.state)} key={filter.state}>{filter.label}</Link>
+              <Link aria-current={state === filter.state ? "page" : undefined} className={styles.filter()} href={projectHref(scope, filter.state)} key={filter.state}>{t.projects[filter.label]}</Link>
             ))}
           </nav>
         </section>
       )}
       {error === undefined ? null : <Feedback tone="error">{error}</Feedback>}
-      <p className="sr-only" role="status">{isSearchPending ? "검색 결과를 갱신하는 중" : `${visibleProjects.length}개 프로젝트 표시 중`}</p>
+      <p className="sr-only" role="status">{isSearchPending ? t.projects.searchPending : formatMessage(t.projects.showing, { count: visibleProjects.length })}</p>
       {isEmpty ? (
         <Panel><EmptyProjects canCreate={canCreate} state={state} workspace={workspace} /></Panel>
       ) : null}
       {!isEmpty && visibleProjects.length === 0 ? (
-        <Panel><EmptyState title="검색 결과가 없습니다">다른 이름이나 주소로 검색하세요.</EmptyState></Panel>
+        <Panel><EmptyState title={t.projects.noResultsTitle}>{t.projects.noResultsDescription}</EmptyState></Panel>
       ) : null}
       {hasVisibleProjects && (
         <Panel flush title={listTitle}>
-          <RowList busy={isSearchPending} label="프로젝트">
+          <RowList busy={isSearchPending} label={t.projects.listLabel}>
             {visibleProjects.map((project) => <ProjectRow key={project.id} onDuplicate={setDuplicating} project={project} scope={scope} state={state} />)}
           </RowList>
         </Panel>
@@ -88,7 +97,7 @@ export function ProjectList({ canCreate, initialCollection, state, workspace }: 
       {hasMore && (
         <div className="flex flex-wrap items-center justify-between gap-3">
           <p className="m-0 text-sm text-muted-foreground">{loadMoreHint}</p>
-          <Button disabled={isLoadingMore} onClick={() => void loadMore()}>{isLoadingMore ? "불러오는 중…" : "프로젝트 더 불러오기"}</Button>
+          <Button disabled={isLoadingMore} onClick={() => void loadMore()}>{isLoadingMore ? t.projects.loadingMore : t.projects.loadMore}</Button>
         </div>
       )}
       {duplicating === undefined ? null : (
@@ -103,8 +112,8 @@ export function ProjectList({ canCreate, initialCollection, state, workspace }: 
       )}
       <div className="-ml-4 flex flex-wrap empty:hidden">
         {/* The server lists only directly granted Projects to members, so team Projects need their own way in. */}
-        {canCreate ? null : <Link className={buttonVariants({ variant: "ghost" })} href={`/workspaces/${encodeURIComponent(scope)}/teams`}>팀으로 받은 프로젝트 찾기</Link>}
-        {!isSearchable && state === "active" ? <Link className={buttonVariants({ variant: "ghost" })} href={projectHref(scope, "archived")}>보관된 프로젝트 보기</Link> : null}
+        {canCreate ? null : <Link className={buttonVariants({ variant: "ghost" })} href={`/workspaces/${encodeURIComponent(scope)}/teams`}>{t.projects.findTeamProjects}</Link>}
+        {!isSearchable && state === "active" ? <Link className={buttonVariants({ variant: "ghost" })} href={projectHref(scope, "archived")}>{t.projects.viewArchived}</Link> : null}
       </div>
     </Page>
   );
@@ -118,18 +127,19 @@ function ProjectRow({ onDuplicate, project, scope, state }: Readonly<{
 }>) {
   const settingsHref = projectDetailHref(scope, state, project.id);
   const isActive = project.state === "active";
+  const t = useMessages();
   return (
     <Row
-      badges={isActive ? undefined : <Badge size="sm" variant="status">보관됨</Badge>}
+      badges={isActive ? undefined : <Badge size="sm" variant="status">{t.projects.archivedBadge}</Badge>}
       end={isActive ? (
         <>
-          <Button aria-label={`${project.name} 프로젝트 복제`} onClick={() => onDuplicate(project)} variant="ghost">복제</Button>
-          <Link aria-label={`${project.name} 프로젝트 설정`} className={buttonVariants({ variant: "ghost" })} href={settingsHref}>설정</Link>
+          <Button aria-label={formatMessage(t.projects.duplicateLabel, { name: project.name })} onClick={() => onDuplicate(project)} variant="ghost">{t.projects.duplicate}</Button>
+          <Link aria-label={formatMessage(t.projects.settingsLabel, { name: project.name })} className={buttonVariants({ variant: "ghost" })} href={settingsHref}>{t.projects.settings}</Link>
         </>
       ) : undefined}
       link={{ href: isActive ? projectStudioHref(scope, project.id) : settingsHref }}
       mark={Array.from(project.name.trim())[0]?.toUpperCase()}
-      meta={<>{project.slug} · <RelativeTime value={project.updatedAt} /> 변경</>}
+      meta={<>{project.slug} · <RelativeTime value={project.updatedAt} /> {t.projects.changed}</>}
       name={project.name}
     />
   );
@@ -140,8 +150,9 @@ function EmptyProjects({ canCreate, state, workspace }: Readonly<{
   state: ProjectListState;
   workspace: Workspace;
 }>) {
-  if (state === "archived") return <EmptyState title="보관된 프로젝트가 없습니다">프로젝트 설정에서 보관한 프로젝트가 여기에 모입니다. 언제든 복원할 수 있습니다.</EmptyState>;
-  if (!canCreate) return <EmptyState title="볼 수 있는 프로젝트가 없습니다">소유자가 나에게 직접 권한을 준 프로젝트가 여기에 표시됩니다. 팀으로 받은 프로젝트는 팀 화면에서 열 수 있습니다.</EmptyState>;
+  const t = useMessages();
+  if (state === "archived") return <EmptyState title={t.projects.emptyArchivedTitle}>{t.projects.emptyArchivedDescription}</EmptyState>;
+  if (!canCreate) return <EmptyState title={t.projects.emptyMemberTitle}>{t.projects.emptyMemberDescription}</EmptyState>;
   return <FirstProjectGuide workspace={workspace} />;
 }
 
@@ -155,19 +166,20 @@ interface StartOption {
 /** The first-run guide: ways to get a first project, and where to read more. */
 function FirstProjectGuide({ workspace }: Readonly<{ workspace: Workspace }>) {
   const scope = encodeURIComponent(workspace.storageScopeId);
+  const t = useMessages();
   const options: readonly StartOption[] = [
-    { description: "Vite + React나 Next.js 템플릿을 고르면 바로 실행되는 프로젝트가 만들어집니다.", href: `/workspaces/${scope}/projects/new`, label: "템플릿으로 시작", primary: true },
-    { description: "내 컴퓨터에 있는 프로젝트를 zip 파일로 올려 이어서 작업합니다.", href: `/workspaces/${scope}/projects/new?source=zip`, label: "zip 파일 가져오기" },
-    { description: "다른 사람이 공개한 예제를 내 워크스페이스로 복제해 고쳐 봅니다.", href: "/examples", label: "공개 예제에서 복제" },
-    { description: "프로젝트 만들기, 편집기·터미널·미리보기, 저장까지 한 번에 훑어봅니다.", href: "/help/getting-started", label: "시작하기 안내 읽기" }
+    { description: t.projects.startTemplateDescription, href: `/workspaces/${scope}/projects/new`, label: t.projects.startTemplate, primary: true },
+    { description: t.projects.startZipDescription, href: `/workspaces/${scope}/projects/new?source=zip`, label: t.projects.startZip },
+    { description: t.projects.startExampleDescription, href: "/examples", label: t.projects.startExample },
+    { description: t.projects.startGuideDescription, href: "/help/getting-started", label: t.projects.startGuide }
   ];
   return (
     <div className="grid gap-5 px-6 py-10 max-[48rem]:px-4 max-[48rem]:py-6">
       <div className="grid justify-items-center gap-2 text-center">
-        <p className="m-0 text-base font-semibold text-foreground">첫 프로젝트를 만들어 보세요</p>
-        <p className="m-0 max-w-md text-sm text-muted-foreground">브라우저에서 바로 코드를 쓰고 실행합니다. 설치할 것은 없습니다.</p>
+        <p className="m-0 text-base font-semibold text-foreground">{t.projects.emptyTitle}</p>
+        <p className="m-0 max-w-md text-sm text-muted-foreground">{t.projects.emptyDescription}</p>
       </div>
-      <ul aria-label="시작하는 방법" className="m-0 grid list-none grid-cols-2 gap-3 p-0 max-[60rem]:grid-cols-1">
+      <ul aria-label={t.projects.startOptionsLabel} className="m-0 grid list-none grid-cols-2 gap-3 p-0 max-[60rem]:grid-cols-1">
         {options.map((option) => (
           <li key={option.label}>
             <Link className="grid h-full gap-1.5 rounded-lg border border-border bg-surface p-4 text-left no-underline transition-colors hover:border-strong-border hover:bg-hover" href={option.href}>
@@ -179,7 +191,7 @@ function FirstProjectGuide({ workspace }: Readonly<{ workspace: Workspace }>) {
       </ul>
       {workspace.ownerType === "organization" ? (
         <p className="m-0 text-center text-sm text-muted-foreground">
-          함께 쓸 사람이 있나요? <Link className="font-medium text-primary" href={`/workspaces/${scope}/members/invite`}>멤버 초대</Link>
+          {t.projects.inviteQuestion} <Link className="font-medium text-primary" href={`/workspaces/${scope}/members/invite`}>{t.projects.inviteMembers}</Link>
         </p>
       ) : null}
     </div>

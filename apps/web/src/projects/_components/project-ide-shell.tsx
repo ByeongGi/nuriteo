@@ -5,6 +5,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 
 import { ConfirmationDialog } from "#src/components/ui/confirmation-dialog.tsx";
+import { formatMessage } from "#src/i18n/format.ts";
+import { useMessages } from "#src/i18n/i18n-provider.tsx";
 import { DEFAULT_EDITOR_SETTINGS, readEditorSettings, writeEditorSettings } from "@/projects/_utils/project-editor-settings.ts";
 import type { EditorSettings } from "@/projects/_utils/project-editor-settings.ts";
 import { readEditorThemePreference } from "@/projects/_utils/project-editor-theme.ts";
@@ -86,6 +88,7 @@ interface Props {
   readonly workspaceScope: string;
 }
 export function ProjectIdeShell({ assetRevision, embed, onProjectCommit, onProjectReload, previewBridgeFactory, previewConfiguration, project, projectEtag, realtime = false, resumeProjectContentLoader, runtimeFeatureLoader, virtualKernel, workspaceScope }: Props) {
+  const messages = useMessages();
   const adapterRef = useRef<RuntimeAdapter | undefined>(undefined);
   const kernelRef = useRef<StudioKernel | undefined>(undefined);
   const processEnvironmentRef = useRef<readonly RuntimeEnvironmentVariable[]>([]);
@@ -160,7 +163,7 @@ export function ProjectIdeShell({ assetRevision, embed, onProjectCommit, onProje
   const [previewAddress, setPreviewAddress] = useState("/");
   const previewAddressEditingRef = useRef(false);
   const [previewRefreshFailed, setPreviewRefreshFailed] = useState(false);
-  const [editorStatus, setEditorStatus] = useState("로컬 초안");
+  const [editorStatus, setEditorStatus] = useState(messages.studioSession.workspace.localDraft);
   const [runtime, setRuntime] = useState<RuntimeViewState>(EMPTY_RUNTIME_STATE);
   const [fileQuery, setFileQuery] = useState("");
   const [fileListLimit, setFileListLimit] = useState(FILE_LIST_BATCH_SIZE);
@@ -265,7 +268,7 @@ export function ProjectIdeShell({ assetRevision, embed, onProjectCommit, onProje
     selectedPath,
     useRegularExpression: useFileRegularExpression
   });
-  const activeBufferDirty = editorStatus === "저장하지 않은 로컬 변경";
+  const activeBufferDirty = editorStatus === messages.studioSession.editor.unsaved;
   const hasUnsavedEditorChange = activeBufferDirty || editorDrafts.dirtyPaths.size > 0;
   const selectedFileName = selectedPath?.split("/").at(-1);
   const editorLineCount = editorContent.length === 0 ? 1 : editorContent.split("\n").length;
@@ -281,6 +284,7 @@ export function ProjectIdeShell({ assetRevision, embed, onProjectCommit, onProje
     globalThis.history.replaceState(globalThis.history.state, "", nextUrl);
   }, [bottomPanel, hasWorkspace, isTerminalOpen, selectedPath]);
 
+  const ide = useMessages().projectPanels.ideShell;
   // A phone shows one pane at a time, so the desktop panel toggles do not hide anything there.
   const css = useMemo(
     () => ideStyles(isPhone
@@ -608,23 +612,23 @@ export function ProjectIdeShell({ assetRevision, embed, onProjectCommit, onProje
       {/* An embedded copy of a published source has nothing to save, so leaving needs no warning. */}
       {embed?.readOnlySource === true ? null : (
         <UnsavedChangesGuard
-          description="서버에 저장하지 않은 내용은 이 탭에만 있습니다. 나가면 사라집니다."
+          description={ide.leaveDescription}
           when={hasUnpublishedChanges || hasUnsavedEditorChange}
         />
       )}
       <ConfirmationDialog
-        confirmLabel={deletesDirectory ? "폴더 삭제" : "파일 삭제"}
-        description={`로컬 초안에서 삭제할 경로: ${pendingDeletePath ?? selectedPath ?? "선택한 파일"}. 서버 저장본은 다음에 서버에 저장할 때 바뀝니다.`}
+        confirmLabel={deletesDirectory ? ide.deleteFolder : ide.deleteFile}
+        description={formatMessage(ide.deleteDescription, { path: pendingDeletePath ?? selectedPath ?? ide.selectedFile })}
         open={confirmingFileDelete}
-        title={deletesDirectory ? "이 폴더와 안의 파일을 모두 삭제할까요?" : "이 파일을 삭제할까요?"}
+        title={deletesDirectory ? ide.deleteFolderTitle : ide.deleteFileTitle}
         onCancel={() => { setConfirmingFileDelete(false); setPendingDeletePath(undefined); }}
         onConfirm={deleteSelectedFile}
       />
       <ConfirmationDialog
-        confirmLabel="초안을 버리고 종료"
-        description="서버에 저장하지 않은 로컬 초안이 사라지고 되돌릴 수 없습니다. 남겨야 하는 변경이 있으면 취소하고 먼저 서버에 저장하세요."
+        confirmLabel={ide.discardAndExit}
+        description={ide.discardDescription}
         open={confirmingWorkspaceStop}
-        title="서버에 저장하지 않은 내용을 버리고 종료할까요?"
+        title={ide.discardTitle}
         onCancel={() => setConfirmingWorkspaceStop(false)}
         onConfirm={() => void stopWorkspace()}
       />

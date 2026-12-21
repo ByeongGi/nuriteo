@@ -9,44 +9,50 @@ import { useCleanupPreview } from "#src/app/(admin)/admin/operations/storage-cle
 import { Button } from "#src/components/ui/button.tsx";
 import { PageHeader } from "#src/components/ui/page-header.tsx";
 import { Page } from "#src/components/ui/page.tsx";
+import { useMessages } from "#src/i18n/i18n-provider.tsx";
+import { formatMessage } from "#src/i18n/format.ts";
+import type { Messages } from "#src/i18n/messages/index.ts";
 
 export function StorageCleanupPreview({ initial }: { readonly initial: AdminPolicyCleanupPreview }) {
+  const t = useMessages();
+  const copy = t.admin.storageCleanup;
   const { failure, mutation, preview, refresh } = useCleanupPreview(initial);
   const candidates = preview.eligibleCandidates;
   const reachedLimit = candidates >= preview.batchLimit;
-  const amount = `${formatCount(candidates)}개${reachedLimit ? " 이상" : ""}`;
+  const amount = formatMessage(reachedLimit ? copy.amountAtLeast : copy.amount, { count: formatCount(candidates, t) });
 
   return (
     <Page aria-busy={mutation.isPending}>
       <PageHeader
-        back={{ href: "/admin/operations", label: "운영 현황" }}
-        title="저장 공간 정리"
-        description="더 이상 쓰지 않는 파일이 얼마나 쌓였는지 확인합니다. 이 화면에서는 아무것도 삭제하지 않습니다."
+        back={{ href: "/admin/operations", label: copy.back }}
+        title={copy.title}
+        description={copy.description}
       />
       <StatusSummary
         actions={<>
-          <Button type="button" onClick={refresh} disabled={mutation.isPending}>{mutation.isPending ? "확인하는 중…" : "다시 확인"}</Button>
-          <Button render={<Link href="/admin/system/settings?category=object_storage" />}>정리 설정</Button>
+          <Button type="button" onClick={refresh} disabled={mutation.isPending}>{mutation.isPending ? copy.checking : copy.recheck}</Button>
+          <Button render={<Link href="/admin/system/settings?category=object_storage" />}>{copy.settings}</Button>
         </>}
-        badge={preview.gcEnabled ? "자동 정리 켜짐" : "자동 정리 꺼짐"}
+        badge={preview.gcEnabled ? copy.gcOn : copy.gcOff}
         tone={preview.gcEnabled ? "success" : "warning"}
-        title={candidates === 0 ? "정리할 파일이 없습니다" : `정리할 수 있는 파일이 ${amount} 있습니다`}
-        description={cleanupNote(preview)}
+        title={candidates === 0 ? copy.nothing : formatMessage(copy.candidates, { amount })}
+        description={cleanupNote(preview, t)}
       >
         <Facts items={[
-          { label: "정리할 파일", value: amount },
-          { label: "비울 수 있는 공간", value: `${formatBytes(preview.expectedReclaimBytes)}${reachedLimit ? " 이상" : ""}` },
-          { label: "삭제 전 보관 기간", value: preview.gracePeriodSeconds === 0 ? "없음" : formatDuration(preview.gracePeriodSeconds) }
+          { label: copy.files, value: amount },
+          { label: copy.space, value: reachedLimit ? formatMessage(copy.spaceAtLeast, { size: formatBytes(preview.expectedReclaimBytes, t) }) : formatBytes(preview.expectedReclaimBytes, t) },
+          { label: copy.grace, value: preview.gracePeriodSeconds === 0 ? copy.none : formatDuration(preview.gracePeriodSeconds, t) }
         ]} />
-        {reachedLimit ? <p className="m-0 text-sm text-muted-foreground">한 번에 {formatCount(preview.batchLimit)}개까지만 확인하므로 실제로는 더 많을 수 있습니다.</p> : null}
-        {failure ? <ConsoleFeedback error>다시 확인하지 못했습니다. 위 숫자는 이전에 확인한 결과입니다.</ConsoleFeedback> : null}
+        {reachedLimit ? <p className="m-0 text-sm text-muted-foreground">{formatMessage(copy.limitNote, { count: formatCount(preview.batchLimit, t) })}</p> : null}
+        {failure ? <ConsoleFeedback error>{copy.failed}</ConsoleFeedback> : null}
       </StatusSummary>
     </Page>
   );
 }
 
-function cleanupNote({ eligibleCandidates, gcEnabled }: AdminPolicyCleanupPreview): string {
-  if (!gcEnabled) return "쓰지 않는 파일이 저절로 지워지지 않습니다. 공간을 비우려면 정리 설정에서 자동 정리를 켜세요.";
-  if (eligibleCandidates === 0) return "쓰지 않는 파일은 보관 기간이 지나면 자동으로 지워집니다. 할 일이 없습니다.";
-  return "다음 자동 정리 때 지워집니다. 따로 할 일이 없습니다.";
+function cleanupNote({ eligibleCandidates, gcEnabled }: AdminPolicyCleanupPreview, t: Messages): string {
+  const copy = t.admin.storageCleanup;
+  if (!gcEnabled) return copy.gcDisabledNote;
+  if (eligibleCandidates === 0) return copy.idleNote;
+  return copy.pendingNote;
 }

@@ -9,10 +9,11 @@ import { ProductEntryShell } from "#src/app/_components/product-entry-shell.tsx"
 import { createServerApiClient } from "#src/lib/api/server-client.ts";
 import { buttonVariants } from "#src/components/ui/button.styles.ts";
 import { safeRequestReference } from "#src/lib/api/presentation-error.ts";
+import { getMessages } from "#src/i18n/server.ts";
 
-export const metadata: Metadata = {
-  title: "처음 설정"
-};
+export async function generateMetadata(): Promise<Metadata> {
+  return { title: (await getMessages()).publicPages.setup.metadataTitle };
+}
 
 const COMPOSE_BOOTSTRAP_COMMAND = "docker compose run --rm bootstrap-admin";
 
@@ -29,6 +30,7 @@ const setupStyles = tv({
 });
 
 export default async function SetupPage() {
+  const m = (await getMessages()).publicPages.setup;
   const styles = setupStyles();
   let bootstrapRequired: boolean;
 
@@ -39,10 +41,10 @@ export default async function SetupPage() {
   } catch (error) {
     return (
       <EntryUnavailable
-        description="API 서버가 응답하지 않습니다. 변경된 것은 없습니다. 서버가 실행 중인지 확인한 뒤 다시 시도하세요."
+        description={m.unavailableDescription}
         reference={safeRequestReference(error)}
         retryHref="/setup"
-        title="설정 상태를 확인할 수 없습니다"
+        title={m.unavailableTitle}
       />
     );
   }
@@ -53,36 +55,36 @@ export default async function SetupPage() {
 
   return (
     <ProductEntryShell
-      description="NURITEO를 처음 실행했습니다. 첫 관리자 계정은 보안을 위해 서버에서만 만들 수 있습니다."
-      footer="관리자 비밀번호는 이 화면에 입력하거나 표시하지 않습니다."
-      title="서버에서 첫 관리자를 만드세요"
+      description={m.description}
+      footer={m.footer}
+      title={m.title}
       titleId="setup-title"
     >
       <ol className={styles.steps()}>
         <li className={styles.step()}>
           <span aria-hidden="true" className={styles.number()}>1</span>
           <div className={styles.copy()}>
-            <h2 className={styles.title()}>관리자 정보 준비</h2>
-            <p className={styles.description()}>서버의 배포 설정에 관리자 이메일과 비밀번호 파일을 지정하세요.</p>
+            <h2 className={styles.title()}>{m.prepareTitle}</h2>
+            <p className={styles.description()}>{m.prepareDescription}</p>
           </div>
         </li>
         <li className={styles.step()}>
           <span aria-hidden="true" className={styles.number()}>2</span>
           <div className={styles.copy()}>
-            <h2 className={styles.title()}>명령 실행</h2>
-            <p className={styles.description()}>Docker Compose로 설치했다면 서버에서 실행하세요.</p>
+            <h2 className={styles.title()}>{m.runTitle}</h2>
+            <p className={styles.description()}>{m.runDescription}</p>
             <code className={styles.command()}>{COMPOSE_BOOTSTRAP_COMMAND}</code>
           </div>
         </li>
         <li className={styles.step()}>
           <span aria-hidden="true" className={styles.number()}>3</span>
           <div className={styles.copy()}>
-            <h2 className={styles.title()}>로그인</h2>
-            <p className={styles.description()}>명령이 끝나면 아래 버튼을 눌러 로그인 화면으로 이동하세요.</p>
+            <h2 className={styles.title()}>{m.signInTitle}</h2>
+            <p className={styles.description()}>{m.signInDescription}</p>
           </div>
         </li>
       </ol>
-      <a className={buttonVariants({ className: "no-underline", size: "lg", variant: "primary" })} href="/">설정 완료 확인</a>
+      <a className={buttonVariants({ className: "no-underline", size: "lg", variant: "primary" })} href="/">{m.checkDone}</a>
     </ProductEntryShell>
   );
 }

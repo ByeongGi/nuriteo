@@ -1,10 +1,13 @@
+import { getMessages } from "#src/i18n/server.ts";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 
 import { EmbedGithubCard } from "@/app/embed/_components/embed-github-card.tsx";
 import { embedPolicy } from "#src/embed/embed-policy.ts";
 
-export const metadata: Metadata = { title: "GitHub 저장소" };
+export async function generateMetadata(): Promise<Metadata> {
+  return { title: (await getMessages()).embed.pages.githubTitle };
+}
 
 const REPOSITORY_SEGMENT = /^[A-Za-z0-9_.-]{1,100}$/u;
 const MAX_SEGMENTS = 64;

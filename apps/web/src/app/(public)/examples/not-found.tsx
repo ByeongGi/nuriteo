@@ -1,5 +1,7 @@
 import { NotFoundState } from "#src/app/_components/system-state.tsx";
+import { getMessages } from "#src/i18n/server.ts";
 
-export default function ExamplesNotFound() {
-  return <NotFoundState homeHref="/examples" homeLabel="공개 예제 보기" />;
+export default async function ExamplesNotFound() {
+  const t = await getMessages();
+  return <NotFoundState homeHref="/examples" homeLabel={t.publicPages.examples.viewExamples} />;
 }

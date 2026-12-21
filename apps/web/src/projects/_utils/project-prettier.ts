@@ -5,7 +5,8 @@
 import { projectPackageReader } from "@/projects/_utils/project-package-files.ts";
 import type { ReadPackageFiles } from "@/projects/_utils/project-package-files.ts";
 import { prettierConfigProblemMessage, resolvePrettierConfig } from "@/projects/_utils/project-prettier-config.ts";
-import type { ReadProjectText } from "@/projects/_utils/project-prettier-config.ts";
+import type { ReadProjectText, ToolingCopy } from "@/projects/_utils/project-prettier-config.ts";
+import { formatMessage } from "#src/i18n/format.ts";
 import type { PrettierWorkerReply, PrettierWorkerRequest } from "@/projects/_utils/project-prettier-protocol.ts";
 
 export type PrettierFormatResult =
@@ -28,6 +29,8 @@ type RequestBody = PrettierWorkerRequest extends infer Request ? Request extends
 let worker: Worker | undefined;
 let nextRequestId = 1;
 const pending = new Map<number, (reply: PrettierWorkerReply) => void>();
+/** The text of the latest format request, for a worker that fails to start. */
+let activeCopy: ToolingCopy | undefined;
 /** Project builds by `project:<version>`: whether the worker loaded it. */
 const projectBuilds = new Map<string, Promise<boolean>>();
 
@@ -39,7 +42,7 @@ function prettierWorker(): Worker {
     pending.delete(event.data.id);
   });
   worker.addEventListener("error", () => {
-    for (const resolve of pending.values()) resolve({ id: 0, kind: "failed", message: "Prettier 작업자를 시작하지 못했습니다." });
+    for (const resolve of pending.values()) resolve({ id: 0, kind: "failed", message: activeCopy?.prettierWorkerFailed ?? "Prettier" });
     pending.clear();
     worker?.terminate();
     worker = undefined;
@@ -61,15 +64,17 @@ export async function formatWithPrettier(input: {
   readonly projectKey: string;
   readonly readText: ReadProjectText;
   readonly text: string;
+  readonly copy: ToolingCopy;
 }): Promise<PrettierFormatResult> {
+  activeCopy = input.copy;
   const config = resolvePrettierConfig(input.path, input.readText);
   switch (config.kind) {
     case "ignored":
-      return { kind: "skipped", message: `${config.ignorePath}에 있는 파일이라 서식을 맞추지 않았습니다.` };
+      return { kind: "skipped", message: formatMessage(input.copy.prettierIgnored, { path: config.ignorePath }) };
     case "unsupported-file":
-      return { kind: "skipped", message: "Prettier가 서식을 맞출 수 없는 파일 형식입니다." };
+      return { kind: "skipped", message: input.copy.prettierUnsupported };
     case "invalid-config":
-      return { kind: "failed", message: prettierConfigProblemMessage(config.configPath, config.reason) };
+      return { kind: "failed", message: prettierConfigProblemMessage(config.configPath, config.reason, input.copy) };
     case "ready":
       break;
   }
@@ -84,7 +89,7 @@ export async function formatWithPrettier(input: {
       ...(reply.column === undefined ? {} : { column: reply.column })
     };
   }
-  return { kind: "failed", message: "Prettier 작업자가 알 수 없는 응답을 보냈습니다." };
+  return { kind: "failed", message: input.copy.prettierUnknownReply };
 }
 
 /** The project's Prettier 3 browser build, loaded into the worker; undefined to use the bundled one. */

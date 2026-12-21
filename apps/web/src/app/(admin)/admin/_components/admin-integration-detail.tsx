@@ -7,6 +7,9 @@ import { tv } from "tailwind-variants";
 import { Badge } from "#src/components/ui/badge.tsx";
 import { CollapsibleContent, CollapsibleIndicator, CollapsiblePanel, CollapsibleRoot, CollapsibleTrigger } from "#src/components/ui/collapsible.tsx";
 import { Panel } from "#src/components/ui/panel.tsx";
+import { useMessages } from "#src/i18n/i18n-provider.tsx";
+import type { Messages } from "#src/i18n/messages/index.ts";
+import { ko } from "#src/i18n/messages/ko.ts";
 
 const integrationStyles = tv({
   slots: {
@@ -36,8 +39,9 @@ export interface IntegrationFact {
 }
 
 function IntegrationBadge({ state }: { readonly state: IntegrationState }) {
-  if (state === "active") return <Badge size="sm" tone="success" variant="status">사용 중</Badge>;
-  return <Badge size="sm" variant="status">비활성</Badge>;
+  const copy = useMessages().admin.integrations.detail;
+  if (state === "active") return <Badge size="sm" tone="success" variant="status">{copy.active}</Badge>;
+  return <Badge size="sm" variant="status">{copy.inactive}</Badge>;
 }
 
 export function IntegrationList({ children, label }: { readonly children: ReactNode; readonly label: string }) {
@@ -101,15 +105,16 @@ export function IntegrationFacts({ items }: { readonly items: readonly Integrati
 }
 
 export function IntegrationTechnicalDetails({ items }: { readonly items: readonly IntegrationFact[] }) {
+  const copy = useMessages().admin.integrations.detail;
   return (
     <CollapsibleRoot>
-      <CollapsibleTrigger>기술 정보<CollapsibleIndicator /></CollapsibleTrigger>
+      <CollapsibleTrigger>{copy.technical}<CollapsibleIndicator /></CollapsibleTrigger>
       <CollapsiblePanel><CollapsibleContent><IntegrationFacts items={items} /></CollapsibleContent></CollapsiblePanel>
     </CollapsibleRoot>
   );
 }
 
-export function formatIntegrationDate(value: string | null): string {
-  if (value === null) return "확인 기록 없음";
-  return new Intl.DateTimeFormat("ko-KR", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Seoul" }).format(new Date(value));
+export function formatIntegrationDate(value: string | null, t: Pick<Messages, "admin"> = ko): string {
+  if (value === null) return t.admin.integrations.detail.neverChecked;
+  return new Intl.DateTimeFormat(t.admin.format.numberLocale, { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Seoul" }).format(new Date(value));
 }
