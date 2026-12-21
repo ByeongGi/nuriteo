@@ -245,3 +245,16 @@ function booleanOption(record: JsonRecord, key: string, fallback: boolean): bool
 function isRecord(value: unknown): value is JsonRecord {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
+
+/**
+ * `baseUrl` and `paths` against the project's folder. tsconfig.json means them relative to itself,
+ * but the editor's TypeScript has no tsconfig.json and its files live under `projectUrl`, so an
+ * alias such as `@/*` would resolve from the root and never find a file.
+ */
+export function resolveModulePaths(options: Pick<ProjectTypeScriptOptions, "baseUrl" | "paths">, projectUrl: string): Pick<ProjectTypeScriptOptions, "baseUrl" | "paths"> {
+  const baseUrl = options.baseUrl === undefined ? undefined : new URL(`${options.baseUrl.replace(/\/+$/u, "") || "."}/`, projectUrl).href;
+  const paths = options.paths === undefined
+    ? undefined
+    : Object.fromEntries(Object.entries(options.paths).map(([alias, targets]) => [alias, targets.map((target) => new URL(target, baseUrl ?? projectUrl).href)]));
+  return { baseUrl, paths };
+}
