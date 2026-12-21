@@ -218,8 +218,16 @@ const COOKIE_SHIM_SOURCE = `(() => {
 })();
 `;
 
-/** Larger HTML is passed through without the client script rather than buffered. */
-const MAX_INJECTED_HTML = 8 * 1024 * 1024;
+/** How much of a page is held back while looking for its `<head>`; past it the scripts go in front of what arrived. */
+const MAX_HELD_HTML = 64 * 1024;
+
+/** Where the preview's scripts go in `html`, a page or its start as latin1: after `<head>`, else after the doctype. */
+function scriptOffset(html: string, whole: boolean): number | undefined {
+  const head = /<head(\s[^>]*)?>/i.exec(html);
+  if (head !== null) return head.index + head[0].length;
+  if (!whole) return undefined;
+  return /^(\xef\xbb\xbf)?\s*<!doctype[^>]*>/i.exec(html)?.[0].length ?? 0;
+}
 
 function escapeHtml(text: string): string {
   return text.replace(/[&<>"]/g, (char) => `&#${char.charCodeAt(0)};`);
@@ -311,16 +319,39 @@ export function servePreview(scope: PreviewWorkerScope, options: PreviewWorkerOp
     }
   };
 
-  const inject = async (body: ReadableStream<Uint8Array>): Promise<BodyInit> => {
-    const html = await new Response(body).text();
-    if (html.length > MAX_INJECTED_HTML) return html;
+  /**
+   * The page with the preview's scripts in its head. Only the start is held back, and the bytes are
+   * otherwise the guest's own: a page the guest streams shows as it arrives, in the guest's charset.
+   */
+  const inject = (body: ReadableStream<Uint8Array>): ReadableStream<Uint8Array> => {
     // The cookie shim (with the WebSocket prelude) is a classic script so it runs before the page's own scripts.
-    const tag = `<script src="${COOKIE_SHIM}"></script><script type="module" src="${options.clientScript}"></script>`;
-    const head = /<head(\s[^>]*)?>/i.exec(html);
-    if (head !== null) return html.slice(0, head.index + head[0].length) + tag + html.slice(head.index + head[0].length);
-    const doctype = /^\s*<!doctype[^>]*>/i.exec(html);
-    const at = doctype === null ? 0 : doctype[0].length;
-    return html.slice(0, at) + tag + html.slice(at);
+    const tag = new TextEncoder().encode(`<script src="${COOKIE_SHIM}"></script><script type="module" src="${options.clientScript}"></script>`);
+    let held: Uint8Array | undefined = new Uint8Array(0);
+    const release = (controller: TransformStreamDefaultController<Uint8Array>, bytes: Uint8Array, at: number): void => {
+      held = undefined;
+      for (const part of [bytes.subarray(0, at), tag, bytes.subarray(at)]) if (part.byteLength > 0) controller.enqueue(part);
+    };
+    const latin1 = (bytes: Uint8Array): string => {
+      let text = "";
+      for (let at = 0; at < bytes.byteLength; at += 8192) text += String.fromCharCode(...bytes.subarray(at, at + 8192));
+      return text;
+    };
+    return body.pipeThrough(
+      new TransformStream<Uint8Array, Uint8Array>({
+        transform(chunk, controller) {
+          if (held === undefined) return controller.enqueue(chunk);
+          const joined = new Uint8Array(held.byteLength + chunk.byteLength);
+          joined.set(held);
+          joined.set(chunk, held.byteLength);
+          held = joined;
+          const at = scriptOffset(latin1(joined.subarray(0, MAX_HELD_HTML)), joined.byteLength >= MAX_HELD_HTML);
+          if (at !== undefined) release(controller, joined, at);
+        },
+        flush(controller) {
+          if (held !== undefined) release(controller, held, scriptOffset(latin1(held), true) ?? 0);
+        }
+      })
+    );
   };
 
   /** Started by a page of another site: a navigation from the app's panel, or a form another origin posts. */
@@ -416,7 +447,7 @@ export function servePreview(scope: PreviewWorkerScope, options: PreviewWorkerOp
     }
     const document = request.destination === "document" || request.destination === "iframe";
     if (document && body instanceof ReadableStream && (responseHeaders.get("content-type") ?? "").startsWith("text/html")) {
-      body = await inject(body);
+      body = inject(body);
       responseHeaders.delete("content-length");
     }
     const status = head.status < 200 || head.status > 599 ? 502 : head.status;

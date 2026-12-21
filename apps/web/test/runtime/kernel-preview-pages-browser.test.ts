@@ -102,6 +102,16 @@ try {
   assert.equal(await socketOpens(), "open", "a page loaded after the binding expired reaches the guest's WebSocket server");
   await page.waitForFunction(() => (document.querySelector('input[aria-label="미리보기 주소"]') as HTMLInputElement | null)?.value === "/two", undefined, { timeout: 10_000 });
   check("a page loaded after the preview's signed origin expired still gets the preview client: its WebSocket opens and the address bar follows");
+
+  await visit("/stream");
+  await frame.waitForSelector("#shell", { timeout: 10_000 });
+  assert.equal(await frame.locator("#late").count(), 0);
+  await frame.evaluate(async () => (await fetch("/finish")).text());
+  await frame.waitForSelector("#late", { timeout: 10_000 });
+  await visit("/euc-kr");
+  await shows("/euc-kr", "가", "#t");
+  assert.equal(await socketOpens(), "open");
+  check("a page the guest streams shows its start before the guest ends it, and a page in EUC-KR reads as sent");
 } finally {
   await browser.close();
   await server.close();
