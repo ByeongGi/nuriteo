@@ -8,6 +8,8 @@ import { fileURLToPath } from "node:url";
 import { chromium } from "@playwright/test";
 import type { JSHandle, Page } from "@playwright/test";
 import { build } from "esbuild";
+
+import { PROJECT_CONTENT_LIMITS } from "@nuriteo/workspace-runtime/project-limits";
 import { monacoFilePaths } from "./editor-esbuild-plugins.ts";
 
 interface DropRecord {
@@ -95,7 +97,7 @@ try {
   assert.equal(await page.evaluate(() => window.__fileTreeDrop.drops[2]?.target), "");
 
   // Limits come back as Korean messages.
-  await drop(page, "src", await osFiles(page, [{ name: "huge.bin", content: "x".repeat(1024 * 1024 + 1) }]));
+  await drop(page, "src", await osFiles(page, [{ name: "huge.bin", content: "x".repeat(PROJECT_CONTENT_LIMITS.maxFileBytes + 1) }]));
   await page.waitForFunction(() => window.__fileTreeDrop.drops.length === 4);
   assert.match(String(await page.evaluate(() => window.__fileTreeDrop.drops[3]?.error)), /파일이 너무 큽니다: src\/huge\.bin/u);
 
@@ -103,6 +105,11 @@ try {
   await page.getByRole("button", { name: "main.ts", exact: true }).dragTo(page.getByRole("button", { name: "lib", exact: true }));
   assert.deepEqual(await page.evaluate(() => window.__fileTreeDrop.moves), ["src/main.ts->src/lib"]);
   assert.equal(await page.evaluate(() => window.__fileTreeDrop.drops.length), 4);
+
+  // A file row takes a dragged file for its own folder, not for the Project root.
+  await page.getByRole("button", { name: "package.json", exact: true }).dragTo(page.getByRole("button", { name: "util.ts", exact: true }));
+  await page.getByRole("button", { name: "util.ts", exact: true }).dragTo(page.getByRole("button", { name: "main.ts", exact: true }));
+  assert.deepEqual(await page.evaluate(() => window.__fileTreeDrop.moves.slice(1)), ["package.json->src/lib", "src/lib/util.ts->src"]);
 
   // The folder menu offers an upload into that folder.
   await page.getByRole("button", { name: "lib", exact: true }).click({ button: "right" });

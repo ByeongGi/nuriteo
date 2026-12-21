@@ -104,7 +104,7 @@ function FileTreeItem({ node, ...shared }: SharedTreeProps & { readonly node: Fi
     <li>
       <ContextMenuRoot>
         <ContextMenuTrigger className="block w-full text-left">
-          <Button className={rowClass} type="button" variant="ghost" size="sm" title={path} aria-current={selectedPath === path ? "page" : undefined} draggable={canDrag} onDragStart={(event) => event.dataTransfer.setData("text/plain", path)} onDragOver={(event) => { if (carriesOsFiles(event.dataTransfer)) allowDrop(event, canWrite); }} onDrop={(event) => { if (carriesOsFiles(event.dataTransfer)) dropOnDirectory(event, parentDirectory, shared); }} onClick={() => onSelect(node.file.path)} onDoubleClick={() => onPin(node.file.path)}>
+          <Button className={rowClass} type="button" variant="ghost" size="sm" title={path} aria-current={selectedPath === path ? "page" : undefined} draggable={canDrag} onDragStart={(event) => event.dataTransfer.setData("text/plain", path)} onDragOver={(event) => { if (carriesOsFiles(event.dataTransfer)) allowDrop(event, canWrite); }} onDrop={(event) => dropOnDirectory(event, parentDirectory, shared)} onClick={() => onSelect(node.file.path)} onDoubleClick={() => onPin(node.file.path)}>
             <span className="size-4 shrink-0" aria-hidden="true" />
             <StudioFileIcon path={path} />
             <span className="min-w-0 flex-1 truncate">{name}</span>
