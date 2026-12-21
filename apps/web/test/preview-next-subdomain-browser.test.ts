@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 
 import { chromium } from "@playwright/test";
 import { build } from "esbuild";
+import { monacoFilePaths } from "./studio/editor-esbuild-plugins.ts";
 import { NextProductWorkflow } from "../../../packages/node-runtime/src/frameworks/next-workflow.ts";
 
 import { issueSignedPreviewBinding, verifySignedPreviewBinding } from "../src/lib/preview/signed-binding.ts";
@@ -18,6 +19,7 @@ const publicRoot = path.join(webRoot, "public");
 const outputRoot = fs.mkdtempSync(path.join(os.tmpdir(), "nuriteo-preview-next-"));
 await build({
   bundle: true,
+    plugins: [monacoFilePaths],
   entryPoints: [path.join(webRoot, "test/fixtures/preview-next-isolation.ts")],
   format: "esm",
   outfile: path.join(outputRoot, "fixture.js"),

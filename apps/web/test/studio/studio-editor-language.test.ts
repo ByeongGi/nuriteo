@@ -8,9 +8,11 @@ import { packageNamesFromManifest, projectTypeScriptOptionsFromWorkspace, stripJ
 
 assert.equal(editorLanguageForPath("src/App.tsx"), "typescript");
 assert.equal(editorLanguageForPath("src/main.mts"), "typescript");
-assert.equal(editorLanguageForPath("src/App.vue"), "html");
-assert.equal(editorLanguageForPath("src/App.svelte"), "html");
-assert.equal(editorLanguageForPath("src/pages/index.astro"), "html");
+assert.equal(editorLanguageForPath("src/App.vue"), "vue");
+assert.equal(editorLanguageForPath("src/App.svelte"), "svelte");
+assert.equal(editorLanguageForPath("src/pages/index.astro"), "astro");
+assert.equal(editorLanguageForPath(".eslintrc"), "json");
+assert.equal(editorLanguageForPath("config/.prettierrc"), "json");
 assert.equal(editorLanguageForPath("schema.graphql"), "graphql");
 assert.equal(editorLanguageForPath("docs/guide.mdx"), "mdx");
 assert.equal(editorLanguageForPath("pnpm-lock.yaml"), "yaml");
@@ -21,6 +23,7 @@ assert.equal(editorLanguageForPath("scripts/build.py"), "plaintext");
 assert.equal(editorLanguageForPath("src/main.rs"), "plaintext");
 assert.equal(editorLanguageForPath("native/addon.go"), "plaintext");
 assert.equal(editorLanguageLabel("src/App.vue"), "Vue");
+assert.equal(editorLanguageLabel("src/pages/index.astro"), "Astro");
 assert.equal(editorLanguageLabel("src/App.tsx"), "TypeScript");
 assert.equal(editorLanguageLabel(".env.production"), "환경 변수");
 assert.equal(editorLanguageLabel("Dockerfile"), "텍스트");
@@ -109,6 +112,7 @@ assert.deepEqual(parseEditorSettings(JSON.stringify({ fontSize: 16, minimap: fal
   fontSize: 16,
   formatOnSave: false,
   lint: true,
+  keybindings: "default",
   minimap: false,
   wordWrap: "on"
 });
@@ -131,5 +135,7 @@ assert.match(chromeSource, /줄바꿈/u);
 assert.match(chromeSource, /미니맵/u);
 assert.match(chromeSource, /저장 시 Prettier 서식/u);
 assert.match(chromeSource, /ESLint 진단/u);
+assert.match(chromeSource, /키 바인딩/u);
+assert.match(chromeSource, /VS Code 테마 가져오기/u);
 
 console.log("studio editor language ok");

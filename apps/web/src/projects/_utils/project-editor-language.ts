@@ -1,5 +1,5 @@
 const WEB_LANGUAGE_BY_EXTENSION: Readonly<Record<string, string>> = {
-  astro: "html",
+  astro: "astro",
   cjs: "javascript",
   css: "css",
   cts: "typescript",
@@ -19,10 +19,10 @@ const WEB_LANGUAGE_BY_EXTENSION: Readonly<Record<string, string>> = {
   mts: "typescript",
   scss: "scss",
   svg: "xml",
-  svelte: "html",
+  svelte: "svelte",
   ts: "typescript",
   tsx: "typescript",
-  vue: "html",
+  vue: "vue",
   xml: "xml",
   yaml: "yaml",
   yml: "yaml"
@@ -35,6 +35,7 @@ const FRAMEWORK_LABEL_BY_EXTENSION: Readonly<Record<string, string>> = {
 };
 
 const LANGUAGE_LABEL: Readonly<Record<string, string>> = {
+  astro: "Astro",
   css: "CSS",
   graphql: "GraphQL",
   html: "HTML",
@@ -46,15 +47,20 @@ const LANGUAGE_LABEL: Readonly<Record<string, string>> = {
   mdx: "MDX",
   plaintext: "텍스트",
   scss: "SCSS",
+  svelte: "Svelte",
   typescript: "TypeScript",
+  vue: "Vue",
   xml: "XML",
   yaml: "YAML"
 };
 
 const FILENAME_LANGUAGE: Readonly<Record<string, string>> = {
+  ".babelrc": "json",
   ".editorconfig": "ini",
+  ".eslintrc": "json",
   ".gitattributes": "ini",
-  ".gitconfig": "ini"
+  ".gitconfig": "ini",
+  ".prettierrc": "json"
 };
 
 export function editorLanguageForPath(path: string): string {

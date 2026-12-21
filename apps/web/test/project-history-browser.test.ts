@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 
 import { chromium } from "@playwright/test";
 import { build } from "esbuild";
+import { monacoFilePaths } from "./studio/editor-esbuild-plugins.ts";
 
 declare global {
   interface Window { __nuriteoHistoryProbe: { committedEtag?: string; committedVersion?: number; reloads: number; resumes: number } }
@@ -31,6 +32,7 @@ let restoreAttempt = 0;
 
 await build({
   bundle: true,
+    plugins: [monacoFilePaths],
   entryPoints: [path.join(webRoot, "test/fixtures/project-history-journey.tsx")],
   format: "esm",
   jsx: "automatic",

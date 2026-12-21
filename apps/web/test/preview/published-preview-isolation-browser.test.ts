@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 
 import { chromium } from "@playwright/test";
 import { build } from "esbuild";
+import { monacoFilePaths } from "../studio/editor-esbuild-plugins.ts";
 
 import { issueSignedPreviewBinding, verifySignedPreviewBinding } from "../../src/lib/preview/signed-binding.ts";
 import { previewBootstrapDocument } from "../../src/runtime/preview-bootstrap-document.ts";
@@ -18,6 +19,7 @@ const publicRoot = path.join(webRoot, "public");
 const fixtureRoot = fs.mkdtempSync(path.join(os.tmpdir(), "nuriteo-published-preview-"));
 await build({
   bundle: true,
+    plugins: [monacoFilePaths],
   entryPoints: [path.join(webRoot, "test/fixtures/published-preview.tsx")],
   format: "esm",
   jsx: "automatic",

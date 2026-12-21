@@ -13,6 +13,7 @@ import { fileURLToPath } from "node:url";
 import { chromium, devices, webkit } from "@playwright/test";
 import type { Browser, BrowserContextOptions, Page } from "@playwright/test";
 import { build } from "esbuild";
+import { monacoFilePaths } from "./editor-esbuild-plugins.ts";
 
 const webRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const publicRoot = path.join(webRoot, "public");
@@ -20,6 +21,7 @@ assert.ok(fs.existsSync(path.join(publicRoot, "runtime")), "Run `pnpm runtime:as
 const fixtureRoot = fs.mkdtempSync(path.join(os.tmpdir(), "nuriteo-studio-mobile-"));
 await build({
   bundle: true,
+    plugins: [monacoFilePaths],
   entryPoints: [path.join(webRoot, "test/fixtures/studio-mobile.tsx")],
   format: "esm",
   jsx: "automatic",

@@ -1,4 +1,4 @@
-export const EDITOR_THEME_PREFERENCES = ["system", "stackblitz-dark", "stackblitz-light"] as const;
+export const EDITOR_THEME_PREFERENCES = ["system", "stackblitz-dark", "stackblitz-light", "custom"] as const;
 
 export type EditorThemePreference = (typeof EDITOR_THEME_PREFERENCES)[number];
 
@@ -13,7 +13,39 @@ export const EDITOR_THEME_OPTIONS: readonly {
   { label: "StackBlitz Light", value: "stackblitz-light" }
 ];
 
+/** The theme imported from a VS Code theme file, if any: `custom` among the preferences. */
+export interface StoredEditorTheme {
+  readonly name: string;
+  /** A Monaco `IStandaloneThemeData`, as project-vscode-theme.ts made it. */
+  readonly data: unknown;
+}
+
 const EDITOR_THEME_STORAGE_KEY = "nuriteo:studio-editor-theme:v1";
+const CUSTOM_EDITOR_THEME_STORAGE_KEY = "nuriteo:studio-editor-custom-theme:v1";
+
+/** The theme options, with the imported theme when there is one. */
+export function editorThemeOptions(customThemeName: string | undefined): typeof EDITOR_THEME_OPTIONS {
+  if (customThemeName === undefined) return EDITOR_THEME_OPTIONS;
+  return [...EDITOR_THEME_OPTIONS, { label: customThemeName, value: "custom" }];
+}
+
+export function readStoredEditorTheme(): StoredEditorTheme | undefined {
+  if (typeof globalThis.localStorage === "undefined") return undefined;
+  try {
+    const parsed: unknown = JSON.parse(globalThis.localStorage.getItem(CUSTOM_EDITOR_THEME_STORAGE_KEY) ?? "null");
+    if (typeof parsed !== "object" || parsed === null) return undefined;
+    const { data, name } = parsed as { readonly data?: unknown; readonly name?: unknown };
+    return typeof name === "string" && typeof data === "object" && data !== null ? { data, name } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Stores an imported theme; selecting the `custom` preference then shows it. */
+export function writeStoredEditorTheme(theme: StoredEditorTheme): void {
+  if (typeof globalThis.localStorage === "undefined") return;
+  globalThis.localStorage.setItem(CUSTOM_EDITOR_THEME_STORAGE_KEY, JSON.stringify(theme));
+}
 
 export function parseEditorThemePreference(value: string | null | undefined): EditorThemePreference {
   return EDITOR_THEME_PREFERENCES.find((preference) => preference === value) ?? "system";

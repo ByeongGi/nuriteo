@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import { chromium } from "@playwright/test";
 import type { Frame, Page } from "@playwright/test";
 import { build } from "esbuild";
+import { monacoFilePaths } from "../studio/editor-esbuild-plugins.ts";
 
 import type { NuriteoVM } from "@nuriteo/embed-sdk";
 
@@ -38,6 +39,7 @@ fs.cpSync(path.join(webRoot, "public"), path.join(standaloneWeb, "public"), { fo
 
 const sdkBundle = await build({
   bundle: true,
+    plugins: [monacoFilePaths],
   entryPoints: [path.join(repositoryRoot, "packages/embed-sdk/src/index.ts")],
   format: "iife",
   globalName: "NuriteoEmbed",

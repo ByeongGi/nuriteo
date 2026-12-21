@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 
 import { chromium, type Page } from "@playwright/test";
 import { build } from "esbuild";
+import { monacoFilePaths } from "./studio/editor-esbuild-plugins.ts";
 
 declare global {
   interface Window {
@@ -23,6 +24,7 @@ const webRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
 const fixtureRoot = fs.mkdtempSync(path.join(os.tmpdir(), "nuriteo-runtime-recovery-"));
 await build({
   bundle: true,
+    plugins: [monacoFilePaths],
   entryPoints: [path.join(webRoot, "test/fixtures/runtime-recovery.tsx")],
   format: "esm",
   jsx: "automatic",
