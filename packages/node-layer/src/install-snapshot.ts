@@ -206,6 +206,25 @@ export function prune(root: string): void {
   for (const { name } of complete.slice(KEEP_SNAPSHOTS)) fs.rmSync(path.join(root, name), { recursive: true, force: true });
 }
 
+/**
+ * Removes `@next/swc-wasm-*` directories Next.js left without a whole package. Next makes the
+ * directory before it downloads into it and never downloads into one that exists, so a first
+ * `next dev` cut short (a reload, Ctrl-C, a lost connection) would fail to load SWC from then on.
+ */
+export function removeUnfinishedSwc(project: string): number {
+  const scope = path.join(project, "node_modules/next/wasm/@next");
+  let names: string[];
+  try {
+    names = fs.readdirSync(scope);
+  } catch (error) {
+    if (["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) return 0;
+    throw error;
+  }
+  const unfinished = names.filter((name) => name.startsWith("swc-wasm-") && ["package.json", "wasm.js", "wasm_bg.wasm"].some((file) => !fs.existsSync(path.join(scope, name, file))));
+  for (const name of unfinished) fs.rmSync(path.join(scope, name), { recursive: true, force: true });
+  return unfinished.length;
+}
+
 export type InstallEnvironment = {
   readonly cwd: string;
   readonly env: Readonly<Record<string, string | undefined>>;
@@ -225,6 +244,7 @@ export function runInstall(args: readonly string[], context: InstallEnvironment)
   const project = context.cwd;
   const root = snapshotRoot(context.env);
   const npm = npmVersion(context.env["PATH"]);
+  if (removeUnfinishedSwc(project) > 0) context.log("nuriteo-install: 받다가 끊긴 Next.js SWC를 지웠습니다. next가 다시 내려받습니다");
   // Arguments name packages or change how npm installs: npm decides, and the snapshot follows.
   const before = args.length === 0 ? readInputs(project, npm) : undefined;
   if (before !== undefined) {

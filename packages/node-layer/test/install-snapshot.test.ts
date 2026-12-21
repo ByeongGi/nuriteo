@@ -7,7 +7,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { findSnapshot, installKey, KEEP_SNAPSHOTS, linkTree, MARKER, markedKey, npmVersion, prune, runInstall, saveSnapshot, SNAPSHOT_FORMAT } from "../src/install-snapshot.ts";
+import { findSnapshot, installKey, KEEP_SNAPSHOTS, linkTree, MARKER, markedKey, npmVersion, prune, removeUnfinishedSwc, runInstall, saveSnapshot, SNAPSHOT_FORMAT } from "../src/install-snapshot.ts";
 import type { InstallInputs } from "../src/install-snapshot.ts";
 
 const base: InstallInputs = { platform: "linux", arch: "wasm32", node: "26.15.1", npm: "11.21.3", manifest: Buffer.from("{}"), lockfile: Buffer.from("{}"), npmrc: undefined };
@@ -141,6 +141,19 @@ try {
   assert.ok(!fs.existsSync(path.join(project, "node_modules", MARKER)));
   npmStatus = 0;
   console.log("  ok arguments reach npm, and npm's failure is the program's");
+
+  // Next.js never downloads SWC into a directory that exists, so one an interrupted download left goes.
+  const swc = path.join(project, "node_modules/next/wasm/@next/swc-wasm-nodejs");
+  assert.equal(removeUnfinishedSwc(project), 0, "a project without Next.js has nothing to clean");
+  fs.mkdirSync(swc, { recursive: true });
+  assert.equal(run(), 0);
+  assert.ok(!fs.existsSync(swc), "an empty directory is removed before the dev server starts");
+  for (const file of ["package.json", "wasm.js", "wasm_bg.wasm"]) write(path.join(swc, file), "x");
+  assert.equal(removeUnfinishedSwc(project), 0);
+  assert.ok(fs.existsSync(path.join(swc, "wasm_bg.wasm")), "a whole package stays");
+  fs.rmSync(path.join(project, "node_modules/next"), { recursive: true });
+  fs.rmSync(root, { recursive: true });
+  console.log("  ok an SWC download that was cut short is cleaned up, a finished one is kept");
 
   // Pruning keeps the most recently used snapshots and clears half-built ones.
   fs.mkdirSync(root, { recursive: true });
