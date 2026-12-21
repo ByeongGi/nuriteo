@@ -221,6 +221,19 @@ const COOKIE_SHIM_SOURCE = `(() => {
 /** How much of a page is held back while looking for its `<head>`; past it the scripts go in front of what arrived. */
 const MAX_HELD_HTML = 64 * 1024;
 
+/**
+ * Each policy of a Content-Security-Policy value without `frame-ancestors`. An app that forbids
+ * framing (helmet does by default, with X-Frame-Options too) means other sites, not the pane that
+ * stands in for the browser's own tab, and Chrome would show an error page there.
+ */
+function withoutFrameAncestors(value: string): string {
+  return value
+    .split(",")
+    .map((policy) => policy.split(";").filter((directive) => !/^\s*frame-ancestors(\s|$)/i.test(directive)).join(";").trim())
+    .filter((policy) => policy !== "")
+    .join(", ");
+}
+
 /** Where the preview's scripts go in `html`, a page or its start as latin1: after `<head>`, else after the doctype. */
 function scriptOffset(html: string, whole: boolean): number | undefined {
   const head = /<head(\s[^>]*)?>/i.exec(html);
@@ -323,9 +336,12 @@ export function servePreview(scope: PreviewWorkerScope, options: PreviewWorkerOp
    * The page with the preview's scripts in its head. Only the start is held back, and the bytes are
    * otherwise the guest's own: a page the guest streams shows as it arrives, in the guest's charset.
    */
-  const inject = (body: ReadableStream<Uint8Array>): ReadableStream<Uint8Array> => {
+  const inject = (body: ReadableStream<Uint8Array>, policy: string | null): ReadableStream<Uint8Array> => {
+    // A policy that names a nonce runs only the scripts that carry it.
+    const nonce = /'nonce-([A-Za-z0-9+/_=-]+)'/.exec(policy ?? "")?.[1];
+    const attribute = nonce === undefined ? "" : ` nonce="${nonce}"`;
     // The cookie shim (with the WebSocket prelude) is a classic script so it runs before the page's own scripts.
-    const tag = new TextEncoder().encode(`<script src="${COOKIE_SHIM}"></script><script type="module" src="${options.clientScript}"></script>`);
+    const tag = new TextEncoder().encode(`<script src="${COOKIE_SHIM}"${attribute}></script><script type="module" src="${options.clientScript}"${attribute}></script>`);
     let held: Uint8Array | undefined = new Uint8Array(0);
     const release = (controller: TransformStreamDefaultController<Uint8Array>, bytes: Uint8Array, at: number): void => {
       held = undefined;
@@ -435,8 +451,9 @@ export function servePreview(scope: PreviewWorkerScope, options: PreviewWorkerOp
     const responseHeaders = new Headers(isolation);
     responseHeaders.set(COOKIES_HEADER, encodeURIComponent(JSON.stringify(await jar.forScript())));
     for (const [name, value] of head.headers) {
-      if (HOP_BY_HOP.has(name) || name === "set-cookie" || name.startsWith("cross-origin-")) continue;
-      responseHeaders.append(name, name === "location" ? toPreviewOrigin(value) : value);
+      if (HOP_BY_HOP.has(name) || name === "set-cookie" || name.startsWith("cross-origin-") || name === "x-frame-options") continue;
+      const sent = name === "location" ? toPreviewOrigin(value) : name === "content-security-policy" ? withoutFrameAncestors(value) : value;
+      if (sent !== "") responseHeaders.append(name, sent);
     }
     let body: BodyInit | null = response.body;
     const encoding = responseHeaders.get("content-encoding")?.toLowerCase();
@@ -447,7 +464,7 @@ export function servePreview(scope: PreviewWorkerScope, options: PreviewWorkerOp
     }
     const document = request.destination === "document" || request.destination === "iframe";
     if (document && body instanceof ReadableStream && (responseHeaders.get("content-type") ?? "").startsWith("text/html")) {
-      body = inject(body);
+      body = inject(body, responseHeaders.get("content-security-policy"));
       responseHeaders.delete("content-length");
     }
     const status = head.status < 200 || head.status > 599 ? 502 : head.status;

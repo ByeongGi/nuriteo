@@ -112,6 +112,16 @@ try {
   await shows("/euc-kr", "가", "#t");
   assert.equal(await socketOpens(), "open");
   check("a page the guest streams shows its start before the guest ends it, and a page in EUC-KR reads as sent");
+
+  await visit("/framing");
+  await shows("/framing", "framing", "#t");
+  assert.equal(await socketOpens(), "open");
+  assert.equal(await frame.evaluate(async () => (await fetch("/framing")).headers.get("content-security-policy")), "default-src 'self';img-src 'none'", "the rest of the policy stays");
+  await visit("/nonce");
+  await shows("/nonce", "nonce", "#t");
+  assert.equal(await frame.evaluate(() => document.cookie), "seen=1", "the page's own script wrote to the preview's cookies");
+  assert.equal(await socketOpens(), "open");
+  check("pages that forbid framing (X-Frame-Options, frame-ancestors) show in the pane, and a nonce policy lets the preview's scripts run");
 } finally {
   await browser.close();
   await server.close();
