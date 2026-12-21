@@ -49,6 +49,15 @@ export function defaultProjectTypeScriptOptions(): ProjectTypeScriptOptions {
 }
 
 export function packageNamesFromManifest(manifestText: string | undefined): readonly string[] {
+  return dependencyNames(manifestText).filter((name) => !name.startsWith("@types/"));
+}
+
+/** The `@types` packages the project lists; TypeScript applies their globals without an import. */
+export function typePackagesFromManifest(manifestText: string | undefined): readonly string[] {
+  return dependencyNames(manifestText).filter((name) => name.startsWith("@types/"));
+}
+
+function dependencyNames(manifestText: string | undefined): readonly string[] {
   if (manifestText === undefined) return [];
   const manifest = parseJsonRecord(manifestText);
   if (manifest === undefined) return [];
@@ -56,24 +65,45 @@ export function packageNamesFromManifest(manifestText: string | undefined): read
   for (const field of ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"] as const) {
     const dependencies = manifest[field];
     if (!isRecord(dependencies)) continue;
-    for (const name of Object.keys(dependencies)) {
-      if (!name.startsWith("@types/")) names.add(name);
-    }
+    for (const name of Object.keys(dependencies)) names.add(name);
   }
   return [...names].toSorted();
 }
 
 export function projectTypeScriptOptionsFromWorkspace(readText: (path: string) => string | undefined): ProjectTypeScriptOptions {
-  return tsconfigChain(readText).reduceRight(
+  const root = tsconfigChain(readText, "tsconfig.json");
+  const sourceConfig = root[0] === undefined ? undefined : referencedSourceConfig(root[0], readText);
+  const chain = sourceConfig === undefined ? root : [...tsconfigChain(readText, sourceConfig), ...root];
+  return chain.reduceRight(
     (options, source) => applyCompilerOptions(options, source),
     defaultProjectTypeScriptOptions()
   );
 }
 
-function tsconfigChain(readText: (path: string) => string | undefined): readonly string[] {
+/**
+ * The config that types the app's source when tsconfig.json only lists references, as Vite's
+ * templates do (tsconfig.app.json beside tsconfig.node.json): the first one that includes `src`,
+ * else the first. Only configs beside tsconfig.json count, since `paths` resolve from the root.
+ */
+function referencedSourceConfig(source: string, readText: (path: string) => string | undefined): string | undefined {
+  const root = parseJsonRecord(source);
+  if (root === undefined || !Array.isArray(root.files) || root.files.length > 0 || root.include !== undefined || !Array.isArray(root.references)) return undefined;
+  const configs = root.references.flatMap((reference: unknown) => {
+    const path = isRecord(reference) && typeof reference.path === "string" ? normalizeRelativePath("tsconfig.json", reference.path) : undefined;
+    return path !== undefined && /^[^/]+\.json$/u.test(path) && readText(path) !== undefined ? [path] : [];
+  });
+  return configs.find((path) => includesSource(readText(path))) ?? configs[0];
+}
+
+function includesSource(source: string | undefined): boolean {
+  const include = source === undefined ? undefined : parseJsonRecord(source)?.include;
+  return stringArray(include)?.some((pattern) => /^(?:\.\/)?src(?:\/|$)/u.test(pattern)) ?? false;
+}
+
+function tsconfigChain(readText: (path: string) => string | undefined, entry: string): readonly string[] {
   const sources: string[] = [];
   const seen = new Set<string>();
-  let path = "tsconfig.json";
+  let path = entry;
   for (let depth = 0; depth < TSCONFIG_EXTENDS_LIMIT; depth += 1) {
     if (seen.has(path)) break;
     seen.add(path);

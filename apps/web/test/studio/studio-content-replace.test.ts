@@ -43,6 +43,11 @@ assert.deepEqual(unsaved.updates, [
   { content: "kept", path: "src/App.tsx", replacements: 1 }
 ]);
 
+for (const matchCase of [true, false]) {
+  const dollars = planProjectContentReplace({ files, matchCase, query: "hello", readText: () => "hello", replacement: "$$a$&$1", useRegularExpression: false });
+  assert.equal(dollars.updates[0]?.content, "$$a$&$1", "a literal replacement is inserted as typed");
+}
+
 const invalid = planProjectContentReplace({
   files,
   matchCase: false,

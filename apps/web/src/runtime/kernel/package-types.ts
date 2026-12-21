@@ -7,7 +7,7 @@
  * relative to the project root, so the editor can place them where its own resolution looks:
  * `node_modules/<package>/...`.
  */
-import { packageNamesFromManifest } from "#src/projects/_utils/project-typescript-options.ts";
+import { packageNamesFromManifest, typePackagesFromManifest } from "#src/projects/_utils/project-typescript-options.ts";
 
 /** What acquisition found: file texts by project-relative path, and the dependencies that resolved to them. */
 export type PackageTypes = {
@@ -39,6 +39,20 @@ const SPECIFIERS = [
 ];
 const REFERENCE_PATH = /^\s*\/\/\/\s*<reference\s+path\s*=\s*["']([^"']+)["']/gmu;
 const REFERENCE_TYPES = /^\s*\/\/\/\s*<reference\s+types\s*=\s*["']([^"']+)["']/gmu;
+
+/** Next writes the type references a project's own routers need here, e.g. next/navigation-types/compat/navigation. */
+const NEXT_ENV = "next-env.d.ts";
+
+/**
+ * Whether a declaration file changes the types of `name`'s own modules: `declare module "name/x"`
+ * in a file that is itself a module. In an ambient file, such as vite/client, it declares a new one.
+ * The editor applies every file it is given, so one nothing asked for would change them for code
+ * that never opted in: Next's navigation-types/compat makes `usePathname()` nullable for pages/.
+ */
+function augmentsOwnModule(text: string, name: string): boolean {
+  if (!/^(?:import|export)\b/mu.test(text)) return false;
+  return [...text.matchAll(/^\s*declare\s+module\s*["']([^"'\n]+)["']/gmu)].some((match) => match[1] === name || match[1]?.startsWith(`${name}/`) === true);
+}
 
 /** A reference from one declaration file to a module or a type package. */
 type Reference = { readonly kind: "module" | "types"; readonly specifier: string };
@@ -359,8 +373,15 @@ export async function acquirePackageTypes(manifestText: string | undefined, read
       if (entry !== null) typed.add(name);
       const manifests = await Promise.all([`node_modules/${name}/package.json`, `node_modules/@types/${typesName(name)}/package.json`].map(read));
       const subpaths = new Set(manifests.flatMap((text) => publicSubpaths(parseManifest(text))));
-      await Promise.all([include(entry), ...[...subpaths].map((subpath) => follow(PROJECT_ROOT_FILE, { kind: "module", specifier: `${name}/${subpath}` }))]);
+      await Promise.all([include(entry), ...[...subpaths].map(async (subpath) => {
+        const resolved = await resolver.resolve(PROJECT_ROOT_FILE, { kind: "module", specifier: `${name}/${subpath}` });
+        if (resolved !== null && !augmentsOwnModule((await read(resolved.file)) ?? "", name)) await include(resolved);
+      })]);
     })
   );
+  // @types/node and the like bring globals and modules (`process`, `node:fs`) nothing has to reference.
+  await Promise.all(typePackagesFromManifest(manifestText).map((name) => follow(PROJECT_ROOT_FILE, { kind: "module", specifier: name })));
+  const nextEnv = await read(NEXT_ENV);
+  if (nextEnv !== null) await Promise.all(declarationReferences(nextEnv).filter((reference) => reference.kind === "types").map((reference) => follow(NEXT_ENV, reference)));
   return { files, typed };
 }

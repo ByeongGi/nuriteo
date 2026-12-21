@@ -1,6 +1,7 @@
 import * as monaco from "monaco-editor";
 
 import { editorLanguageForPath } from "@/projects/_utils/project-editor-language.ts";
+import { jsonDeclaration, jsonDeclarationPath } from "@/projects/_utils/project-json-declarations.ts";
 import { selectTypeScriptModelPaths } from "@/projects/_utils/project-typescript-models.ts";
 import { packageNamesFromManifest, projectTypeScriptOptionsFromWorkspace, resolveModulePaths } from "@/projects/_utils/project-typescript-options.ts";
 import { workspaceDeclarations } from "@/projects/_utils/project-workspace-declarations.ts";
@@ -24,6 +25,14 @@ const WORKSPACE_DECLARATIONS_PATH = "__nuriteo__/workspace-modules.d.ts";
 const managedModelsByProject = new Map<string, Set<string>>();
 const manifestByProject = new Map<string, string | undefined>();
 const packageTypesByProject = new Map<string, PackageTypes>();
+/** Declarations for each project's JSON files: the editor's TypeScript reads scripts only, so it cannot import the files themselves. */
+const jsonFilesByProject = new Map<string, ReadonlyMap<string, string>>();
+const optionsByProject = new Map<string, ProjectTypeScriptOptions>();
+/**
+ * Errors only the untyped stand-ins cause: a generic call to an `any` function (2347) and a type
+ * imported from an untyped module (2709). Ignored until the packages' declarations arrive.
+ */
+const STAND_IN_DIAGNOSTICS = [2347, 2709];
 let typescriptDefaultsConfigured = false;
 
 export function configureMonacoTypeScript(): void {
@@ -42,10 +51,12 @@ export function monacoModelPath(projectKey: string, path: string): string {
 
 export function syncProjectMonacoWorkspace(input: SyncProjectWorkspaceInput): void {
   configureMonacoTypeScript();
-  applyProjectTypeScriptOptions(input);
+  optionsByProject.set(input.projectKey, readProjectTypeScriptOptions(input));
+  applyProjectTypeScriptOptions(input.projectKey);
   const managedUris = managedModelsByProject.get(input.projectKey) ?? new Set<string>();
   const nextManagedUris = new Set<string>();
   const selectedFiles = selectWorkspaceFiles(input);
+  const jsonFiles = new Map<string, string>();
 
   for (const file of selectedFiles) {
     let value: string;
@@ -54,6 +65,7 @@ export function syncProjectMonacoWorkspace(input: SyncProjectWorkspaceInput): vo
     } catch {
       continue;
     }
+    if (isImportableJson(file.path)) jsonFiles.set(jsonDeclarationPath(file.path), jsonDeclaration(value));
     const uri = monacoModelUri(input.projectKey, file.path);
     nextManagedUris.add(uri.toString());
     const model = monaco.editor.getModel(uri);
@@ -64,6 +76,7 @@ export function syncProjectMonacoWorkspace(input: SyncProjectWorkspaceInput): vo
     }
   }
 
+  setProjectJsonFiles(input.projectKey, jsonFiles);
   manifestByProject.set(input.projectKey, readManifest(input));
   nextManagedUris.add(syncWorkspaceDeclarations(input.projectKey).toString());
 
@@ -80,6 +93,8 @@ export function disposeProjectMonacoWorkspace(projectKey: string): void {
   if (managedUris === undefined) return;
   managedModelsByProject.delete(projectKey);
   manifestByProject.delete(projectKey);
+  optionsByProject.delete(projectKey);
+  setProjectJsonFiles(projectKey, new Map());
   for (const uri of managedUris) monaco.editor.getModel(monaco.Uri.parse(uri))?.dispose();
 }
 
@@ -93,30 +108,48 @@ export function setProjectPackageTypes(projectKey: string, types: PackageTypes |
   if (current === types || (current !== undefined && types !== undefined && samePackageTypes(current, types))) return;
   if (types === undefined) packageTypesByProject.delete(projectKey);
   else packageTypesByProject.set(projectKey, types);
-  syncPackageTypeLibs();
+  syncExtraLibs();
+  applyProjectTypeScriptOptions(projectKey);
   if (manifestByProject.has(projectKey)) syncWorkspaceDeclarations(projectKey);
 }
 
 function samePackageTypes(left: PackageTypes, right: PackageTypes): boolean {
-  if (left.files.size !== right.files.size || left.typed.size !== right.typed.size) return false;
+  if (left.typed.size !== right.typed.size) return false;
   for (const name of left.typed) if (!right.typed.has(name)) return false;
-  for (const [path, text] of left.files) if (right.files.get(path) !== text) return false;
+  return sameTexts(left.files, right.files);
+}
+
+function sameTexts(left: ReadonlyMap<string, string>, right: ReadonlyMap<string, string>): boolean {
+  if (left.size !== right.size) return false;
+  for (const [path, text] of left) if (right.get(path) !== text) return false;
   return true;
 }
 
-function syncPackageTypeLibs(): void {
+function isImportableJson(path: string): boolean {
+  return path.endsWith(".json") && !/(?:^|\/)(?:package-lock|npm-shrinkwrap|tsconfig[^/]*)\.json$/u.test(path);
+}
+
+function setProjectJsonFiles(projectKey: string, files: ReadonlyMap<string, string>): void {
+  if (sameTexts(jsonFilesByProject.get(projectKey) ?? new Map(), files)) return;
+  if (files.size === 0) jsonFilesByProject.delete(projectKey);
+  else jsonFilesByProject.set(projectKey, files);
+  syncExtraLibs();
+}
+
+function syncExtraLibs(): void {
   // The root spelled as in the models' names, the rest unencoded (`@types`), as the language service
   // spells the node_modules paths it derives from a model's name.
-  const libs = [...packageTypesByProject].flatMap(([projectKey, types]) => {
+  const projects = [...[...packageTypesByProject].map(([projectKey, types]) => [projectKey, types.files] as const), ...jsonFilesByProject];
+  const libs = projects.flatMap(([projectKey, files]) => {
     const root = monacoModelUri(projectKey, "").toString();
-    return [...types.files].map(([path, content]) => ({ content, filePath: `${root}${path}` }));
+    return [...files].map(([path, content]) => ({ content, filePath: `${root}${path}` }));
   });
   for (const defaults of [monaco.typescript.typescriptDefaults, monaco.typescript.javascriptDefaults]) defaults.setExtraLibs(libs);
 }
 
 function syncWorkspaceDeclarations(projectKey: string): monaco.Uri {
   const declarationUri = monacoModelUri(projectKey, WORKSPACE_DECLARATIONS_PATH);
-  const declarationValue = workspaceDeclarations(manifestByProject.get(projectKey), packageTypesByProject.get(projectKey)?.typed ?? new Set());
+  const declarationValue = workspaceDeclarations(manifestByProject.get(projectKey), packageTypesByProject.get(projectKey)?.typed);
   const declarationModel = monaco.editor.getModel(declarationUri);
   if (declarationModel === null) {
     monaco.editor.createModel(declarationValue, "typescript", declarationUri);
@@ -139,7 +172,7 @@ function selectWorkspaceFiles(input: SyncProjectWorkspaceInput): readonly Projec
   });
 }
 
-function applyProjectTypeScriptOptions(input: SyncProjectWorkspaceInput): void {
+function readProjectTypeScriptOptions(input: SyncProjectWorkspaceInput): ProjectTypeScriptOptions {
   const options = projectTypeScriptOptionsFromWorkspace((path) => {
     try {
       return input.readText(path);
@@ -147,14 +180,30 @@ function applyProjectTypeScriptOptions(input: SyncProjectWorkspaceInput): void {
       return undefined;
     }
   });
-  const compilerOptions = monacoCompilerOptions({ ...options, ...resolveModulePaths(options, monacoModelUri(input.projectKey, "").toString()) });
+  return { ...options, ...resolveModulePaths(options, monacoModelUri(input.projectKey, "").toString()) };
+}
+
+function applyProjectTypeScriptOptions(projectKey: string): void {
+  const options = optionsByProject.get(projectKey);
+  if (options === undefined) return;
+  const compilerOptions = monacoCompilerOptions(options);
+  const isTyped = packageTypesByProject.has(projectKey);
+  if (!isTyped) {
+    // Dependencies are untyped stand-ins until their declarations arrive (workspaceDeclarations), so
+    // every callback parameter they would type is an implicit any, and their type imports look unused.
+    compilerOptions.noImplicitAny = false;
+    compilerOptions.noUnusedLocals = false;
+  }
   for (const defaults of [monaco.typescript.typescriptDefaults, monaco.typescript.javascriptDefaults]) {
     defaults.setCompilerOptions(compilerOptions);
+    defaults.setDiagnosticsOptions({ diagnosticCodesToIgnore: isTyped ? [] : STAND_IN_DIAGNOSTICS, onlyVisible: true });
   }
 }
 
 function monacoCompilerOptions(options: ProjectTypeScriptOptions): monaco.typescript.CompilerOptions {
   const compilerOptions: monaco.typescript.CompilerOptions = {
+    // Lets an import of data.json use data.d.json.ts (project-json-declarations.ts).
+    allowArbitraryExtensions: true,
     allowImportingTsExtensions: true,
     allowJs: options.allowJs,
     allowNonTsExtensions: true,

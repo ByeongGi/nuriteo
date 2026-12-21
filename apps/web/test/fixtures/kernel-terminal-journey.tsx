@@ -1,3 +1,4 @@
+import * as monaco from "monaco-editor";
 import React from "react";
 import { createRoot } from "react-dom/client";
 
@@ -9,7 +10,7 @@ import { FramedWorkbench } from "../../src/runtime/kernel/kernel-frame.ts";
 
 import "../runtime/kernel-terminal-harness-globals.ts";
 
-window.__kernelJourney = { StudioKernel, FramedWorkbench, workers: [], serviceWorkers: [] };
+window.__kernelJourney = { monaco, StudioKernel, FramedWorkbench, workers: [], serviceWorkers: [] };
 const NativeWorker = globalThis.Worker;
 class TrackingWorker extends NativeWorker {
   constructor(scriptURL: string | URL, options?: WorkerOptions) {

@@ -23,7 +23,7 @@ import { startFakeRegistry } from "../../../../packages/module-loader/test/brows
 import { NEXT_FIXTURE, requirePins } from "../../../../packages/module-loader/test/browser/test-inputs.ts";
 import { kernelStarterFiles } from "../../src/runtime/kernel/kernel-starter.ts";
 import type { RuntimeStarterTemplate } from "../../src/runtime/runtime-adapter.ts";
-import { buildFixture, followTerminal, kernelScreen, openInStudio, openTerminal, paneFrame, profileContext, SCRATCH, screen, startServer, type, until, waitForPrompt, workspaceText } from "./kernel-terminal-harness.ts";
+import { buildFixture, followTerminal, kernelScreen, openInStudio, openTerminal, paneFrame, profileContext, projectProblems, SCRATCH, screen, startServer, type, until, waitForPrompt, workspaceText } from "./kernel-terminal-harness.ts";
 
 const NPM = "https://registry.npmjs.org/";
 const delay = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
@@ -171,6 +171,10 @@ async function runTemplate({ template, project, pins, ready, heading, responds, 
     else assert.throws(() => getProjectTemplate(template), /runs only on the virtual kernel/u, `${template} has no shipped runtime variant`);
     check(`${template}: a new project opens on the template's kernel variant (${starter.length} files, no pnpm lockfile) in the kernel's /workspace`);
 
+    // What the stand-ins cannot cover: that notFound() and redirect() never return, and React's generic DragEvent.
+    const uncovered = /^app\/orders\/(?:%5Bid%5D|\[id\])\/page\.tsx:|^app\/orders\/actions\.ts:|Type 'DragEvent' is not generic/u;
+    assert.deepEqual((await projectProblems(page)).filter((problem) => !uncovered.test(problem)), [], `${template}: missing packages are not reported as problems in the template's files`);
+
     const starting = (await screen(page)).length;
     await page.getByRole("button", { name: "미리보기 실행" }).click();
     const output = async (): Promise<string> => plain((await screen(page)).slice(starting));
@@ -186,6 +190,15 @@ async function runTemplate({ template, project, pins, ready, heading, responds, 
       assert.ok(version !== undefined && (range === version || !/^\d/u.test(range)), `${template}: the lockfile has ${name}@${range} (${version})`);
     }
     check(`${template}: the run button installs the template with the kernel's npm: ${/added \d+ packages[^\r\n]*/u.exec(installed)?.[0]}`);
+
+    // The editor takes the installed declarations a moment after npm finishes.
+    for (const started = Date.now(); ; await delay(500)) {
+      const problems = await projectProblems(page);
+      if (problems.length === 0) break;
+      if (Date.now() - started > 60_000) assert.deepEqual(problems, [], `${template}: the editor shows no problems in the template's files`);
+    }
+    if (template === "vite-react") assert.equal(await page.evaluate(() => window.__kernelJourney.monaco.typescript.typescriptDefaults.getCompilerOptions().strict), true, "tsconfig.app.json's options reach the editor");
+    check(`${template}: the editor shows no problems in any of the template's files`);
 
     for (const started = Date.now(); !ready.test(await output()); await delay(250)) {
       if (Date.now() - started > 600_000 || /npm error|ERR!/u.test(await output())) throw new Error(`${template}: npm run dev never served: ${(await output()).slice(-1500)}`);
