@@ -21,6 +21,8 @@ const { at: AT, fcntl: F, open: O, poll: POLL, signal: SIG, socket: SOCK, wait: 
 const READ_SIZE = 65536;
 /** Every signal bit: a child starts with default dispositions, as libuv's uv__process_child_init resets them. */
 const ALL_SIGNALS = (1n << 64n) - 1n;
+/** How often a spawnSync with a timeout looks whether its child ended, once no pipe is left to wait on. */
+const REAP_INTERVAL_MS = 10;
 /** Where a stdio source that a lower-numbered dup2 would clobber is parked during the spawn. */
 const PARKED_FD_FLOOR = 64;
 
@@ -325,7 +327,8 @@ export function childBindings(rt: Runtime): { process_wrap: BindingObject; spawn
 
   /**
    * node::SyncProcessRunner: spawn, feed input and drain outputs in a ppoll loop on the blocking
-   * slot, kill on timeout or maxBuffer, then wait4 for the status.
+   * slot, kill on timeout or maxBuffer, then wait4 for the status. The timeout covers the child's
+   * whole life, not only its pipes: with inherited stdio there are none.
    */
   function spawnSync(value: unknown): Record<string, unknown> {
     const raw = (typeof value === "object" && value !== null ? value : {}) as Record<string, unknown>;
@@ -345,12 +348,6 @@ export function childBindings(rt: Runtime): { process_wrap: BindingObject; spawn
 
     let error = 0;
     let killed = false;
-    const kill = (reason: number): void => {
-      if (killed) return;
-      killed = true;
-      error = reason;
-      negativeErrno(() => sys.kill(pid, killSignal));
-    };
     const outputs = new Map<number, Uint8Array[]>();
     const open = new Map<number, ParentEnd>();
     const pendingInput = new Map<number, Uint8Array>();
@@ -364,15 +361,26 @@ export function childBindings(rt: Runtime): { process_wrap: BindingObject; spawn
       open.delete(fd);
       negativeErrno(() => sys.close(fd));
     };
+    /** SyncProcessRunner::Kill also closes the pipes: a grandchild may hold their other ends open for long. */
+    const kill = (reason: number): void => {
+      if (killed) return;
+      killed = true;
+      error = reason;
+      negativeErrno(() => sys.kill(pid, killSignal));
+      for (const fd of [...open.keys()]) finish(fd);
+    };
     for (const [fd, input] of pendingInput) if (input.byteLength === 0) finish(fd);
     const deadline = timeout > 0 ? rt.host.clock.now() + timeout : Infinity;
     let buffered = 0;
 
     while (open.size > 0) {
       const remaining = deadline - rt.host.clock.now();
-      if (remaining <= 0) kill(-ERRNO.ETIMEDOUT);
+      if (remaining <= 0) {
+        kill(-ERRNO.ETIMEDOUT);
+        break;
+      }
       const fds: Pollfd[] = [...open.values()].map((end) => ({ fd: end.fd, events: end.direction === "to-child" ? POLL.POLLOUT : POLL.POLLIN, revents: 0 }));
-      const wait = killed || remaining === Infinity ? null : { tv_sec: Math.floor(remaining / 1000), tv_nsec: Math.round((remaining % 1000) * 1e6) };
+      const wait = remaining === Infinity ? null : { tv_sec: Math.floor(remaining / 1000), tv_nsec: Math.round((remaining % 1000) * 1e6) };
       let ready: Pollfd[];
       try {
         ready = sys.ppoll(fds, wait, null).fds;
@@ -410,13 +418,20 @@ export function childBindings(rt: Runtime): { process_wrap: BindingObject; spawn
         }
         outputs.get(end.index)?.push(chunk.slice());
         buffered += chunk.byteLength;
-        if (buffered > maxBuffer) {
-          kill(-ERRNO.ENOBUFS);
-          for (const fd of [...open.keys()]) finish(fd);
-        }
+        if (buffered > maxBuffer) kill(-ERRNO.ENOBUFS);
       }
     }
-    const reaped = sys.wait4(pid, 0);
+    let reaped = sys.wait4(pid, killed || deadline === Infinity ? 0 : WAIT.WNOHANG);
+    while (reaped.pid !== pid) {
+      const remaining = deadline - rt.host.clock.now();
+      if (remaining <= 0) {
+        kill(-ERRNO.ETIMEDOUT);
+        reaped = sys.wait4(pid, 0);
+        break;
+      }
+      negativeErrno(() => sys.ppoll([], { tv_sec: 0, tv_nsec: Math.round(Math.min(remaining, REAP_INTERVAL_MS) * 1e6) }, null));
+      reaped = sys.wait4(pid, WAIT.WNOHANG);
+    }
     const { code, signal } = exitReport(waitStatus(reaped.wstatus ?? 0));
     const output = options.stdio.map((_slot, index) => {
       const chunks = outputs.get(index);

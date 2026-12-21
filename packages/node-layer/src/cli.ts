@@ -2,7 +2,7 @@ import { CLI_ALIASES, CLI_OPTIONS } from "./generated/node-data.ts";
 import type { CliOption, CliOptionValue } from "./generated/node-data.ts";
 
 /** The `lib/internal/main/*` module node.cc's StartExecution picks for a command line. */
-export type NodeMain = "run_main_module" | "watch_mode" | "eval_string" | "eval_stdin";
+export type NodeMain = "run_main_module" | "watch_mode" | "eval_string" | "eval_stdin" | "print_help" | "check_syntax" | "test_runner" | "repl";
 
 /** A parsed `node [options] [script | -e code | -] [args]`. */
 export type NodeCommand = {
@@ -12,7 +12,6 @@ export type NodeCommand = {
   readonly execArgv: readonly string[];
   /** Option values the command line set, by canonical name. */
   readonly options: ReadonlyMap<string, CliOptionValue>;
-  readonly main: NodeMain;
 };
 
 /** `node: bad option` and friends: Node prints the message and exits 9 before any JS runs. */
@@ -126,15 +125,59 @@ export function parseNodeCommand(argv: readonly string[], nodeOptions = ""): Nod
   const at = consume(argv0, argv, 1, options, execArgv);
   checkOpenSSLOptions(argv0, options);
   const rest = argv.slice(at);
-  if (options.has("--eval")) return { argv: [argv0, ...rest], execArgv, options, main: "eval_string" };
-  if (rest.length > 0 && rest[0] !== "-") {
-    // node.cc StartExecution: `--watch` (or `--watch-path`) runs lib/internal/main/watch_mode.js, which
-    // spawns the script as a child without the watch options and restarts it when a file it loaded changes.
-    const paths = options.get("--watch-path");
-    const watching = options.get("--watch") === true || (Array.isArray(paths) && paths.length > 0);
-    return { argv: [argv0, ...rest], execArgv, options, main: watching ? "watch_mode" : "run_main_module" };
+  if (options.has("--eval")) options.set("[has_eval_string]", true);
+  return { argv: [argv0, ...rest], execArgv, options };
+}
+
+/** Options node.cc answers in C++ without running a script, by something this layer does not have, and what to say. */
+const UNSUPPORTED: ReadonlyMap<string, string> = new Map([
+  ["--run", "use `npm run <script>` instead"],
+  ["--v8-options", "V8 is the browser's here and takes no options"],
+  ["--completion-bash", "there is no bash completion to load it into"],
+  ["--build-snapshot", "V8 startup snapshots are not available"],
+  ["--build-snapshot-config", "V8 startup snapshots are not available"],
+  ["--build-sea", "single executable applications cannot be built"],
+  ["--experimental-sea-config", "single executable applications cannot be built"]
+]);
+
+/**
+ * What a main thread's command line runs: `version` for node.cc's own `--version`, else the
+ * lib/internal/main script StartExecution picks, tested in its order. Fails with status 9 for
+ * options that exclude each other (EnvironmentOptions::CheckOptions) and for those only a native
+ * Node can honor, which would otherwise fall through to reading a program from stdin.
+ */
+export function nodeMain({ argv, options }: NodeCommand, stdinIsTTY: () => boolean): NodeMain | "version" {
+  const argv0 = argv[0] ?? "node";
+  const script = argv[1];
+  const on = (name: string): boolean => options.get(name) === true;
+  if (on("--version")) return "version";
+  for (const [name, reason] of UNSUPPORTED) {
+    const value = options.get(name);
+    if (value !== undefined && value !== false) throw new NodeCliError(`${argv0}: ${name} is not supported in this environment: ${reason}`);
   }
-  return { argv: [argv0, ...rest], execArgv, options, main: "eval_stdin" };
+  const evaluates = options.has("--eval");
+  const paths = options.get("--watch-path");
+  const watching = on("--watch") || (Array.isArray(paths) && paths.length > 0);
+  const conflicts = [
+    [on("--check") && evaluates, "--check or --eval"],
+    [on("--test") && on("--check"), "--test or --check"],
+    [on("--test") && evaluates, "--test or --eval"],
+    [on("--test") && on("--interactive"), "--test or --interactive"],
+    [watching && on("--check"), "--watch or --check"],
+    [watching && evaluates, "--watch or --eval"],
+    [watching && on("--interactive"), "--watch or --interactive"]
+  ] as const;
+  const errors = conflicts.flatMap(([both, names]) => (both ? [`${argv0}: either ${names} can be used, not both`] : []));
+  if (errors.length > 0) throw new NodeCliError(errors.join("\n"));
+  if (script === "inspect") throw new NodeCliError(`${argv0}: inspect is not supported in this environment: there is no V8 inspector`);
+  if (on("--help")) return "print_help";
+  if (evaluates && !on("--interactive")) return "eval_string";
+  if (on("--check")) return "check_syntax";
+  if (on("--test")) return "test_runner";
+  // watch_mode.js spawns the script as a child without the watch options and restarts it when a file it loaded changes.
+  if (watching) return "watch_mode";
+  if (script !== undefined && script !== "-") return "run_main_module";
+  return on("--interactive") || (script === undefined && stdinIsTTY()) ? "repl" : "eval_stdin";
 }
 
 /** PerProcessOptions::CheckOptions' OpenSSL checks (src/node_options.cc): every error, each on its line, before any JS runs. */

@@ -78,6 +78,27 @@ show('uid', cp.spawnSync(node, ['-e', '0'], { uid: 0 }));
     }
   },
   {
+    // No pipe to the child (inherited or ignored stdio), one it closed early, and one a grandchild keeps open.
+    name: "child-spawnsync-timeout",
+    main: "main.js",
+    files: {
+      "main.js": `
+const cp = require('child_process');
+const node = process.execPath;
+const forever = 'setInterval(() => {}, 1000)';
+const timed = (label, run) => { const at = Date.now(); const r = run(); console.log(label, r.status, r.signal, r.error && r.error.code, 'in time', Date.now() - at < 6000); };
+timed('inherit', () => cp.spawnSync(node, ['-e', forever], { stdio: 'inherit', timeout: 1000 }));
+timed('ignore', () => cp.spawnSync(node, ['-e', forever], { stdio: 'ignore', timeout: 1000, killSignal: 'SIGKILL' }));
+timed('closed pipes', () => cp.spawnSync('sh', ['-c', 'exec >&- 2>&-; sleep 7; :'], { timeout: 1000 }));
+timed('grandchild', () => cp.spawnSync('sh', ['-c', 'echo out; sleep 7; :'], { timeout: 1000 }));
+timed('ends first', () => cp.spawnSync(node, ['-e', 'process.exit(4)'], { stdio: 'inherit', timeout: 20000 }));
+try { cp.execFileSync(node, ['-e', forever], { stdio: 'inherit', timeout: 1000 }); } catch (error) { console.log('execFileSync', error.code, error.signal); }
+// The orphaned sleeps end before this scenario does.
+cp.spawnSync('sleep', ['7']);
+`
+    }
+  },
+  {
     name: "child-exec-shell",
     main: "main.js",
     files: {

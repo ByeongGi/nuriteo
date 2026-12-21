@@ -295,6 +295,31 @@ export function contextifyBinding(rt: Runtime): BindingObject {
     }
   });
 
+  /**
+   * A REPL line with its top-level `let`, `const` and `class` made `var`: the engine keeps those to
+   * the one eval, where a V8 script leaves them to the next line. Other scripts are untouched.
+   */
+  const replScript = (code: string): string => {
+    type Statement = { type: string; kind?: string; start: number; end: number; id?: { name: string } | null };
+    let body: readonly Statement[];
+    try {
+      body = (acorn().parse(code, { ecmaVersion: "latest", sourceType: "script" }) as { body: readonly Statement[] }).body;
+    } catch {
+      return code;
+    }
+    let out = "";
+    let at = 0;
+    for (const statement of body) {
+      out += code.slice(at, statement.start);
+      const text = code.slice(statement.start, statement.end);
+      if (statement.type === "ClassDeclaration" && statement.id) out += `var ${statement.id.name} = ${text};`;
+      else if (statement.type === "VariableDeclaration" && (statement.kind === "let" || statement.kind === "const")) out += `var${text.slice(statement.kind.length)}`;
+      else out += text;
+      at = statement.end;
+    }
+    return out + code.slice(at);
+  };
+
   class ContextifyScript {
     readonly #code: string;
     readonly #filename: string;
@@ -309,7 +334,9 @@ export function contextifyBinding(rt: Runtime): BindingObject {
       if (context !== null && context !== undefined) return contexts.run(context, `${scriptSource(this.#code, this.#filename)}\n//# sourceURL=${this.#filename}`);
       // `(0, eval)` stays an indirect (global-scope) eval through bundling; an alias can be folded into a direct one.
   const indirectEval = (code: string): unknown => (0, eval)(code);
-      return indirectEval(`${scriptSource(this.#code, this.#filename)}\n//# sourceURL=${this.#filename}`);
+      // repl.js names each line's script so.
+      const code = /^REPL\d+$/u.test(this.#filename) ? replScript(this.#code) : this.#code;
+      return indirectEval(`${scriptSource(code, this.#filename)}\n//# sourceURL=${this.#filename}`);
     }
     createCachedData(): Uint8Array {
       return new Uint8Array(0);
@@ -331,7 +358,8 @@ export function contextifyBinding(rt: Runtime): BindingObject {
     },
     ContextifyScript,
     makeContext: (object: unknown, name: string) => contexts.make(object, name),
-    startSigintWatchdog() {},
+    // The engine takes no interrupt inside a script, so there is nothing to watch; the REPL refuses to evaluate unless this says it started.
+    startSigintWatchdog: () => true,
     stopSigintWatchdog: () => false,
     watchdogHasPendingSigint: () => false,
     measureMemory: notImplemented("contextify", "measureMemory")
@@ -349,6 +377,12 @@ export function moduleWrapBinding(rt: Runtime): BindingObject {
     readonly #evaluate: (() => void) | undefined;
     constructor(url: string, _context: unknown, sourceOrExports: unknown, evaluationSteps?: unknown) {
       this.url = url;
+      // check_syntax.js (`node -c`) only wants the module parsed, which acorn can do.
+      if (typeof sourceOrExports === "string" && rt.config.options.get("--check") === true) {
+        const parse: unknown = Reflect.get(Object(requireBuiltin(rt, "internal/deps/acorn/acorn/dist/acorn")), "parse");
+        if (isCallable(parse)) parse(sourceOrExports, { ecmaVersion: "latest", sourceType: "module", allowHashBang: true });
+        return;
+      }
       if (!Array.isArray(sourceOrExports)) throw new EsmNotSupportedError(url, "Compiling", "a worker cannot build a module record from source text (vm.SourceTextModule); modules load through import()");
       for (const name of sourceOrExports) if (typeof name === "string") this.#namespace[name] = undefined;
       this.#evaluate = isCallable(evaluationSteps) ? () => evaluationSteps.call(this) : undefined;
