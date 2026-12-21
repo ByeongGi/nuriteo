@@ -180,6 +180,14 @@ try {
   await back.click();
   await shows("/two", "two", "#t");
   check("back passes over an address that redirected, by the server or by history.replaceState, and still returns from a link");
+
+  await visit("/languages");
+  await frame.waitForFunction(() => location.pathname === "/languages" && document.querySelector("#t") !== null, undefined, { timeout: 15_000 });
+  const languages = await frame.evaluate(() => navigator.languages.join());
+  const sent = (await frame.textContent("#t")) ?? "";
+  assert.equal(sent.split(",").map((part) => part.split(";")[0]).join(), languages, `the guest hears the browser's languages in order, not ${sent}`);
+  assert.equal(await frame.evaluate(async () => /<h1 id="t">(.*?)</u.exec(await (await fetch("/languages", { headers: { "accept-language": "fr" } })).text())?.[1]), "fr", "a page's own Accept-Language stays");
+  check(`the guest hears the browser's languages (${sent})`);
 } finally {
   await browser.close();
   await server.close();

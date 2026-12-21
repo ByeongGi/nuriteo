@@ -218,6 +218,11 @@ const COOKIE_SHIM_SOURCE = `(() => {
 })();
 `;
 
+/** The header Chrome writes for these languages: in order of preference, each a tenth below the one before. */
+function acceptLanguage(languages: readonly string[]): string {
+  return languages.map((language, index) => (index === 0 ? language : `${language};q=${Math.max(0.1, 1 - index / 10).toFixed(1)}`)).join(",");
+}
+
 /** How much of a page is held back while looking for its `<head>`; past it the scripts go in front of what arrived. */
 const MAX_HELD_HTML = 64 * 1024;
 
@@ -316,6 +321,8 @@ export function servePreview(scope: PreviewWorkerScope, options: PreviewWorkerOp
       else out.push([name, value]);
     });
     if (request.referrer.startsWith(`${self.origin}/`) && !out.some(([name]) => name === "referer")) out.push(["referer", localOrigin + request.referrer.slice(self.origin.length)]);
+    // A service worker never sees Accept-Language, which the browser adds below it.
+    if (!out.some(([name]) => name === "accept-language") && navigator.languages.length > 0) out.push(["accept-language", acceptLanguage(navigator.languages)]);
     // A service worker never sees Origin; a browser on localhost sends it with unsafe methods.
     if (request.method !== "GET" && request.method !== "HEAD" && !out.some(([name]) => name === "origin")) out.push(["origin", localOrigin]);
     return out;
