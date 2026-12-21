@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { createBrowserApiClient } from "@/lib/api/browser-client.ts";
 import { readCsrfCredential } from "@/lib/api/browser-security.ts";
 import { useExclusiveMutation } from "@/lib/use-exclusive-mutation.ts";
-import { gitCommitSchema, gitConnectSchema, gitImportSchema, gitRotateTokenSchema } from "@/projects/_schema/project-git.ts";
+import { gitCommitToBranchSchema, gitConnectSchema, gitImportSchema, gitRotateTokenSchema } from "@/projects/_schema/project-git.ts";
 import { connectionEtag, gitFailureMessage, takeSecret } from "@/projects/_utils/project-git.ts";
 import {
   commitAndPushGitRemote,
@@ -186,23 +186,30 @@ export function useProjectGitPanel(project: Project) {
     event.preventDefault();
     if (remoteEtag === undefined) return;
     const form = event.currentTarget;
-    const parsed = gitCommitSchema.safeParse({
-      commitMessage: String(new FormData(form).get("commitMessage") ?? "")
+    const input = new FormData(form);
+    const parsed = gitCommitToBranchSchema.safeParse({
+      commitMessage: String(input.get("commitMessage") ?? ""),
+      branch: String(input.get("branch") ?? remote?.branch ?? "")
     });
     if (!parsed.success) {
       rejectForm(parsed.error.issues[0]?.message);
       return;
     }
+    const targetBranch = parsed.data.branch === remote?.branch ? undefined : parsed.data.branch;
     await run(async () => {
       const result = await commitAndPushGitRemote(createBrowserApiClient(), {
         projectId: project.id,
         etag: remoteEtag,
-        commitMessage: parsed.data.commitMessage
+        commitMessage: parsed.data.commitMessage,
+        branch: targetBranch
       }, { csrfToken: readCsrfCredential() });
       setRemote(result.data.remote);
       setRemoteEtag(result.etag);
       form.reset();
-      return `${result.data.headSha.slice(0, 12)} 커밋을 원격 저장소에 반영했습니다.`;
+      const sha = result.data.headSha.slice(0, 12);
+      return targetBranch === undefined
+        ? `${sha} 커밋을 원격 저장소에 반영했습니다.`
+        : `${sha} 커밋을 ${targetBranch} 브랜치에 반영하고 이 프로젝트를 그 브랜치에 연결했습니다.`;
     });
   }
 
@@ -211,6 +218,11 @@ export function useProjectGitPanel(project: Project) {
   const activeProvider = remote === undefined
     ? undefined
     : providers.find((provider) => provider.id === remote.providerId);
+
+  function updateRemote(next: GitRemote, etag: string) {
+    setRemote(next);
+    setRemoteEtag(etag);
+  }
 
   return {
     activeProvider,
@@ -228,7 +240,10 @@ export function useProjectGitPanel(project: Project) {
     pull,
     push,
     remote,
+    remoteEtag,
     rotate,
-    setPendingDisconnect
+    run,
+    setPendingDisconnect,
+    updateRemote
   };
 }

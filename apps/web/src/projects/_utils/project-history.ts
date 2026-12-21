@@ -1,4 +1,4 @@
-import type { ProjectVersion, RecoveryCheckpoint } from "@nuriteo/api-client";
+import type { ProjectTreeReference, ProjectVersion, RecoveryCheckpoint } from "@nuriteo/api-client";
 
 import {
   ApiError,
@@ -66,4 +66,18 @@ export function formatBytes(value: number): string {
   if (value < 1_024) return `${value} B`;
   if (value < 1_048_576) return `${(value / 1_024).toFixed(1)} KiB`;
   return `${(value / 1_048_576).toFixed(1)} MiB`;
+}
+
+export const CURRENT_TREE_LABEL = "현재 서버 저장본";
+
+/** Form value for a saved tree: `current`, `version:<id>` or `recovery:<id>`. */
+export function treeReferenceValue(reference: ProjectTreeReference): string {
+  return reference.kind === "current" ? "current" : `${reference.kind}:${reference.id}`;
+}
+
+export function parseTreeReferenceValue(value: string): ProjectTreeReference | undefined {
+  if (value === "current") return { kind: "current" };
+  const [kind, id] = value.split(":", 2);
+  if ((kind === "version" || kind === "recovery") && id !== undefined && id.length > 0) return { kind, id };
+  return undefined;
 }

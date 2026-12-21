@@ -67,7 +67,7 @@ impl TryFrom<&GitRemoteBinding> for GitRemoteView {
 }
 
 impl GitOperationView {
-    fn from_parts(
+    pub(super) fn from_parts(
         remote: &GitRemoteBinding,
         outcome: &GitOperationOutcome,
     ) -> Result<Self, GitHttpError> {
@@ -144,6 +144,7 @@ impl GitHttpService {
         project_id: ProjectId,
         expected_head: &str,
         commit_message: &str,
+        target_branch: Option<&str>,
         correlation_id: &str,
     ) -> Result<GitOperationView, GitHttpError> {
         let runtime = self.runtime()?;
@@ -155,6 +156,7 @@ impl GitHttpService {
                 project_id,
                 expected_head,
                 commit_message,
+                target_branch,
                 correlation_id,
             )
             .await

@@ -1,18 +1,21 @@
 "use client";
 
 import type { Project } from "@nuriteo/api-client";
-import type { ReactNode } from "react";
+import type { FormEvent, ReactNode } from "react";
 
 import { Badge } from "@/components/ui/badge.tsx";
 import { Button } from "@/components/ui/button.tsx";
 import { ConfirmationDialog } from "@/components/ui/confirmation-dialog.tsx";
 import { EmptyState } from "@/components/ui/empty-state.tsx";
-import { TextField } from "@/components/ui/field.tsx";
+import { SelectField, TextField } from "@/components/ui/field.tsx";
 import { Panel } from "@/components/ui/panel.tsx";
 import { Feedback } from "@/projects/_components/feedback.tsx";
+import { ProjectChangesView } from "@/projects/_components/project-changes-view.tsx";
+import { useProjectHistoryCompare } from "@/projects/_hooks/use-project-history-compare.ts";
 import { useProjectHistoryPanel } from "@/projects/_hooks/use-project-history-panel.ts";
 import type { HistoryReference, ProjectHistoryState, RestoredProjectHead } from "@/projects/_hooks/use-project-history-panel.ts";
-import { VERSION_PAGE_SIZE, formatBytes, formatTimestamp, historyLoadedStatus } from "@/projects/_utils/project-history.ts";
+import { changeSummary } from "@/projects/_utils/project-changes.ts";
+import { CURRENT_TREE_LABEL, VERSION_PAGE_SIZE, formatBytes, formatTimestamp, historyLoadedStatus, parseTreeReferenceValue, treeReferenceValue } from "@/projects/_utils/project-history.ts";
 
 export type { ProjectHistoryState, RestoredProjectHead };
 
@@ -45,6 +48,28 @@ export function ProjectHistoryPanel({ hasLocalDraft, onProjectCommit, onReloadPr
     status,
     versions
   } = useProjectHistoryPanel({ initialState, onProjectCommit, project, projectEtag });
+  const history = useProjectHistoryCompare(project.id);
+  const compareChoices = [
+    { label: CURRENT_TREE_LABEL, value: treeReferenceValue({ kind: "current" }) },
+    ...versions.map((version) => ({ label: `버전 · ${version.name}`, value: treeReferenceValue({ kind: "version", id: version.id }) })),
+    ...recovery.map((checkpoint) => ({ label: `복구 지점 ${checkpoint.position} · ${formatTimestamp(checkpoint.createdAt)}`, value: treeReferenceValue({ kind: "recovery", id: checkpoint.id }) }))
+  ];
+  const labelFor = (value: string) => compareChoices.find((choice) => choice.value === value)?.label ?? value;
+  const compareWithCurrent = (item: HistoryReference) => {
+    const value = treeReferenceValue({ kind: item.kind, id: item.id });
+    void history.compare({ reference: { kind: item.kind, id: item.id }, label: labelFor(value) }, { reference: { kind: "current" }, label: CURRENT_TREE_LABEL });
+  };
+  const submitCompare = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const input = new FormData(event.currentTarget);
+    const fromValue = String(input.get("compareFrom") ?? "");
+    const toValue = String(input.get("compareTo") ?? "");
+    const from = parseTreeReferenceValue(fromValue);
+    const to = parseTreeReferenceValue(toValue);
+    if (from === undefined || to === undefined) return;
+    void history.compare({ reference: from, label: labelFor(fromValue) }, { reference: to, label: labelFor(toValue) });
+  };
+  const compareLabel = history.comparing ? "비교하는 중…" : "비교";
   const archived = project.state === "archived";
   // The lists already show their counts, so only screen readers need the initial summary.
   const isInitialSummary = status === historyLoadedStatus(versions.length, recovery.length);
@@ -89,6 +114,7 @@ export function ProjectHistoryPanel({ hasLocalDraft, onProjectCommit, onReloadPr
             detail: `파일 ${version.fileCount}개 · ${formatBytes(version.physicalBytes)}`
           }))}
           more={moreVersions}
+          onCompare={compareWithCurrent}
           onRestore={openRestore}
         />
         <HistoryList
@@ -104,9 +130,35 @@ export function ProjectHistoryPanel({ hasLocalDraft, onProjectCommit, onReloadPr
             createdAt: checkpoint.createdAt,
             detail: `파일 ${checkpoint.fileCount}개 · ${formatBytes(checkpoint.physicalBytes)}`
           }))}
+          onCompare={compareWithCurrent}
           onRestore={openRestore}
         />
       </div>
+
+      <Panel description="두 시점의 파일을 줄 단위로 비교합니다. 목록의 “비교” 버튼은 그 시점과 현재 서버 저장본을 비교합니다." title="버전 비교">
+        {compareChoices.length < 2 ? (
+          <p className="m-0 text-sm text-muted-foreground">비교하려면 버전이나 복구 지점이 하나 이상 있어야 합니다.</p>
+        ) : (
+          <form aria-busy={history.comparing} className="grid items-end gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]" key={compareChoices.map((choice) => choice.value).join()} onSubmit={submitCompare}>
+            <SelectField defaultValue={compareChoices[1]?.value ?? ""} disabled={history.comparing} label="기준" name="compareFrom" options={compareChoices} required />
+            <SelectField defaultValue={compareChoices[0]?.value ?? ""} disabled={history.comparing} label="비교 대상" name="compareTo" options={compareChoices} required />
+            <Button disabled={history.comparing} type="submit">{compareLabel}</Button>
+          </form>
+        )}
+        {history.error === undefined ? null : <Feedback tone="error">{history.error}</Feedback>}
+        {history.comparison === undefined ? null : (
+          <>
+            <p className="m-0 text-sm text-foreground" role="status">{history.comparison.fromLabel} → {history.comparison.toLabel} · {changeSummary(history.comparison.files)}</p>
+            <ProjectChangesView
+              emptyText="두 시점의 파일이 같습니다."
+              files={history.comparison.files}
+              key={`${history.comparison.fromLabel}:${history.comparison.toLabel}`}
+              loadFile={history.loadFile}
+              sideLabels={[history.comparison.fromLabel, history.comparison.toLabel]}
+            />
+          </>
+        )}
+      </Panel>
 
       <ConfirmationDialog
         busy={isMutating}
@@ -131,7 +183,7 @@ function restoreConsequence(reference: HistoryReference, hasLocalDraft: boolean)
 
 interface HistoryListItem extends HistoryReference { readonly detail: string }
 
-function HistoryList({ archived, emptyText, heading, isLoading, isMutating, items, more, onRestore }: {
+function HistoryList({ archived, emptyText, heading, isLoading, isMutating, items, more, onCompare, onRestore }: {
   readonly archived: boolean;
   readonly emptyText: string;
   readonly heading: string;
@@ -139,6 +191,7 @@ function HistoryList({ archived, emptyText, heading, isLoading, isMutating, item
   readonly isMutating: boolean;
   readonly items: readonly HistoryListItem[];
   readonly more?: ReactNode;
+  readonly onCompare: (item: HistoryReference) => void;
   readonly onRestore: (item: HistoryReference, trigger: HTMLButtonElement) => void;
 }) {
   return (
@@ -153,7 +206,10 @@ function HistoryList({ archived, emptyText, heading, isLoading, isMutating, item
                 <strong className="truncate text-sm font-semibold text-foreground" title={item.label}>{item.label}</strong>
                 <p className="m-0 text-xs text-muted-foreground">{formatTimestamp(item.createdAt)} · {item.detail}</p>
               </div>
-              {archived ? null : <Button disabled={isMutating} onClick={(event) => onRestore(item, event.currentTarget)}>복구</Button>}
+              <span className="flex shrink-0 gap-2">
+                <Button aria-label={`${item.label}과 현재 서버 저장본 비교`} variant="ghost" onClick={() => onCompare(item)}>비교</Button>
+                {archived ? null : <Button disabled={isMutating} onClick={(event) => onRestore(item, event.currentTarget)}>복구</Button>}
+              </span>
             </li>
           ))}
         </ol>

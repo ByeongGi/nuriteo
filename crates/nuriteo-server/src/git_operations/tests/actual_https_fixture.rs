@@ -123,6 +123,7 @@ async fn production_service_actual_https_journey() {
             project_id,
             pulled.head_sha(),
             "embedded push",
+            None,
             "git002-push",
         )
         .await
@@ -144,6 +145,7 @@ async fn production_service_actual_https_journey() {
             project_id,
             pushed.head_sha(),
             "must not overwrite",
+            None,
             "git002-nff",
         )
         .await
@@ -162,6 +164,7 @@ async fn production_service_actual_https_journey() {
             project_id,
             reconciled.head_sha(),
             "remote succeeds local finalize fails",
+            None,
             "git002-unknown",
         )
         .await

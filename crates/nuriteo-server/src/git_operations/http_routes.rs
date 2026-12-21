@@ -3,7 +3,7 @@ use std::str::FromStr;
 use axum::{
     Json,
     body::{Body, to_bytes},
-    extract::{DefaultBodyLimit, Extension, Path, Request, State},
+    extract::{DefaultBodyLimit, Extension, Path, Query, Request, State},
     http::{
         HeaderMap, HeaderName, HeaderValue, StatusCode,
         header::{CACHE_CONTROL, CONTENT_TYPE, COOKIE, ETAG, IF_MATCH},
@@ -24,9 +24,12 @@ use crate::{
     project::{ProjectId, ProjectName, ProjectOwner, ProjectSlug},
 };
 
+use super::GitTreeReference;
 use super::http_service::{
-    GitConnectionView, GitHttpError, GitHttpService, GitOperationView, GitProviderAdminView,
-    GitProviderView, GitRemoteView, GitRepositoryOpenView,
+    GitBranchListView, GitConnectionView, GitHttpError, GitHttpService, GitOperationView,
+    GitProviderAdminView, GitProviderView, GitPullRequestView, GitRemoteView,
+    GitRepositoryOpenView, ProjectChangesView, ProjectFileDiffView, ProjectRevertView,
+    ProjectTreeComparisonView,
 };
 use super::{GitRepositoryHost, GitRepositoryLocator};
 
@@ -39,6 +42,15 @@ const IMPORT: &str = "/api/v1/projects/{project_id}/git/import";
 const PULL: &str = "/api/v1/projects/{project_id}/git/pull";
 const COMMIT_PUSH: &str = "/api/v1/projects/{project_id}/git/commit-push";
 const REPOSITORY_IMPORTS: &str = "/api/v1/git/repository-imports";
+const BRANCHES: &str = "/api/v1/projects/{project_id}/git/branches";
+const SWITCH: &str = "/api/v1/projects/{project_id}/git/switch";
+const PULL_REQUESTS: &str = "/api/v1/projects/{project_id}/git/pull-requests";
+const CHANGES: &str = "/api/v1/projects/{project_id}/changes";
+const CHANGE_FILE: &str = "/api/v1/projects/{project_id}/changes/file";
+const CHANGES_REVERT: &str = "/api/v1/projects/{project_id}/changes/revert";
+const COMPARE: &str = "/api/v1/projects/{project_id}/history/compare";
+const COMPARE_FILE: &str = "/api/v1/projects/{project_id}/history/compare/file";
+const MAX_QUERY_PATH_BYTES: usize = 512;
 const ADMIN_PROVIDERS: &str = "/api/v1/admin/git-providers";
 const ADMIN_PROVIDER: &str = "/api/v1/admin/git-providers/{provider_id}";
 const ADMIN_ACTIVATE: &str = "/api/v1/admin/git-providers/{provider_id}/activate";
@@ -58,6 +70,14 @@ pub(crate) fn openapi_router(document: utoipa::openapi::OpenApi) -> OpenApiRoute
         .routes(routes!(pull))
         .routes(routes!(commit_push))
         .routes(routes!(open_repository))
+        .routes(routes!(list_branches, create_branch))
+        .routes(routes!(switch_branch))
+        .routes(routes!(list_pull_requests, create_pull_request))
+        .routes(routes!(list_changes))
+        .routes(routes!(change_file))
+        .routes(routes!(revert_changes))
+        .routes(routes!(compare_trees))
+        .routes(routes!(compare_file))
         .routes(routes!(list_admin_providers, create_admin_provider))
         .routes(routes!(update_admin_provider, delete_admin_provider))
         .routes(routes!(activate_admin_provider))
@@ -119,6 +139,65 @@ struct GitRepositoryImportRequest {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct CommitPushRequest {
     commit_message: String,
+    /// Push to this branch instead of the linked one; the Project is then
+    /// linked to it. A new name creates the branch.
+    #[serde(default)]
+    branch: Option<String>,
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct CreateBranchRequest {
+    name: String,
+    /// Link the Project to the new branch right away.
+    #[serde(default)]
+    checkout: bool,
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SwitchBranchRequest {
+    branch: String,
+    /// Required when the server-saved files differ from the last synchronized
+    /// commit; they are replaced (and kept as a recovery checkpoint).
+    #[serde(default)]
+    discard_changes: bool,
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct CreatePullRequestRequest {
+    title: String,
+    #[serde(default)]
+    body: String,
+    target_branch: String,
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct RevertChangesRequest {
+    paths: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FileQuery {
+    path: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CompareQuery {
+    from: String,
+    to: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CompareFileQuery {
+    from: String,
+    to: String,
+    path: String,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -633,11 +712,367 @@ async fn commit_push(
             project_id,
             &expected_head,
             &input.commit_message,
+            input.branch.as_deref(),
             request_id.as_str(),
         )
         .await
         .map_err(|error| map_error(error, request_id.clone(), COMMIT_PUSH))?;
     operation_response(StatusCode::OK, view, request_id, COMMIT_PUSH)
+}
+
+#[utoipa::path(get, path = BRANCHES, tag = "git", security(("projectSessionCookie"=[])),
+    params(("project_id" = String, Path)),
+    responses(
+        (status = 200, body = GitBranchListView, headers(("ETag" = String))),
+        (status = 401, body = crate::openapi::ProblemDetails, content_type = "application/problem+json"),
+        (status = 404, body = crate::openapi::ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, body = crate::openapi::ProblemDetails, content_type = "application/problem+json")
+    ))]
+async fn list_branches(
+    State(service): State<GitHttpService>,
+    Extension(request_id): Extension<RequestId>,
+    Path(raw_project_id): Path<String>,
+    headers: HeaderMap,
+) -> Result<Response, HttpError> {
+    let project_id = parse_project_id(&raw_project_id, &request_id, BRANCHES)?;
+    let browser = BrowserHeaders::read(&headers, &request_id, BRANCHES)?;
+    let view = service
+        .list_branches(browser.request(BrowserMethod::Get), project_id)
+        .await
+        .map_err(|error| map_error(error, request_id.clone(), BRANCHES))?;
+    let etag = remote_etag(&view.remote.remote_head_sha, request_id, BRANCHES)?;
+    let mut response = private_no_store(Json(view).into_response());
+    response.headers_mut().insert(ETAG, etag);
+    Ok(response)
+}
+
+#[utoipa::path(post, path = BRANCHES, tag = "git", security(("projectSessionCookie"=[])),
+    params(("project_id" = String, Path), ("If-Match" = String, Header), ("Origin" = String, Header), ("X-CSRF-Token" = String, Header)),
+    request_body(content = CreateBranchRequest, content_type = "application/json"),
+    responses(
+        (status = 201, body = GitRemoteView, headers(("ETag" = String))),
+        (status = 401, body = crate::openapi::ProblemDetails, content_type = "application/problem+json"),
+        (status = 404, body = crate::openapi::ProblemDetails, content_type = "application/problem+json"),
+        (status = 409, body = crate::openapi::ProblemDetails, content_type = "application/problem+json"),
+        (status = 412, body = crate::openapi::ProblemDetails, content_type = "application/problem+json"),
+        (status = 413, body = crate::openapi::ProblemDetails, content_type = "application/problem+json"),
+        (status = 415, body = crate::openapi::ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, body = crate::openapi::ProblemDetails, content_type = "application/problem+json"),
+        (status = 428, body = crate::openapi::ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, body = crate::openapi::ProblemDetails, content_type = "application/problem+json")
+    ))]
+async fn create_branch(
+    State(service): State<GitHttpService>,
+    Extension(request_id): Extension<RequestId>,
+    Path(raw_project_id): Path<String>,
+    request: Request,
+) -> Result<Response, HttpError> {
+    let project_id = parse_project_id(&raw_project_id, &request_id, BRANCHES)?;
+    let (parts, body) = request.into_parts();
+    let expected_head = parse_remote_etag(&parts.headers, &request_id, BRANCHES)?;
+    let browser = BrowserHeaders::read(&parts.headers, &request_id, BRANCHES)?;
+    let input: CreateBranchRequest = json_body(&parts.headers, body, &request_id, BRANCHES).await?;
+    let view = service
+        .create_branch(
+            browser.request(BrowserMethod::Post),
+            project_id,
+            &expected_head,
+            &input.name,
+            input.checkout,
+            request_id.as_str(),
+        )
+        .await
+        .map_err(|error| map_error(error, request_id.clone(), BRANCHES))?;
+    remote_response(StatusCode::CREATED, view, request_id, BRANCHES)
+}
+
+#[utoipa::path(post, path = SWITCH, tag = "git", security(("projectSessionCookie"=[])),
+    params(("project_id" = String, Path), ("If-Match" = String, Header), ("Origin" = String, Header), ("X-CSRF-Token" = String, Header)),
+    request_body(content = SwitchBranchRequest, content_type = "application/json"),
+    responses(
+        (status = 200, body = GitOperationView, headers(("ETag" = String))),
+        (status = 401, body = crate::openapi::ProblemDetails, content_type = "application/problem+json"),
+        (status = 404, body = crate::openapi::ProblemDetails, content_type = "application/problem+json"),
+        (status = 409, body = crate::openapi::ProblemDetails, content_type = "application/problem+json"),
+        (status = 412, body = crate::openapi::ProblemDetails, content_type = "application/problem+json"),
+        (status = 413, body = crate::openapi::ProblemDetails, content_type = "application/problem+json"),
+        (status = 415, body = crate::openapi::ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, body = crate::openapi::ProblemDetails, content_type = "application/problem+json"),
+        (status = 428, body = crate::openapi::ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, body = crate::openapi::ProblemDetails, content_type = "application/problem+json")
+    ))]
+async fn switch_branch(
+    State(service): State<GitHttpService>,
+    Extension(request_id): Extension<RequestId>,
+    Path(raw_project_id): Path<String>,
+    request: Request,
+) -> Result<Response, HttpError> {
+    let project_id = parse_project_id(&raw_project_id, &request_id, SWITCH)?;
+    let (parts, body) = request.into_parts();
+    let expected_head = parse_remote_etag(&parts.headers, &request_id, SWITCH)?;
+    let browser = BrowserHeaders::read(&parts.headers, &request_id, SWITCH)?;
+    let input: SwitchBranchRequest = json_body(&parts.headers, body, &request_id, SWITCH).await?;
+    let view = service
+        .switch_branch(
+            browser.request(BrowserMethod::Post),
+            project_id,
+            &expected_head,
+            &input.branch,
+            input.discard_changes,
+            request_id.as_str(),
+        )
+        .await
+        .map_err(|error| map_error(error, request_id.clone(), SWITCH))?;
+    operation_response(StatusCode::OK, view, request_id, SWITCH)
+}
+
+#[utoipa::path(get, path = PULL_REQUESTS, tag = "git", security(("projectSessionCookie"=[])),
+    params(("project_id" = String, Path)),
+    responses(
+        (status = 200, body = [GitPullRequestView]),
+        (status = 401, body = crate::openapi::ProblemDetails, content_type = "application/problem+json"),
+        (status = 404, body = crate::openapi::ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, body = crate::openapi::ProblemDetails, content_type = "application/problem+json")
+    ))]
+async fn list_pull_requests(
+    State(service): State<GitHttpService>,
+    Extension(request_id): Extension<RequestId>,
+    Path(raw_project_id): Path<String>,
+    headers: HeaderMap,
+) -> Result<Response, HttpError> {
+    let project_id = parse_project_id(&raw_project_id, &request_id, PULL_REQUESTS)?;
+    let browser = BrowserHeaders::read(&headers, &request_id, PULL_REQUESTS)?;
+    let view = service
+        .list_pull_requests(browser.request(BrowserMethod::Get), project_id)
+        .await
+        .map_err(|error| map_error(error, request_id, PULL_REQUESTS))?;
+    Ok(private_no_store(Json(view).into_response()))
+}
+
+#[utoipa::path(post, path = PULL_REQUESTS, tag = "git", security(("projectSessionCookie"=[])),
+    params(("project_id" = String, Path), ("Origin" = String, Header), ("X-CSRF-Token" = String, Header)),
+    request_body(content = CreatePullRequestRequest, content_type = "application/json"),
+    responses(
+        (status = 201, body = GitPullRequestView),
+        (status = 401, body = crate::openapi::ProblemDetails, content_type = "application/problem+json"),
+        (status = 403, body = crate::openapi::ProblemDetails, content_type = "application/problem+json"),
+        (status = 404, body = crate::openapi::ProblemDetails, content_type = "application/problem+json"),
+        (status = 409, body = crate::openapi::ProblemDetails, content_type = "application/problem+json"),
+        (status = 413, body = crate::openapi::ProblemDetails, content_type = "application/problem+json"),
+        (status = 415, body = crate::openapi::ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, body = crate::openapi::ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, body = crate::openapi::ProblemDetails, content_type = "application/problem+json")
+    ))]
+async fn create_pull_request(
+    State(service): State<GitHttpService>,
+    Extension(request_id): Extension<RequestId>,
+    Path(raw_project_id): Path<String>,
+    request: Request,
+) -> Result<Response, HttpError> {
+    let project_id = parse_project_id(&raw_project_id, &request_id, PULL_REQUESTS)?;
+    let (parts, body) = request.into_parts();
+    let browser = BrowserHeaders::read(&parts.headers, &request_id, PULL_REQUESTS)?;
+    let input: CreatePullRequestRequest =
+        json_body(&parts.headers, body, &request_id, PULL_REQUESTS).await?;
+    let view = service
+        .create_pull_request(
+            browser.request(BrowserMethod::Post),
+            project_id,
+            &input.title,
+            &input.body,
+            &input.target_branch,
+            request_id.as_str(),
+        )
+        .await
+        .map_err(|error| map_error(error, request_id, PULL_REQUESTS))?;
+    Ok(private_no_store(
+        (StatusCode::CREATED, Json(view)).into_response(),
+    ))
+}
+
+#[utoipa::path(get, path = CHANGES, tag = "project-changes", security(("projectSessionCookie"=[])),
+    params(("project_id" = String, Path)),
+    responses(
+        (status = 200, body = ProjectChangesView),
+        (status = 401, body = crate::openapi::ProblemDetails, content_type = "application/problem+json"),
+        (status = 404, body = crate::openapi::ProblemDetails, content_type = "application/problem+json"),
+        (status = 412, body = crate::openapi::ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, body = crate::openapi::ProblemDetails, content_type = "application/problem+json")
+    ))]
+async fn list_changes(
+    State(service): State<GitHttpService>,
+    Extension(request_id): Extension<RequestId>,
+    Path(raw_project_id): Path<String>,
+    headers: HeaderMap,
+) -> Result<Response, HttpError> {
+    let project_id = parse_project_id(&raw_project_id, &request_id, CHANGES)?;
+    let browser = BrowserHeaders::read(&headers, &request_id, CHANGES)?;
+    let view = service
+        .list_changes(browser.request(BrowserMethod::Get), project_id)
+        .await
+        .map_err(|error| map_error(error, request_id, CHANGES))?;
+    Ok(private_no_store(Json(view).into_response()))
+}
+
+#[utoipa::path(get, path = CHANGE_FILE, tag = "project-changes", security(("projectSessionCookie"=[])),
+    params(("project_id" = String, Path), ("path" = String, Query)),
+    responses(
+        (status = 200, body = ProjectFileDiffView),
+        (status = 401, body = crate::openapi::ProblemDetails, content_type = "application/problem+json"),
+        (status = 404, body = crate::openapi::ProblemDetails, content_type = "application/problem+json"),
+        (status = 412, body = crate::openapi::ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, body = crate::openapi::ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, body = crate::openapi::ProblemDetails, content_type = "application/problem+json")
+    ))]
+async fn change_file(
+    State(service): State<GitHttpService>,
+    Extension(request_id): Extension<RequestId>,
+    Path(raw_project_id): Path<String>,
+    Query(query): Query<FileQuery>,
+    headers: HeaderMap,
+) -> Result<Response, HttpError> {
+    let project_id = parse_project_id(&raw_project_id, &request_id, CHANGE_FILE)?;
+    let path = parse_file_path(&query.path, &request_id, CHANGE_FILE)?;
+    let browser = BrowserHeaders::read(&headers, &request_id, CHANGE_FILE)?;
+    let view = service
+        .change_file(browser.request(BrowserMethod::Get), project_id, path)
+        .await
+        .map_err(|error| map_error(error, request_id, CHANGE_FILE))?;
+    Ok(private_no_store(Json(view).into_response()))
+}
+
+#[utoipa::path(post, path = CHANGES_REVERT, tag = "project-changes", security(("projectSessionCookie"=[])),
+    params(("project_id" = String, Path), ("If-Match" = String, Header), ("Origin" = String, Header), ("X-CSRF-Token" = String, Header)),
+    request_body(content = RevertChangesRequest, content_type = "application/json"),
+    responses(
+        (status = 200, body = ProjectRevertView),
+        (status = 401, body = crate::openapi::ProblemDetails, content_type = "application/problem+json"),
+        (status = 404, body = crate::openapi::ProblemDetails, content_type = "application/problem+json"),
+        (status = 409, body = crate::openapi::ProblemDetails, content_type = "application/problem+json"),
+        (status = 412, body = crate::openapi::ProblemDetails, content_type = "application/problem+json"),
+        (status = 413, body = crate::openapi::ProblemDetails, content_type = "application/problem+json"),
+        (status = 415, body = crate::openapi::ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, body = crate::openapi::ProblemDetails, content_type = "application/problem+json"),
+        (status = 428, body = crate::openapi::ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, body = crate::openapi::ProblemDetails, content_type = "application/problem+json")
+    ))]
+async fn revert_changes(
+    State(service): State<GitHttpService>,
+    Extension(request_id): Extension<RequestId>,
+    Path(raw_project_id): Path<String>,
+    request: Request,
+) -> Result<Response, HttpError> {
+    let project_id = parse_project_id(&raw_project_id, &request_id, CHANGES_REVERT)?;
+    let (parts, body) = request.into_parts();
+    let expected_head = parse_remote_etag(&parts.headers, &request_id, CHANGES_REVERT)?;
+    let browser = BrowserHeaders::read(&parts.headers, &request_id, CHANGES_REVERT)?;
+    let input: RevertChangesRequest =
+        json_body(&parts.headers, body, &request_id, CHANGES_REVERT).await?;
+    for path in &input.paths {
+        parse_file_path(path, &request_id, CHANGES_REVERT)?;
+    }
+    let view = service
+        .revert_changes(
+            browser.request(BrowserMethod::Post),
+            project_id,
+            &expected_head,
+            &input.paths,
+            request_id.as_str(),
+        )
+        .await
+        .map_err(|error| map_error(error, request_id, CHANGES_REVERT))?;
+    Ok(private_no_store(Json(view).into_response()))
+}
+
+#[utoipa::path(get, path = COMPARE, tag = "project-changes", security(("projectSessionCookie"=[])),
+    params(("project_id" = String, Path), ("from" = String, Query), ("to" = String, Query)),
+    responses(
+        (status = 200, body = ProjectTreeComparisonView),
+        (status = 401, body = crate::openapi::ProblemDetails, content_type = "application/problem+json"),
+        (status = 404, body = crate::openapi::ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, body = crate::openapi::ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, body = crate::openapi::ProblemDetails, content_type = "application/problem+json")
+    ))]
+async fn compare_trees(
+    State(service): State<GitHttpService>,
+    Extension(request_id): Extension<RequestId>,
+    Path(raw_project_id): Path<String>,
+    Query(query): Query<CompareQuery>,
+    headers: HeaderMap,
+) -> Result<Response, HttpError> {
+    let project_id = parse_project_id(&raw_project_id, &request_id, COMPARE)?;
+    let from = parse_tree_reference(&query.from, &request_id, COMPARE, "from")?;
+    let to = parse_tree_reference(&query.to, &request_id, COMPARE, "to")?;
+    let browser = BrowserHeaders::read(&headers, &request_id, COMPARE)?;
+    let view = service
+        .compare_trees(browser.request(BrowserMethod::Get), project_id, from, to)
+        .await
+        .map_err(|error| map_error(error, request_id, COMPARE))?;
+    Ok(private_no_store(Json(view).into_response()))
+}
+
+#[utoipa::path(get, path = COMPARE_FILE, tag = "project-changes", security(("projectSessionCookie"=[])),
+    params(("project_id" = String, Path), ("from" = String, Query), ("to" = String, Query), ("path" = String, Query)),
+    responses(
+        (status = 200, body = ProjectFileDiffView),
+        (status = 401, body = crate::openapi::ProblemDetails, content_type = "application/problem+json"),
+        (status = 404, body = crate::openapi::ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, body = crate::openapi::ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, body = crate::openapi::ProblemDetails, content_type = "application/problem+json")
+    ))]
+async fn compare_file(
+    State(service): State<GitHttpService>,
+    Extension(request_id): Extension<RequestId>,
+    Path(raw_project_id): Path<String>,
+    Query(query): Query<CompareFileQuery>,
+    headers: HeaderMap,
+) -> Result<Response, HttpError> {
+    let project_id = parse_project_id(&raw_project_id, &request_id, COMPARE_FILE)?;
+    let from = parse_tree_reference(&query.from, &request_id, COMPARE_FILE, "from")?;
+    let to = parse_tree_reference(&query.to, &request_id, COMPARE_FILE, "to")?;
+    let path = parse_file_path(&query.path, &request_id, COMPARE_FILE)?;
+    let browser = BrowserHeaders::read(&headers, &request_id, COMPARE_FILE)?;
+    let view = service
+        .compare_file(
+            browser.request(BrowserMethod::Get),
+            project_id,
+            from,
+            to,
+            path,
+        )
+        .await
+        .map_err(|error| map_error(error, request_id, COMPARE_FILE))?;
+    Ok(private_no_store(Json(view).into_response()))
+}
+
+fn parse_tree_reference(
+    value: &str,
+    request_id: &RequestId,
+    path: &str,
+    field: &str,
+) -> Result<GitTreeReference, HttpError> {
+    value
+        .parse()
+        .map_err(|_| validation(request_id, path, field))
+}
+
+fn parse_file_path<'a>(
+    value: &'a str,
+    request_id: &RequestId,
+    path: &str,
+) -> Result<&'a str, HttpError> {
+    if value.is_empty()
+        || value.len() > MAX_QUERY_PATH_BYTES
+        || value.starts_with('/')
+        || value.contains('\\')
+        || value.chars().any(char::is_control)
+        || value
+            .split('/')
+            .any(|part| part.is_empty() || part == "." || part == "..")
+    {
+        return Err(validation(request_id, path, "path"));
+    }
+    Ok(value)
 }
 
 struct BrowserHeaders<'a> {

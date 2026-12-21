@@ -92,6 +92,8 @@ const PROJECT_DUPLICATES_AND_SHARE_LINKS_SQL: &str =
     include_str!("../../migrations/0053_project_duplicates_and_share_links.sql");
 const PROJECT_ENVIRONMENT_VARIABLES_SQL: &str =
     include_str!("../../migrations/0054_project_environment_variables.sql");
+const GIT_BRANCHES_PULL_REQUESTS_SQL: &str =
+    include_str!("../../migrations/0055_git_branches_pull_requests.sql");
 
 // Two-key advisory locks use a namespace distinct from PostgreSQL's one-key
 // bigint locks. 0x4e555249 is the ASCII representation of "NURI".
@@ -527,6 +529,13 @@ pub(super) fn embedded_migrator() -> Migrator {
             Cow::Borrowed("project environment variables and sealed secrets"),
             MigrationType::Simple,
             PROJECT_ENVIRONMENT_VARIABLES_SQL.into_sql_str(),
+            false,
+        ),
+        Migration::new(
+            55,
+            Cow::Borrowed("git branch switching and pull requests"),
+            MigrationType::Simple,
+            GIT_BRANCHES_PULL_REQUESTS_SQL.into_sql_str(),
             false,
         ),
     ])

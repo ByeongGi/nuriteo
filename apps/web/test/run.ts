@@ -26,6 +26,7 @@ await import("./shell/nested-ternary.test.ts");
 await import("./auth/entry-flow.test.ts");
 await import("./integrations/git-bff.test.ts");
 await import("./integrations/repository-route.test.ts");
+await import("./integrations/git-changes-bff.test.ts");
 await import("./project-ux.test.ts");
 await import("./public/public-examples.test.ts");
 await import("./public/public-content-bff.test.ts");
