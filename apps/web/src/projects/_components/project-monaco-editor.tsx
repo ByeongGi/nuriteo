@@ -310,6 +310,15 @@ export function ProjectMonacoEditor({ collaboration, editorSettings = DEFAULT_ED
     if (model) trackToolingModel(model, projectKey, path);
   }, [mountedEditor, path, projectKey]);
 
+  // Markers are announced only when they change, and a file's may be older than its opening: the
+  // JSON, CSS and HTML services check every model, open or not.
+  const onDiagnosticsChangeRef = useRef(onDiagnosticsChange);
+  onDiagnosticsChangeRef.current = onDiagnosticsChange;
+  useEffect(() => {
+    const model = mountedEditor?.getModel();
+    if (model) onDiagnosticsChangeRef.current?.(editorDiagnostics(monaco.editor.getModelMarkers({ resource: model.uri })));
+  }, [mountedEditor, path, projectKey]);
+
   const eslintRef = useRef<ReturnType<typeof attachEslint> | null>(null);
   useEffect(() => {
     if (mountedEditor === null) return;
@@ -421,14 +430,7 @@ export function ProjectMonacoEditor({ collaboration, editorSettings = DEFAULT_ED
         loading={<div className="grid h-full place-items-center bg-surface text-sm text-muted-foreground" role="status">{editorText.loading}</div>}
         defaultValue={value}
         onChange={(nextValue) => emitChange(nextValue ?? "")}
-        onValidate={(markers) => onDiagnosticsChange?.(markers.map((marker) => ({
-          code: typeof marker.code === "string" ? marker.code : marker.code?.value,
-          column: marker.startColumn,
-          line: marker.startLineNumber,
-          message: marker.message,
-          severity: marker.severity,
-          source: marker.source ?? marker.owner
-        })))}
+        onValidate={(markers) => onDiagnosticsChange?.(editorDiagnostics(markers))}
         onMount={onMount}
         options={{
           ...editorOptions(editorSettings, isCompact, layout),
@@ -454,6 +456,17 @@ export function ProjectMonacoEditor({ collaboration, editorSettings = DEFAULT_ED
       />
     </div>
   );
+}
+
+function editorDiagnostics(markers: readonly monaco.editor.IMarker[]): EditorDiagnostic[] {
+  return markers.map((marker) => ({
+    code: typeof marker.code === "string" ? marker.code : marker.code?.value,
+    column: marker.startColumn,
+    line: marker.startLineNumber,
+    message: marker.message,
+    severity: marker.severity,
+    source: marker.source ?? marker.owner
+  }));
 }
 
 function editorOptions(settings: EditorSettings, isCompact: boolean, layout: StudioLayout): monaco.editor.IStandaloneEditorConstructionOptions {
