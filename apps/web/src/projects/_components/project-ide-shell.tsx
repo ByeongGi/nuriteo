@@ -172,6 +172,7 @@ export function ProjectIdeShell({ assetRevision, embed, onProjectCommit, onProje
   const [quickOpenQuery, setQuickOpenQuery] = useState("");
   const [quickOpenIndex, setQuickOpenIndex] = useState(0);
   const [fileOperation, setFileOperation] = useState<FileOperation>();
+  const [fileOperationPath, setFileOperationPath] = useState<string>();
   const [fileOperationValue, setFileOperationValue] = useState("");
   const [confirmingFileDelete, setConfirmingFileDelete] = useState(false);
   const [pendingDeletePath, setPendingDeletePath] = useState<string>();
@@ -349,6 +350,7 @@ export function ProjectIdeShell({ assetRevision, embed, onProjectCommit, onProje
     explorerFiles,
     fileListLimit,
     fileOperation,
+    fileOperationPath,
     fileOperationValue,
     fileQuery,
     fileSearchRef,
@@ -436,6 +438,7 @@ export function ProjectIdeShell({ assetRevision, embed, onProjectCommit, onProje
     setError,
     setFileListLimit,
     setFileOperation,
+    setFileOperationPath,
     setFileOperationValue,
     setFileQuery,
     setHasUnpublishedChanges,

@@ -28,6 +28,7 @@ export function useStudioEditorActions(session: StudioShellSession): void {
     editorDraftsRef,
     editorTabsRef,
     fileOperation,
+    fileOperationPath,
     fileOperationValue,
     fileQuery,
     isEditorSplit,
@@ -50,6 +51,7 @@ export function useStudioEditorActions(session: StudioShellSession): void {
     setEditorThemePreference,
     setError,
     setFileOperation,
+    setFileOperationPath,
     setFileOperationValue,
     setHasUnpublishedChanges,
     setIsEditorSplit,
@@ -315,6 +317,7 @@ export function useStudioEditorActions(session: StudioShellSession): void {
     setSidebarPanel("files");
     setIsSidebarOpen(true);
     setFileOperation("rename");
+    setFileOperationPath(path);
     setFileOperationValue(path);
   }
 
@@ -437,6 +440,7 @@ export function useStudioEditorActions(session: StudioShellSession): void {
     setSidebarPanel("files");
     setIsSidebarOpen(true);
     setFileOperation(operation);
+    setFileOperationPath(operation === "rename" ? selectedPath : undefined);
     setFileOperationValue(operation === "rename" ? selectedPath ?? "" : "src/");
   }
 
@@ -461,11 +465,12 @@ export function useStudioEditorActions(session: StudioShellSession): void {
         selectFile(nextPath, adapter.workspace.getState(), "pin");
         return;
       }
-      if (!selectedPath || nextPath === selectedPath) {
+      // The file the form was opened for; another one may be selected by now.
+      const previousPath = fileOperationPath;
+      if (!previousPath || nextPath === previousPath) {
         setFileOperation(undefined);
         return;
       }
-      const previousPath = selectedPath;
       const next = adapter.workspace.renameText(previousPath, nextPath);
       setRuntime(next);
       setWorkspace(adapter.workspace.getState());
@@ -473,7 +478,7 @@ export function useStudioEditorActions(session: StudioShellSession): void {
       setEditorDrafts(editorDraftsRef.current);
       setEditorTabs((current) => renameEditorPath(current, previousPath, nextPath));
       if (splitPath === previousPath) setSplitPath(nextPath);
-      setSelectedPath(nextPath);
+      if (selectedPath === previousPath) setSelectedPath(nextPath);
       setEditorStatus(e.renamed);
       setFileOperation(undefined);
       setFileOperationValue("");
