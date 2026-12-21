@@ -24,6 +24,7 @@ const WORKSPACE_DECLARATIONS_PATH = "__nuriteo__/workspace-modules.d.ts";
 const managedModelsByProject = new Map<string, Set<string>>();
 const manifestByProject = new Map<string, string | undefined>();
 const packageTypesByProject = new Map<string, PackageTypes>();
+const optionsByProject = new Map<string, ProjectTypeScriptOptions>();
 let typescriptDefaultsConfigured = false;
 
 export function configureMonacoTypeScript(): void {
@@ -42,7 +43,8 @@ export function monacoModelPath(projectKey: string, path: string): string {
 
 export function syncProjectMonacoWorkspace(input: SyncProjectWorkspaceInput): void {
   configureMonacoTypeScript();
-  applyProjectTypeScriptOptions(input);
+  optionsByProject.set(input.projectKey, readProjectTypeScriptOptions(input));
+  applyProjectTypeScriptOptions(input.projectKey);
   const managedUris = managedModelsByProject.get(input.projectKey) ?? new Set<string>();
   const nextManagedUris = new Set<string>();
   const selectedFiles = selectWorkspaceFiles(input);
@@ -80,6 +82,7 @@ export function disposeProjectMonacoWorkspace(projectKey: string): void {
   if (managedUris === undefined) return;
   managedModelsByProject.delete(projectKey);
   manifestByProject.delete(projectKey);
+  optionsByProject.delete(projectKey);
   for (const uri of managedUris) monaco.editor.getModel(monaco.Uri.parse(uri))?.dispose();
 }
 
@@ -94,6 +97,7 @@ export function setProjectPackageTypes(projectKey: string, types: PackageTypes |
   if (types === undefined) packageTypesByProject.delete(projectKey);
   else packageTypesByProject.set(projectKey, types);
   syncPackageTypeLibs();
+  applyProjectTypeScriptOptions(projectKey);
   if (manifestByProject.has(projectKey)) syncWorkspaceDeclarations(projectKey);
 }
 
@@ -139,7 +143,7 @@ function selectWorkspaceFiles(input: SyncProjectWorkspaceInput): readonly Projec
   });
 }
 
-function applyProjectTypeScriptOptions(input: SyncProjectWorkspaceInput): void {
+function readProjectTypeScriptOptions(input: SyncProjectWorkspaceInput): ProjectTypeScriptOptions {
   const options = projectTypeScriptOptionsFromWorkspace((path) => {
     try {
       return input.readText(path);
@@ -147,7 +151,19 @@ function applyProjectTypeScriptOptions(input: SyncProjectWorkspaceInput): void {
       return undefined;
     }
   });
-  const compilerOptions = monacoCompilerOptions({ ...options, ...resolveModulePaths(options, monacoModelUri(input.projectKey, "").toString()) });
+  return { ...options, ...resolveModulePaths(options, monacoModelUri(input.projectKey, "").toString()) };
+}
+
+function applyProjectTypeScriptOptions(projectKey: string): void {
+  const options = optionsByProject.get(projectKey);
+  if (options === undefined) return;
+  const compilerOptions = monacoCompilerOptions(options);
+  if (!packageTypesByProject.has(projectKey)) {
+    // Dependencies are untyped stand-ins until their declarations arrive (workspaceDeclarations), so
+    // every callback parameter they would type is an implicit any, and their type imports look unused.
+    compilerOptions.noImplicitAny = false;
+    compilerOptions.noUnusedLocals = false;
+  }
   for (const defaults of [monaco.typescript.typescriptDefaults, monaco.typescript.javascriptDefaults]) {
     defaults.setCompilerOptions(compilerOptions);
   }

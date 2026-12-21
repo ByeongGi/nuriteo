@@ -496,6 +496,37 @@ export async function workspaceText(page: Page, file: string, accept: (text: str
   }
 }
 
+/**
+ * Every TypeScript and JavaScript problem in the project, open or not, as `path:line message`.
+ * Monaco replaces its worker when declarations or options change and never settles the calls the
+ * old one had, so a check that takes too long starts over.
+ */
+export async function projectProblems(page: Page): Promise<string[]> {
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const problems = await Promise.race([checkProject(page), delay(30_000).then(() => undefined)]);
+    if (problems !== undefined) return problems;
+  }
+  throw new Error("the editor's TypeScript worker never finished checking the project");
+}
+
+async function checkProject(page: Page): Promise<string[]> {
+  return page.evaluate(async () => {
+    const { monaco } = window.__kernelJourney;
+    const problems: string[] = [];
+    const service = await monaco.typescript.getTypeScriptWorker();
+    for (const model of monaco.editor.getModels()) {
+      if (model.getLanguageId() !== "typescript" && model.getLanguageId() !== "javascript") continue;
+      const uri = model.uri.toString();
+      const worker = await service(model.uri);
+      for (const diagnostic of [...await worker.getSyntacticDiagnostics(uri), ...await worker.getSemanticDiagnostics(uri)]) {
+        const text = typeof diagnostic.messageText === "string" ? diagnostic.messageText : diagnostic.messageText.messageText;
+        problems.push(`${model.uri.path.split("/").slice(3).join("/")}:${model.getPositionAt(diagnostic.start ?? 0).lineNumber} ${text}`);
+      }
+    }
+    return problems;
+  });
+}
+
 const delay = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 export function summarize(samples: readonly number[], unit = "ms"): string {

@@ -64,16 +64,39 @@ export function packageNamesFromManifest(manifestText: string | undefined): read
 }
 
 export function projectTypeScriptOptionsFromWorkspace(readText: (path: string) => string | undefined): ProjectTypeScriptOptions {
-  return tsconfigChain(readText).reduceRight(
+  const root = tsconfigChain(readText, "tsconfig.json");
+  const sourceConfig = root[0] === undefined ? undefined : referencedSourceConfig(root[0], readText);
+  const chain = sourceConfig === undefined ? root : [...tsconfigChain(readText, sourceConfig), ...root];
+  return chain.reduceRight(
     (options, source) => applyCompilerOptions(options, source),
     defaultProjectTypeScriptOptions()
   );
 }
 
-function tsconfigChain(readText: (path: string) => string | undefined): readonly string[] {
+/**
+ * The config that types the app's source when tsconfig.json only lists references, as Vite's
+ * templates do (tsconfig.app.json beside tsconfig.node.json): the first one that includes `src`,
+ * else the first. Only configs beside tsconfig.json count, since `paths` resolve from the root.
+ */
+function referencedSourceConfig(source: string, readText: (path: string) => string | undefined): string | undefined {
+  const root = parseJsonRecord(source);
+  if (root === undefined || !Array.isArray(root.files) || root.files.length > 0 || root.include !== undefined || !Array.isArray(root.references)) return undefined;
+  const configs = root.references.flatMap((reference: unknown) => {
+    const path = isRecord(reference) && typeof reference.path === "string" ? normalizeRelativePath("tsconfig.json", reference.path) : undefined;
+    return path !== undefined && /^[^/]+\.json$/u.test(path) && readText(path) !== undefined ? [path] : [];
+  });
+  return configs.find((path) => includesSource(readText(path))) ?? configs[0];
+}
+
+function includesSource(source: string | undefined): boolean {
+  const include = source === undefined ? undefined : parseJsonRecord(source)?.include;
+  return stringArray(include)?.some((pattern) => /^(?:\.\/)?src(?:\/|$)/u.test(pattern)) ?? false;
+}
+
+function tsconfigChain(readText: (path: string) => string | undefined, entry: string): readonly string[] {
   const sources: string[] = [];
   const seen = new Set<string>();
-  let path = "tsconfig.json";
+  let path = entry;
   for (let depth = 0; depth < TSCONFIG_EXTENDS_LIMIT; depth += 1) {
     if (seen.has(path)) break;
     seen.add(path);

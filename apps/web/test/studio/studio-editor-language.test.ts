@@ -104,6 +104,17 @@ const ignoredPackageExtends = projectTypeScriptOptionsFromWorkspace((path) => {
 assert.equal(ignoredPackageExtends.jsx, "react");
 assert.equal(ignoredPackageExtends.strict, false);
 
+// Vite's tsconfig.json only lists references; create-vue lists the Node config first.
+const referenced = (files: Readonly<Record<string, unknown>>) => projectTypeScriptOptionsFromWorkspace((path) => files[path] === undefined ? undefined : JSON.stringify(files[path]));
+const solution = { files: [], references: [{ path: "./tsconfig.node.json" }, { path: "./tsconfig.app.json" }] };
+const nodeConfig = { compilerOptions: { lib: ["ES2023"], strict: false }, include: ["vite.config.*"] };
+const appConfig = { compilerOptions: { jsx: "react-jsx", paths: { "@/*": ["./src/*"] }, strict: true }, include: ["env.d.ts", "src/**/*"] };
+const appOptions = referenced({ "tsconfig.json": solution, "tsconfig.node.json": nodeConfig, "tsconfig.app.json": appConfig });
+assert.deepEqual([appOptions.strict, appOptions.jsx, appOptions.lib, appOptions.paths], [true, "react-jsx", undefined, { "@/*": ["./src/*"] }]);
+const ownSources = referenced({ "tsconfig.json": { compilerOptions: { strict: false }, include: ["src"], references: [{ path: "./tsconfig.app.json" }] }, "tsconfig.app.json": appConfig });
+assert.equal(ownSources.strict, false, "a tsconfig.json with sources of its own keeps its own options");
+assert.equal(referenced({ "tsconfig.json": { files: [], references: [{ path: "./packages/app" }, { path: "./missing.json" }] } }).strict, false);
+
 assert.equal(stripJsonComments(`{ "keep": "http://example.test", /* drop */ "ok": true }`), `{ "keep": "http://example.test",  "ok": true }`);
 
 assert.equal(parseEditorFontSize("14"), 14);
