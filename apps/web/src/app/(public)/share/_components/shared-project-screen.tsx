@@ -15,8 +15,12 @@ import { IsolatedPreviewPanel } from "@/projects/_components/isolated-preview-pa
 import { useIsolatedPreview, type IsolatedPreviewSource } from "@/projects/_hooks/use-isolated-preview.ts";
 
 import type { PreviewOriginConfiguration } from "@/runtime/preview-origin-contract.ts";
+import { formatMessage } from "#src/i18n/format.ts";
+import { useLocale, useMessages } from "#src/i18n/i18n-provider.tsx";
+import type { Locale } from "#src/i18n/locale.ts";
+import type { Messages } from "#src/i18n/messages/index.ts";
 
-const dateFormatter = new Intl.DateTimeFormat("ko-KR", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Seoul" });
+const DATE_OPTIONS: Intl.DateTimeFormatOptions = { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Seoul" };
 
 export interface SharedProjectScreenProps {
   readonly previewConfiguration: PreviewOriginConfiguration;
@@ -25,12 +29,14 @@ export interface SharedProjectScreenProps {
 }
 
 export function SharedProjectScreen({ previewConfiguration, project, token }: SharedProjectScreenProps) {
+  const s = useMessages().publicPages.share;
+  const locale = useLocale();
   const styles = examplesStyles();
   const { retry, selectedPath, setSelectedPath, state } = useSharedProjectFiles(token, project.hasContent);
   const loadedFiles = state.status === "ready" ? state.files : undefined;
   const source = useMemo<IsolatedPreviewSource>(() => ({
     displayName: project.name,
-    subject: "프로젝트",
+    subject: s.subject,
     async loadFiles(signal) {
       if (loadedFiles !== undefined) return loadedFiles;
       const content = await import("@/published-example/public-preview-content.ts");
@@ -39,7 +45,7 @@ export function SharedProjectScreen({ previewConfiguration, project, token }: Sh
     bindPreview(bridgeModule, options) {
       return bridgeModule.createShareLinkPreviewBridge({ ...options, token });
     }
-  }), [loadedFiles, project.name, token]);
+  }), [loadedFiles, project.name, s.subject, token]);
   const preview = useIsolatedPreview({ previewConfiguration, source });
   const returnTo = `/share/${token}`;
 
@@ -47,10 +53,10 @@ export function SharedProjectScreen({ previewConfiguration, project, token }: Sh
     <Page>
       <PageHeader
         title={project.name}
-        description={sharedDescription(project)}
+        description={sharedDescription(project, s, locale)}
       />
-      <Panel flush title="파일">
-        {state.status === "loading" ? <p className="m-0 p-5 text-sm text-muted-foreground" role="status">파일을 불러오는 중…</p> : null}
+      <Panel flush title={s.files}>
+        {state.status === "loading" ? <p className="m-0 p-5 text-sm text-muted-foreground" role="status">{s.loadingFiles}</p> : null}
         {state.status === "failed" ? <SharedFilesFailure message={state.message} onRetry={retry} /> : null}
         {state.status === "ready" ? (
           <SharedProjectViewer files={state.files} onSelect={setSelectedPath} projectKey={`share:${project.version}`} selectedPath={selectedPath} />
@@ -59,16 +65,16 @@ export function SharedProjectScreen({ previewConfiguration, project, token }: Sh
       <div className={styles.layout()}>
         {project.hasContent ? (
           <IsolatedPreviewPanel
-            disabledText="이 서버에서는 바로 실행해 볼 수 없습니다. 내 워크스페이스로 복제해 실행하세요."
-            frameTitle={`${project.name} 미리보기`}
-            idleText="버튼을 누르면 이 프로젝트가 브라우저에서 실행되고 결과가 여기에 나타납니다. 원본에는 아무것도 저장되지 않습니다."
-            loadingText="프로젝트를 준비하고 있습니다. 잠시만 기다려 주세요…"
+            disabledText={s.previewDisabled}
+            frameTitle={formatMessage(s.previewFrameTitle, { name: project.name })}
+            idleText={s.previewIdle}
+            loadingText={s.previewLoading}
             preview={preview}
-            subject="프로젝트"
+            subject={s.subject}
           />
-        ) : <Panel title="미리보기"><p className={styles.text()}>저장된 파일이 없어 실행할 내용이 없습니다.</p></Panel>}
+        ) : <Panel title={s.previewTitle}><p className={styles.text()}>{s.noContent}</p></Panel>}
         <div className={styles.side()}>
-          <Panel title="내 워크스페이스로 복제" description="원본과 연결되지 않은 새 프로젝트가 만들어집니다. 복제본은 자유롭게 고칠 수 있습니다.">
+          <Panel title={s.forkTitle} description={s.forkDescription}>
             <DuplicateProjectForm
               returnTo={returnTo}
               source={{ kind: "share-link", token }}
@@ -76,8 +82,8 @@ export function SharedProjectScreen({ previewConfiguration, project, token }: Sh
             />
           </Panel>
           {project.hasContent ? (
-            <Panel title="파일로 받기" description="마지막으로 저장한 파일입니다. 원본의 권한, Git 연결, 환경값은 들어 있지 않습니다.">
-              <a className={buttonVariants({ className: styles.download() })} download="nuriteo-shared-project.tar" href={`/api/v1/project-share-links/${token}/content`} rel="noreferrer">압축 파일 다운로드</a>
+            <Panel title={s.downloadTitle} description={s.downloadDescription}>
+              <a className={buttonVariants({ className: styles.download() })} download="nuriteo-shared-project.tar" href={`/api/v1/project-share-links/${token}/content`} rel="noreferrer">{s.download}</a>
             </Panel>
           ) : null}
         </div>
@@ -86,8 +92,10 @@ export function SharedProjectScreen({ previewConfiguration, project, token }: Sh
   );
 }
 
-function sharedDescription(project: SharedProject): string {
-  const parts = ["읽기 전용", project.scope === "organization" ? "조직 멤버에게 공유됨" : "링크로 공유됨"];
-  if (project.expiresAt !== null) parts.push(`${dateFormatter.format(new Date(project.expiresAt))}까지`);
+function sharedDescription(project: SharedProject, s: Messages["publicPages"]["share"], locale: Locale): string {
+  const parts = [s.readOnly, project.scope === "organization" ? s.sharedWithOrganization : s.sharedWithLink];
+  if (project.expiresAt !== null) {
+    parts.push(formatMessage(s.expiresAt, { date: new Intl.DateTimeFormat(locale, DATE_OPTIONS).format(new Date(project.expiresAt)) }));
+  }
   return parts.join(" · ");
 }

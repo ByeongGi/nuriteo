@@ -1,4 +1,8 @@
 import { environmentNameProblem } from "@nuriteo/api-client";
+
+import { formatMessage } from "#src/i18n/format.ts";
+import { ko } from "#src/i18n/messages/ko.ts";
+import type { Messages } from "#src/i18n/messages/ko.ts";
 import type { EnvironmentNameProblem } from "@nuriteo/api-client";
 
 export interface DotenvEntry {
@@ -82,18 +86,16 @@ function closingQuote(body: string, quote: '"' | "'"): number {
   return -1;
 }
 
-/** Korean text for a problem in pasted `.env` text. */
+/** Korean text for a problem in pasted `.env` text; `describeDotenvProblem` takes the viewer's messages. */
 export function dotenvProblemMessage(problem: DotenvProblem): string {
-  const subject = problem.name === undefined ? `${problem.line}번째 줄` : `${problem.line}번째 줄 ${problem.name}`;
-  switch (problem.reason) {
-    case "syntax":
-      return `${subject}: 이름=값 형식이 아닙니다.`;
-    case "unterminated":
-      return `${subject}: 따옴표가 닫히지 않았습니다.`;
-    case "invalid":
-      return `${subject}: 이름은 영문, 숫자, 밑줄(_)만 쓸 수 있고 숫자로 시작할 수 없습니다.`;
-    case "reserved":
-      return `${subject}: Studio가 직접 정하는 이름이라 쓸 수 없습니다.`;
-  }
+  return describeDotenvProblem(problem, ko);
+}
+
+export function describeDotenvProblem(problem: DotenvProblem, t: Pick<Messages, "projectPanels">): string {
+  const e = t.projectPanels.environment;
+  const subject = problem.name === undefined
+    ? formatMessage(e.line, { line: problem.line })
+    : formatMessage(e.lineWithName, { line: problem.line, name: problem.name });
+  return formatMessage(e[problem.reason], { subject });
 }
 

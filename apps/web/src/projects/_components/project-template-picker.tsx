@@ -5,6 +5,8 @@ import { tv } from "tailwind-variants";
 
 import { Badge } from "#src/components/ui/badge.tsx";
 import { RadioControl, RadioGroupRoot, RadioIndicator, radioGroupStyles } from "#src/components/ui/radio-group.tsx";
+import { formatMessage } from "#src/i18n/format.ts";
+import { useMessages } from "#src/i18n/i18n-provider.tsx";
 import { SearchField } from "#src/components/ui/search-field.tsx";
 import {
   availableProjectTemplates,
@@ -38,17 +40,19 @@ const pickerStyles = tv({
 export function ProjectTemplatePicker({ disabled, virtualKernel }: Readonly<{ disabled: boolean; virtualKernel: boolean }>) {
   const styles = pickerStyles();
   const radio = radioGroupStyles({ layout: "columns" });
+  const t = useMessages();
+  const p = t.templatePicker;
   const [query, setQuery] = useState("");
   const templates = availableProjectTemplates(virtualKernel);
-  const visible = new Set(templates.filter((template) => matchesTemplateQuery(template, query)).map((template) => template.id));
+  const visible = new Set(templates.filter((template) => matchesTemplateQuery(template, query, p.descriptions[template.id])).map((template) => template.id));
   return (
     <fieldset className={styles.root()} disabled={disabled}>
-      <legend className={styles.legend()}>시작 템플릿</legend>
+      <legend className={styles.legend()}>{p.legend}</legend>
       {templates.length > SEARCH_THRESHOLD ? (
         <SearchField
           disabled={disabled}
-          label="템플릿 검색"
-          placeholder="이름이나 기술로 찾기 (예: vue, 서버)"
+          label={p.search}
+          placeholder={p.searchPlaceholder}
           value={query}
           onChange={(event) => setQuery(event.currentTarget.value)}
           // Enter in the search field filters; it must not submit the project form.
@@ -63,8 +67,8 @@ export function ProjectTemplatePicker({ disabled, virtualKernel }: Readonly<{ di
           if (members.length === 0) return null;
           const groupHidden = members.every((template) => !visible.has(template.id));
           return (
-            <section aria-label={group.label} className={styles.group()} hidden={groupHidden} key={group.id}>
-              <h3 className={styles.groupLabel()}>{group.label}</h3>
+            <section aria-label={p.groups[group.id]} className={styles.group()} hidden={groupHidden} key={group.id}>
+              <h3 className={styles.groupLabel()}>{p.groups[group.id]}</h3>
               <div className={radio.group()}>
                 {members.map((template) => (
                   <label className={radio.option()} hidden={!visible.has(template.id)} key={template.id}>
@@ -74,9 +78,9 @@ export function ProjectTemplatePicker({ disabled, virtualKernel }: Readonly<{ di
                       <span className={radio.copy()}>
                         <span className={radio.optionLabel({ className: styles.name() })}>
                           {template.name}
-                          {template.id === DEFAULT_PROJECT_TEMPLATE ? <Badge size="sm" tone="accent" variant="status">추천</Badge> : null}
+                          {template.id === DEFAULT_PROJECT_TEMPLATE ? <Badge size="sm" tone="accent" variant="status">{p.recommended}</Badge> : null}
                         </span>
-                        <span className={radio.optionDescription()}>{template.description}</span>
+                        <span className={radio.optionDescription()}>{p.descriptions[template.id]}</span>
                       </span>
                     </span>
                   </label>
@@ -86,8 +90,8 @@ export function ProjectTemplatePicker({ disabled, virtualKernel }: Readonly<{ di
           );
         })}
       </RadioGroupRoot>
-      {visible.size === 0 ? <p className={styles.empty()} role="status">‘{query}’에 맞는 템플릿이 없습니다.</p> : null}
-      <p className={styles.hint()}>템플릿은 프로젝트 생성 후 변경할 수 없습니다.</p>
+      {visible.size === 0 ? <p className={styles.empty()} role="status">{formatMessage(p.empty, { query })}</p> : null}
+      <p className={styles.hint()}>{p.hint}</p>
     </fieldset>
   );
 }

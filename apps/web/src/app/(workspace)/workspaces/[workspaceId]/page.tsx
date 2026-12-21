@@ -8,9 +8,12 @@ import { EntryUnavailable } from "#src/app/_components/entry-unavailable.tsx";
 import { canOfferOwnerActions } from "@/app/(workspace)/_utils/can-offer-owner-actions.ts";
 import { ProjectList } from "@/app/(workspace)/workspaces/[workspaceId]/_components/project-list.tsx";
 import { isExplicitlySignedOut, safeRequestReference } from "#src/lib/api/presentation-error.ts";
+import { getMessages } from "#src/i18n/server.ts";
 import { createServerApiClient } from "#src/lib/api/server-client.ts";
 
-export const metadata: Metadata = { title: "프로젝트" };
+export async function generateMetadata(): Promise<Metadata> {
+  return { title: (await getMessages()).projects.metadataTitle };
+}
 
 interface WorkspacePageProps {
   readonly params: Promise<{ workspaceId: string }>;
@@ -47,10 +50,11 @@ export default async function WorkspacePage({ params, searchParams }: WorkspaceP
   } catch (error) {
     unstable_rethrow(error);
     if (isExplicitlySignedOut(error)) redirect("/sign-in");
+    const t = await getMessages();
     return (
       <EntryUnavailable
-        title="프로젝트를 불러올 수 없습니다"
-        description="잠시 후 다시 시도하세요."
+        title={t.projects.unavailableTitle}
+        description={t.projects.unavailableDescription}
         reference={safeRequestReference(error)}
         retryHref={`/workspaces/${encodeURIComponent(workspaceId)}`}
       />

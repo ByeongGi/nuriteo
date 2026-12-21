@@ -5,9 +5,11 @@ import type { RefObject } from "react";
 
 import { Button } from "#src/components/ui/button.tsx";
 import { Input } from "#src/components/ui/input.tsx";
+import { formatMessage } from "#src/i18n/format.ts";
+import { useMessages } from "#src/i18n/i18n-provider.tsx";
 import { DialogActions, DialogBackdrop, DialogDescription, DialogPopup, DialogPortal, DialogRoot, DialogTitle, DialogViewport } from "#src/components/ui/dialog.tsx";
 import { candidatesFromFiles } from "#src/projects/_utils/dropped-files.ts";
-import { planProjectUpload, ProjectImportError, readUploadCandidates } from "#src/projects/_utils/project-file-import.ts";
+import { planProjectUpload, ProjectImportError, projectImportErrorMessage, readUploadCandidates } from "#src/projects/_utils/project-file-import.ts";
 import type { ProjectUploadCandidate } from "#src/projects/_utils/project-file-import.ts";
 import { forgetEditorDraft } from "@/projects/studio/_utils/editor-tabs.ts";
 import type { StudioShellSession } from "@/projects/studio/_utils/studio-shell-session.ts";
@@ -47,6 +49,8 @@ interface UploadControls {
 export function useStudioFileUpload(session: StudioShellSession): UploadControls {
   const sessionRef = useRef(session);
   sessionRef.current = session;
+  const messages = useMessages();
+  const u = messages.studioSession.upload;
   const targetRef = useRef("");
   const fileInputRef = useRef<HTMLInputElement>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
@@ -60,21 +64,21 @@ export function useStudioFileUpload(session: StudioShellSession): UploadControls
     if (!adapter || !current.canWriteLocalDraft || uploadingRef.current) return;
     uploadingRef.current = true;
     setIsUploading(true);
-    current.setEditorStatus("파일을 읽는 중…");
+    current.setEditorStatus(u.reading);
     try {
       const { files } = await readUploadCandidates(await candidates, targetDirectory);
       current.persistSelectedEditorToDraft(adapter);
       current.persistSplitDraft(adapter);
       const plan = planProjectUpload(adapter.workspace.getState().files, files);
       if (plan.conflicts.length > 0) {
-        current.setEditorStatus("같은 이름의 파일이 있어 확인이 필요합니다");
+        current.setEditorStatus(u.needsConfirm);
         setPending({ files, conflicts: plan.conflicts });
         return;
       }
       writeFiles(files);
     } catch (cause) {
-      current.setEditorStatus("파일을 올리지 못했습니다");
-      current.setError(cause instanceof ProjectImportError ? cause.message : "파일을 올리지 못했습니다. 파일을 읽을 수 있는지 확인하고 다시 시도하세요.");
+      current.setEditorStatus(u.failedStatus);
+      current.setError(cause instanceof ProjectImportError ? projectImportErrorMessage(cause, messages) : u.readFailed);
     } finally {
       uploadingRef.current = false;
       setIsUploading(false);
@@ -89,8 +93,8 @@ export function useStudioFileUpload(session: StudioShellSession): UploadControls
     try {
       current.setRuntime(adapter.workspace.writeFiles(files));
     } catch {
-      current.setEditorStatus("파일을 올리지 못했습니다");
-      current.setError("파일을 로컬 초안에 쓰지 못했습니다. 경로와 프로젝트 용량 제한을 확인하세요.");
+      current.setEditorStatus(u.failedStatus);
+      current.setError(u.writeFailed);
       current.setWorkspace(adapter.workspace.getState());
       return;
     }
@@ -107,7 +111,7 @@ export function useStudioFileUpload(session: StudioShellSession): UploadControls
     for (const file of files) current.hotUpdatePreviews(file.path, existing.has(file.path) ? "content" : "create");
     current.setHasUnpublishedChanges(true);
     current.setError(undefined);
-    current.setEditorStatus(`파일 ${files.length}개를 올렸습니다 · 로컬 초안`);
+    current.setEditorStatus(formatMessage(u.uploaded, { count: files.length }));
   }
 
   function resolveConflict(choice: "overwrite" | "skip" | "cancel"): void {
@@ -115,13 +119,13 @@ export function useStudioFileUpload(session: StudioShellSession): UploadControls
     setPending(undefined);
     if (conflict === undefined) return;
     if (choice === "cancel") {
-      sessionRef.current.setEditorStatus("파일 올리기를 취소했습니다");
+      sessionRef.current.setEditorStatus(u.cancelled);
       return;
     }
     const skipped = new Set(conflict.conflicts);
     const files = choice === "overwrite" ? conflict.files : conflict.files.filter((file) => !skipped.has(file.path));
     if (files.length === 0) {
-      sessionRef.current.setEditorStatus("새로 올릴 파일이 없습니다");
+      sessionRef.current.setEditorStatus(u.nothingNew);
       return;
     }
     writeFiles(files);
@@ -157,6 +161,8 @@ export function useStudioFileUpload(session: StudioShellSession): UploadControls
 /** The hidden pickers and the overwrite question; render once next to the file tree. */
 export function StudioFileUploadControls({ controls }: Readonly<{ controls: UploadControls }>) {
   const { fileInputRef, folderInputRef, onPicked, pending, resolveConflict } = controls;
+  const t = useMessages();
+  const u = t.studioSession.upload;
   const shown = pending?.conflicts.slice(0, CONFLICT_PREVIEW_LIMIT) ?? [];
   const hidden = (pending?.conflicts.length ?? 0) - shown.length;
   const newCount = (pending?.files.length ?? 0) - (pending?.conflicts.length ?? 0);
@@ -180,19 +186,19 @@ export function StudioFileUploadControls({ controls }: Readonly<{ controls: Uplo
           <DialogBackdrop />
           <DialogViewport>
             <DialogPopup>
-              <DialogTitle>같은 이름의 파일이 {pending?.conflicts.length ?? 0}개 있습니다</DialogTitle>
+              <DialogTitle>{formatMessage(u.conflictTitle, { count: pending?.conflicts.length ?? 0 })}</DialogTitle>
               <DialogDescription>
-                덮어쓰면 로컬 초안의 파일이 올린 파일로 바뀝니다. 서버 저장본은 다음에 서버에 저장할 때 바뀝니다.
-                {newCount > 0 ? ` 새 파일 ${newCount}개는 어느 쪽이든 추가됩니다.` : null}
+                {u.conflictBody}
+                {newCount > 0 ? formatMessage(u.conflictNewFiles, { count: newCount }) : null}
               </DialogDescription>
               <ul className="m-0 mt-3 grid list-none gap-1 p-0 font-mono text-xs text-muted-foreground">
                 {shown.map((path) => <li className="truncate" key={path} title={path}>{path}</li>)}
-                {hidden > 0 ? <li>외 {hidden}개</li> : null}
+                {hidden > 0 ? <li>{formatMessage(u.more, { count: hidden })}</li> : null}
               </ul>
               <DialogActions>
-                <Button type="button" size="sm" onClick={() => resolveConflict("cancel")}>취소</Button>
-                <Button type="button" size="sm" onClick={() => resolveConflict("skip")}>건너뛰기</Button>
-                <Button type="button" size="sm" variant="primary" onClick={() => resolveConflict("overwrite")}>덮어쓰기</Button>
+                <Button type="button" size="sm" onClick={() => resolveConflict("cancel")}>{t.common.cancel}</Button>
+                <Button type="button" size="sm" onClick={() => resolveConflict("skip")}>{u.skip}</Button>
+                <Button type="button" size="sm" variant="primary" onClick={() => resolveConflict("overwrite")}>{u.overwrite}</Button>
               </DialogActions>
             </DialogPopup>
           </DialogViewport>

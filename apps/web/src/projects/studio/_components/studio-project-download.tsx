@@ -6,6 +6,9 @@ import { Button } from "#src/components/ui/button.tsx";
 import { CheckboxField } from "#src/components/ui/checkbox.tsx";
 import { DialogActions, DialogBackdrop, DialogDescription, DialogPopup, DialogPortal, DialogRoot, DialogTitle, DialogViewport } from "#src/components/ui/dialog.tsx";
 import { RadioCardGroup } from "#src/components/ui/radio-group.tsx";
+import { formatMessage } from "#src/i18n/format.ts";
+import { useMessages } from "#src/i18n/i18n-provider.tsx";
+import type { Messages } from "#src/i18n/messages/ko.ts";
 import { createRetryableLazyFeature } from "#src/lib/retryable-lazy-feature.ts";
 import { projectContentErrorCode } from "@/projects/studio/_utils/studio-shell-labels.ts";
 import type { StudioShellSession } from "@/projects/studio/_utils/studio-shell-session.ts";
@@ -16,10 +19,12 @@ type DownloadSource = "draft" | "saved";
 const exportFeature = createRetryableLazyFeature(() => import("#src/projects/_utils/project-zip-export.ts"));
 const resumeFeature = createRetryableLazyFeature(() => import("#src/resume/project-content.ts"));
 
-const SOURCE_OPTIONS = [
-  { value: "draft", label: "지금 편집 중인 내용", description: "서버에 저장하지 않은 로컬 초안과 편집기 변경까지 담습니다." },
-  { value: "saved", label: "서버 저장본", description: "마지막으로 서버에 저장한 버전만 담습니다." }
-] as const;
+function sourceOptions(d: Messages["studioSession"]["download"], hasDraft: boolean) {
+  return [
+    { value: "draft", label: d.draftLabel, description: hasDraft ? d.draftDescription : d.draftNeedsWorkspace, disabled: !hasDraft },
+    { value: "saved", label: d.savedLabel, description: d.savedDescription }
+  ] as const;
+}
 
 /** Packs the Project into a .zip from the Local Draft or from the saved server version. */
 export function StudioProjectDownloadDialog({ onOpenChange, open, session }: Readonly<{
@@ -27,13 +32,15 @@ export function StudioProjectDownloadDialog({ onOpenChange, open, session }: Rea
   open: boolean;
   session: StudioShellSession;
 }>) {
+  const t = useMessages();
+  const d = t.studioSession.download;
   const hasDraft = session.hasWorkspace && session.adapterRef.current !== undefined;
   const [source, setSource] = useState<DownloadSource>(hasDraft ? "draft" : "saved");
   const [excludeBuildOutputs, setExcludeBuildOutputs] = useState(true);
   const [isBusy, setIsBusy] = useState(false);
   const [error, setError] = useState<string>();
   const effectiveSource: DownloadSource = hasDraft ? source : "saved";
-  const options = SOURCE_OPTIONS.map((option) => option.value === "draft" && !hasDraft ? { ...option, disabled: true, description: "워크스페이스를 시작해야 고를 수 있습니다." } : option);
+  const options = sourceOptions(d, hasDraft);
 
   async function download(): Promise<void> {
     setIsBusy(true);
@@ -43,10 +50,11 @@ export function StudioProjectDownloadDialog({ onOpenChange, open, session }: Rea
       const { createProjectZip, projectZipFileName } = await exportFeature.load();
       const zip = await createProjectZip(files, { excludeBuildOutputs, rootFolder: session.project.slug });
       saveBlob(new Blob([zip.bytes], { type: "application/zip" }), projectZipFileName(session.project.slug, effectiveSource, version));
-      session.setEditorStatus(`zip 파일을 내려받았습니다 · 파일 ${zip.fileCount}개${zip.excludedCount > 0 ? `, 제외 ${zip.excludedCount}개` : ""}`);
+      const excluded = zip.excludedCount > 0 ? formatMessage(d.excluded, { count: zip.excludedCount }) : "";
+      session.setEditorStatus(`${formatMessage(d.downloaded, { count: zip.fileCount })}${excluded}`);
       onOpenChange(false);
     } catch (cause) {
-      setError(downloadErrorMessage(cause));
+      setError(downloadErrorMessage(cause, d));
     } finally {
       setIsBusy(false);
     }
@@ -58,22 +66,22 @@ export function StudioProjectDownloadDialog({ onOpenChange, open, session }: Rea
         <DialogBackdrop />
         <DialogViewport>
           <DialogPopup aria-busy={isBusy}>
-            <DialogTitle>프로젝트를 zip으로 내려받기</DialogTitle>
-            <DialogDescription>node_modules와 .git 폴더는 넣지 않습니다. 받은 zip은 새 프로젝트를 만들 때 그대로 가져올 수 있습니다.</DialogDescription>
+            <DialogTitle>{d.title}</DialogTitle>
+            <DialogDescription>{d.description}</DialogDescription>
             <div className="mt-4 grid gap-4">
-              <RadioCardGroup disabled={isBusy} label="내려받을 내용" name="download-source" options={options} value={effectiveSource} onValueChange={setSource} />
+              <RadioCardGroup disabled={isBusy} label={d.source} name="download-source" options={options} value={effectiveSource} onValueChange={setSource} />
               <CheckboxField
                 checked={excludeBuildOutputs}
-                description="dist, build, .next, out, coverage 같은 빌드 결과 폴더를 뺍니다."
+                description={d.excludeBuildDescription}
                 disabled={isBusy}
-                label="빌드 결과물 제외"
+                label={d.excludeBuild}
                 onCheckedChange={setExcludeBuildOutputs}
               />
               {error === undefined ? null : <p className="m-0 text-sm text-danger" role="alert">{error}</p>}
             </div>
             <DialogActions>
-              <Button type="button" size="sm" disabled={isBusy} onClick={() => onOpenChange(false)}>취소</Button>
-              <Button type="button" size="sm" variant="primary" disabled={isBusy} onClick={() => void download()}>{isBusy ? "압축하는 중…" : "zip 내려받기"}</Button>
+              <Button type="button" size="sm" disabled={isBusy} onClick={() => onOpenChange(false)}>{t.common.cancel}</Button>
+              <Button type="button" size="sm" variant="primary" disabled={isBusy} onClick={() => void download()}>{isBusy ? d.zipping : d.download}</Button>
             </DialogActions>
           </DialogPopup>
         </DialogViewport>
@@ -114,11 +122,11 @@ function saveBlob(blob: Blob, fileName: string): void {
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
-function downloadErrorMessage(cause: unknown): string {
+function downloadErrorMessage(cause: unknown, d: Messages["studioSession"]["download"]): string {
   const code = projectContentErrorCode(cause);
-  if (code === "RESUME_NOT_SAVED") return "아직 서버에 저장한 버전이 없습니다. 지금 편집 중인 내용으로 내려받거나 먼저 서버에 저장하세요.";
-  if (code === "RESUME_AUTHENTICATION_REQUIRED") return "세션이 만료되었습니다. 다시 로그인한 뒤 내려받으세요.";
-  if (code === "RESUME_LIMIT_EXCEEDED") return "서버 저장본이 브라우저에서 다룰 수 있는 크기를 넘어 내려받지 못했습니다.";
-  if (code !== null) return "서버 저장본을 가져오지 못했습니다. 잠시 후 다시 시도하세요.";
-  return "zip 파일을 만들지 못했습니다. 잠시 후 다시 시도하세요.";
+  if (code === "RESUME_NOT_SAVED") return d.notSaved;
+  if (code === "RESUME_AUTHENTICATION_REQUIRED") return d.authRequired;
+  if (code === "RESUME_LIMIT_EXCEEDED") return d.tooLarge;
+  if (code !== null) return d.fetchFailed;
+  return d.zipFailed;
 }

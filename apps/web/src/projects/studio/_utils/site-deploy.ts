@@ -1,3 +1,6 @@
+import { formatMessage } from "#src/i18n/format.ts";
+import { ko } from "#src/i18n/messages/ko.ts";
+import type { Messages } from "#src/i18n/messages/ko.ts";
 import {
   ApiError,
   createSiteDeployment,
@@ -58,19 +61,20 @@ export function filesUnder(directory: string, files: readonly DeployableFile[]):
     .map((file) => ({ path: file.path.slice(prefix.length), bytes: file.bytes }));
 }
 
-/** Checks the files against the instance limits before anything is sent; a Korean message, or undefined. */
-export function checkDeployableFiles(files: readonly DeployableFile[], limits: SiteLimits): string | undefined {
-  if (files.length === 0) return "배포할 파일이 없습니다. 빌드 결과 폴더를 확인하세요.";
+/** Checks the files against the instance limits before anything is sent; a message, or undefined. */
+export function checkDeployableFiles(files: readonly DeployableFile[], limits: SiteLimits, t: Pick<Messages, "studioFeatures"> = ko): string | undefined {
+  const d = t.studioFeatures.deploy;
+  if (files.length === 0) return d.checkNoFiles;
   if (!files.some((file) => file.path === "index.html")) {
-    return "결과 폴더 맨 위에 index.html이 없습니다. 출력 폴더 설정을 확인하세요.";
+    return d.checkNoIndex;
   }
-  if (files.length > limits.maxFiles) return `파일이 ${limits.maxFiles.toLocaleString("ko-KR")}개를 넘어 배포할 수 없습니다.`;
+  if (files.length > limits.maxFiles) return formatMessage(d.checkTooManyFiles, { limit: limits.maxFiles.toLocaleString(d.numberLocale) });
   const invalid = files.find((file) => !isDeploymentFilePath(file.path));
-  if (invalid !== undefined) return `배포할 수 없는 파일 이름이 있습니다: ${invalid.path}`;
+  if (invalid !== undefined) return formatMessage(d.checkInvalidName, { path: invalid.path });
   const large = files.find((file) => file.bytes.byteLength > limits.maxFileBytes);
-  if (large !== undefined) return `${large.path} 파일이 ${formatBytes(limits.maxFileBytes)}보다 커서 배포할 수 없습니다.`;
+  if (large !== undefined) return formatMessage(d.checkFileTooLarge, { limit: formatBytes(limits.maxFileBytes), path: large.path });
   const total = files.reduce((sum, file) => sum + file.bytes.byteLength, 0);
-  if (total > limits.maxTotalBytes) return `결과물이 모두 ${formatBytes(total)}로 한도 ${formatBytes(limits.maxTotalBytes)}를 넘습니다.`;
+  if (total > limits.maxTotalBytes) return formatMessage(d.checkTotalTooLarge, { limit: formatBytes(limits.maxTotalBytes), total: formatBytes(total) });
   return undefined;
 }
 
@@ -135,38 +139,40 @@ export class DeployUploadError extends Error {
   }
 }
 
-/** A Korean message for a failed deploy step. */
-export function deployErrorMessage(error: unknown): string {
+/** A message for a failed deploy step. */
+export function deployErrorMessage(error: unknown, t: Pick<Messages, "studioFeatures"> = ko): string {
+  const d = t.studioFeatures.deploy;
   if (error instanceof DeployUploadError) {
-    if (error.status === 413) return "파일이 너무 커서 올리지 못했습니다.";
-    if (error.status === 409) return "업로드 시간이 지나 배포가 취소되었습니다. 다시 배포하세요.";
-    return "파일을 올리지 못했습니다. 잠시 후 다시 시도하세요.";
+    if (error.status === 413) return d.uploadTooLarge;
+    if (error.status === 409) return d.uploadExpired;
+    return d.uploadFailed;
   }
   if (error instanceof ApiError) {
     const codes = new Set(error.fieldErrors.map((field) => field.code));
-    if (codes.has("HOSTING_UNAVAILABLE")) return "이 서버에는 Nuriteo 호스팅이 설정되어 있지 않습니다. 관리자에게 문의하세요.";
-    if (codes.has("CREDENTIAL_MISSING")) return "먼저 배포 대상 서비스의 토큰을 연결하세요.";
-    if (codes.has("CREDENTIAL_REJECTED")) return "토큰이 거부되었습니다. 토큰과 권한을 확인하세요.";
-    if (codes.has("UPLOAD_INCOMPLETE")) return "일부 파일이 올라가지 않았습니다. 다시 배포하세요.";
-    if (error.status === 403) return "이 프로젝트를 배포할 권한이 없습니다.";
-    if (error.status === 404) return "프로젝트나 배포를 찾을 수 없습니다.";
-    if (error.status === 409) return "지금은 이 작업을 할 수 없습니다. 목록을 새로 고친 뒤 다시 시도하세요.";
-    if (error.status === 413) return "파일 수, 크기 또는 보관 중인 배포 수가 한도를 넘었습니다. 오래된 배포를 지우거나 결과물을 줄이세요.";
-    if (error.status === 507) return "워크스페이스 저장 공간이 부족합니다.";
-    if (error.status === 422) return "입력값을 확인하세요.";
+    if (codes.has("HOSTING_UNAVAILABLE")) return d.hostingMissing;
+    if (codes.has("CREDENTIAL_MISSING")) return d.credentialMissing;
+    if (codes.has("CREDENTIAL_REJECTED")) return d.credentialRejected;
+    if (codes.has("UPLOAD_INCOMPLETE")) return d.uploadIncomplete;
+    if (error.status === 403) return d.forbidden;
+    if (error.status === 404) return d.notFound;
+    if (error.status === 409) return d.conflict;
+    if (error.status === 413) return d.overLimit;
+    if (error.status === 507) return d.storageFull;
+    if (error.status === 422) return d.invalidInput;
   }
-  return "배포하지 못했습니다. 잠시 후 다시 시도하세요.";
+  return d.failedGeneric;
 }
 
-export function failureCodeMessage(code: string | null): string {
+export function failureCodeMessage(code: string | null, t: Pick<Messages, "studioFeatures"> = ko): string {
+  const d = t.studioFeatures.deploy;
   switch (code) {
-    case "provider_unauthorized": return "토큰이 거부되었습니다";
-    case "provider_rejected": return "서비스가 배포를 거절했습니다";
-    case "provider_unavailable": return "서비스에 연결하지 못했습니다";
-    case "upload_expired": return "업로드 시간이 지났습니다";
-    case "publish_interrupted": return "게시가 중단되었습니다";
-    case "credential_missing": return "토큰이 연결되어 있지 않습니다";
-    default: return "배포에 실패했습니다";
+    case "provider_unauthorized": return d.failureUnauthorized;
+    case "provider_rejected": return d.failureRejected;
+    case "provider_unavailable": return d.failureUnavailable;
+    case "upload_expired": return d.failureUploadExpired;
+    case "publish_interrupted": return d.failureInterrupted;
+    case "credential_missing": return d.failureCredentialMissing;
+    default: return d.failureDefault;
   }
 }
 

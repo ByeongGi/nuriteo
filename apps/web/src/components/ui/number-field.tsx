@@ -8,6 +8,7 @@ import type { VariantProps } from "tailwind-variants";
 
 import { fieldVariants } from "#src/components/ui/field.tsx";
 import { useConstraintMessage } from "#src/components/ui/use-constraint-message.ts";
+import { useMessages } from "#src/i18n/i18n-provider.tsx";
 
 const numberFieldStyles = tv({
   slots: {
@@ -36,6 +37,7 @@ type NumberFieldProps = Omit<NumberFieldPrimitive.Root.Props, "className"> &
   };
 
 function NumberField({ className, density, description, disabled, error, label, labelHidden = false, layout, name, ...rootProps }: NumberFieldProps) {
+  const t = useMessages();
   const fieldStyles = fieldVariants({ density, layout });
   const styles = numberFieldStyles({ density });
   const constraint = useConstraintMessage(rootProps.value);
@@ -45,9 +47,9 @@ function NumberField({ className, density, description, disabled, error, label, 
       <Field.Label className={fieldStyles.label({ className: labelHidden ? "sr-only" : undefined })}>{label}</Field.Label>
       <NumberFieldPrimitive.Root {...rootProps} disabled={disabled} name={name}>
         <NumberFieldPrimitive.Group className={styles.group()}>
-          <NumberFieldPrimitive.Decrement aria-label="감소" className={styles.stepper({ className: styles.decrement() })}>−</NumberFieldPrimitive.Decrement>
+          <NumberFieldPrimitive.Decrement aria-label={t.forms.decrement} className={styles.stepper({ className: styles.decrement() })}>−</NumberFieldPrimitive.Decrement>
           <NumberFieldPrimitive.Input className={styles.input()} />
-          <NumberFieldPrimitive.Increment aria-label="증가" className={styles.stepper({ className: styles.increment() })}>+</NumberFieldPrimitive.Increment>
+          <NumberFieldPrimitive.Increment aria-label={t.forms.increment} className={styles.stepper({ className: styles.increment() })}>+</NumberFieldPrimitive.Increment>
         </NumberFieldPrimitive.Group>
       </NumberFieldPrimitive.Root>
       {description ? <Field.Description className={fieldStyles.description()}>{description}</Field.Description> : null}

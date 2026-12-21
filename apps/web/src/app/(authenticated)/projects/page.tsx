@@ -1,7 +1,11 @@
 import type { Metadata } from "next";
+
+import { getMessages } from "#src/i18n/server.ts";
 import { redirect } from "next/navigation";
 
-export const metadata: Metadata = { title: "프로젝트" };
+export async function generateMetadata(): Promise<Metadata> {
+  return { title: (await getMessages()).accountPages.legacy.projectsTitle };
+}
 
 interface Props {
   readonly searchParams: Promise<{

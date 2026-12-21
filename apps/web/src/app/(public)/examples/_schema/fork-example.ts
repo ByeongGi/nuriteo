@@ -1,8 +1,12 @@
 import { z } from "zod";
 
-const forkInputError = "프로젝트 이름과 주소를 확인하고 다시 시도하세요.";
+import { ko } from "#src/i18n/messages/ko.ts";
+import type { Messages } from "#src/i18n/messages/index.ts";
 
-export const forkExampleSchema = z.object({
-  slug: z.string(forkInputError).min(1, forkInputError).max(63, forkInputError).regex(/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u, forkInputError),
-  name: z.string(forkInputError).min(1, forkInputError).max(200, forkInputError)
-});
+export function createForkExampleSchema(t: Pick<Messages, "publicPages"> = ko) {
+  const forkInputError = t.publicPages.examples.forkInputError;
+  return z.object({
+    slug: z.string(forkInputError).min(1, forkInputError).max(63, forkInputError).regex(/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u, forkInputError),
+    name: z.string(forkInputError).min(1, forkInputError).max(200, forkInputError)
+  });
+}

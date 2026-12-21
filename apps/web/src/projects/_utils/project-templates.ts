@@ -101,8 +101,11 @@ export function isKernelOnlyTemplate(id: ProjectTemplateId): boolean {
   return PROJECT_TEMPLATES.some((template) => template.id === id && template.kernelOnly);
 }
 
-/** Whether `template` matches every word of `query`, case and spacing ignored. */
-export function matchesTemplateQuery(template: ProjectTemplateOption, query: string): boolean {
-  const haystack = [template.name, template.description, ...template.keywords].join(" ").toLowerCase();
+/**
+ * Whether `template` matches every word of `query`, case and spacing ignored. `shownDescription`
+ * is the description in the viewer's language, so its words match too.
+ */
+export function matchesTemplateQuery(template: ProjectTemplateOption, query: string, shownDescription = ""): boolean {
+  const haystack = [template.name, template.description, shownDescription, ...template.keywords].join(" ").toLowerCase();
   return query.toLowerCase().split(/\s+/u).filter(Boolean).every((word) => haystack.includes(word));
 }

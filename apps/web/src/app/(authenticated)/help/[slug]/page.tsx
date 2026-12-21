@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 
+import { formatMessage } from "#src/i18n/format.ts";
+import { getMessages } from "#src/i18n/server.ts";
 import { HelpNavigation } from "@/app/(authenticated)/help/_components/help-navigation.tsx";
 import { PageHeader } from "#src/components/ui/page-header.tsx";
 import { Page } from "#src/components/ui/page.tsx";
@@ -19,17 +21,19 @@ function findPage(slug: string) {
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const page = findPage((await params).slug);
-  return { title: page === undefined ? "도움말" : `${page.title} · 도움말` };
+  const m = (await getMessages()).accountPages.help;
+  return { title: page === undefined ? m.title : formatMessage(m.topicTitle, { title: page.title }) };
 }
 
 export default async function HelpTopicPage({ params }: Props) {
   const page = findPage((await params).slug);
   if (page === undefined) notFound();
   const document = parseHelpMarkdown(page.markdown);
+  const m = (await getMessages()).accountPages.help;
 
   return (
     <Page>
-      <PageHeader back={{ href: "/help", label: "도움말" }} title={document.title} />
+      <PageHeader back={{ href: "/help", label: m.title }} title={document.title} />
       <div className="grid grid-cols-[13rem_minmax(0,1fr)] items-start gap-6 max-[60rem]:grid-cols-1">
         <HelpNavigation current={page.slug} />
         <Panel><article aria-label={document.title}><HelpArticle blocks={document.blocks} /></article></Panel>

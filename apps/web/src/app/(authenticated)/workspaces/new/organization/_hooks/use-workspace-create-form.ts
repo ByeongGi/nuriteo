@@ -3,7 +3,8 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
-import { workspaceCreateSchema } from "@/app/(authenticated)/workspaces/new/organization/_schema/workspace-create.ts";
+import { createWorkspaceCreateSchema } from "@/app/(authenticated)/workspaces/new/organization/_schema/workspace-create.ts";
+import { useMessages } from "@/i18n/i18n-provider.tsx";
 import { createBrowserApiClient } from "@/lib/api/browser-client.ts";
 import { collaborationError, readCsrfCredential } from "@/lib/api/browser-security.ts";
 import { useExclusiveMutation } from "@/lib/use-exclusive-mutation.ts";
@@ -13,6 +14,7 @@ import { getCurrentWorkspaces } from "@/services/workspaces/api.ts";
 import type { FormEvent } from "react";
 
 export function useWorkspaceCreateForm() {
+  const t = useMessages();
   const mutation = useExclusiveMutation();
   const router = useRouter();
   const [error, setError] = useState<string>();
@@ -20,12 +22,12 @@ export function useWorkspaceCreateForm() {
   async function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
-    const parsed = workspaceCreateSchema.safeParse({
+    const parsed = createWorkspaceCreateSchema(t).safeParse({
       slug: String(data.get("slug") ?? ""),
       displayName: String(data.get("displayName") ?? "")
     });
     if (!parsed.success) {
-      setError(parsed.error.issues[0]?.message ?? "입력값을 확인하세요.");
+      setError(parsed.error.issues[0]?.message ?? t.accountPages.workspaceCreate.checkInput);
       return;
     }
     await mutation.run(async () => {
@@ -34,7 +36,7 @@ export function useWorkspaceCreateForm() {
         const created = await createOrganization(createBrowserApiClient(), parsed.data, { csrfToken: readCsrfCredential() });
         router.replace(await createdWorkspaceHref(created.data.id));
       } catch (cause) {
-        setError(collaborationError(cause, "organization-create"));
+        setError(collaborationError(cause, "organization-create", t));
       }
     });
   }

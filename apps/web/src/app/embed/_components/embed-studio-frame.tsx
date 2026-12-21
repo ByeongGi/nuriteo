@@ -1,5 +1,7 @@
 "use client";
 
+import { useMessages } from "#src/i18n/i18n-provider.tsx";
+
 import dynamic from "next/dynamic";
 import { useEffect, useState } from "react";
 import type { ComponentProps } from "react";
@@ -20,21 +22,27 @@ const barStyles = studioBarStyles();
 
 const ProjectIdeShell = dynamic(
   () => import("@/projects/_components/project-ide-shell.tsx").then((module) => module.ProjectIdeShell),
-  { loading: () => <StudioBootPanel busy title="Studio를 준비하고 있습니다"><p role="status">편집기를 불러오는 중…</p></StudioBootPanel>, ssr: false }
+  { loading: () => <EmbedEditorLoading />, ssr: false }
 );
+
+function EmbedEditorLoading() {
+  const f = useMessages().embed.frame;
+  return <StudioBootPanel busy title={f.preparing}><p role="status">{f.loadingEditor}</p></StudioBootPanel>;
+}
 
 /** The Studio inside an iframe: the way out opens Nuriteo in a new tab instead of navigating the frame. */
 export function EmbedStudioFrame(props: EmbedShellProps) {
   const { embed, project } = props;
+  const f = useMessages().embed.frame;
   const isolated = useCrossOriginIsolation();
   useIdleEmbedHost(embed.allowlist, isolated === false);
   const navigation = {
     back: (
-      <a className={barStyles.back()} href={embed.openHref} rel="noopener" target="_blank" aria-label="NURITEO에서 열기 (새 탭)" title="NURITEO에서 열기">
+      <a className={barStyles.back()} href={embed.openHref} rel="noopener" target="_blank" aria-label={f.openInNuriteoNewTab} title={f.openInNuriteo}>
         <StudioIcon name="external" />
       </a>
     ),
-    menuLinks: <MenuLinkItem className="block content-center pl-[2.125rem] text-foreground no-underline" render={<a href={embed.openHref} rel="noopener" target="_blank">NURITEO에서 열기</a>} />,
+    menuLinks: <MenuLinkItem className="block content-center pl-[2.125rem] text-foreground no-underline" render={<a href={embed.openHref} rel="noopener" target="_blank">{f.openInNuriteo}</a>} />,
     // Palette links navigate this frame, and other Nuriteo pages refuse to render inside it.
     links: [],
     projectName: project.name,
@@ -45,13 +53,13 @@ export function EmbedStudioFrame(props: EmbedShellProps) {
     return (
       <EmbedMessage
         title={project.name}
-        description="이 페이지에서는 프로젝트를 실행할 수 없습니다. 임베드한 페이지가 Cross-Origin-Opener-Policy: same-origin과 Cross-Origin-Embedder-Policy: require-corp 헤더를 보내야 합니다."
+        description={f.notIsolated}
         actionHref={embed.openHref}
-        actionLabel="NURITEO에서 열기"
+        actionLabel={f.openInNuriteo}
       />
     );
   }
-  if (isolated === undefined) return <StudioBootPanel busy title="Studio를 준비하고 있습니다" />;
+  if (isolated === undefined) return <StudioBootPanel busy title={f.preparing} />;
   return (
     <main id="main-content" className="h-full min-w-0 overflow-hidden" tabIndex={-1}>
       <StudioNavigationContext value={navigation}>

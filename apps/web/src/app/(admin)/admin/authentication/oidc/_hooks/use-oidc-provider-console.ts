@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
-import { oidcProviderCreateSchema, oidcProviderSecretSchema, oidcProviderUpdateSchema } from "@/app/(admin)/admin/authentication/oidc/_schema/oidc-provider.ts";
+import { createOidcProviderSchemas } from "@/app/(admin)/admin/authentication/oidc/_schema/oidc-provider.ts";
 import { useBrowserOrigin } from "@/app/(admin)/admin/_hooks/use-browser-origin.ts";
 import { createBrowserApiClient } from "@/lib/api/browser-client.ts";
 import { readCsrfCredential } from "@/lib/api/browser-security.ts";
@@ -14,12 +14,15 @@ import { activateOidcProvider, createOidcProvider, deleteOidcProvider, disableOi
 import type { AreaFeedback } from "@/app/(admin)/admin/_components/admin-notice.tsx";
 import type { FormEvent } from "react";
 import type { OidcProvider } from "@nuriteo/api-client";
+import { useMessages } from "#src/i18n/i18n-provider.tsx";
+import type { Messages } from "#src/i18n/messages/index.ts";
 
-const validationMessage = "연결 정보가 맞지 않거나 서버에 연결할 수 없습니다. 발급자 주소, 클라이언트 ID와 비밀키, 등록한 리디렉션 주소를 확인하세요.";
 
 export type OidcProviderArea = "danger" | "details" | "secret" | "status";
 
 export function useNewOidcProvider() {
+  const t = useMessages();
+  const oidcCopy = t.admin.oidcProviders.hook;
   const router = useRouter();
   const mutation = useExclusiveMutation();
   const [error, setError] = useState<string>();
@@ -28,14 +31,14 @@ export function useNewOidcProvider() {
     event.preventDefault();
     const form = event.currentTarget;
     const data = new FormData(form);
-    const parsed = oidcProviderCreateSchema.safeParse({
+    const parsed = createOidcProviderSchemas(t).oidcProviderCreateSchema.safeParse({
       displayName: String(data.get("displayName") ?? ""),
       issuer: String(data.get("issuer") ?? ""),
       clientId: String(data.get("clientId") ?? ""),
       clientSecret: String(data.get("clientSecret") ?? "")
     });
     if (!parsed.success) {
-      setError(parsed.error.issues[0]?.message ?? validationMessage);
+      setError(parsed.error.issues[0]?.message ?? oidcCopy.invalid);
       return;
     }
     await mutation.run(async () => {
@@ -44,7 +47,7 @@ export function useNewOidcProvider() {
         const result = await createOidcProvider(createBrowserApiClient(), parsed.data, options());
         form.reset();
         router.replace(`/admin/authentication/oidc/${result.data.id}`);
-      } catch (cause) { setError(createFailure(cause)); }
+      } catch (cause) { setError(createFailure(cause, oidcCopy)); }
     });
   }
 
@@ -52,6 +55,8 @@ export function useNewOidcProvider() {
 }
 
 export function useOidcProvider(initialProvider: OidcProvider) {
+  const t = useMessages();
+  const oidcCopy = t.admin.oidcProviders.hook;
   const router = useRouter();
   const mutation = useExclusiveMutation();
   const origin = useBrowserOrigin();
@@ -63,7 +68,7 @@ export function useOidcProvider(initialProvider: OidcProvider) {
     await mutation.run(async () => {
       setFeedback(undefined);
       try { setProvider(await action()); setFeedback({ area, error: false, text: success }); }
-      catch (error) { setFeedback({ area, error: true, text: providerFailure(error) }); }
+      catch (error) { setFeedback({ area, error: true, text: providerFailure(error, oidcCopy) }); }
       setDialog(undefined);
     });
   }
@@ -71,26 +76,26 @@ export function useOidcProvider(initialProvider: OidcProvider) {
   async function update(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
-    const parsed = oidcProviderUpdateSchema.safeParse({
+    const parsed = createOidcProviderSchemas(t).oidcProviderUpdateSchema.safeParse({
       displayName: String(data.get("displayName") ?? ""),
       clientId: String(data.get("clientId") ?? "")
     });
     if (!parsed.success) {
-      setFeedback({ area: "details", error: true, text: parsed.error.issues[0]?.message ?? validationMessage });
+      setFeedback({ area: "details", error: true, text: parsed.error.issues[0]?.message ?? oidcCopy.invalid });
       return;
     }
-    await run("details", async () => (await updateOidcProvider(createBrowserApiClient(), provider.id, provider.configVersion, parsed.data, options())).data, "연결 정보를 저장했습니다.");
+    await run("details", async () => (await updateOidcProvider(createBrowserApiClient(), provider.id, provider.configVersion, parsed.data, options())).data, oidcCopy.saved);
   }
 
   async function rotate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = event.currentTarget;
-    const parsed = oidcProviderSecretSchema.safeParse({ clientSecret: String(new FormData(form).get("clientSecret") ?? "") });
+    const parsed = createOidcProviderSchemas(t).oidcProviderSecretSchema.safeParse({ clientSecret: String(new FormData(form).get("clientSecret") ?? "") });
     if (!parsed.success) {
-      setFeedback({ area: "secret", error: true, text: parsed.error.issues[0]?.message ?? validationMessage });
+      setFeedback({ area: "secret", error: true, text: parsed.error.issues[0]?.message ?? oidcCopy.invalid });
       return;
     }
-    await run("secret", async () => (await rotateOidcProviderSecret(createBrowserApiClient(), provider.id, provider.configVersion, parsed.data.clientSecret, options())).data, "비밀키를 교체했습니다. 이제 위에서 연결을 확인하고 활성화하세요.");
+    await run("secret", async () => (await rotateOidcProviderSecret(createBrowserApiClient(), provider.id, provider.configVersion, parsed.data.clientSecret, options())).data, oidcCopy.rotated);
     form.reset();
   }
 
@@ -100,18 +105,18 @@ export function useOidcProvider(initialProvider: OidcProvider) {
       try {
         await deleteOidcProvider(createBrowserApiClient(), provider.id, provider.configVersion, options());
         router.replace("/admin/authentication/oidc");
-      } catch (error) { setFeedback({ area: "danger", error: true, text: providerFailure(error) }); }
+      } catch (error) { setFeedback({ area: "danger", error: true, text: providerFailure(error, oidcCopy) }); }
       setDialog(undefined);
     });
   }
 
   return {
-    activate: () => void run("status", async () => (await activateOidcProvider(createBrowserApiClient(), provider.id, provider.configVersion, callbackUrl(window.location.origin, provider.id), options())).data, "연결을 확인했습니다. 이제 로그인 화면에 표시됩니다."),
+    activate: () => void run("status", async () => (await activateOidcProvider(createBrowserApiClient(), provider.id, provider.configVersion, callbackUrl(window.location.origin, provider.id), options())).data, oidcCopy.activated),
     busy: mutation.isPending,
     callbackUrl: origin === undefined ? undefined : callbackUrl(origin, provider.id),
     closeDialog: () => setDialog(undefined),
     dialog,
-    disable: () => void run("status", async () => (await disableOidcProvider(createBrowserApiClient(), provider.id, provider.configVersion, options())).data, "비활성화했습니다. 로그인 화면에서 사라졌습니다."),
+    disable: () => void run("status", async () => (await disableOidcProvider(createBrowserApiClient(), provider.id, provider.configVersion, options())).data, oidcCopy.disabled),
     feedback,
     openDialog: setDialog,
     provider,
@@ -121,9 +126,9 @@ export function useOidcProvider(initialProvider: OidcProvider) {
   };
 }
 
-function createFailure(error: unknown): string {
-  if (error instanceof ApiError && error.status === 409) return "이름이나 발급자 주소가 같은 로그인 제공자가 이미 있습니다. 다른 이름을 쓰거나 목록에서 기존 항목을 확인하세요.";
-  return providerFailure(error);
+function createFailure(error: unknown, oidcCopy: Messages["admin"]["oidcProviders"]["hook"]): string {
+  if (error instanceof ApiError && error.status === 409) return oidcCopy.duplicate;
+  return providerFailure(error, oidcCopy);
 }
 
 function options() {
@@ -134,12 +139,12 @@ function callbackUrl(origin: string, providerId: string): string {
   return `${origin}/api/v1/auth/oidc/${providerId}/callback`;
 }
 
-function providerFailure(error: unknown): string {
-  if (error instanceof ApiError && error.code === "COMMIT_OUTCOME_UNKNOWN") return "변경이 완료되었을 수 있습니다. 페이지를 새로고침한 뒤 다시 시도하세요.";
-  if (error instanceof ApiError && error.status === 412) return "다른 곳에서 제공자가 변경되었습니다. 페이지를 새로고침한 뒤 다시 시도하세요.";
-  if (error instanceof ApiError && error.code === "REAUTHENTICATION_REQUIRED") return "보안을 위해 다시 로그인한 뒤 제공자 변경을 다시 시도하세요.";
-  if (error instanceof ApiError && error.status === 403) return "이 제공자를 변경할 관리자 권한이 없습니다.";
-  if (error instanceof ApiError && (error.status === 400 || error.status === 422)) return validationMessage;
-  if (error instanceof ApiError && error.status === 409) return "먼저 제공자를 비활성화하고 연결된 계정을 제거한 뒤 삭제하세요.";
-  return "변경하지 못했습니다. 잠시 후 다시 시도하세요.";
+function providerFailure(error: unknown, oidcCopy: Messages["admin"]["oidcProviders"]["hook"]): string {
+  if (error instanceof ApiError && error.code === "COMMIT_OUTCOME_UNKNOWN") return oidcCopy.unknown;
+  if (error instanceof ApiError && error.status === 412) return oidcCopy.conflict;
+  if (error instanceof ApiError && error.code === "REAUTHENTICATION_REQUIRED") return oidcCopy.reauth;
+  if (error instanceof ApiError && error.status === 403) return oidcCopy.forbidden;
+  if (error instanceof ApiError && (error.status === 400 || error.status === 422)) return oidcCopy.invalid;
+  if (error instanceof ApiError && error.status === 409) return oidcCopy.disableFirst;
+  return oidcCopy.failed;
 }

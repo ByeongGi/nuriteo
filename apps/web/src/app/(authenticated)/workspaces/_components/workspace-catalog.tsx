@@ -13,18 +13,21 @@ import { Page } from "@/components/ui/page.tsx";
 import { Panel } from "@/components/ui/panel.tsx";
 import { SearchField } from "@/components/ui/search-field.tsx";
 import { SegmentedControl } from "@/components/ui/segmented-control.tsx";
+import { formatMessage } from "@/i18n/format.ts";
+import { useMessages } from "@/i18n/i18n-provider.tsx";
 import { workspaceOwnerLabel } from "@/lib/workspace-selection.ts";
 
 export function WorkspaceScreen({ invitationStatus, workspaces }: Readonly<{
   invitationStatus?: string | undefined;
   workspaces: readonly Workspace[];
 }>) {
+  const t = useMessages();
   return (
     <Page>
       <PageHeader
-        actions={<Link className={buttonVariants({ variant: "primary" })} href="/workspaces/new/organization">공유 워크스페이스 만들기</Link>}
-        description="일할 공간을 선택하면 프로젝트 목록이 열립니다."
-        title="워크스페이스"
+        actions={<Link className={buttonVariants({ variant: "primary" })} href="/workspaces/new/organization">{t.workspaces.createShared}</Link>}
+        description={t.workspaces.description}
+        title={t.workspaces.title}
       />
       {invitationStatus === undefined ? null : <Feedback tone="success">{invitationStatus}</Feedback>}
       <WorkspaceCatalog workspaces={workspaces} />
@@ -33,20 +36,21 @@ export function WorkspaceScreen({ invitationStatus, workspaces }: Readonly<{
 }
 
 export function EmptyWorkspaceScreen() {
+  const t = useMessages();
   return (
     <Page>
-      <PageHeader title="첫 워크스페이스를 준비하세요" />
+      <PageHeader title={t.workspaces.emptyPageTitle} />
       <Panel>
         <EmptyState
           action={(
             <>
-              <Link className={buttonVariants({ variant: "primary" })} href="/workspaces/new/organization">공유 워크스페이스 만들기</Link>
-              <Link className={buttonVariants({ variant: "ghost" })} href="/workspaces">접근 권한 다시 확인</Link>
+              <Link className={buttonVariants({ variant: "primary" })} href="/workspaces/new/organization">{t.workspaces.createShared}</Link>
+              <Link className={buttonVariants({ variant: "ghost" })} href="/workspaces">{t.workspaces.recheckAccess}</Link>
             </>
           )}
-          title="참여 중인 워크스페이스가 없습니다"
+          title={t.workspaces.emptyTitle}
         >
-          함께 쓸 공간을 새로 만들거나, 초대를 받았다면 접근 권한을 다시 확인하세요.
+          {t.workspaces.emptyDescription}
         </EmptyState>
       </Panel>
     </Page>
@@ -55,18 +59,19 @@ export function EmptyWorkspaceScreen() {
 
 function WorkspaceCatalog({ workspaces }: Readonly<{ workspaces: readonly Workspace[] }>) {
   const { catalog, filter, isFiltering, query, setFilter, setQuery, showFilters } = useWorkspaceCatalog(workspaces);
+  const t = useMessages();
 
   return (
     <>
       {showFilters ? (
-        <section aria-label="워크스페이스 검색 및 필터" className="flex items-center gap-3 max-[48rem]:flex-col max-[48rem]:items-stretch">
-          <SearchField className="flex-1" label="워크스페이스 검색" placeholder="이름으로 검색" value={query} onChange={(event) => setQuery(event.currentTarget.value)} />
+        <section aria-label={t.workspaces.filtersLabel} className="flex items-center gap-3 max-[48rem]:flex-col max-[48rem]:items-stretch">
+          <SearchField className="flex-1" label={t.workspaces.searchLabel} placeholder={t.workspaces.searchPlaceholder} value={query} onChange={(event) => setQuery(event.currentTarget.value)} />
           <SegmentedControl
-            aria-label="워크스페이스 유형"
+            aria-label={t.workspaces.typeLabel}
             options={[
-              { value: "all", label: `전체 ${workspaces.length}` },
-              { value: "user", label: `개인 ${catalog.personalCount}` },
-              { value: "organization", label: `조직 ${catalog.organizationCount}` }
+              { value: "all", label: formatMessage(t.workspaces.filterAll, { count: workspaces.length }) },
+              { value: "user", label: formatMessage(t.workspaces.filterUser, { count: catalog.personalCount }) },
+              { value: "organization", label: formatMessage(t.workspaces.filterOrganization, { count: catalog.organizationCount }) }
             ]}
             value={filter}
             onValueChange={setFilter}
@@ -74,10 +79,10 @@ function WorkspaceCatalog({ workspaces }: Readonly<{ workspaces: readonly Worksp
         </section>
       ) : null}
       {catalog.filteredWorkspaces.length === 0 ? (
-        <Panel><EmptyState title="일치하는 워크스페이스가 없습니다">검색어를 지우거나 다른 유형을 선택하세요.</EmptyState></Panel>
+        <Panel><EmptyState title={t.workspaces.noMatchTitle}>{t.workspaces.noMatchDescription}</EmptyState></Panel>
       ) : (
-        <Panel flush title={`내 워크스페이스 ${catalog.filteredWorkspaces.length}개`}>
-          <RowList busy={isFiltering} label="워크스페이스">
+        <Panel flush title={formatMessage(t.workspaces.listTitle, { count: catalog.filteredWorkspaces.length })}>
+          <RowList busy={isFiltering} label={t.workspaces.listLabel}>
             {catalog.filteredWorkspaces.map((workspace) => <WorkspaceRow key={workspace.storageScopeId} workspace={workspace} />)}
           </RowList>
         </Panel>
@@ -87,15 +92,16 @@ function WorkspaceCatalog({ workspaces }: Readonly<{ workspaces: readonly Worksp
 }
 
 function WorkspaceRow({ workspace }: Readonly<{ workspace: Workspace }>) {
-  const usage = workspace.ownerType === "user" ? "나만 사용" : "멤버와 공유";
+  const t = useMessages();
+  const usage = workspace.ownerType === "user" ? t.workspaces.usageUser : t.workspaces.usageOrganization;
   return (
     <Row
       link={{
         href: `/workspaces/${encodeURIComponent(workspace.storageScopeId)}`,
-        label: `${workspace.displayLabel} 워크스페이스 열기`
+        label: formatMessage(t.workspaces.open, { name: workspace.displayLabel })
       }}
       mark={Array.from(workspace.displayLabel.trim())[0]?.toUpperCase()}
-      meta={`${workspaceOwnerLabel(workspace)} 워크스페이스 · ${usage}`}
+      meta={formatMessage(t.workspaces.rowMeta, { owner: workspaceOwnerLabel(workspace, t), usage })}
       name={workspace.displayLabel}
     />
   );

@@ -6,6 +6,8 @@ import { tv } from "tailwind-variants";
 import { useLogoutButton } from "@/app/(authenticated)/_hooks/use-logout-button.ts";
 import { AppIcon } from "#src/app/_components/app-icon.tsx";
 import { ThemeMenuGroup } from "#src/components/theme-selector.tsx";
+import { formatMessage } from "#src/i18n/format.ts";
+import { useMessages } from "#src/i18n/i18n-provider.tsx";
 import { MenuItem, MenuLinkItem, MenuPopup, MenuPortal, MenuPositioner, MenuRoot, MenuSeparator, MenuTrigger } from "#src/components/ui/menu.tsx";
 import type { ThemeMode } from "#src/lib/theme.ts";
 
@@ -28,11 +30,12 @@ export function AccountMenu({ displayName, email, themeMode }: Readonly<{
   themeMode: ThemeMode;
 }>) {
   const styles = accountMenuStyles();
+  const t = useMessages();
   const { error, isPending, logout } = useLogoutButton();
 
   return (
     <MenuRoot>
-      <MenuTrigger aria-label={`${displayName} ${email}, 계정 메뉴`} className={styles.trigger()}>
+      <MenuTrigger aria-label={formatMessage(t.accountMenu.triggerLabel, { email, name: displayName })} className={styles.trigger()}>
         <span aria-hidden="true" className={styles.avatar()}>{Array.from(displayName.trim())[0]?.toUpperCase() ?? "N"}</span>
         <span className={styles.copy()}>
           <span className={styles.name()}>{displayName}</span>
@@ -44,16 +47,16 @@ export function AccountMenu({ displayName, email, themeMode }: Readonly<{
         <MenuPositioner align="start" side="top">
           <MenuPopup className={styles.popup()}>
             <MenuLinkItem className={styles.item()} closeOnClick render={<Link href="/account/security" />}>
-              <AppIcon name="account" /><span>계정 설정</span>
+              <AppIcon name="account" /><span>{t.accountMenu.accountSettings}</span>
             </MenuLinkItem>
             <MenuLinkItem className={styles.item()} closeOnClick render={<Link href="/help" />}>
-              <AppIcon name="help" /><span>도움말</span>
+              <AppIcon name="help" /><span>{t.shell.help}</span>
             </MenuLinkItem>
             <MenuSeparator />
             <ThemeMenuGroup initialMode={themeMode} />
             <MenuSeparator />
             <MenuItem closeOnClick={false} disabled={isPending} onClick={() => void logout()}>
-              <AppIcon name="exit" /><span>{isPending ? "로그아웃 중…" : "로그아웃"}</span>
+              <AppIcon name="exit" /><span>{isPending ? t.accountMenu.signingOut : t.accountMenu.signOut}</span>
             </MenuItem>
             {error ? <p className={styles.error()} role="alert">{error}</p> : null}
           </MenuPopup>

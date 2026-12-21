@@ -4,6 +4,8 @@ import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, ty
 import { tv } from "tailwind-variants";
 
 import { Input } from "#src/components/ui/input.tsx";
+import { useMessages } from "#src/i18n/i18n-provider.tsx";
+import type { Messages } from "#src/i18n/messages/ko.ts";
 import { MenuGroupLabel, MenuPopup, MenuPortal, MenuPositioner, MenuRadioGroup, MenuRadioItem, MenuRadioItemIndicator, MenuRoot, MenuTrigger } from "#src/components/ui/menu.tsx";
 import { StudioIcon } from "@/projects/studio/_components/studio-icon.tsx";
 import { StudioIconButton } from "@/projects/studio/_components/studio-icon-button.tsx";
@@ -92,21 +94,27 @@ function RadioMenu<Value extends string>({ label, onValueChange, options, value,
   );
 }
 
-const DEVICE_OPTIONS: readonly { readonly label: string; readonly value: PreviewDevice }[] = [
-  { label: "맞춤 · 패널 크기", value: "fit" },
-  ...PREVIEW_DEVICE_PRESETS.map((preset) => ({ label: `${preset.label} · ${preset.width}×${preset.height}`, value: preset.id }))
-];
+function deviceOptions(t: Messages): readonly { readonly label: string; readonly value: PreviewDevice }[] {
+  return [
+    { label: t.studioSession.viewport.fitPanel, value: "fit" },
+    ...PREVIEW_DEVICE_PRESETS.map((preset) => ({ label: `${previewDeviceLabel(preset.id, t)} · ${preset.width}×${preset.height}`, value: preset.id }))
+  ];
+}
 
-const ZOOM_OPTIONS = PREVIEW_ZOOMS.map((zoom) => ({ label: previewZoomLabel(zoom), value: String(zoom) }));
+function zoomOptions(t: Messages): readonly { readonly label: string; readonly value: string }[] {
+  return PREVIEW_ZOOMS.map((zoom) => ({ label: previewZoomLabel(zoom, t), value: String(zoom) }));
+}
 
 /** Toolbar button: device sizing on (the last size) or off (fill the pane). */
 export function PreviewViewportToggle({ session }: { readonly session: StudioShellSession }) {
   const { previewViewport, setPreviewViewport } = session;
+  const v = useMessages().studioSession.viewport;
   const isOn = previewViewport.device !== "fit";
-  return <StudioIconButton icon="device" label={isOn ? "미리보기를 패널에 맞추기" : "기기 크기로 보기"} aria-pressed={isOn} onClick={() => setPreviewViewport(togglePreviewDeviceMode)} />;
+  return <StudioIconButton icon="device" label={isOn ? v.fitToPanel : v.deviceSize} aria-pressed={isOn} onClick={() => setPreviewViewport(togglePreviewDeviceMode)} />;
 }
 
 function PreviewSizeForm({ onResize, page }: Readonly<{ onResize: (size: Size) => void; page: Size }>) {
+  const v = useMessages().studioSession.viewport;
   const formRef = useRef<HTMLFormElement | null>(null);
   // Two fields and no submit button: Enter would not submit the form by itself.
   const submitOnEnter = (event: KeyboardEvent<HTMLInputElement>) => {
@@ -120,9 +128,9 @@ function PreviewSizeForm({ onResize, page }: Readonly<{ onResize: (size: Size) =
       const data = new FormData(event.currentTarget);
       onResize({ height: Number(data.get("height")), width: Number(data.get("width")) });
     }}>
-      <Input className={styles.sizeInput()} name="width" aria-label="미리보기 너비" type="number" inputMode="numeric" min={PREVIEW_DIMENSION_MIN} max={PREVIEW_DIMENSION_MAX} defaultValue={page.width} onKeyDown={submitOnEnter} onBlur={() => formRef.current?.requestSubmit()} />
+      <Input className={styles.sizeInput()} name="width" aria-label={v.width} type="number" inputMode="numeric" min={PREVIEW_DIMENSION_MIN} max={PREVIEW_DIMENSION_MAX} defaultValue={page.width} onKeyDown={submitOnEnter} onBlur={() => formRef.current?.requestSubmit()} />
       <span aria-hidden="true">×</span>
-      <Input className={styles.sizeInput()} name="height" aria-label="미리보기 높이" type="number" inputMode="numeric" min={PREVIEW_DIMENSION_MIN} max={PREVIEW_DIMENSION_MAX} defaultValue={page.height} onKeyDown={submitOnEnter} onBlur={() => formRef.current?.requestSubmit()} />
+      <Input className={styles.sizeInput()} name="height" aria-label={v.height} type="number" inputMode="numeric" min={PREVIEW_DIMENSION_MIN} max={PREVIEW_DIMENSION_MAX} defaultValue={page.height} onKeyDown={submitOnEnter} onBlur={() => formRef.current?.requestSubmit()} />
     </form>
   );
 }
@@ -130,16 +138,18 @@ function PreviewSizeForm({ onResize, page }: Readonly<{ onResize: (size: Size) =
 /** The device controls under the preview toolbar, while device sizing is on. */
 export function PreviewViewportBar({ layout, session }: Readonly<{ layout: PreviewLayout | undefined; session: StudioShellSession }>) {
   const { previewViewport: viewport, setPreviewViewport } = session;
+  const t = useMessages();
+  const v = t.studioSession.viewport;
   const page = previewPageSize(viewport);
   if (page === undefined) return null;
   return (
-    <div className={styles.bar()} role="toolbar" aria-label="미리보기 크기">
-      <RadioMenu label="기기" options={DEVICE_OPTIONS} value={viewport.device} valueLabel={previewDeviceLabel(viewport.device)} onValueChange={(device) => setPreviewViewport((current) => selectPreviewDevice(current, device))} />
+    <div className={styles.bar()} role="toolbar" aria-label={v.toolbar}>
+      <RadioMenu label={v.device} options={deviceOptions(t)} value={viewport.device} valueLabel={previewDeviceLabel(viewport.device, t)} onValueChange={(device) => setPreviewViewport((current) => selectPreviewDevice(current, device))} />
       <PreviewSizeForm key={`${page.width}x${page.height}`} page={page} onResize={(size) => setPreviewViewport((current) => resizePreviewViewport(current, size))} />
-      <StudioIconButton icon="rotate" label="가로·세로 전환" aria-pressed={viewport.rotated} onClick={() => setPreviewViewport(rotatePreviewViewport)} />
-      <RadioMenu label="배율" options={ZOOM_OPTIONS} value={String(viewport.zoom)} valueLabel={previewZoomLabel(viewport.zoom)} onValueChange={(value) => setPreviewViewport((current) => ({ ...current, zoom: PREVIEW_ZOOMS.find((zoom) => String(zoom) === value) ?? "fit" }))} />
-      <StudioIconButton icon="device" label="기기 테두리" aria-pressed={viewport.frame} onClick={() => setPreviewViewport((current) => ({ ...current, frame: !current.frame }))} />
-      <span className={styles.readout()} aria-live="polite">{previewSizeLabel(layout)}</span>
+      <StudioIconButton icon="rotate" label={v.rotate} aria-pressed={viewport.rotated} onClick={() => setPreviewViewport(rotatePreviewViewport)} />
+      <RadioMenu label={v.zoom} options={zoomOptions(t)} value={String(viewport.zoom)} valueLabel={previewZoomLabel(viewport.zoom, t)} onValueChange={(value) => setPreviewViewport((current) => ({ ...current, zoom: PREVIEW_ZOOMS.find((zoom) => String(zoom) === value) ?? "fit" }))} />
+      <StudioIconButton icon="device" label={v.frame} aria-pressed={viewport.frame} onClick={() => setPreviewViewport((current) => ({ ...current, frame: !current.frame }))} />
+      <span className={styles.readout()} aria-live="polite">{previewSizeLabel(layout, t)}</span>
     </div>
   );
 }

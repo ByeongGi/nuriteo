@@ -1,18 +1,21 @@
 import { z } from "zod";
 
-const teamRole = z.enum(["member", "maintainer"], "팀 역할을 선택하세요.");
+import type { WorkspacePagesMessages } from "#src/i18n/messages/areas/workspace-pages.ts";
 
-export const teamMemberAddSchema = z.object({
-  userId: z.string().min(1, "워크스페이스 멤버를 선택하세요."),
-  role: z.preprocess(
+function teamRole(w: Pick<WorkspacePagesMessages, "teams">) {
+  return z.preprocess(
     (value) => value == null || value === "" ? "member" : value,
-    teamRole
-  )
-});
+    z.enum(["member", "maintainer"], w.teams.members.selectTeamRole)
+  );
+}
 
-export const teamMemberRoleSchema = z.object({
-  role: z.preprocess(
-    (value) => value == null || value === "" ? "member" : value,
-    teamRole
-  )
-});
+export function createTeamMemberAddSchema(w: Pick<WorkspacePagesMessages, "teams">) {
+  return z.object({
+    userId: z.string().min(1, w.teams.members.selectWorkspaceMember),
+    role: teamRole(w)
+  });
+}
+
+export function createTeamMemberRoleSchema(w: Pick<WorkspacePagesMessages, "teams">) {
+  return z.object({ role: teamRole(w) });
+}

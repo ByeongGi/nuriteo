@@ -2,9 +2,12 @@
 
 import { useEffect, useRef, useState } from "react";
 
+import { formatMessage } from "#src/i18n/format.ts";
+import { useMessages } from "#src/i18n/i18n-provider.tsx";
+
 import { createBrowserApiClient } from "@/lib/api/browser-client.ts";
 import { readCsrfCredential } from "@/lib/api/browser-security.ts";
-import { projectVersionNameSchema } from "@/projects/_schema/project-history.ts";
+import { versionNameSchema } from "@/projects/_schema/project-history.ts";
 import {
   VERSION_PAGE_SIZE,
   appendUniqueVersions,
@@ -60,6 +63,8 @@ export function useProjectHistoryPanel({
   readonly project: Project;
   readonly projectEtag?: string | undefined;
 }) {
+  const t = useMessages();
+  const h = t.projectPanels.history;
   const [versions, setVersions] = useState<readonly ProjectVersion[]>(initialState?.versions ?? []);
   const [recovery, setRecovery] = useState<readonly RecoveryCheckpoint[]>(initialState?.recovery ?? []);
   const [cursor, setCursor] = useState<string | null>(initialState?.nextCursor ?? null);
@@ -69,8 +74,8 @@ export function useProjectHistoryPanel({
   const [pendingRestore, setPendingRestore] = useState<HistoryReference>();
   const [restoredHead, setRestoredHead] = useState<RestoredProjectHead>();
   const [status, setStatus] = useState(initialState === undefined
-    ? "버전과 복구 기록을 불러오는 중…"
-    : historyLoadedStatus(initialState.versions.length, initialState.recovery.length));
+    ? h.loadingStatus
+    : historyLoadedStatus(initialState.versions.length, initialState.recovery.length, t));
   const [error, setError] = useState<string>();
   const [stale, setStale] = useState(false);
   const createAttempt = useRef<{ readonly key: string; readonly signature: string } | null>(null);
@@ -83,7 +88,7 @@ export function useProjectHistoryPanel({
       setVersions(initialState.versions);
       setRecovery(sortRecoveryCheckpoints(initialState.recovery));
       setCursor(initialState.nextCursor);
-      setStatus(historyLoadedStatus(initialState.versions.length, initialState.recovery.length));
+      setStatus(historyLoadedStatus(initialState.versions.length, initialState.recovery.length, t));
       setError(undefined);
       setIsLoading(false);
       return;
@@ -104,17 +109,17 @@ export function useProjectHistoryPanel({
       setVersions(versionResult.data.items);
       setCursor(versionResult.data.nextCursor);
       setRecovery(sortRecoveryCheckpoints(recoveryResult.data.items));
-      setStatus(historyLoadedStatus(versionResult.data.items.length, recoveryResult.data.items.length));
+      setStatus(historyLoadedStatus(versionResult.data.items.length, recoveryResult.data.items.length, t));
     }).catch((cause: unknown) => {
       if (!controller.signal.aborted) {
-        setError(historyFailureMessage(cause, "read"));
-        setStatus("기록을 불러오지 못했습니다.");
+        setError(historyFailureMessage(cause, "read", t));
+        setStatus(h.loadFailedStatus);
       }
     }).finally(() => {
       if (!controller.signal.aborted) setIsLoading(false);
     });
     return () => controller.abort();
-  }, [initialState, project.id, project.ownerId, project.ownerType]);
+  }, [initialState, project.id, project.ownerId, project.ownerType, t]);
 
   async function refreshRecovery(): Promise<void> {
     const result = await listRecoveryCheckpoints(createBrowserApiClient(), { owner, projectId: project.id });
@@ -131,9 +136,9 @@ export function useProjectHistoryPanel({
       });
       setVersions((current) => appendUniqueVersions(current, result.data.items));
       setCursor(result.data.nextCursor);
-      setStatus(`버전 ${result.data.items.length}개를 더 불러왔습니다.`);
+      setStatus(formatMessage(h.loadedMore, { count: result.data.items.length }));
     } catch (cause) {
-      setError(historyFailureMessage(cause, "read"));
+      setError(historyFailureMessage(cause, "read", t));
     } finally {
       setIsLoadingMore(false);
     }
@@ -143,16 +148,16 @@ export function useProjectHistoryPanel({
     event.preventDefault();
     if (project.state !== "active" || projectEtag === undefined || isMutating) return;
     const form = event.currentTarget;
-    const parsed = projectVersionNameSchema.safeParse(String(new FormData(form).get("versionName") ?? "").trim());
+    const parsed = versionNameSchema(t).safeParse(String(new FormData(form).get("versionName") ?? "").trim());
     if (!parsed.success) {
-      setError(parsed.error.issues[0]?.message ?? "입력값을 확인하세요.");
+      setError(parsed.error.issues[0]?.message ?? t.projectPanels.common.checkInput);
       return;
     }
     const name = parsed.data;
     setIsMutating(true);
     setError(undefined);
     setStale(false);
-    setStatus("현재 서버 저장본으로 명시적인 버전을 만드는 중…");
+    setStatus(h.creatingStatus);
     const signature = `${projectEtag}\n${name}`;
     if (createAttempt.current?.signature !== signature) {
       createAttempt.current = { key: idempotencyKey("version"), signature };
@@ -169,12 +174,12 @@ export function useProjectHistoryPanel({
       setVersions((current) => appendUniqueVersions([result.data.version], current));
       createAttempt.current = null;
       form.reset();
-      setStatus(result.replayed ? "버전 생성 결과를 안전하게 확인했습니다." : `“${result.data.version.name}” 버전을 만들었습니다.`);
+      setStatus(result.replayed ? h.createReplayed : formatMessage(h.created, { name: result.data.version.name }));
     } catch (cause) {
       const isStale = staleProject(cause);
       setStale(isStale);
-      setError(historyFailureMessage(cause, "create"));
-      setStatus(isStale ? "서버에 더 최신 프로젝트가 있어 버전을 만들지 않았습니다." : "버전 만들기를 안전하게 다시 시도할 수 있습니다.");
+      setError(historyFailureMessage(cause, "create", t));
+      setStatus(isStale ? h.createStale : h.createRetry);
     } finally {
       setIsMutating(false);
     }
@@ -186,7 +191,7 @@ export function useProjectHistoryPanel({
     setIsMutating(true);
     setError(undefined);
     setStale(false);
-    setStatus(`${reference.label}을 서버 작업 버전으로 복구하는 중…`);
+    setStatus(formatMessage(h.restoringStatus, { label: reference.label }));
     const key = restoreAttemptKey.current ??= idempotencyKey("restore");
     try {
       const input = {
@@ -204,7 +209,7 @@ export function useProjectHistoryPanel({
         });
       } catch (cause) {
         if (!outcomeMayBeUnknown(cause)) throw cause;
-        setStatus("복구 결과를 확인할 수 없어 서버 상태를 조회하는 중…");
+        setStatus(h.reconcilingStatus);
         result = await reconcileProjectHistory(createBrowserApiClient(), {
           owner, projectId: project.id, idempotencyKey: key
         });
@@ -214,15 +219,15 @@ export function useProjectHistoryPanel({
       restoreAttemptKey.current = null;
       restoreTriggerRef.current = null;
       setPendingRestore(undefined);
-      setStatus(`서버 작업 버전은 이제 v${result.data.projectVersion}입니다. 브라우저의 로컬 초안은 바꾸지 않았습니다.`);
+      setStatus(formatMessage(h.restored, { version: result.data.projectVersion }));
       void refreshRecovery().catch(() => {
-        setError("서버 작업 버전은 복구했지만 복구 지점을 새로고침하지 못했습니다. 로컬 초안은 그대로 유지됩니다.");
+        setError(h.recoveryRefreshFailed);
       });
     } catch (cause) {
       const isStale = staleProject(cause);
       setStale(isStale);
-      setError(historyFailureMessage(cause, "restore"));
-      setStatus(isStale ? "서버에 더 최신 프로젝트가 있어 복구하지 않았습니다." : "복구를 안전하게 다시 시도하거나 결과를 확인할 수 있습니다.");
+      setError(historyFailureMessage(cause, "restore", t));
+      setStatus(isStale ? h.restoreStale : h.restoreRetry);
     } finally {
       setIsMutating(false);
     }

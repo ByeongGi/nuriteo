@@ -1,5 +1,10 @@
 import { z } from "zod";
 
-export const teamSettingsSchema = z.object({
-  displayName: z.string().min(1, "팀 이름을 입력하세요.").max(200, "팀 이름은 200자 이하여야 합니다.")
-});
+import type { WorkspacePagesMessages } from "#src/i18n/messages/areas/workspace-pages.ts";
+
+export function createTeamSettingsSchema(w: Pick<WorkspacePagesMessages, "teams">) {
+  const m = w.teams.create;
+  return z.object({
+    displayName: z.string().min(1, m.nameRequired).max(200, m.nameTooLong)
+  });
+}

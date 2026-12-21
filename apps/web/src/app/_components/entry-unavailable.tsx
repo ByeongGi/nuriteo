@@ -1,5 +1,8 @@
+"use client";
+
 import { SystemState } from "#src/app/_components/system-state.tsx";
 import { buttonVariants } from "#src/components/ui/button.styles.ts";
+import { useMessages } from "#src/i18n/i18n-provider.tsx";
 
 interface EntryUnavailableProps {
   readonly description: string;
@@ -10,10 +13,11 @@ interface EntryUnavailableProps {
 }
 
 export function EntryUnavailable({ description, embedded = false, reference, retryHref, title }: EntryUnavailableProps) {
+  const t = useMessages();
   return (
     <SystemState
       // A client navigation keeps the failed layout, so retrying needs a document request.
-      actions={<a className={buttonVariants({ className: "no-underline", variant: "primary" })} href={retryHref}>다시 시도</a>}
+      actions={<a className={buttonVariants({ className: "no-underline", variant: "primary" })} href={retryHref}>{t.common.retry}</a>}
       alert
       description={description}
       embedded={embedded}

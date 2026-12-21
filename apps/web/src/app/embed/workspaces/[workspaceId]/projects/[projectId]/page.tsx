@@ -1,3 +1,5 @@
+import { getMessages } from "#src/i18n/server.ts";
+import type { Messages } from "#src/i18n/messages/index.ts";
 import type { Metadata } from "next";
 import { unstable_rethrow } from "next/navigation";
 
@@ -26,15 +28,17 @@ interface Props {
  */
 export default async function EmbedProjectPage({ params }: Props) {
   const { projectId, workspaceId } = await params;
+  const t = await getMessages();
+  const e = t.embed.pages;
   const studioHref = `/workspaces/${encodeURIComponent(workspaceId)}/projects/${encodeURIComponent(projectId)}/studio`;
   try {
     const client = await createServerApiClient();
     const mfa = await getMfaStatus(client);
     if (mfa.data.restricted) {
-      return <EmbedMessage title="2단계 인증이 필요합니다" description="NURITEO에서 2단계 인증을 마친 뒤 이 페이지를 새로고침하세요." actionHref="/mfa" actionLabel="NURITEO 열기" />;
+      return <EmbedMessage title={e.mfaTitle} description={e.mfaDescription} actionHref="/mfa" actionLabel={t.embed.frame.openNuriteo} />;
     }
     const workspace = (await getCurrentWorkspaces(client)).data.workspaces.find((item) => item.storageScopeId === workspaceId);
-    if (workspace === undefined) return <ProjectUnavailable />;
+    if (workspace === undefined) return <ProjectUnavailable e={e} />;
     const project = await getProject(client, { owner: { ownerType: workspace.ownerType, ownerId: workspace.ownerId }, projectId });
     return (
       <EmbedProjectStudio
@@ -52,18 +56,18 @@ export default async function EmbedProjectPage({ params }: Props) {
     if (isExplicitlySignedOut(error)) {
       return (
         <EmbedMessage
-          title="로그인이 필요합니다"
-          description="이 프로젝트는 볼 수 있는 사람에게만 보입니다. 새 탭에서 로그인한 뒤 이 페이지를 새로고침하세요. 다른 사이트에 넣은 임베드에서는 브라우저가 로그인 정보를 보내지 않을 수 있습니다."
+          title={e.signInTitle}
+          description={e.signInDescription}
           actionHref={signInHref(studioHref)}
-          actionLabel="로그인"
+          actionLabel={e.signIn}
         />
       );
     }
-    if (error instanceof ApiError && (error.status === 403 || error.status === 404)) return <ProjectUnavailable />;
-    return <EmbedMessage title="프로젝트를 열 수 없습니다" description="서버가 잠시 응답하지 않습니다. 잠시 후 새로고침하세요." />;
+    if (error instanceof ApiError && (error.status === 403 || error.status === 404)) return <ProjectUnavailable e={e} />;
+    return <EmbedMessage title={e.projectUnavailableTitle} description={e.serverBusy} />;
   }
 }
 
-function ProjectUnavailable() {
-  return <EmbedMessage title="프로젝트를 찾을 수 없습니다" description="없는 프로젝트이거나 볼 권한이 없습니다." />;
+function ProjectUnavailable({ e }: { readonly e: Messages["embed"]["pages"] }) {
+  return <EmbedMessage title={e.projectNotFoundTitle} description={e.projectNotFoundDescription} />;
 }

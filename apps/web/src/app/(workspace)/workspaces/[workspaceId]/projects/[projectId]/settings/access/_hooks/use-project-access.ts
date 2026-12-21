@@ -1,8 +1,10 @@
 "use client";
 
+import { formatMessage } from "#src/i18n/format.ts";
+import { useMessages } from "#src/i18n/i18n-provider.tsx";
 import { useEffect, useMemo, useState } from "react";
 
-import { projectRoleGrantSchema } from "@/app/(workspace)/workspaces/[workspaceId]/projects/[projectId]/settings/access/_schema/project-role.ts";
+import { createProjectRoleGrantSchema } from "@/app/(workspace)/workspaces/[workspaceId]/projects/[projectId]/settings/access/_schema/project-role.ts";
 import { createBrowserApiClient } from "@/lib/api/browser-client.ts";
 import { readCsrfCredential } from "@/lib/api/browser-security.ts";
 import { useProjectMutation } from "@/projects/_hooks/use-project-mutation.ts";
@@ -23,12 +25,14 @@ export interface ProjectAccessInput {
 
 export function useProjectAccess({ initialEtag, initialGrants, members, organizationId, projectId }: ProjectAccessInput) {
   const { error, isPending, mutate, needsReconciliation, reconcile } = useProjectMutation();
+  const messages = useMessages();
+  const w = useMessages().workspacePages;
   const [etag, setEtag] = useState(initialEtag);
   const [grants, setGrants] = useState(initialGrants);
   const [selectedMemberId, setSelectedMemberId] = useState("");
   const [pendingRevocation, setPendingRevocation] = useState<DirectProjectRole>();
   const [status, setStatus] = useState<string>();
-  const directory = useMemo(() => createProjectRoleDirectory(members, grants), [grants, members]);
+  const directory = useMemo(() => createProjectRoleDirectory(members, grants, messages), [grants, members, messages]);
   const { grantedUserIds, hasUniqueMemberLabel, memberByUserId } = directory;
   const target = { owner: { ownerType: "organization", ownerId: organizationId }, projectId, etag } as const;
 
@@ -48,7 +52,7 @@ export function useProjectAccess({ initialEtag, initialGrants, members, organiza
       setSelectedMemberId("");
       return;
     }
-    const parsed = projectRoleGrantSchema.safeParse({ userId: selectedMember.userId, role });
+    const parsed = createProjectRoleGrantSchema(w).safeParse({ userId: selectedMember.userId, role });
     if (!parsed.success) {
       setSelectedMemberId("");
       return;
@@ -60,7 +64,7 @@ export function useProjectAccess({ initialEtag, initialGrants, members, organiza
       if (grant !== null) setGrants((items) => [...items, grant]);
       setSelectedMemberId("");
       setEtag(result.etag);
-      setStatus(`${selectedMember.displayName} 님에게 ${projectRoleLabel(parsed.data.role)} 권한을 주었습니다.`);
+      setStatus(formatMessage(w.project.access.granted, { name: selectedMember.displayName, role: projectRoleLabel(parsed.data.role, messages) }));
     });
   }
 
@@ -72,7 +76,7 @@ export function useProjectAccess({ initialEtag, initialGrants, members, organiza
       const result = await changeDirectProjectRole(createBrowserApiClient(), { ...target, userId: grant.userId, role }, { csrfToken: readCsrfCredential() });
       applyGrant(grant.userId, result.data.grant);
       setEtag(result.etag);
-      setStatus(`${member.displayName} 님의 권한을 바꾸었습니다: ${projectRoleLabel(role)}`);
+      setStatus(formatMessage(w.project.access.changed, { name: member.displayName, role: projectRoleLabel(role, messages) }));
     });
   }
 
@@ -85,7 +89,7 @@ export function useProjectAccess({ initialEtag, initialGrants, members, organiza
       const result = await revokeDirectProjectRole(createBrowserApiClient(), { ...target, userId: grant.userId }, { csrfToken: readCsrfCredential() });
       applyGrant(grant.userId, result.data.grant);
       setEtag(result.etag);
-      setStatus(`${memberByUserId.get(grant.userId)?.displayName ?? "확인할 수 없는 멤버"} 님에게 직접 준 권한을 제거했습니다.`);
+      setStatus(formatMessage(w.project.access.revoked, { name: memberByUserId.get(grant.userId)?.displayName ?? w.project.access.unknownMember }));
     });
   }
 

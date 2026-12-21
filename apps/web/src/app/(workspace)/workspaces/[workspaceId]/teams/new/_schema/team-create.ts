@@ -1,6 +1,11 @@
 import { z } from "zod";
 
-export const teamCreateSchema = z.object({
-  slug: z.string().min(1, "팀 주소를 입력하세요.").max(63, "팀 주소는 63자 이하여야 합니다."),
-  displayName: z.string().min(1, "팀 이름을 입력하세요.").max(200, "팀 이름은 200자 이하여야 합니다.")
-});
+import type { WorkspacePagesMessages } from "#src/i18n/messages/areas/workspace-pages.ts";
+
+export function createTeamCreateSchema(w: Pick<WorkspacePagesMessages, "teams">) {
+  const m = w.teams.create;
+  return z.object({
+    slug: z.string().min(1, m.slugRequired).max(63, m.slugTooLong),
+    displayName: z.string().min(1, m.nameRequired).max(200, m.nameTooLong)
+  });
+}

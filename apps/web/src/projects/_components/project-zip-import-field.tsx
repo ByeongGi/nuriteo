@@ -1,7 +1,12 @@
+"use client";
+
 import { tv } from "tailwind-variants";
 
+import { formatMessage } from "#src/i18n/format.ts";
+import { useMessages } from "#src/i18n/i18n-provider.tsx";
+
 import { Input } from "#src/components/ui/input.tsx";
-import { PROJECT_SIZE_LIMITS_TEXT } from "#src/projects/_utils/project-limits.ts";
+import { projectSizeLimitsText } from "#src/projects/_utils/project-limits.ts";
 
 const fieldStyles = tv({
   slots: {
@@ -14,13 +19,13 @@ const fieldStyles = tv({
 
 export const PROJECT_ARCHIVE_FIELD = "archive";
 
-const LIMIT_HINT = `${PROJECT_SIZE_LIMITS_TEXT}까지 가져옵니다.`;
-
 export function ProjectZipImportField({ disabled }: Readonly<{ disabled: boolean }>) {
+  const t = useMessages();
+  const f = t.projectPanels.fileImport;
   const styles = fieldStyles();
   return (
     <div className={styles.root()}>
-      <label className={styles.label()} htmlFor="project-archive">zip 파일</label>
+      <label className={styles.label()} htmlFor="project-archive">{f.zipLabel}</label>
       <Input
         accept=".zip,application/zip,application/x-zip-compressed"
         aria-describedby="project-archive-hint"
@@ -32,7 +37,7 @@ export function ProjectZipImportField({ disabled }: Readonly<{ disabled: boolean
         type="file"
       />
       <p className={styles.hint()} id="project-archive-hint">
-        모든 파일이 한 폴더 안에 있으면 그 폴더를 벗겨 프로젝트 맨 위에 둡니다. node_modules와 .git 폴더는 가져오지 않습니다. {LIMIT_HINT} 시작 템플릿은 package.json을 보고 정합니다.
+        {formatMessage(f.zipHint, { limits: projectSizeLimitsText(t) })}
       </p>
     </div>
   );

@@ -1,5 +1,7 @@
 import { ProductEntryLoading } from "#src/app/_components/product-entry-shell.tsx";
+import { getMessages } from "#src/i18n/server.ts";
 
-export default function SignInLoading() {
-  return <ProductEntryLoading label="세션을 확인하는 중" />;
+export default async function SignInLoading() {
+  const t = await getMessages();
+  return <ProductEntryLoading label={t.signIn.checkingSession} />;
 }

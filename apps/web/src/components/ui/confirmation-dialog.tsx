@@ -6,6 +6,7 @@ import { tv } from "tailwind-variants";
 import type { VariantProps } from "tailwind-variants";
 
 import { Button } from "#src/components/ui/button.tsx";
+import { useMessages } from "#src/i18n/i18n-provider.tsx";
 
 const confirmationDialogStyles = tv({
   slots: {
@@ -42,7 +43,7 @@ interface ConfirmationDialogProps extends VariantProps<typeof confirmationDialog
 
 function ConfirmationDialog({
   busy = false,
-  cancelLabel = "취소",
+  cancelLabel,
   confirmLabel,
   description,
   open,
@@ -51,6 +52,7 @@ function ConfirmationDialog({
   onCancel,
   onConfirm
 }: ConfirmationDialogProps) {
+  const t = useMessages();
   const cancelRef = useRef<HTMLButtonElement>(null);
   const styles = confirmationDialogStyles({ tone });
 
@@ -72,7 +74,7 @@ function ConfirmationDialog({
             </div>
             <div className={styles.actions()}>
               <Button ref={cancelRef} type="button" size="sm" disabled={busy} onClick={onCancel}>
-                {cancelLabel}
+                {cancelLabel ?? t.common.cancel}
               </Button>
               <Button
                 type="button"

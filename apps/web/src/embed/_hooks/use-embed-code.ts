@@ -1,22 +1,27 @@
 "use client";
 
+import type { Messages } from "#src/i18n/messages/index.ts";
+
+type EmbedDialogKey = keyof Messages["embed"]["dialog"];
+
 import type { EmbedUrlOptions, EmbedView, ProjectSource } from "@nuriteo/embed-sdk";
 import { useState } from "react";
 
 import { embedIframeSnippet, embedSdkSnippet } from "#src/embed/embed-snippet.ts";
 
-export const EMBED_VIEW_OPTIONS: readonly { readonly label: string; readonly value: EmbedView }[] = [
-  { label: "둘 다", value: "both" },
-  { label: "편집기", value: "editor" },
-  { label: "미리보기", value: "preview" }
+/** Labels are keys of `embed.dialog`; the dialog resolves them. */
+export const EMBED_VIEW_OPTIONS: readonly { readonly label: EmbedDialogKey; readonly value: EmbedView }[] = [
+  { label: "viewBoth", value: "both" },
+  { label: "viewEditor", value: "editor" },
+  { label: "viewPreview", value: "preview" }
 ];
 
 type EmbedThemeChoice = "system" | "light" | "dark";
 
-export const EMBED_THEME_OPTIONS: readonly { readonly label: string; readonly value: EmbedThemeChoice }[] = [
-  { label: "보는 사람의 시스템 설정", value: "system" },
-  { label: "라이트", value: "light" },
-  { label: "다크", value: "dark" }
+export const EMBED_THEME_OPTIONS: readonly { readonly label: EmbedDialogKey; readonly value: EmbedThemeChoice }[] = [
+  { label: "themeSystem", value: "system" },
+  { label: "themeLight", value: "light" },
+  { label: "themeDark", value: "dark" }
 ];
 
 /** The embed dialog's choices and the code they produce. */

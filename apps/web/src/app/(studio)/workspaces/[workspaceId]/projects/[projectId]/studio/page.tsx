@@ -3,6 +3,7 @@ import { redirect, unstable_rethrow } from "next/navigation";
 
 import { EntryUnavailable } from "#src/app/_components/entry-unavailable.tsx";
 import { ProjectStudioScreen } from "@/app/(studio)/projects/[projectId]/studio/_components/project-studio-screen.tsx";
+import { getMessages } from "#src/i18n/server.ts";
 import { isExplicitlySignedOut, safeRequestReference } from "#src/lib/api/presentation-error.ts";
 import { loadProjectContext } from "@/app/(workspace)/workspaces/[workspaceId]/projects/[projectId]/_utils/project-context.ts";
 import { getCurrentUser } from "@/services/session/api.ts";
@@ -48,10 +49,11 @@ export default async function WorkspaceProjectStudioPage({ params }: Props) {
   } catch (error) {
     unstable_rethrow(error);
     if (isExplicitlySignedOut(error)) redirect("/sign-in");
+    const t = await getMessages();
     return (
       <EntryUnavailable
-        title="Studio를 열 수 없습니다"
-        description="프로젝트 실행 환경을 안전하게 준비하지 못했습니다."
+        title={t.studio.unavailableTitle}
+        description={t.studio.runtimeUnavailableDescription}
         reference={safeRequestReference(error)}
         retryHref={`/workspaces/${encodeURIComponent(workspaceId)}/projects`}
       />

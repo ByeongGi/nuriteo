@@ -4,6 +4,8 @@ import { useEffect, useReducer, useRef, useSyncExternalStore } from "react";
 
 import { NET_GRANT, isRequest } from "@nuriteo/browser-host/preview/protocol";
 
+import { formatMessage } from "#src/i18n/format.ts";
+import { useMessages } from "#src/i18n/i18n-provider.tsx";
 import { PREVIEW_WINDOW_CLOSED_POLL_MS, type StudioShellSession } from "@/projects/studio/_utils/studio-shell-session.ts";
 import { INITIAL_KERNEL_PREVIEW, nextKernelPreview, paneUrl, RESTART_GRACE_MS } from "#src/runtime/kernel/kernel-preview-state.ts";
 import type { StudioKernel } from "#src/runtime/kernel/studio-kernel.ts";
@@ -34,6 +36,7 @@ export function useKernelPreview(session: StudioShellSession): void {
   const [state, dispatch] = useReducer(nextKernelPreview, INITIAL_KERNEL_PREVIEW);
   const latest = useRef(session);
   latest.current = session;
+  const p = useMessages().studioSession.preview;
   /** Preview origins this page minted, and the guest port each shows. */
   const origins = useRef(new Map<string, number>());
   /** Preview windows this page opened, and the guest port each shows. */
@@ -110,13 +113,13 @@ export function useKernelPreview(session: StudioShellSession): void {
       // npm itself decides whether node_modules matches package.json and the lockfile (a new project, an added dependency); on an up-to-date tree it returns in well under a second.
       (await kernel.terminal(current.terminal.activeSessionId, { cols: 80, rows: 24 })).input("npm install && npm run dev\r");
     } catch {
-      current.setError("터미널이 준비되지 않아 개발 서버를 실행하지 못했습니다. 터미널이 열린 뒤 다시 시도하세요.");
+      current.setError(p.terminalNotReady);
     }
   };
 
   session.stopPreviewPort = async (port: number) => {
     latest.current.setError(undefined);
-    await kernel.stopPort(port).catch(() => latest.current.setError(`포트 ${port}의 개발 서버를 찾지 못했습니다.`));
+    await kernel.stopPort(port).catch(() => latest.current.setError(formatMessage(p.portNotFound, { port })));
   };
 
   session.openKernelPreviewWindow = (port: number) => {
@@ -127,7 +130,7 @@ export function useKernelPreview(session: StudioShellSession): void {
     const previewWindowId = globalThis.crypto.randomUUID();
     const popup = globalThis.open(createPreviewWindowUrl(configuration.applicationOrigin, previewWindowId), "_blank");
     if (!popup) {
-      current.setError("새 탭을 열지 못했습니다. 브라우저의 팝업 차단 설정을 확인하세요.");
+      current.setError(p.popupBlocked);
       return;
     }
     windows.current.set(popup, port);
@@ -143,7 +146,7 @@ export function useKernelPreview(session: StudioShellSession): void {
         },
         () => {
           popup.close();
-          latest.current.setError("새 탭 미리보기를 연결하지 못했습니다.");
+          latest.current.setError(p.windowConnectFailed);
         }
       );
     };

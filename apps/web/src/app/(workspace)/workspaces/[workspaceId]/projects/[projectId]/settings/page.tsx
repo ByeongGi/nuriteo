@@ -1,7 +1,10 @@
+import { getMessages } from "#src/i18n/server.ts";
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 
-export const metadata: Metadata = { title: "프로젝트 설정" };
+export async function generateMetadata(): Promise<Metadata> {
+  return { title: (await getMessages()).workspacePages.project.settingsTitle };
+}
 
 export default async function ProjectSettingsPage({ params }: { readonly params: Promise<{ projectId: string; workspaceId: string }> }) {
   const { projectId, workspaceId } = await params;

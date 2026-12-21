@@ -1,3 +1,6 @@
+import { ko } from "#src/i18n/messages/ko.ts";
+import type { Messages } from "#src/i18n/messages/ko.ts";
+
 /**
  * Turns a VS Code colour theme (the JSON file an extension ships, comments allowed) into a Monaco
  * theme. Workbench `colors` carry over as they are, since Monaco's editor uses the same keys.
@@ -50,20 +53,21 @@ const MONACO_TOKEN_SCOPES: readonly (readonly [string, readonly string[]])[] = [
 
 const HEX_COLOR = /^#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})$/iu;
 
-export function parseVsCodeTheme(text: string, fallbackName = "VS Code 테마"): VsCodeThemeResult {
+export function parseVsCodeTheme(text: string, fallbackName?: string, t: Pick<Messages, "studioFeatures"> = ko): VsCodeThemeResult {
+  const e = t.studioFeatures.editor;
   let parsed: unknown;
   try {
     parsed = JSON.parse(stripJsonComments(text).replace(/,(\s*[}\]])/gu, "$1"));
   } catch {
-    return { message: "JSON으로 읽을 수 없는 파일입니다.", ok: false };
+    return { message: e.themeNotJson, ok: false };
   }
-  if (!isRecord(parsed)) return { message: "테마 파일은 JSON 객체여야 합니다.", ok: false };
+  if (!isRecord(parsed)) return { message: e.themeNotObject, ok: false };
   const colors = isRecord(parsed.colors) ? workbenchColors(parsed.colors) : {};
   const tokenColors = Array.isArray(parsed.tokenColors) ? parsed.tokenColors.flatMap(readTokenColor) : [];
   if (Object.keys(colors).length === 0 && tokenColors.length === 0) {
-    return { message: "colors나 tokenColors가 있는 VS Code 색 테마가 아닙니다.", ok: false };
+    return { message: e.themeNotColorTheme, ok: false };
   }
-  const name = typeof parsed.name === "string" && parsed.name.trim().length > 0 ? parsed.name.trim() : fallbackName;
+  const name = typeof parsed.name === "string" && parsed.name.trim().length > 0 ? parsed.name.trim() : fallbackName ?? e.themeFallbackName;
   return {
     ok: true,
     theme: {

@@ -16,46 +16,41 @@ import { PageHeader } from "@/components/ui/page-header.tsx";
 import { Page, PageForm } from "@/components/ui/page.tsx";
 import { Panel } from "@/components/ui/panel.tsx";
 import { SearchField } from "@/components/ui/search-field.tsx";
+import { useMessages } from "#src/i18n/i18n-provider.tsx";
+import { formatMessage } from "#src/i18n/format.ts";
 
 const listHref = "/admin/access/invitations";
 
-const EXPIRATION_OPTIONS = [
-  { value: "86400", label: "1일" },
-  { value: "604800", label: "7일" },
-  { value: "1209600", label: "14일" },
-  { value: "2592000", label: "30일" }
-] as const;
+const EXPIRATION_SECONDS = ["86400", "604800", "1209600", "2592000"] as const;
 
-const INVITATION_STATUS: Record<ActivationInvitation["status"], { readonly label: string; readonly tone: "neutral" | "success" | "warning" }> = {
-  pending: { label: "대기 중", tone: "warning" },
-  accepted: { label: "가입 완료", tone: "success" },
-  expired: { label: "만료됨", tone: "neutral" },
-  revoked: { label: "취소됨", tone: "neutral" },
-  superseded: { label: "다시 발급됨", tone: "neutral" }
+const STATUS_TONES: Record<ActivationInvitation["status"], "neutral" | "success" | "warning"> = {
+  pending: "warning",
+  accepted: "success",
+  expired: "neutral",
+  revoked: "neutral",
+  superseded: "neutral"
 };
 
-const STATUS_OPTIONS = [
-  { value: "all", label: "모든 상태" },
-  ...(["pending", "accepted", "expired", "revoked", "superseded"] as const).map((value) => ({ value, label: INVITATION_STATUS[value].label }))
-];
+const STATUSES = ["pending", "accepted", "expired", "revoked", "superseded"] as const;
 
 type InvitationScreen = ReturnType<typeof useActivationInvitations>;
 
 export function ActivationInvitations({ initial }: { readonly initial: ActivationInvitationCollection }) {
+  const copy = useMessages().admin.invitations;
   const screen = useActivationInvitations(initial);
   const { invitations, mutation, revokeTarget } = screen;
-  const createLink = <Link className={buttonVariants({ variant: "primary" })} href={`${listHref}/new`}>사용자 초대하기</Link>;
+  const createLink = <Link className={buttonVariants({ variant: "primary" })} href={`${listHref}/new`}>{copy.invite}</Link>;
 
   return (
     <Page>
       <PageHeader
-        title="사용자 초대"
-        description="초대받은 사람은 활성화 링크로 계정을 만듭니다."
+        title={copy.title}
+        description={copy.description}
         actions={invitations.length === 0 ? undefined : createLink}
       />
       {screen.oneTimeUrl === undefined ? null : (
-        <Panel title="새 활성화 링크" description="지금만 볼 수 있습니다. 복사해서 초대한 사람에게 전달하세요. 이전 링크는 더 이상 쓸 수 없습니다." actions={<Button variant="ghost" onClick={screen.dismissOneTimeUrl}>닫기</Button>}>
-          <CopyableValue label="활성화 링크" value={screen.oneTimeUrl} />
+        <Panel title={copy.newLink} description={copy.newLinkDescription} actions={<Button variant="ghost" onClick={screen.dismissOneTimeUrl}>{copy.close}</Button>}>
+          <CopyableValue label={copy.link} value={screen.oneTimeUrl} />
         </Panel>
       )}
       {screen.deliveryNotice === undefined ? null : <AdminNotice tone="success">{screen.deliveryNotice}</AdminNotice>}
@@ -63,16 +58,16 @@ export function ActivationInvitations({ initial }: { readonly initial: Activatio
 
       {invitations.length === 0 ? (
         <Panel flush>
-          <EmptyState title="아직 초대한 사용자가 없습니다" action={createLink}>이메일 주소만 있으면 초대할 수 있습니다.</EmptyState>
+          <EmptyState title={copy.emptyTitle} action={createLink}>{copy.emptyBody}</EmptyState>
         </Panel>
       ) : <InvitationDirectory {...screen} />}
       <ConfirmationDialog
         busy={mutation.isPending}
-        cancelLabel="돌아가기"
-        confirmLabel={mutation.isPending ? "취소하는 중…" : "초대 취소"}
-        description={`${revokeTarget?.email ?? ""}에 보낸 활성화 링크를 바로 쓸 수 없게 됩니다. 되돌릴 수 없지만 새로 초대할 수 있습니다.`}
+        cancelLabel={copy.back}
+        confirmLabel={mutation.isPending ? copy.revoking : copy.revoke}
+        description={formatMessage(copy.revokeDescription, { email: revokeTarget?.email ?? "" })}
         open={revokeTarget !== undefined}
-        title="초대를 취소할까요?"
+        title={copy.revokeTitle}
         onCancel={screen.closeRevoke}
         onConfirm={() => void screen.revoke()}
       />
@@ -81,38 +76,41 @@ export function ActivationInvitations({ initial }: { readonly initial: Activatio
 }
 
 function InvitationDirectory(screen: InvitationScreen) {
+  const copy = useMessages().admin.invitations;
+  const statusOptions = [{ value: "all", label: copy.allStatuses }, ...STATUSES.map((value) => ({ value, label: copy.statuses[value] }))];
   const { page, pageIndex, pageLoading, pages } = screen;
   const hasNextPage = pageIndex < pages.length - 1 || page.nextCursor !== null;
   const hasManyPages = pageIndex > 0 || hasNextPage;
-  const searchLabel = hasManyPages ? "이 페이지에서 이메일 검색" : "이메일 검색";
-  const nextLabel = pageLoading ? "불러오는 중…" : "다음";
+  const searchLabel = hasManyPages ? copy.searchPage : copy.search;
+  const nextLabel = pageLoading ? copy.loading : copy.next;
   return (
     <>
-      <div className="flex flex-wrap gap-3" role="search" aria-label="초대 검색">
+      <div className="flex flex-wrap gap-3" role="search" aria-label={copy.searchLabel}>
         <SearchField className="min-w-0 flex-1 basis-64" label={searchLabel} placeholder={searchLabel} value={screen.query} onChange={screen.onQueryChange} />
-        <SelectField className="w-40 max-[40rem]:w-full" label="초대 상태" labelHidden options={STATUS_OPTIONS} value={screen.statusFilter} onValueChange={(nextValue) => screen.setStatusFilter(nextValue as "all" | ActivationInvitation["status"])} />
+        <SelectField className="w-40 max-[40rem]:w-full" label={copy.statusLabel} labelHidden options={statusOptions} value={screen.statusFilter} onValueChange={(nextValue) => screen.setStatusFilter(nextValue as "all" | ActivationInvitation["status"])} />
       </div>
       <Panel flush footer={hasManyPages ? (
         <>
-          <span>{pageIndex + 1}페이지</span>
-          <nav className="flex gap-2" aria-label="사용자 초대 페이지 이동">
-            <Button disabled={pageIndex === 0 || pageLoading} onClick={screen.previousPage}>이전</Button>
+          <span>{formatMessage(copy.page, { page: pageIndex + 1 })}</span>
+          <nav className="flex gap-2" aria-label={copy.pages}>
+            <Button disabled={pageIndex === 0 || pageLoading} onClick={screen.previousPage}>{copy.previous}</Button>
             <Button disabled={!hasNextPage || pageLoading} onClick={() => void screen.nextPage()}>{nextLabel}</Button>
           </nav>
         </>
       ) : undefined}>
-        <InvitationRows {...screen} noMatchHint={hasManyPages ? "이 페이지에 있는 초대만 검색합니다. 다른 페이지도 확인해 보세요." : "이메일이나 상태를 바꿔 보세요."} />
+        <InvitationRows {...screen} noMatchHint={hasManyPages ? copy.pageOnlyHint : copy.changeFilters} />
       </Panel>
     </>
   );
 }
 
 function InvitationRows({ clearFilters, mutation, noMatchHint, openRevoke, reissue, visibleInvitations }: InvitationScreen & { readonly noMatchHint: string }) {
+  const copy = useMessages().admin.invitations;
   if (visibleInvitations.length === 0) {
-    return <EmptyState title="조건에 맞는 초대가 없습니다" action={<Button onClick={clearFilters}>검색 조건 지우기</Button>}>{noMatchHint}</EmptyState>;
+    return <EmptyState title={copy.noMatch} action={<Button onClick={clearFilters}>{copy.clearFilters}</Button>}>{noMatchHint}</EmptyState>;
   }
   return (
-    <ul className="m-0 list-none divide-y divide-border p-0" aria-label="사용자 초대 내역">
+    <ul className="m-0 list-none divide-y divide-border p-0" aria-label={copy.history}>
       {visibleInvitations.map((invitation) => (
         <InvitationRow
           busy={mutation.isPending}
@@ -132,18 +130,20 @@ function InvitationRow({ busy, invitation, onReissue, onRevoke }: {
   readonly onReissue: () => void;
   readonly onRevoke: () => void;
 }) {
-  const status = INVITATION_STATUS[invitation.status];
+  const t = useMessages();
+  const copy = t.admin.invitations;
+  const tone = STATUS_TONES[invitation.status];
   const pending = invitation.status === "pending";
   return (
     <li className="flex min-h-18 flex-wrap items-center justify-between gap-3 px-5 py-3 max-[48rem]:px-4">
       <div className="grid min-w-0 gap-1">
-        <span className="flex flex-wrap items-center gap-2 text-sm font-semibold [overflow-wrap:anywhere]">{invitation.email}<Badge size="sm" tone={status.tone} variant="status">{status.label}</Badge></span>
-        {pending ? <span className="text-sm text-muted-foreground"><time dateTime={invitation.expires_at}>{formatExpiry(invitation.expires_at)}</time>까지 유효</span> : null}
+        <span className="flex flex-wrap items-center gap-2 text-sm font-semibold [overflow-wrap:anywhere]">{invitation.email}<Badge size="sm" tone={tone} variant="status">{copy.statuses[invitation.status]}</Badge></span>
+        {pending ? <span className="text-sm text-muted-foreground"><time dateTime={invitation.expires_at}>{formatMessage(copy.validUntil, { time: formatExpiry(invitation.expires_at, t.admin.format.numberLocale) })}</time></span> : null}
       </div>
       {pending ? (
         <div className="flex gap-2">
-          <Button aria-label={`${invitation.email} 링크 다시 발급`} disabled={busy} onClick={onReissue}>링크 다시 발급</Button>
-          <Button aria-label={`${invitation.email} 초대 취소`} variant="ghost" disabled={busy} onClick={onRevoke}>초대 취소</Button>
+          <Button aria-label={formatMessage(copy.reissueLabel, { email: invitation.email })} disabled={busy} onClick={onReissue}>{copy.reissue}</Button>
+          <Button aria-label={formatMessage(copy.revokeLabel, { email: invitation.email })} variant="ghost" disabled={busy} onClick={onRevoke}>{copy.revoke}</Button>
         </div>
       ) : null}
     </li>
@@ -151,13 +151,14 @@ function InvitationRow({ busy, invitation, onReissue, onRevoke }: {
 }
 
 export function NewActivationInvitation() {
+  const copy = useMessages().admin.invitations;
   const invitation = useNewActivationInvitation();
   return (
     <Page>
       <PageHeader
-        back={{ href: listHref, label: "사용자 초대" }}
-        title="사용자 초대하기"
-        description="메일 서버가 설정되어 있으면 활성화 링크를 이메일로 보냅니다. 아니면 링크를 직접 복사해 전달합니다."
+        back={{ href: listHref, label: copy.title }}
+        title={copy.invite}
+        description={copy.newDescription}
       />
       <PageForm>
         {invitation.oneTimeUrl === undefined
@@ -169,31 +170,33 @@ export function NewActivationInvitation() {
 }
 
 function InvitationForm({ deliveryNotice, error, issue, mutation }: ReturnType<typeof useNewActivationInvitation>) {
+  const copy = useMessages().admin.invitations;
   return (
     <Panel>
       <form className="grid gap-5" onSubmit={issue} aria-busy={mutation.isPending}>
-        <TextField label="이메일" name="email" type="email" required maxLength={320} autoComplete="off" disabled={mutation.isPending} />
-        <SelectField className="max-w-56" label="유효 기간" description="기간이 지나면 새로 초대해야 합니다." name="expiresInSeconds" defaultValue="604800" options={EXPIRATION_OPTIONS} required disabled={mutation.isPending} />
+        <TextField label={copy.email} name="email" type="email" required maxLength={320} autoComplete="off" disabled={mutation.isPending} />
+        <SelectField className="max-w-56" label={copy.expiration} description={copy.expirationDescription} name="expiresInSeconds" defaultValue="604800" options={EXPIRATION_SECONDS.map((value) => ({ value, label: copy.expirations[value] }))} required disabled={mutation.isPending} />
         {deliveryNotice === undefined ? null : <AdminNotice tone="success">{deliveryNotice}</AdminNotice>}
         {error === undefined ? null : <AdminNotice tone="danger">{error}</AdminNotice>}
-        <Button className="justify-self-start max-[40rem]:w-full" type="submit" variant="primary" disabled={mutation.isPending}>{mutation.isPending ? "발급 중…" : "초대 발급"}</Button>
+        <Button className="justify-self-start max-[40rem]:w-full" type="submit" variant="primary" disabled={mutation.isPending}>{mutation.isPending ? copy.issuing : copy.issue}</Button>
       </form>
     </Panel>
   );
 }
 
 function IssuedInvitation({ onStartAnother, url }: { readonly onStartAnother: () => void; readonly url: string }) {
+  const copy = useMessages().admin.invitations;
   return (
-    <Panel title="활성화 링크가 준비되었습니다" description="지금만 볼 수 있습니다. 복사해서 초대한 사람에게 전달하세요. 한 번만 사용할 수 있습니다.">
-      <CopyableValue label="활성화 링크" value={url} />
+    <Panel title={copy.ready} description={copy.readyDescription}>
+      <CopyableValue label={copy.link} value={url} />
       <div className="flex flex-wrap gap-2">
-        <Button onClick={onStartAnother}>다른 사용자 초대</Button>
-        <Link className={buttonVariants({ variant: "ghost" })} href={listHref}>초대 목록 보기</Link>
+        <Button onClick={onStartAnother}>{copy.another}</Button>
+        <Link className={buttonVariants({ variant: "ghost" })} href={listHref}>{copy.list}</Link>
       </div>
     </Panel>
   );
 }
 
-function formatExpiry(value: string): string {
-  return new Intl.DateTimeFormat("ko-KR", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Seoul" }).format(new Date(value));
+function formatExpiry(value: string, locale: string): string {
+  return new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Seoul" }).format(new Date(value));
 }

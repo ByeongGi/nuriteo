@@ -14,17 +14,23 @@ import { EmptyState } from "@/components/ui/empty-state.tsx";
 import { Panel } from "@/components/ui/panel.tsx";
 import { SegmentedControl } from "@/components/ui/segmented-control.tsx";
 import { Feedback } from "@/projects/_components/feedback.tsx";
+import { formatMessage } from "#src/i18n/format.ts";
+import { useMessages } from "#src/i18n/i18n-provider.tsx";
 
-const INVITATION_STATUS: Record<OrganizationInvitation["status"], { readonly label: string; readonly tone: "accent" | "neutral" | "success" }> = {
-  accepted: { label: "수락함", tone: "success" },
-  declined: { label: "거절함", tone: "neutral" },
-  expired: { label: "만료됨", tone: "neutral" },
-  pending: { label: "수락 대기", tone: "accent" },
-  revoked: { label: "취소됨", tone: "neutral" },
-  superseded: { label: "새 초대로 바뀜", tone: "neutral" }
+import type { WorkspacePagesMessages } from "#src/i18n/messages/areas/workspace-pages.ts";
+
+const INVITATION_STATUS_TONE: Record<OrganizationInvitation["status"], "accent" | "neutral" | "success"> = {
+  accepted: "success",
+  declined: "neutral",
+  expired: "neutral",
+  pending: "accent",
+  revoked: "neutral",
+  superseded: "neutral"
 };
 
-const dateFormatter = new Intl.DateTimeFormat("ko-KR", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Seoul" });
+function dateFormatter(w: WorkspacePagesMessages) {
+  return new Intl.DateTimeFormat(w.common.dateLocale, { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Seoul" });
+}
 
 export function InvitationDirectory({ invitations, members, organizationId, workspaceId }: Readonly<{
   invitations: readonly OrganizationInvitation[];
@@ -34,6 +40,7 @@ export function InvitationDirectory({ invitations, members, organizationId, work
 }>) {
   const { error, filter, isPending, oneTimeUrl, pendingCount, reissue, revoke, setFilter, status, visibleInvitations } = useInvitationDirectory(invitations, organizationId);
   const inviteHref = `/workspaces/${encodeURIComponent(workspaceId)}/members/invite`;
+  const w = useMessages().workspacePages;
   const nameByUserId = new Map(members.map((member) => [member.userId, member.displayName] as const));
 
   return (
@@ -43,22 +50,22 @@ export function InvitationDirectory({ invitations, members, organizationId, work
       {error === undefined ? null : <Feedback tone="error">{error}</Feedback>}
       {invitations.length === pendingCount ? null : (
         <SegmentedControl
-          aria-label="초대 표시 범위"
+          aria-label={w.invitations.filterLabel}
           className="w-fit max-w-full"
-          options={[{ value: "pending", label: `수락 대기 ${pendingCount}` }, { value: "all", label: `전체 ${invitations.length}` }]}
+          options={[{ value: "pending", label: formatMessage(w.invitations.filterPending, { count: pendingCount }) }, { value: "all", label: formatMessage(w.invitations.filterAll, { count: invitations.length }) }]}
           value={filter}
           onValueChange={setFilter}
         />
       )}
       {visibleInvitations.length === 0 ? (
         <Panel>
-          <EmptyState action={<Link className={buttonVariants()} href={inviteHref}>멤버 초대하기</Link>} title="수락을 기다리는 초대가 없습니다">
-            누리터 계정이 있는 사람을 이메일로 초대하면 수락할 때까지 여기에 표시됩니다.
+          <EmptyState action={<Link className={buttonVariants()} href={inviteHref}>{w.invitations.inviteAction}</Link>} title={w.invitations.emptyTitle}>
+            {w.invitations.emptyDescription}
           </EmptyState>
         </Panel>
       ) : (
-        <Panel description="다시 발급하면 이전 링크는 쓸 수 없게 됩니다." flush title={`초대 ${visibleInvitations.length}건`}>
-          <RowList label="워크스페이스 초대">
+        <Panel description={w.invitations.reissueNote} flush title={formatMessage(w.invitations.countTitle, { count: visibleInvitations.length })}>
+          <RowList label={w.invitations.listLabel}>
             {visibleInvitations.map((invitation) => (
               <InvitationRow
                 invitation={invitation}
@@ -66,7 +73,7 @@ export function InvitationDirectory({ invitations, members, organizationId, work
                 key={invitation.id}
                 reissue={reissue}
                 revoke={revoke}
-                inviteeName={nameByUserId.get(invitation.inviteeUserId) ?? `계정 ${invitation.inviteeUserId.slice(-8)}`}
+                inviteeName={nameByUserId.get(invitation.inviteeUserId) ?? formatMessage(w.invitations.unknownAccount, { id: invitation.inviteeUserId.slice(-8) })}
               />
             ))}
           </RowList>
@@ -83,19 +90,20 @@ function InvitationRow({ invitation, inviteeName, isPending, reissue, revoke }: 
   reissue: (invitation: OrganizationInvitation) => Promise<void>;
   revoke: (invitation: OrganizationInvitation) => Promise<void>;
 }>) {
-  const status = INVITATION_STATUS[invitation.status];
+  const w = useMessages().workspacePages;
+  const formatter = dateFormatter(w);
   const actions = (
     <>
-      <Button disabled={isPending} onClick={() => void reissue(invitation)}>다시 발급</Button>
-      <Button disabled={isPending} variant="ghost" onClick={() => void revoke(invitation)}>초대 취소</Button>
+      <Button disabled={isPending} onClick={() => void reissue(invitation)}>{w.invitations.reissue}</Button>
+      <Button disabled={isPending} variant="ghost" onClick={() => void revoke(invitation)}>{w.invitations.revoke}</Button>
     </>
   );
   return (
     <Row
-      badges={<Badge size="sm" tone={status.tone} variant="status">{status.label}</Badge>}
+      badges={<Badge size="sm" tone={INVITATION_STATUS_TONE[invitation.status]} variant="status">{w.invitations.status[invitation.status]}</Badge>}
       end={invitation.status === "pending" ? actions : undefined}
-      meta={`${dateFormatter.format(new Date(invitation.createdAt))} 초대 · ${dateFormatter.format(new Date(invitation.expiresAt))} 만료`}
-      name={`${inviteeName} · ${memberRoleLabel(invitation.proposedRole)}로 초대`}
+      meta={formatMessage(w.invitations.rowMeta, { created: formatter.format(new Date(invitation.createdAt)), expires: formatter.format(new Date(invitation.expiresAt)) })}
+      name={formatMessage(w.invitations.rowName, { name: inviteeName, role: memberRoleLabel(invitation.proposedRole, w) })}
       wide
     />
   );

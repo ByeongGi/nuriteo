@@ -6,14 +6,18 @@ import { EntryUnavailable } from "#src/app/_components/entry-unavailable.tsx";
 import { MfaPolicyEditor } from "#src/app/(admin)/admin/_components/mfa-policy-editor.tsx";
 import { safeRequestReference } from "#src/lib/api/presentation-error.ts";
 import { createServerApiClient } from "#src/lib/api/server-client.ts";
+import { getMessages } from "#src/i18n/server.ts";
 
-export const metadata: Metadata = { title: "2단계 인증 정책" };
+export async function generateMetadata(): Promise<Metadata> {
+  return { title: (await getMessages()).admin.pages.authenticationMfa.title };
+}
 
 export default async function AdminMfaPolicyPage() {
   try {
     const policy = await getMfaPolicy(await createServerApiClient());
     return <MfaPolicyEditor key={policy.data.version} initial={policy.data} view="policy" />;
   } catch (error) {
-    return <EntryUnavailable title="2단계 인증 정책을 일시적으로 사용할 수 없습니다" description="정책을 안전하게 불러오지 못했습니다. 변경된 정책은 없습니다." reference={safeRequestReference(error)} retryHref="/admin/authentication/mfa" />;
+    const copy = (await getMessages()).admin.pages.authenticationMfa;
+    return <EntryUnavailable title={copy.unavailableTitle} description={copy.unavailableDescription} reference={safeRequestReference(error)} retryHref="/admin/authentication/mfa" />;
   }
 }

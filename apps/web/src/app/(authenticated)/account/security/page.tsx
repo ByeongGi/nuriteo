@@ -7,9 +7,12 @@ import { EntryUnavailable } from "#src/app/_components/entry-unavailable.tsx";
 import { signInHref } from "@/app/(public)/sign-in/_utils/return-to.ts";
 import { AccountSecurity } from "@/app/(public)/mfa/_components/security.tsx";
 import { safeRequestReference } from "#src/lib/api/presentation-error.ts";
+import { getMessages } from "#src/i18n/server.ts";
 import { createServerApiClient } from "#src/lib/api/server-client.ts";
 
-export const metadata: Metadata = { title: "계정 보안" };
+export async function generateMetadata(): Promise<Metadata> {
+  return { title: (await getMessages()).account.securityMetadataTitle };
+}
 
 export default async function AccountSecurityPage() {
   try {
@@ -19,11 +22,12 @@ export default async function AccountSecurityPage() {
     if (error instanceof Error && "status" in error && error.status === 401) {
       redirect(signInHref("/account/security"));
     }
+    const t = await getMessages();
     return (
       <EntryUnavailable
         embedded
-        title="보안 설정을 불러오지 못했습니다"
-        description="계정과 2단계 인증 설정은 바뀌지 않았습니다. 잠시 후 다시 시도하세요."
+        title={t.account.securityUnavailableTitle}
+        description={t.account.securityUnavailableDescription}
         reference={safeRequestReference(error)}
         retryHref="/account/security"
       />

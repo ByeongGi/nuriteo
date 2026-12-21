@@ -6,11 +6,15 @@ import { MemberDirectory } from "@/app/(workspace)/workspaces/[workspaceId]/memb
 import { MembersPage } from "@/app/(workspace)/workspaces/[workspaceId]/members/_components/members-page.tsx";
 import { loadWorkspaceMemberContext } from "@/app/(workspace)/workspaces/[workspaceId]/members/_utils/member-page-data.ts";
 import { isExplicitlySignedOut, safeRequestReference } from "#src/lib/api/presentation-error.ts";
+import { getMessages } from "#src/i18n/server.ts";
 
-export const metadata: Metadata = { title: "멤버" };
+export async function generateMetadata(): Promise<Metadata> {
+  return { title: (await getMessages()).workspacePages.members.title };
+}
 
 export default async function WorkspaceMembersPage({ params }: { readonly params: Promise<{ workspaceId: string }> }) {
   const { workspaceId } = await params;
+  const w = (await getMessages()).workspacePages;
   try {
     const context = await loadWorkspaceMemberContext(workspaceId);
     return (
@@ -21,6 +25,6 @@ export default async function WorkspaceMembersPage({ params }: { readonly params
   } catch (error) {
     unstable_rethrow(error);
     if (isExplicitlySignedOut(error)) redirect("/sign-in");
-    return <EntryUnavailable title="멤버를 불러올 수 없습니다" description="잠시 후 다시 시도하세요." reference={safeRequestReference(error)} retryHref={`/workspaces/${encodeURIComponent(workspaceId)}/members`} />;
+    return <EntryUnavailable title={w.members.loadFailed} description={w.common.tryAgainLater} reference={safeRequestReference(error)} retryHref={`/workspaces/${encodeURIComponent(workspaceId)}/members`} />;
   }
 }

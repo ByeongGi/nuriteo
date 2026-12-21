@@ -2,6 +2,9 @@
 
 import { useEffect, useRef, useState } from "react";
 
+import { formatMessage } from "#src/i18n/format.ts";
+import { useMessages } from "#src/i18n/i18n-provider.tsx";
+import type { Messages } from "#src/i18n/messages/ko.ts";
 import { createRetryableLazyFeature } from "@/lib/retryable-lazy-feature.ts";
 import { temporaryUuidV7 } from "@/lib/temporary-uuid.ts";
 
@@ -41,7 +44,7 @@ export interface IsolatedPreviewBridgeOptions {
 /** What one isolated, account-free preview runs and how it binds a preview origin. */
 export interface IsolatedPreviewSource {
   readonly displayName: string;
-  /** Names the thing in messages: "예제" or "프로젝트". */
+  /** Names the thing in messages, in the viewer's language: an example or a project. */
   readonly subject: string;
   loadFiles(signal: AbortSignal): Promise<readonly RuntimeBundleFile[]>;
   bindPreview(bridgeModule: BridgeFeature, options: IsolatedPreviewBridgeOptions): Promise<SubdomainPreviewBridge>;
@@ -64,6 +67,7 @@ export function useIsolatedPreview({
   previewConfiguration,
   source
 }: IsolatedPreviewInput) {
+  const p = useMessages().projectPanels.preview;
   const adapterRef = useRef<RuntimeAdapter | undefined>(undefined);
   const bridgeRef = useRef<SubdomainPreviewBridge | undefined>(undefined);
   const abortRef = useRef<AbortController | undefined>(undefined);
@@ -142,7 +146,7 @@ export function useIsolatedPreview({
         },
         reportDiagnostic(diagnostic) {
           if (!unmountedRef.current && diagnostic.severity === "error") {
-            setError(stoppedMessage(source.subject));
+            setError(stoppedMessage(source.subject, p));
           }
         }
       });
@@ -164,7 +168,7 @@ export function useIsolatedPreview({
       if (bridge !== undefined && bridgeRef.current !== bridge) void bridge.dispose();
       if (adapter !== undefined && adapterRef.current !== adapter) void adapter.dispose();
       if (!unmountedRef.current && operationRef.current === operation) {
-        setError(previewErrorMessage(caught, source.subject));
+        setError(previewErrorMessage(caught, source.subject, p));
         setStatus("idle");
         setPreviewUrl(undefined);
         await releaseOwnedRuntime();
@@ -203,7 +207,7 @@ export function useIsolatedPreview({
       internalProjectIdentity: binding.internalProjectIdentity,
       internalPreviewUrl: binding.internalPreviewUrl,
       onDiagnostic() {
-        if (!unmountedRef.current) setError(stoppedMessage(source.subject));
+        if (!unmountedRef.current) setError(stoppedMessage(source.subject, p));
       },
       onRecoveryRequired() {
         if (created !== undefined) recoverPreview(created, bridgeModule, binding);
@@ -248,7 +252,7 @@ export function useIsolatedPreview({
       setPreviewUrl(nextBridge.url);
     })().catch(() => {
       if (!unmountedRef.current && operationRef.current === operation) {
-        setError("미리보기에 다시 연결하지 못했습니다. 종료한 뒤 다시 실행하세요.");
+        setError(p.reconnectFailed);
       }
     }).finally(() => {
       recoveryRef.current = null;
@@ -277,20 +281,20 @@ export function useIsolatedPreview({
   };
 }
 
-function stoppedMessage(subject: string): string {
-  return `${subject}에 문제가 생겨 미리보기를 멈췄습니다. 종료한 뒤 다시 실행하세요.`;
+type PreviewMessages = Messages["projectPanels"]["preview"];
+
+function stoppedMessage(subject: string, p: PreviewMessages): string {
+  return formatMessage(p.stopped, { subject });
 }
 
-function previewErrorMessage(error: unknown, subject: string): string {
-  const contentError = error as Partial<PublicPreviewContentError> | undefined;
-  if (contentError?.code === "PUBLIC_PREVIEW_LIMIT_EXCEEDED") {
-    return `${subject}가 커서 브라우저에서 실행할 수 없습니다. 파일로 내려받을 수는 있습니다.`;
-  }
-  if (contentError?.code === "PUBLIC_PREVIEW_CONTENT_UNAVAILABLE") {
-    return `이 ${subject}는 더 이상 공개되어 있지 않습니다.`;
-  }
-  if (contentError?.code === "PUBLIC_PREVIEW_INTEGRITY_FAILED") {
-    return `${subject} 파일이 손상되어 실행하지 않았습니다.`;
-  }
-  return `미리보기를 시작하지 못했습니다. 다시 시도하세요. 내 계정 정보는 ${subject}에 전달되지 않았습니다.`;
+const CONTENT_ERROR_KEYS = {
+  PUBLIC_PREVIEW_CONTENT_UNAVAILABLE: "unavailable",
+  PUBLIC_PREVIEW_INTEGRITY_FAILED: "integrity",
+  PUBLIC_PREVIEW_LIMIT_EXCEEDED: "tooLarge"
+} as const satisfies Partial<Record<string, keyof PreviewMessages>>;
+
+function previewErrorMessage(error: unknown, subject: string, p: PreviewMessages): string {
+  const code = (error as Partial<PublicPreviewContentError> | undefined)?.code;
+  const key = code !== undefined && Object.hasOwn(CONTENT_ERROR_KEYS, code) ? CONTENT_ERROR_KEYS[code as keyof typeof CONTENT_ERROR_KEYS] : "failed";
+  return formatMessage(p[key], { subject });
 }

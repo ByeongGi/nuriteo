@@ -10,8 +10,11 @@ import { createPublicServerApiClient } from "#src/lib/api/public-server-client.t
 import { previewOriginConfiguration } from "#src/lib/preview/config.ts";
 import { publicIdPathSegment } from "#src/lib/published-example-path.ts";
 import { ReadOnlyExampleShell } from "#src/app/(public)/examples/_components/read-only-example-shell.tsx";
+import { getMessages } from "#src/i18n/server.ts";
 
-export const metadata: Metadata = { title: "공개 예제" };
+export async function generateMetadata(): Promise<Metadata> {
+  return { title: (await getMessages()).publicPages.examples.metadataTitle };
+}
 
 interface Props {
   readonly params: Promise<{ readonly publicId: string }>;
@@ -25,12 +28,13 @@ export default async function ExampleDetailPage({ params }: Props) {
     return <ReadOnlyExampleShell example={example} previewConfiguration={previewOriginConfiguration()} />;
   } catch (error) {
     if (error instanceof ApiError && error.status === 404) notFound();
+    const e = (await getMessages()).publicPages.examples;
     return (
       <EntryUnavailable
-        description="서버가 잠시 응답하지 않습니다. 예제는 그대로 있습니다. 잠시 후 다시 시도하세요."
+        description={e.unavailableDescription}
         reference={safeRequestReference(error)}
         retryHref={`/examples/${encodeURIComponent(publicId)}`}
-        title="예제를 불러오지 못했습니다"
+        title={e.unavailableTitle}
       />
     );
   }

@@ -9,6 +9,7 @@ import { duplicateError, duplicateIdempotencyKey, suggestedDuplicateName, sugges
 import { projectOriginSummary } from "../../src/projects/_utils/project-origin.ts";
 import { shareExpiryChoice, shareExpiryInstant, shareLinkUrl, sortShareLinks } from "../../src/projects/_utils/project-share-links.ts";
 import { ApiError } from "../../src/services/http/api.ts";
+import { localizeSource } from "../i18n/localized-source.ts";
 
 const webRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const ORGANIZATION_ID = "0199ee6c-c777-7000-8000-00000000a001";
@@ -92,7 +93,7 @@ function sharedFilesOpenAFamiliarEntry(): void {
 }
 
 function uiContract(): void {
-  const read = (relative: string) => fs.readFileSync(path.join(webRoot, relative), "utf8");
+  const read = (relative: string) => localizeSource(fs.readFileSync(path.join(webRoot, relative), "utf8"));
   const studio = read("src/app/(studio)/projects/[projectId]/studio/_components/project-studio-screen.tsx");
   assert.match(studio, /프로젝트 복제/u);
   assert.match(studio, /settings\/share/u);

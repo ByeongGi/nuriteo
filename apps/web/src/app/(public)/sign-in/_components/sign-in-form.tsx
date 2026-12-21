@@ -9,7 +9,10 @@ import { signInHref } from "@/app/(public)/sign-in/_utils/return-to.ts";
 import { ProductEntryShell } from "@/app/_components/product-entry-shell.tsx";
 import { SystemStateMessage } from "@/app/_components/system-state-message.tsx";
 import { Button } from "@/components/ui/button.tsx";
+import { LanguageSelector } from "@/components/language-selector.tsx";
 import { TextField } from "@/components/ui/text-field.tsx";
+import { formatMessage } from "@/i18n/format.ts";
+import { useMessages } from "@/i18n/i18n-provider.tsx";
 
 interface SignInFormProps {
   readonly activated?: boolean;
@@ -29,36 +32,42 @@ export function SignInForm({
   returnTo = "/workspaces"
 }: SignInFormProps) {
   const styles = signInStyles();
+  const t = useMessages();
   const { destination, error, handleSubmit, isPending, passwordInput } = useSignInForm(returnTo);
 
   return (
     <ProductEntryShell
-      title={reauthentication ? "다시 로그인해 주세요" : "로그인"}
+      title={reauthentication ? t.signIn.reauthenticationTitle : t.signIn.title}
       titleId="sign-in-title"
       description={reauthentication
-        ? "중요한 작업을 하기 전에 본인인지 한 번 더 확인합니다. 로그인하면 보던 화면으로 돌아갑니다."
+        ? t.signIn.reauthenticationDescription
         : undefined}
-      footer={reauthentication
-        ? <Link className={styles.footerLink()} href={destination}>로그인하지 않고 돌아가기</Link>
-        : <p className="m-0" id="sign-in-help">계정이 없거나 비밀번호를 잊었다면 관리자에게 문의하세요.</p>}
+      footer={(
+        <>
+          {reauthentication
+            ? <Link className={styles.footerLink()} href={destination}>{t.signIn.returnWithoutSignIn}</Link>
+            : <p className="m-0" id="sign-in-help">{t.signIn.help}</p>}
+          <LanguageSelector className="mt-4 justify-self-center" />
+        </>
+      )}
     >
-      {activated ? <SystemStateMessage tone="success">계정을 만들었습니다. 방금 정한 비밀번호로 로그인하세요.</SystemStateMessage> : null}
-      {oidcFailed ? <SystemStateMessage tone="danger">회사 계정으로 로그인하지 못했습니다. 다시 시도하거나 이메일과 비밀번호로 로그인하세요.</SystemStateMessage> : null}
+      {activated ? <SystemStateMessage tone="success">{t.signIn.activated}</SystemStateMessage> : null}
+      {oidcFailed ? <SystemStateMessage tone="danger">{t.signIn.oidcFailed}</SystemStateMessage> : null}
       {providersLoadFailed ? (
         <SystemStateMessage tone="warning">
-          <p>회사 계정 로그인 버튼을 불러오지 못했습니다. 이메일과 비밀번호로는 로그인할 수 있습니다.</p>
-          <a className="w-fit font-medium underline underline-offset-4" href={signInHref(destination)}>다시 불러오기</a>
+          <p>{t.signIn.providersLoadFailed}</p>
+          <a className="w-fit font-medium underline underline-offset-4" href={signInHref(destination)}>{t.signIn.reloadProviders}</a>
         </SystemStateMessage>
       ) : null}
 
       {providers.length > 0 ? (
-        <div className={styles.oidc()} role="group" aria-label="회사 계정으로 로그인">
+        <div className={styles.oidc()} role="group" aria-label={t.signIn.oidcGroup}>
           {providers.map((provider) => (
             <Button className={styles.oidcButton()} key={provider.id} render={<a href={`/api/v1/auth/oidc/${provider.id}/begin?returnTo=${encodeURIComponent(destination)}`} />}>
-              {provider.displayName} 계정으로 계속
+              {formatMessage(t.signIn.continueWith, { provider: provider.displayName })}
             </Button>
           ))}
-          <div className={styles.divider()}>또는 이메일로 로그인</div>
+          <div className={styles.divider()}>{t.signIn.orEmail}</div>
         </div>
       ) : null}
 
@@ -69,7 +78,7 @@ export function SignInForm({
           disabled={isPending}
           id="email"
           inputMode="email"
-          label="이메일"
+          label={t.signIn.email}
           maxLength={320}
           name="email"
           required
@@ -83,7 +92,7 @@ export function SignInForm({
           controlClassName={styles.control()}
           disabled={isPending}
           id="password"
-          label="비밀번호"
+          label={t.signIn.password}
           name="password"
           required
           type="password"
@@ -92,12 +101,12 @@ export function SignInForm({
         {error ? (
           <SystemStateMessage id="sign-in-error" tone="danger">
             <p>{error.message}</p>
-            {error.reference !== undefined && <p className={styles.reference()}>오류 번호 <code>{error.reference}</code></p>}
+            {error.reference !== undefined && <p className={styles.reference()}>{t.common.errorReference} <code>{error.reference}</code></p>}
           </SystemStateMessage>
         ) : null}
 
         <Button className={styles.submit()} type="submit" size="lg" variant="primary" disabled={isPending}>
-          {isPending ? "로그인 중…" : "로그인"}
+          {isPending ? t.signIn.submitting : t.signIn.submit}
         </Button>
       </form>
     </ProductEntryShell>

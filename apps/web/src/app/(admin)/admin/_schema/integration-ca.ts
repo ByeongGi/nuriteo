@@ -1,7 +1,11 @@
 import { z } from "zod";
 
-const message = "CA 번들 또는 실제 연동 사전 점검이 거부되었습니다.";
+import type { Messages } from "#src/i18n/messages/index.ts";
+import { ko } from "#src/i18n/messages/ko.ts";
 
-export const integrationCaPemSchema = z.object({
-  pem: z.string().min(1, message).max(1_048_576, message)
-});
+export function createIntegrationCaPemSchema(t: Pick<Messages, "admin"> = ko) {
+  const message = t.admin.integrations.ca.rejected;
+  return z.object({
+    pem: z.string().min(1, message).max(1_048_576, message)
+  });
+}

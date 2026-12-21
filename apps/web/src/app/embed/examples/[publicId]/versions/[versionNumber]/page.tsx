@@ -1,3 +1,4 @@
+import { getMessages } from "#src/i18n/server.ts";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 
@@ -6,7 +7,9 @@ import { createPublicServerApiClient } from "#src/lib/api/public-server-client.t
 import { publicIdPathSegment, publicVersionPathSegment } from "#src/lib/published-example-path.ts";
 import { getPublicPublishedExampleVersion } from "@/services/published-examples/api.ts";
 
-export const metadata: Metadata = { title: "공개 예제" };
+export async function generateMetadata(): Promise<Metadata> {
+  return { title: (await getMessages()).embed.pages.exampleTitle };
+}
 
 interface Props {
   readonly params: Promise<{ readonly publicId: string; readonly versionNumber: string }>;

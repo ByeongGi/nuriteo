@@ -1,10 +1,13 @@
 import { z } from "zod";
 
-const saveError = "알림 설정을 저장하지 못했습니다. 기존 설정은 유지됩니다.";
+import type { Messages } from "@/i18n/messages/index.ts";
 
-export const notificationPreferencesSchema = z.object({
-  accountAccess: z.boolean(),
-  collaboration: z.boolean(),
-  operations: z.boolean(),
-  version: z.number(saveError).int(saveError).positive(saveError)
-});
+export function createNotificationPreferencesSchema(t: Pick<Messages, "accountPages">) {
+  const saveError = t.accountPages.notificationPreferences.saveFailed;
+  return z.object({
+    accountAccess: z.boolean(),
+    collaboration: z.boolean(),
+    operations: z.boolean(),
+    version: z.number(saveError).int(saveError).positive(saveError)
+  });
+}

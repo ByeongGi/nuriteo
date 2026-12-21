@@ -5,6 +5,8 @@ import { useCallback, useEffect, useRef } from "react";
 
 import { Button } from "#src/components/ui/button.tsx";
 import { Input } from "#src/components/ui/input.tsx";
+import { formatMessage } from "#src/i18n/format.ts";
+import { useMessages } from "#src/i18n/i18n-provider.tsx";
 import { appendStudioConsole, freshServerLogLines, studioConsoleSourceLabel } from "@/projects/studio/_utils/preview-console.ts";
 import type { StudioConsoleEntry } from "@/projects/studio/_utils/preview-console.ts";
 import { StudioIcon } from "@/projects/studio/_components/studio-icon.tsx";
@@ -58,6 +60,7 @@ export function useStudioPreview(session: StudioShellSession): void {
     workspaceScope
   } = session;
   const initialPathRef = useRef(session.urlOptions.initialPath);
+  const p = useMessages().studioSession.preview;
   function hotUpdatePreviews(path: string, changeKind: PreviewChangeKind = "content"): void {
     hotUpdatePreviewBridges(previewBridgeRef.current, previewWindowBridgesRef.current, path, changeKind);
   }
@@ -104,7 +107,7 @@ export function useStudioPreview(session: StudioShellSession): void {
     event.preventDefault();
     const path = normalizePreviewAddress(previewAddress);
     if (!path) {
-      setError("미리보기 주소는 이 프로젝트의 경로만 사용할 수 있습니다.");
+      setError(p.addressOutside);
       return;
     }
     setError(undefined);
@@ -152,7 +155,7 @@ export function useStudioPreview(session: StudioShellSession): void {
     if (!adapter) return;
     setError(undefined);
     if (!adapter.workflow.stopPreview(port)) {
-      setError(`포트 ${port}의 개발 서버를 찾지 못했습니다.`);
+      setError(formatMessage(p.portNotFound, { port }));
       return;
     }
     previewBridgeOperationRef.current += 1;
@@ -162,7 +165,7 @@ export function useStudioPreview(session: StudioShellSession): void {
     await bridge?.dispose();
     if (!unmountedRef.current && adapterRef.current === adapter) {
       setRuntime(adapter.getState());
-      terminal.append(terminal.activeSessionId, `포트 ${port} 개발 서버를 중지했습니다.\n`);
+      terminal.append(terminal.activeSessionId, `${formatMessage(p.portStopped, { port })}\n`);
     }
   }
 
@@ -177,22 +180,22 @@ export function useStudioPreview(session: StudioShellSession): void {
       setBottomPanel("terminal");
       setIsTerminalOpen(true);
     }
-    terminal.append(sessionId, "❯ npm run dev\n의존성 설치 중\n");
+    terminal.append(sessionId, `❯ npm run dev\n${p.installing}\n`);
     try {
       const next = await adapter.workflow.start();
       if (!next.previewUrl) throw new Error("Preview URL unavailable");
-      terminal.append(sessionId, `설치됨\n개발 서버 준비 완료 · ${next.previewUrl}\n`);
+      terminal.append(sessionId, `${p.installed}\n${formatMessage(p.devServerReady, { url: next.previewUrl })}\n`);
       await swapPreviewBridge(adapter, next.previewUrl);
     } catch (error) {
       if (!unmountedRef.current && adapterRef.current === adapter) {
         const cause = error instanceof Error ? error.message.trim() : "";
         if (previewCancelRequestedRef.current || cause === "Preview controller operation cancelled") {
           previewCancelRequestedRef.current = false;
-          terminal.append(sessionId, "미리보기 시작을 취소했습니다.\n");
+          terminal.append(sessionId, `${p.startCancelled}\n`);
           setError(undefined);
         } else {
-          terminal.append(sessionId, cause ? `설치 실패: ${cause}\n` : "개발 서버를 시작하지 못했습니다.\n");
-          setError(cause || "의존성 설치와 미리보기 실행을 완료하지 못했습니다.");
+          terminal.append(sessionId, `${cause ? formatMessage(p.installFailed, { cause }) : p.devServerFailed}\n`);
+          setError(cause || p.runFailed);
         }
       }
     } finally {
@@ -206,7 +209,7 @@ export function useStudioPreview(session: StudioShellSession): void {
       adapterRef.current?.workflow.cancel();
     } catch {
       previewCancelRequestedRef.current = false;
-      if (!unmountedRef.current) setError("미리보기 시작을 취소하지 못했습니다.");
+      if (!unmountedRef.current) setError(p.cancelFailed);
     }
   }
 
@@ -243,7 +246,7 @@ export function useStudioPreview(session: StudioShellSession): void {
         setPreviewAddress(path);
       },
       onDiagnostic() {
-        if (!unmountedRef.current) setError("격리된 미리보기 연결을 안전하게 중지했습니다.");
+        if (!unmountedRef.current) setError(p.bridgeStopped);
       },
       onReloadResult(ok) {
         if (!unmountedRef.current) setPreviewRefreshFailed(!ok);
@@ -265,7 +268,7 @@ export function useStudioPreview(session: StudioShellSession): void {
       "_blank"
     );
     if (!popup) {
-      setError("새 탭을 열지 못했습니다. 브라우저의 팝업 차단 설정을 확인하세요.");
+      setError(p.popupBlocked);
       return;
     }
 
@@ -335,7 +338,7 @@ export function useStudioPreview(session: StudioShellSession): void {
       } catch {
         dispose();
         popup.close();
-        if (!unmountedRef.current) setError("새 탭 미리보기를 연결하지 못했습니다.");
+        if (!unmountedRef.current) setError(p.windowConnectFailed);
       }
     };
     const receive = (event: MessageEvent) => {
@@ -401,7 +404,7 @@ export function useStudioPreview(session: StudioShellSession): void {
         await swapPreviewBridge(adapter, internalPreviewUrl, staleBridge);
       } catch {
         if (!unmountedRef.current && adapterRef.current === adapter) {
-          setError("격리된 미리보기 연결을 복구하지 못했습니다. 미리보기를 다시 실행하세요.");
+          setError(p.recoverFailed);
         }
       }
     })().finally(() => { previewRecoveryRef.current = null; });
@@ -431,29 +434,31 @@ export function useStudioPreview(session: StudioShellSession): void {
 
 function PreviewPlaceholder({ session }: { readonly session: StudioShellSession }) {
   const { css, isRunningPreview, kernelPreview, previewConfiguration, runtime } = session;
+  const p = useMessages().studioSession.preview;
   if (previewConfiguration.status === "disabled") {
-    return <div className={css.empty()} role="status"><strong>미리보기를 사용할 수 없습니다.</strong><p>{previewConfiguration.message} 동일 출처 미리보기는 보안을 위해 비활성화되어 있습니다.</p></div>;
+    return <div className={css.empty()} role="status"><strong>{p.unavailableTitle}</strong><p>{previewConfiguration.message} {p.sameOriginDisabled}</p></div>;
   }
   if (kernelPreview !== undefined) return <KernelPreviewPlaceholder className={css.empty()} pane={kernelPreview.pane} />;
   if (isRunningPreview) {
-    return <div className={css.empty()} role="status"><strong>미리보기를 준비하고 있습니다</strong><p>의존성을 설치하고 개발 서버를 시작하는 중입니다. 진행 상황은 하단 터미널에 나옵니다.</p></div>;
+    return <div className={css.empty()} role="status"><strong>{p.preparingTitle}</strong><p>{p.preparingBody}</p></div>;
   }
   if (runtime.previewUrl) {
-    return <div className={css.empty()} role="status"><strong>미리보기에 연결하고 있습니다</strong><p>연결되지 않으면 위의 실행 버튼을 다시 누르세요.</p></div>;
+    return <div className={css.empty()} role="status"><strong>{p.connectingTitle}</strong><p>{p.connectingBody}</p></div>;
   }
-  return <div className={css.empty()}><strong>미리보기가 꺼져 있습니다</strong><p>위의 실행 버튼을 누르면 의존성을 설치하고 개발 서버를 시작합니다.</p></div>;
+  return <div className={css.empty()}><strong>{p.offTitle}</strong><p>{p.offBody}</p></div>;
 }
 
 function KernelPreviewPlaceholder({ className, pane }: { readonly className: string; readonly pane: KernelPreviewPane }) {
+  const p = useMessages().studioSession.preview;
   switch (pane.status) {
     case "connecting":
-      return <div className={className} role="status"><strong>미리보기에 연결하고 있습니다</strong><p>포트 {pane.port}의 개발 서버에 연결하는 중입니다.</p></div>;
+      return <div className={className} role="status"><strong>{p.connectingTitle}</strong><p>{formatMessage(p.connectingPort, { port: pane.port })}</p></div>;
     case "stopped":
-      return <div className={className} role="status"><strong>개발 서버가 중지되었습니다</strong><p>포트 {pane.port}에서 실행 중인 서버가 없습니다. 터미널에서 개발 서버를 다시 실행하면 미리보기가 돌아옵니다.</p></div>;
+      return <div className={className} role="status"><strong>{p.stoppedTitle}</strong><p>{formatMessage(p.stoppedPort, { port: pane.port })}</p></div>;
     case "failed":
-      return <div className={className} role="alert"><strong>미리보기를 열지 못했습니다</strong><p>포트 {pane.port}의 미리보기 주소를 만들지 못했습니다. 개발 서버를 다시 실행하면 다시 시도합니다.</p></div>;
+      return <div className={className} role="alert"><strong>{p.openFailedTitle}</strong><p>{formatMessage(p.openFailedPort, { port: pane.port })}</p></div>;
     default:
-      return <div className={className} role="status"><strong>실행 중인 개발 서버가 없습니다</strong><p>위의 실행 버튼을 누르거나 터미널에서 의존성을 설치하고 개발 서버를 실행하면(예: npm install 뒤 npm run dev) 여기에 미리보기가 나옵니다.</p></div>;
+      return <div className={className} role="status"><strong>{p.noServerTitle}</strong><p>{p.noServerBody}</p></div>;
   }
 }
 
@@ -486,13 +491,14 @@ export function StudioPreviewPanel({ session }: { readonly session: StudioShellS
     setPreviewAddress,
     submitPreviewAddress
   } = session;
-  const previewRunLabel = isRunningPreview ? ("미리보기 취소") : ("미리보기 실행");
+  const p = useMessages().studioSession.preview;
+  const previewRunLabel = isRunningPreview ? p.cancelPreview : p.runPreview;
   function toggleRunningPreview(): void {
     if (isRunningPreview) cancelRunningPreview();
     else void runPreview();
   }
-  const runLabel = isRunningPreview ? "취소" : "실행";
-  const restartLabel = isRunningPreview ? "취소" : "개발 서버 다시 실행";
+  const runLabel = isRunningPreview ? p.cancel : p.run;
+  const restartLabel = isRunningPreview ? p.cancel : p.restartDevServer;
   const [stageRef, stageSize] = usePreviewStageSize();
   // A phone is already a phone-sized preview: it always fits the pane and has no size controls.
   const isPhone = studioLayout === "phone";
@@ -500,40 +506,40 @@ export function StudioPreviewPanel({ session }: { readonly session: StudioShellS
   const layout = previewLayout(viewport, stageSize);
   const runButton = <Button className="min-h-8 px-2.5" aria-label={previewRunLabel} type="button" size="sm" onClick={toggleRunningPreview}>{isRunningPreview ? null : <StudioIcon name="play" />}{runLabel}</Button>;
   return (
-    <section className={css.utility()} aria-label="미리보기 패널" data-studio-tour="preview">
-      <div className={studioSplitterStyles({ edge: "left" })} role="separator" aria-label="미리보기 너비 조절" aria-orientation="vertical" aria-valuemin={320} aria-valuemax={720} aria-valuenow={previewWidth} onPointerDown={(event) => beginHorizontalResize("preview", event)} />
-      <section className={css.preview()} aria-label="미리보기" data-preview-url={isolatedPreviewUrl}>
+    <section className={css.utility()} aria-label={p.panel} data-studio-tour="preview">
+      <div className={studioSplitterStyles({ edge: "left" })} role="separator" aria-label={p.resizeWidth} aria-orientation="vertical" aria-valuemin={320} aria-valuemax={720} aria-valuenow={previewWidth} onPointerDown={(event) => beginHorizontalResize("preview", event)} />
+      <section className={css.preview()} aria-label={p.preview} data-preview-url={isolatedPreviewUrl}>
         <div className={css.previewToolbar()}>
           <div className={css.previewControls()}>
-            <StudioIconButton icon="back" label="미리보기 뒤로" disabled={!hasIsolatedPreview || previewHistory.index === 0} onClick={() => movePreview(-1)} />
-            <StudioIconButton icon="forward" label="미리보기 앞으로" disabled={!hasIsolatedPreview || previewHistory.index >= previewHistory.entries.length - 1} onClick={() => movePreview(1)} />
-            <StudioIconButton icon="refresh" label="미리보기 새로고침" disabled={isRunningPreview || !hasIsolatedPreview} onClick={refreshPreview} />
+            <StudioIconButton icon="back" label={p.back} disabled={!hasIsolatedPreview || previewHistory.index === 0} onClick={() => movePreview(-1)} />
+            <StudioIconButton icon="forward" label={p.forward} disabled={!hasIsolatedPreview || previewHistory.index >= previewHistory.entries.length - 1} onClick={() => movePreview(1)} />
+            <StudioIconButton icon="refresh" label={p.refresh} disabled={isRunningPreview || !hasIsolatedPreview} onClick={refreshPreview} />
           </div>
           <form className={css.previewAddress()} title={isolatedPreviewUrl ?? runtime.previewUrl ?? undefined} onSubmit={submitPreviewAddress}>
-            <Input className={css.previewAddressInput()} aria-label="미리보기 주소" value={hasIsolatedPreview ? previewAddress : ""} disabled={!hasIsolatedPreview} spellCheck={false} autoCapitalize="off" autoCorrect="off" placeholder="실행하면 주소가 나옵니다" onFocus={() => { previewAddressEditingRef.current = true; }} onBlur={() => { previewAddressEditingRef.current = false; setPreviewAddress(previewHistory.entries[previewHistory.index] ?? "/"); }} onChange={(event) => setPreviewAddress(event.currentTarget.value)} />
+            <Input className={css.previewAddressInput()} aria-label={p.address} value={hasIsolatedPreview ? previewAddress : ""} disabled={!hasIsolatedPreview} spellCheck={false} autoCapitalize="off" autoCorrect="off" placeholder={p.addressPlaceholder} onFocus={() => { previewAddressEditingRef.current = true; }} onBlur={() => { previewAddressEditingRef.current = false; setPreviewAddress(previewHistory.entries[previewHistory.index] ?? "/"); }} onChange={(event) => setPreviewAddress(event.currentTarget.value)} />
           </form>
           {!isPhone && <PreviewViewportToggle session={session} />}
           {hasIsolatedPreview
-            ? <StudioIconButton icon="external" label="미리보기를 새 탭에서 열기" onClick={openPreviewWindow} />
+            ? <StudioIconButton icon="external" label={p.openWindow} onClick={openPreviewWindow} />
             : runButton}
-          {!isPhone && <StudioIconButton icon="close" label="미리보기 닫기" onClick={() => setIsPreviewOpen(false)} />}
+          {!isPhone && <StudioIconButton icon="close" label={p.close} onClick={() => setIsPreviewOpen(false)} />}
         </div>
         {!isPhone && <PreviewViewportBar layout={layout} session={session} />}
         {hasIsolatedPreview && (
           <div className={css.previewFrame()}>
             <PreviewStage layout={layout} stageRef={stageRef} viewport={viewport}>
-              <iframe className="block size-full border-0 bg-white" ref={attachPreviewFrame} title={`${project.name} 미리보기`} src={isolatedPreviewUrl} sandbox="allow-scripts allow-same-origin" allow="cross-origin-isolated" referrerPolicy="no-referrer" />
+              <iframe className="block size-full border-0 bg-white" ref={attachPreviewFrame} title={formatMessage(p.frameTitle, { name: project.name })} src={isolatedPreviewUrl} sandbox="allow-scripts allow-same-origin" allow="cross-origin-isolated" referrerPolicy="no-referrer" />
             </PreviewStage>
             {kernelPreview?.pane.status === "restarting" && (
               <div className={css.previewStopped()} role="status">
-                <strong>개발 서버가 다시 시작되는 중입니다</strong>
-                <p>포트 {kernelPreview.pane.port}의 서버가 잠시 멈췄습니다. 곧 돌아오지 않으면 미리보기를 비웁니다.</p>
+                <strong>{p.restartingTitle}</strong>
+                <p>{formatMessage(p.restartingPort, { port: kernelPreview.pane.port })}</p>
               </div>
             )}
             {previewRefreshFailed && (
               <div className={css.previewStopped()} role="alert">
-                <strong>개발 서버가 중지되었습니다.</strong>
-                <p>새로고침할 수 없습니다. 개발 서버를 다시 실행하면 현재 로컬 초안으로 미리보기를 복구합니다.</p>
+                <strong>{p.stoppedTitleFull}</strong>
+                <p>{p.refreshUnavailable}</p>
                 <Button type="button" size="sm" onClick={toggleRunningPreview}>{restartLabel}</Button>
               </div>
             )}
@@ -547,48 +553,52 @@ export function StudioPreviewPanel({ session }: { readonly session: StudioShellS
 
 export function StudioPreviewConsole({ session }: { readonly session: StudioShellSession }) {
   const { bottomPanel, css, previewConsole } = session;
+  const t = useMessages();
+  const p = t.studioSession.preview;
   if (bottomPanel !== "console") return null;
   return (
-    <div className={css.panelBody()} role="log" aria-label="미리보기 콘솔">
+    <div className={css.panelBody()} role="log" aria-label={p.console}>
       {previewConsole.length > 0 && (
         <ul className={css.consoleList()}>
           {previewConsole.map((entry) => {
-            const levelLabel = previewConsoleLevelLabel(entry.level);
+            const levelLabel = previewConsoleLevelLabel(entry.level, t);
             return (
               <li className={css.consoleEntry()} key={entry.id}>
                 <p className={previewConsoleTone(entry.level, entry.source)}>{levelLabel ? <strong className="mr-2 font-sans font-semibold">{levelLabel}</strong> : null}<span>{entry.message}</span></p>
-                <small>{studioConsoleSourceLabel(entry.source)}</small>
+                <small>{studioConsoleSourceLabel(entry.source, t)}</small>
                 {entry.stack && entry.stack !== entry.message ? <pre>{entry.stack}</pre> : null}
               </li>
             );
           })}
         </ul>
       )}
-      {previewConsole.length === 0 && <p className={css.panelEmpty()}>미리보기 콘솔 출력이 없습니다.</p>}
+      {previewConsole.length === 0 && <p className={css.panelEmpty()}>{p.consoleEmpty}</p>}
     </div>
   );
 }
 
 export function StudioPreviewConsoleActions({ session }: { readonly session: StudioShellSession }) {
   const { bottomPanel, previousServerLogsRef, runtime, setPreviewConsole } = session;
+  const p = useMessages().studioSession.preview;
   if (bottomPanel !== "console") return null;
-  return <StudioIconButton icon="clear" label="콘솔 내용 지우기" onClick={() => { previousServerLogsRef.current = runtime.serverLogs; setPreviewConsole([]); }} />;
+  return <StudioIconButton icon="clear" label={p.clearConsole} onClick={() => { previousServerLogsRef.current = runtime.serverLogs; setPreviewConsole([]); }} />;
 }
 
 export function StudioPreviewPorts({ session }: { readonly session: StudioShellSession }) {
   const { bottomPanel, css, kernelPreview, openKernelPreviewWindow, openPreviewWindow, runtime, stopPreviewPort } = session;
+  const p = useMessages().studioSession.preview;
   if (bottomPanel !== "ports") return null;
   if (kernelPreview !== undefined) {
-    if (kernelPreview.ports.length === 0) return <div className={css.panelBody()}><p className={css.panelEmpty()}>열린 개발 서버 포트가 없습니다.</p></div>;
+    if (kernelPreview.ports.length === 0) return <div className={css.panelBody()}><p className={css.panelEmpty()}>{p.noPorts}</p></div>;
     return (
       <div className={css.panelBody()}>
-        <ul className={css.runtimeList()} aria-label="열린 포트">
+        <ul className={css.runtimeList()} aria-label={p.openPorts}>
           {kernelPreview.ports.map((port) => (
             <li key={port}>
-              <div className="grid min-w-0"><strong>개발 서버 · localhost:{port}</strong><span>켜짐</span></div>
+              <div className="grid min-w-0"><strong>{formatMessage(p.devServerPort, { port })}</strong><span>{p.portOn}</span></div>
               <div className="flex shrink-0 gap-1">
-                <Button className={css.runtimeAction()} type="button" size="sm" variant="ghost" onClick={() => openKernelPreviewWindow(port)}>브라우저에서 열기</Button>
-                <Button className={css.runtimeAction()} type="button" size="sm" aria-label={`포트 ${port} 중지`} onClick={() => void stopPreviewPort(port)}>중지</Button>
+                <Button className={css.runtimeAction()} type="button" size="sm" variant="ghost" onClick={() => openKernelPreviewWindow(port)}>{p.openInBrowser}</Button>
+                <Button className={css.runtimeAction()} type="button" size="sm" aria-label={formatMessage(p.stopPort, { port })} onClick={() => void stopPreviewPort(port)}>{p.stop}</Button>
               </div>
             </li>
           ))}
@@ -596,16 +606,16 @@ export function StudioPreviewPorts({ session }: { readonly session: StudioShellS
       </div>
     );
   }
-  if (runtime.ports.length === 0) return <div className={css.panelBody()}><p className={css.panelEmpty()}>열린 개발 서버 포트가 없습니다.</p></div>;
+  if (runtime.ports.length === 0) return <div className={css.panelBody()}><p className={css.panelEmpty()}>{p.noPorts}</p></div>;
   return (
     <div className={css.panelBody()}>
-      <ul className={css.runtimeList()} aria-label="열린 포트">
+      <ul className={css.runtimeList()} aria-label={p.openPorts}>
         {runtime.ports.map((port) => (
           <li key={port.port}>
-            <div className="grid min-w-0"><strong>{port.label} · localhost:{port.port}</strong><span>{port.status === "running" ? "켜짐" : "중지됨"}</span></div>
+            <div className="grid min-w-0"><strong>{port.label} · localhost:{port.port}</strong><span>{port.status === "running" ? p.portOn : p.portOff}</span></div>
             <div className="flex shrink-0 gap-1">
-              <Button className={css.runtimeAction()} type="button" size="sm" variant="ghost" onClick={openPreviewWindow}>브라우저에서 열기</Button>
-              <Button className={css.runtimeAction()} type="button" size="sm" aria-label={`포트 ${port.port} 중지`} onClick={() => void stopPreviewPort(port.port)}>중지</Button>
+              <Button className={css.runtimeAction()} type="button" size="sm" variant="ghost" onClick={openPreviewWindow}>{p.openInBrowser}</Button>
+              <Button className={css.runtimeAction()} type="button" size="sm" aria-label={formatMessage(p.stopPort, { port: port.port })} onClick={() => void stopPreviewPort(port.port)}>{p.stop}</Button>
             </div>
           </li>
         ))}

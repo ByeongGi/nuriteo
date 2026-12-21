@@ -3,11 +3,12 @@ import type { Metadata } from "next";
 import { loadMfaRoute } from "@/app/(public)/mfa/_utils/load-mfa-route.ts";
 import { MfaChallenge } from "@/app/(public)/mfa/_components/security.tsx";
 import { EntryUnavailable } from "@/app/_components/entry-unavailable.tsx";
+import { getMessages } from "#src/i18n/server.ts";
 
-export const metadata: Metadata = {
-  description: "인증 앱 또는 복구 코드로 본인임을 확인합니다.",
-  title: "2단계 인증 확인"
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const m = (await getMessages()).publicPages.mfa;
+  return { description: m.challengeMetadataDescription, title: m.challengeMetadataTitle };
+}
 
 export default async function MfaChallengePage() {
   const route = await loadMfaRoute("challenge");

@@ -16,6 +16,10 @@ import { Page } from "@/components/ui/page.tsx";
 import { Panel } from "@/components/ui/panel.tsx";
 import { SearchField } from "@/components/ui/search-field.tsx";
 import { SegmentedControl } from "@/components/ui/segmented-control.tsx";
+import { formatMessage } from "@/i18n/format.ts";
+import { useLocale, useMessages } from "@/i18n/i18n-provider.tsx";
+import type { Locale } from "@/i18n/locale.ts";
+import { dateFormatFor } from "@/lib/relative-time.ts";
 import { TabsIndicator, TabsList, TabsPanel, TabsRoot, TabsTab } from "@/components/ui/tabs.tsx";
 
 const notificationCenterStyles = tv({
@@ -44,6 +48,7 @@ export interface NotificationCenterProps {
 type NotificationCenterState = ReturnType<typeof useNotificationCenter>;
 
 export function NotificationCenter({ initialActive, initialArchived }: NotificationCenterProps) {
+  const m = useMessages().accountPages.notifications;
   const center = useNotificationCenter(initialActive, initialArchived);
   const { active, archived, feedback, selectView, view } = center;
   const neverNotified = active.items.length === 0 && archived.items.length === 0;
@@ -51,20 +56,20 @@ export function NotificationCenter({ initialActive, initialArchived }: Notificat
   return (
     <Page>
       <PageHeader
-        title="알림"
-        description={active.unreadCount > 0 ? `읽지 않은 알림이 ${active.unreadCount}개 있습니다.` : undefined}
-        actions={<Link className={buttonVariants({ className: "no-underline" })} href="/account/notifications">이메일 알림 설정</Link>}
+        title={m.title}
+        description={active.unreadCount > 0 ? formatMessage(m.unreadCount, { count: active.unreadCount }) : undefined}
+        actions={<Link className={buttonVariants({ className: "no-underline" })} href="/account/notifications">{m.emailSettings}</Link>}
       />
       <SystemStateFeedback feedback={feedback} />
       {neverNotified ? (
         <Panel flush>
-          <EmptyState title="아직 받은 알림이 없습니다">초대를 받거나 계정 보안에 변화가 생기면 여기에 알려 드립니다.</EmptyState>
+          <EmptyState title={m.neverTitle}>{m.neverBody}</EmptyState>
         </Panel>
       ) : (
         <TabsRoot value={view} onValueChange={selectView}>
-          <TabsList aria-label="알림 목록">
-            <TabsTab value="active">받은 알림</TabsTab>
-            <TabsTab value="archived">보관함</TabsTab>
+          <TabsList aria-label={m.listLabel}>
+            <TabsTab value="active">{m.inbox}</TabsTab>
+            <TabsTab value="archived">{m.archive}</TabsTab>
             <TabsIndicator />
           </TabsList>
           <TabsPanel value={view} aria-busy={center.isFiltering}>
@@ -77,37 +82,38 @@ export function NotificationCenter({ initialActive, initialArchived }: Notificat
 }
 
 function NotificationList({ center }: Readonly<{ center: NotificationCenterState }>) {
+  const m = useMessages().accountPages.notifications;
   const styles = notificationCenterStyles();
   const { classification, clearFilters, collection, isPending, loadMore, query, setClassification, setQuery, showFilters, view, visibleItems } = center;
-  const noResultHint = collection.nextCursor === null ? "다른 검색어나 분류로 찾아보세요." : "아직 불러오지 않은 알림에 있을 수 있습니다. 아래에서 더 불러오세요.";
-  const loadMoreLabel = isPending ? "불러오는 중…" : "알림 더 보기";
+  const noResultHint = collection.nextCursor === null ? m.noMatchHint : m.notLoadedHint;
+  const loadMoreLabel = isPending ? m.loadingMore : m.loadMore;
 
   if (collection.items.length === 0 && collection.nextCursor === null) {
-    if (view === "archived") return <EmptyState title="보관한 알림이 없습니다">받은 알림에서 ‘보관’을 누르면 여기로 옮겨집니다.</EmptyState>;
-    return <EmptyState title="새 알림이 없습니다">모두 정리했습니다. 이전 알림은 보관함에 있습니다.</EmptyState>;
+    if (view === "archived") return <EmptyState title={m.archivedEmptyTitle}>{m.archivedEmptyBody}</EmptyState>;
+    return <EmptyState title={m.inboxEmptyTitle}>{m.inboxEmptyBody}</EmptyState>;
   }
 
   return (
     <>
       {showFilters ? (
-        <div className={styles.toolbar()} role="group" aria-label="알림 찾기">
-          <SearchField label="알림 검색" value={query} onChange={(event) => setQuery(event.currentTarget.value)} placeholder="제목이나 내용 검색" />
+        <div className={styles.toolbar()} role="group" aria-label={m.findLabel}>
+          <SearchField label={m.searchLabel} value={query} onChange={(event) => setQuery(event.currentTarget.value)} placeholder={m.searchPlaceholder} />
           <SegmentedControl
-            aria-label="알림 분류"
+            aria-label={m.classificationLabel}
             value={classification}
             onValueChange={setClassification}
             options={[
-              { value: "all", label: "전체" },
-              { value: "critical_security", label: classificationLabels.critical_security },
-              { value: "account_access", label: classificationLabels.account_access },
-              { value: "collaboration", label: classificationLabels.collaboration },
-              { value: "operations", label: classificationLabels.operations }
+              { value: "all", label: m.all },
+              { value: "critical_security", label: m.classifications.critical_security },
+              { value: "account_access", label: m.classifications.account_access },
+              { value: "collaboration", label: m.classifications.collaboration },
+              { value: "operations", label: m.classifications.operations }
             ]}
           />
         </div>
       ) : null}
       {visibleItems.length === 0 ? (
-        <EmptyState title="조건에 맞는 알림이 없습니다" action={<Button onClick={clearFilters}>검색 조건 지우기</Button>}>
+        <EmptyState title={m.noMatchTitle} action={<Button onClick={clearFilters}>{m.clearFilters}</Button>}>
           {noResultHint}
         </EmptyState>
       ) : (
@@ -125,21 +131,24 @@ function NotificationList({ center }: Readonly<{ center: NotificationCenterState
 }
 
 function NotificationItem({ center, item }: Readonly<{ center: NotificationCenterState; item: NotificationInboxItem }>) {
+  const t = useMessages();
+  const m = t.accountPages.notifications;
+  const locale = useLocale();
   const styles = notificationCenterStyles({ unread: item.status === "unread" });
-  const actionState = actionStateBadges[item.actionState];
-  const { action, summary, title } = notificationCopy(item);
+  const actionTone = ACTION_STATE_TONES[item.actionState];
+  const { action, summary, title } = notificationCopy(item, t);
   return (
     <li className={styles.item()}>
       <div className={styles.copy()}>
         <div className={styles.heading()}>
           <h2 className={styles.title()}>{title}</h2>
-          {item.status === "unread" ? <Badge size="sm" tone="accent" variant="status">새 알림</Badge> : null}
-          {actionState === undefined ? null : <Badge size="sm" tone={actionState.tone} variant="status">{actionState.label}</Badge>}
+          {item.status === "unread" ? <Badge size="sm" tone="accent" variant="status">{m.newBadge}</Badge> : null}
+          {item.actionState === "none" || actionTone === undefined ? null : <Badge size="sm" tone={actionTone} variant="status">{m.actionStates[item.actionState]}</Badge>}
         </div>
         <p className={styles.summary()}>{summary}</p>
         <p className={styles.meta()}>
-          {classificationLabels[item.classification]} · <time dateTime={item.occurredAt}>{formatDate(item.occurredAt)}</time>
-          {item.occurrenceCount > 1 ? ` · ${item.occurrenceCount}번 발생` : null}
+          {m.classifications[item.classification]} · <time dateTime={item.occurredAt}>{formatDate(item.occurredAt, locale)}</time>
+          {item.occurrenceCount > 1 ? ` · ${formatMessage(m.occurrences, { count: item.occurrenceCount })}` : null}
         </p>
       </div>
       <div className={styles.actions()}>
@@ -151,34 +160,28 @@ function NotificationItem({ center, item }: Readonly<{ center: NotificationCente
 }
 
 function NotificationActions({ center, item }: Readonly<{ center: NotificationCenterState; item: NotificationInboxItem }>) {
+  const m = useMessages().accountPages.notifications;
   const { changeStatus, isPending } = center;
   if (item.status === "archived") {
-    return <Button disabled={isPending} onClick={() => changeStatus(item, "read")}>알림 복원</Button>;
+    return <Button disabled={isPending} onClick={() => changeStatus(item, "read")}>{m.restore}</Button>;
   }
   return (
     <>
       {item.status === "unread"
-        ? <Button disabled={isPending} onClick={() => changeStatus(item, "read")}>읽음으로 표시</Button>
-        : <Button className="max-[48rem]:-ml-4" variant="ghost" disabled={isPending} onClick={() => changeStatus(item, "unread")}>읽지 않음으로 표시</Button>}
-      <Button aria-label="알림 보관" variant="ghost" disabled={isPending} onClick={() => changeStatus(item, "archived")}>보관</Button>
+        ? <Button disabled={isPending} onClick={() => changeStatus(item, "read")}>{m.markRead}</Button>
+        : <Button className="max-[48rem]:-ml-4" variant="ghost" disabled={isPending} onClick={() => changeStatus(item, "unread")}>{m.markUnread}</Button>}
+      <Button aria-label={m.archiveAria} variant="ghost" disabled={isPending} onClick={() => changeStatus(item, "archived")}>{m.archiveButton}</Button>
     </>
   );
 }
 
-const classificationLabels = {
-  account_access: "계정",
-  collaboration: "협업",
-  critical_security: "보안",
-  operations: "서버 운영"
-} satisfies Record<NotificationInboxItem["classification"], string>;
-
-const actionStateBadges: Readonly<Record<NotificationInboxItem["actionState"], { readonly label: string; readonly tone: "neutral" | "warning" } | undefined>> = {
-  canceled: { label: "취소됨", tone: "neutral" },
+const ACTION_STATE_TONES: Readonly<Record<NotificationInboxItem["actionState"], "neutral" | "warning" | undefined>> = {
+  canceled: "neutral",
   none: undefined,
-  pending: { label: "할 일", tone: "warning" },
-  resolved: { label: "처리됨", tone: "neutral" }
+  pending: "warning",
+  resolved: "neutral"
 };
 
-function formatDate(value: string) {
-  return new Intl.DateTimeFormat("ko-KR", { dateStyle: "long", timeStyle: "short", timeZone: "Asia/Seoul" }).format(new Date(value));
+function formatDate(value: string, locale: Locale) {
+  return dateFormatFor(locale, { dateStyle: "long", timeStyle: "short" }).format(new Date(value));
 }

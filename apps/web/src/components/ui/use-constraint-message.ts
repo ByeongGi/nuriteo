@@ -3,14 +3,19 @@
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 
+import { formatMessage } from "#src/i18n/format.ts";
+import { useMessages } from "#src/i18n/i18n-provider.tsx";
+import type { Messages } from "#src/i18n/messages/index.ts";
+
 type FormControl = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
 
 /**
  * Shows a failed native constraint as a message in the field instead of the browser's own bubble,
  * which follows the browser language and disappears after a few seconds.
  */
-function useConstraintMessage(value: unknown, missingMessage = "이 항목을 입력하세요.") {
+function useConstraintMessage(value: unknown, missingMessage?: string) {
   const [message, setMessage] = useState<string>();
+  const t = useMessages();
 
   useEffect(() => setMessage(undefined), [value]);
 
@@ -23,7 +28,7 @@ function useConstraintMessage(value: unknown, missingMessage = "이 항목을 �
         const control = event.target;
         if (!isFormControl(control)) return;
         event.preventDefault();
-        setMessage(constraintMessage(control, missingMessage));
+        setMessage(constraintMessage(control, missingMessage ?? t.forms.required, t.forms));
         if (firstInvalidControl(control.form) === control) control.focus();
       }
     }
@@ -38,18 +43,18 @@ function firstInvalidControl(form: HTMLFormElement | null): Element | undefined 
   return Array.from(form?.elements ?? []).find((element) => isFormControl(element) && element.willValidate && !element.validity.valid);
 }
 
-function constraintMessage(control: FormControl, missingMessage: string): string {
+function constraintMessage(control: FormControl, missingMessage: string, t: Messages["forms"]): string {
   const { validity } = control;
   if (validity.valueMissing) return missingMessage;
-  if (validity.typeMismatch) return control.type === "email" ? "name@example.com 형식의 이메일 주소를 입력하세요." : "https://로 시작하는 전체 주소를 입력하세요.";
-  if (validity.patternMismatch) return control.title || "안내한 형식에 맞게 입력하세요.";
-  if (validity.badInput) return "올바른 값을 입력하세요.";
+  if (validity.typeMismatch) return control.type === "email" ? t.emailMismatch : t.urlMismatch;
+  if (validity.patternMismatch) return control.title || t.patternMismatch;
+  if (validity.badInput) return t.badInput;
   if (control instanceof HTMLSelectElement) return control.validationMessage;
-  if (validity.tooShort) return `${control.minLength}자 이상 입력하세요.`;
-  if (validity.tooLong) return `${control.maxLength}자 이하로 입력하세요.`;
+  if (validity.tooShort) return formatMessage(t.tooShort, { count: control.minLength });
+  if (validity.tooLong) return formatMessage(t.tooLong, { count: control.maxLength });
   if (control instanceof HTMLTextAreaElement) return control.validationMessage;
-  if (validity.rangeUnderflow) return `${control.min} 이상으로 입력하세요.`;
-  if (validity.rangeOverflow) return `${control.max} 이하로 입력하세요.`;
+  if (validity.rangeUnderflow) return formatMessage(t.rangeUnderflow, { value: control.min });
+  if (validity.rangeOverflow) return formatMessage(t.rangeOverflow, { value: control.max });
   return control.validationMessage;
 }
 

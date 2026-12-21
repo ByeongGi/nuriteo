@@ -4,6 +4,7 @@ import { memo, useMemo, useState } from "react";
 import { tv } from "tailwind-variants";
 
 import { Button } from "#src/components/ui/button.tsx";
+import { useMessages } from "#src/i18n/i18n-provider.tsx";
 import { ContextMenuItem, ContextMenuPopup, ContextMenuPortal, ContextMenuPositioner, ContextMenuRoot, ContextMenuSeparator, ContextMenuTrigger } from "#src/components/ui/context-menu.tsx";
 import { StudioFileIcon, StudioIcon } from "@/projects/studio/_components/studio-icon.tsx";
 import { carriesOsFiles, collectDroppedFiles } from "#src/projects/_utils/dropped-files.ts";
@@ -97,6 +98,7 @@ function TreeItem({ node, shared }: Readonly<{ node: TreeNode; shared: SharedTre
 function FileTreeItem({ node, ...shared }: SharedTreeProps & { readonly node: FileNode }) {
   const { canDrag, canWrite, dirtyPaths, onCopyPath, onDelete, onOpenInSplit, onPin, onRename, onSelect, selectedPath } = shared;
   const { name, path, kind } = node.file;
+  const m = useMessages().projectPanels.fileTree;
   const parentDirectory = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
   return (
     <li>
@@ -106,18 +108,18 @@ function FileTreeItem({ node, ...shared }: SharedTreeProps & { readonly node: Fi
             <span className="size-4 shrink-0" aria-hidden="true" />
             <StudioFileIcon path={path} />
             <span className="min-w-0 flex-1 truncate">{name}</span>
-            {dirtyPaths.has(node.file.path) ? <span className="size-2 shrink-0 rounded-full bg-warning" role="img" aria-label="저장하지 않은 변경 사항" /> : null}
+            {dirtyPaths.has(node.file.path) ? <span className="size-2 shrink-0 rounded-full bg-warning" role="img" aria-label={m.unsaved} /> : null}
           </Button>
         </ContextMenuTrigger>
         <ContextMenuPortal>
           <ContextMenuPositioner>
             <ContextMenuPopup className="w-56">
-              <ContextMenuItem onClick={() => onPin(path)}><StudioIcon name="files" /><span>열기</span></ContextMenuItem>
-              <ContextMenuItem disabled={kind !== "text"} onClick={() => onOpenInSplit(path)}><StudioIcon name="split" /><span>분할 편집기에서 열기</span></ContextMenuItem>
-              <ContextMenuItem onClick={() => onCopyPath(path)}><StudioIcon name="copy" /><span>경로 복사</span></ContextMenuItem>
-              <ContextMenuItem disabled={!canWrite} onClick={() => onRename(path)}><StudioIcon name="rename" /><span>이름 변경</span></ContextMenuItem>
+              <ContextMenuItem onClick={() => onPin(path)}><StudioIcon name="files" /><span>{m.open}</span></ContextMenuItem>
+              <ContextMenuItem disabled={kind !== "text"} onClick={() => onOpenInSplit(path)}><StudioIcon name="split" /><span>{m.openInSplit}</span></ContextMenuItem>
+              <ContextMenuItem onClick={() => onCopyPath(path)}><StudioIcon name="copy" /><span>{m.copyPath}</span></ContextMenuItem>
+              <ContextMenuItem disabled={!canWrite} onClick={() => onRename(path)}><StudioIcon name="rename" /><span>{m.rename}</span></ContextMenuItem>
               <ContextMenuSeparator />
-              <ContextMenuItem className="text-danger" disabled={!canWrite} onClick={() => onDelete(path)}><StudioIcon name="trash" /><span>삭제</span></ContextMenuItem>
+              <ContextMenuItem className="text-danger" disabled={!canWrite} onClick={() => onDelete(path)}><StudioIcon name="trash" /><span>{m.delete}</span></ContextMenuItem>
             </ContextMenuPopup>
           </ContextMenuPositioner>
         </ContextMenuPortal>
@@ -129,6 +131,7 @@ function FileTreeItem({ node, ...shared }: SharedTreeProps & { readonly node: Fi
 function DirectoryTreeItem({ node, shared }: Readonly<{ node: DirectoryNode; shared: SharedTreeProps }>) {
   const { canDrag, canWrite, collapsedPaths, onCopyPath, onCreateDirectory, onCreateInDirectory, onDelete, onUploadInDirectory, toggleDirectory } = shared;
   const collapsed = collapsedPaths.has(node.path);
+  const m = useMessages().projectPanels.fileTree;
   return (
     <li>
       <ContextMenuRoot>
@@ -142,12 +145,12 @@ function DirectoryTreeItem({ node, shared }: Readonly<{ node: DirectoryNode; sha
         <ContextMenuPortal>
           <ContextMenuPositioner>
             <ContextMenuPopup className="w-56">
-              <ContextMenuItem disabled={!canWrite} onClick={() => onCreateInDirectory(node.path)}><StudioIcon name="newFile" /><span>이 폴더에 새 파일</span></ContextMenuItem>
-              <ContextMenuItem disabled={!canWrite} onClick={() => onCreateDirectory(node.path)}><StudioIcon name="newFolder" /><span>이 폴더에 새 폴더</span></ContextMenuItem>
-              <ContextMenuItem disabled={!canWrite} onClick={() => onUploadInDirectory(node.path)}><StudioIcon name="upload" /><span>이 폴더에 파일 올리기</span></ContextMenuItem>
-              <ContextMenuItem onClick={() => onCopyPath(node.path)}><StudioIcon name="copy" /><span>경로 복사</span></ContextMenuItem>
+              <ContextMenuItem disabled={!canWrite} onClick={() => onCreateInDirectory(node.path)}><StudioIcon name="newFile" /><span>{m.newFileHere}</span></ContextMenuItem>
+              <ContextMenuItem disabled={!canWrite} onClick={() => onCreateDirectory(node.path)}><StudioIcon name="newFolder" /><span>{m.newFolderHere}</span></ContextMenuItem>
+              <ContextMenuItem disabled={!canWrite} onClick={() => onUploadInDirectory(node.path)}><StudioIcon name="upload" /><span>{m.uploadHere}</span></ContextMenuItem>
+              <ContextMenuItem onClick={() => onCopyPath(node.path)}><StudioIcon name="copy" /><span>{m.copyPath}</span></ContextMenuItem>
               <ContextMenuSeparator />
-              <ContextMenuItem className="text-danger" disabled={!canWrite} onClick={() => onDelete(node.path)}><StudioIcon name="trash" /><span>삭제</span></ContextMenuItem>
+              <ContextMenuItem className="text-danger" disabled={!canWrite} onClick={() => onDelete(node.path)}><StudioIcon name="trash" /><span>{m.delete}</span></ContextMenuItem>
             </ContextMenuPopup>
           </ContextMenuPositioner>
         </ContextMenuPortal>

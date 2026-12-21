@@ -9,6 +9,7 @@ import {
   workspaceOwnerLabel,
   workspacePlaceLabel
 } from "../../src/lib/workspace-selection.ts";
+import { localizeSource } from "../i18n/localized-source.ts";
 
 const webRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const personal = workspace(
@@ -111,9 +112,9 @@ function testAccessibleStateContract(): void {
   assert.doesNotMatch(workspaceNavigation, /[?&]workspace=/u);
   assert.match(workspaceLayout, /item\.storageScopeId === workspaceId/u);
   assert.match(workspaceLayout, /if \(workspace === undefined\) redirect\("\/workspaces"\)/u, "a workspace outside the session must not render");
-  assert.match(switcher, /aria-label=\{`\$\{name\} \$\{kind\}, 워크스페이스 전환`\}/u);
+  assert.match(switcher, /aria-label=\{formatMessage\("\{name\} \{kind\}, 워크스페이스 전환", \{ kind, name \}\)\}/u);
   assert.match(switcher, /href=\{`\/workspaces\/\$\{encodeURIComponent\(workspace\.storageScopeId\)\}`\}/u);
-  assert.match(accountMenu, /aria-label=\{`\$\{displayName\} \$\{email\}, 계정 메뉴`\}/u);
+  assert.match(accountMenu, /aria-label=\{formatMessage\("\{name\} \{email\}, 계정 메뉴", \{ email, name: displayName \}\)\}/u);
   assert.match(accountMenu, /useLogoutButton\(\)/u);
   assert.match(accountMenu, /onClick=\{\(\) => void logout\(\)\}/u);
   assert.match(accountMenu, /\{error \? <p [^>]*role="alert">\{error\}/u);
@@ -132,5 +133,5 @@ function workspace(
 }
 
 function read(relativePath: string): string {
-  return fs.readFileSync(path.join(webRoot, relativePath), "utf8");
+  return localizeSource(fs.readFileSync(path.join(webRoot, relativePath), "utf8"));
 }

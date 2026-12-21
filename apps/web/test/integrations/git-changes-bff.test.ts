@@ -8,6 +8,7 @@ import { ApiError } from "@nuriteo/api-client";
 import { forwardProjectChangeRead, forwardProjectGitMutation } from "../../src/lib/api/project-changes-bff.ts";
 import { changeFailureMessage, changeSummary, diffSideText, unreadableSideMessage } from "../../src/projects/_utils/project-changes.ts";
 import { parseTreeReferenceValue, treeReferenceValue } from "../../src/projects/_utils/project-history.ts";
+import { localizeSource } from "../i18n/localized-source.ts";
 
 const webRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const PROJECT_ID = "0199ee6c-c777-7000-8000-000000090003";
@@ -138,9 +139,11 @@ function testUiContract(): void {
   const panel = read("src/projects/_components/project-git-panel.tsx");
   assert.match(panel, /<ProjectGitWorkflow/u);
   assert.match(panel, /name="branch"/u);
-  const workflow = read("src/projects/_components/project-git-workflow.tsx");
+  const workflow = localizeSource(read("src/projects/_components/project-git-workflow.tsx"));
   for (const text of ["변경 사항", "브랜치 만들기", "변경을 버리고 전환", "합칠 대상 브랜치", "병합됨", "이 파일 되돌리기"]) {
-    assert.ok(workflow.includes(text) || read("src/projects/_components/project-changes-view.tsx").includes(text), text);
+    assert.ok(workflow.includes(text) || localizeSource(read("src/projects/_components/project-changes-view.tsx")).includes(text)
+      // Pull request state labels are looked up by state, so they live only in the dictionary.
+      || read("src/i18n/messages/areas/git-workflow.ts").includes(text), text);
   }
   assert.match(workflow, /rel="noopener noreferrer"/u);
   const hook = read("src/projects/_hooks/use-project-git-workflow.ts");
@@ -150,10 +153,11 @@ function testUiContract(): void {
   assert.match(diff, /renderSideBySide: layout === "side-by-side"/u);
   assert.match(diff, /readOnly: true/u);
   assert.match(read("src/projects/_components/project-changes-view.tsx"), /ssr: false/u);
-  const history = read("src/projects/_components/project-history-panel.tsx");
+  const history = localizeSource(read("src/projects/_components/project-history-panel.tsx"));
   assert.match(history, /버전 비교/u);
   assert.match(history, /onCompare=\{compareWithCurrent\}/u);
-  const audit = read("src/app/(admin)/admin/system/audit-log/_utils/audit-log-copy.ts");
+  // Action labels live in the admin dictionary; the copy helper looks them up by code.
+  const audit = read("src/i18n/messages/areas/admin/audit-log.ts");
   for (const code of ["git.branch_created", "git.branch_switched", "git.changes_reverted", "git.pull_request_created"]) assert.ok(audit.includes(`"${code}"`), code);
   for (const route of [
     "src/app/api/v1/projects/[projectId]/git/branches/route.ts",

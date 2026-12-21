@@ -1,7 +1,11 @@
 import type { Metadata } from "next";
+
+import { getMessages } from "#src/i18n/server.ts";
 import { redirect } from "next/navigation";
 
-export const metadata: Metadata = { title: "액세스 토큰" };
+export async function generateMetadata(): Promise<Metadata> {
+  return { title: (await getMessages()).accountPages.legacy.accessTokensTitle };
+}
 
 export default async function LegacyAccessTokensPage({
   searchParams

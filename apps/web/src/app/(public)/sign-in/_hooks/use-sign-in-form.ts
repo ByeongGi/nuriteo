@@ -4,8 +4,10 @@ import { useMutation } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef } from "react";
 
-import { signInSchema } from "@/app/(public)/sign-in/_schema/sign-in.ts";
+import { createSignInSchema } from "@/app/(public)/sign-in/_schema/sign-in.ts";
 import { safeReturnTo } from "@/app/(public)/sign-in/_utils/return-to.ts";
+import { useMessages } from "@/i18n/i18n-provider.tsx";
+import type { Messages } from "@/i18n/messages/index.ts";
 import { createBrowserApiClient } from "@/lib/api/browser-client.ts";
 import {
   classifySignInFailure,
@@ -25,7 +27,7 @@ interface SignInErrorState {
 
 class SignInValidationError extends Error {}
 
-function presentSignInError(cause: unknown): SignInErrorState {
+function presentSignInError(cause: unknown, t: Messages): SignInErrorState {
   if (cause instanceof SignInValidationError) {
     return { message: cause.message };
   }
@@ -34,24 +36,25 @@ function presentSignInError(cause: unknown): SignInErrorState {
   return {
     message:
       kind === "invalid-credentials"
-        ? "이메일 또는 비밀번호가 맞지 않습니다. 다시 입력하세요."
-        : "서버 문제로 로그인하지 못했습니다. 잠시 후 다시 시도하세요.",
+        ? t.signIn.invalidCredentials
+        : t.signIn.serverFailed,
     reference: safeRequestReference(cause)
   };
 }
 
 export function useSignInForm(returnTo: string) {
   const router = useRouter();
+  const t = useMessages();
   const passwordInput = useRef<HTMLInputElement>(null);
   const destination = safeReturnTo(returnTo);
   const signIn = useMutation({
     mutationFn: async (formData: FormData) => {
-      const parsed = signInSchema.safeParse({
+      const parsed = createSignInSchema(t.signIn.inputRequired).safeParse({
         email: formData.get("email"),
         password: formData.get("password")
       });
       if (!parsed.success) {
-        throw new SignInValidationError(parsed.error.issues[0]?.message ?? "이메일과 비밀번호를 입력한 뒤 다시 시도하세요.");
+        throw new SignInValidationError(parsed.error.issues[0]?.message ?? t.signIn.inputRequired);
       }
 
       const { email, password } = parsed.data;
@@ -70,7 +73,7 @@ export function useSignInForm(returnTo: string) {
       router.refresh();
     }
   });
-  const error = signIn.error ? presentSignInError(signIn.error) : undefined;
+  const error = signIn.error ? presentSignInError(signIn.error, t) : undefined;
 
   useEffect(() => {
     if (signIn.isError) {

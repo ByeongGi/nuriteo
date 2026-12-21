@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 
-import { backupPolicySchema } from "@/app/(admin)/admin/operations/backups/_schema/backup-policy.ts";
+import { createBackupPolicySchema } from "@/app/(admin)/admin/operations/backups/_schema/backup-policy.ts";
 import { createBrowserApiClient } from "@/lib/api/browser-client.ts";
 import { readCsrfCredential } from "@/lib/api/browser-security.ts";
 import { useExclusiveMutation } from "@/lib/use-exclusive-mutation.ts";
@@ -11,6 +11,10 @@ import { ApiError } from "@/services/http/api.ts";
 
 import type { FormEvent } from "react";
 import type { AdminBackupConsole as BackupState, AdminBackupOperationCollection, AdminBackupOperationKind, AdminBackupPolicyUpdate } from "@nuriteo/api-client";
+import { useMessages } from "#src/i18n/i18n-provider.tsx";
+import { formatMessage } from "#src/i18n/format.ts";
+import type { Messages } from "#src/i18n/messages/index.ts";
+import { ko } from "#src/i18n/messages/ko.ts";
 
 export function useRetentionField(value: number | null) {
   const [lastFiniteValue, setLastFiniteValue] = useState(value ?? 1);
@@ -22,6 +26,7 @@ export function useRetentionField(value: number | null) {
 }
 
 export function useBackupConsole(initial: BackupState, initialOperations: AdminBackupOperationCollection) {
+  const t = useMessages();
   const mutation = useExclusiveMutation();
   const [state, setState] = useState(initial);
   const [draft, setDraft] = useState<AdminBackupPolicyUpdate>(initial.policy);
@@ -44,7 +49,7 @@ export function useBackupConsole(initial: BackupState, initialOperations: AdminB
       setOperationPages((current) => [...current, result.data]);
       setOperationPageIndex((current) => current + 1);
     } catch (error) {
-      setFeedback({ error: true, text: backupError(error) });
+      setFeedback({ error: true, text: backupError(error, t) });
     } finally {
       setOperationPageLoading(false);
     }
@@ -52,9 +57,9 @@ export function useBackupConsole(initial: BackupState, initialOperations: AdminB
 
   async function savePolicy(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const parsed = backupPolicySchema.safeParse(draft);
+    const parsed = createBackupPolicySchema(t).safeParse(draft);
     if (!parsed.success) {
-      setFeedback({ error: true, text: parsed.error.issues[0]?.message ?? "일정과 보관 개수가 허용 범위 안에 있는지 확인하세요." });
+      setFeedback({ error: true, text: parsed.error.issues[0]?.message ?? t.admin.backups.invalidPolicy });
       return;
     }
     await mutation.run(async () => {
@@ -68,9 +73,9 @@ export function useBackupConsole(initial: BackupState, initialOperations: AdminB
         });
         setState(result.data);
         setDraft(result.data.policy);
-        setFeedback({ error: false, text: "백업 설정을 저장하고 감사 로그에 기록했습니다. 다음 자동 백업부터 적용됩니다." });
+        setFeedback({ error: false, text: t.admin.backups.hook.saved });
       } catch (error) {
-        setFeedback({ error: true, text: backupError(error) });
+        setFeedback({ error: true, text: backupError(error, t) });
       }
     });
   }
@@ -89,10 +94,10 @@ export function useBackupConsole(initial: BackupState, initialOperations: AdminB
         setOperationPageIndex(0);
         setFeedback({
           error: false,
-          text: `${backupActionLabel(kind)} 작업을 대기열에 추가했습니다. 이 화면을 닫아도 계속되며, 결과는 현황의 작업 기록에 나타납니다.`
+          text: formatMessage(t.admin.backups.hook.queued, { action: backupActionLabel(kind, t) })
         });
       } catch (error) {
-        setFeedback({ error: true, text: backupError(error) });
+        setFeedback({ error: true, text: backupError(error, t) });
       }
     });
   }
@@ -128,17 +133,18 @@ function withLatestOperations(
   }));
 }
 
-export function backupActionLabel(kind: AdminBackupOperationKind) {
-  return ({ create: "백업 만들기", verify: "백업 검증", drill: "복구 훈련", prune: "오래된 백업 삭제" })[kind];
+export function backupActionLabel(kind: AdminBackupOperationKind, t: Pick<Messages, "admin"> = ko) {
+  return t.admin.backups.actions[kind];
 }
 
-function backupError(error: unknown) {
+function backupError(error: unknown, t: Pick<Messages, "admin">) {
+  const backupCopy = t.admin.backups.hook;
   if (error instanceof ApiError) {
-    if (error.code === "REAUTHENTICATION_REQUIRED") return "보안을 위해 다시 로그인한 뒤 시도하세요.";
-    if (error.status === 403) return "백업을 관리할 권한이 없습니다.";
-    if (error.status === 409) return "다른 백업 작업이 진행 중입니다. 끝난 뒤 다시 시도하세요.";
-    if (error.status === 412) return "다른 곳에서 백업 설정이 변경되었습니다. 페이지를 새로 고친 뒤 다시 시도하세요.";
-    if (error.status === 422) return "일정과 보관 개수가 허용 범위 안에 있는지 확인하세요.";
+    if (error.code === "REAUTHENTICATION_REQUIRED") return backupCopy.reauth;
+    if (error.status === 403) return backupCopy.forbidden;
+    if (error.status === 409) return backupCopy.busy;
+    if (error.status === 412) return backupCopy.conflict;
+    if (error.status === 422) return t.admin.backups.invalidPolicy;
   }
-  return "요청을 완료하지 못했습니다. 페이지를 새로 고친 뒤 다시 시도하세요.";
+  return backupCopy.failed;
 }

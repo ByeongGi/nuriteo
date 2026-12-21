@@ -9,6 +9,7 @@ import {
 } from "@nuriteo/api-client";
 
 import { createPublicApiClient } from "../../src/lib/api/public-server-policy.ts";
+import { localizeSource } from "../i18n/localized-source.ts";
 import {
   publicIdPathSegment,
   publicVersionPathSegment
@@ -148,5 +149,5 @@ function testReadOnlyPublicExperienceBoundary(): void {
 }
 
 function read(relativePath: string): string {
-  return fs.readFileSync(path.join(webRoot, relativePath), "utf8");
+  return localizeSource(fs.readFileSync(path.join(webRoot, relativePath), "utf8"));
 }

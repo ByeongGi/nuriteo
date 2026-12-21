@@ -18,14 +18,24 @@ import { ConfirmationDialog } from "@/components/ui/confirmation-dialog.tsx";
 import { PageForm } from "@/components/ui/page.tsx";
 import { Panel } from "@/components/ui/panel.tsx";
 import { SectionHeader } from "@/components/ui/section-header.tsx";
+import { formatMessage } from "#src/i18n/format.ts";
+import { useLocale, useMessages } from "#src/i18n/i18n-provider.tsx";
+import type { Messages } from "#src/i18n/messages/index.ts";
 
 const MfaEnrollmentPanel = dynamic(
   () => import("@/app/(public)/mfa/_components/mfa-enrollment-panel.tsx").then((module) => module.MfaEnrollmentPanel),
   {
-    loading: () => <p className={mfaSecurityStyles().text()} aria-busy="true">QR 코드를 준비하는 중입니다…</p>,
+    loading: () => <PreparingQr />,
     ssr: false
   }
 );
+
+type MfaMessages = Messages["publicPages"]["mfa"];
+
+function PreparingQr() {
+  const m = useMessages().publicPages.mfa;
+  return <p className={mfaSecurityStyles().text()} aria-busy="true">{m.preparingQr}</p>;
+}
 
 interface MfaViewProps {
   readonly status: MfaStatus;
@@ -33,12 +43,13 @@ interface MfaViewProps {
 
 /** The security tab of account settings. The layout owns the main landmark and the h1. */
 export function AccountSecurity({ status }: MfaViewProps) {
+  const m = useMessages().publicPages.mfa;
   const security = useMfaSecurity();
-  const progress = enrollmentProgress(security);
+  const progress = enrollmentProgress(security, m);
 
   return (
     <>
-      <SectionHeader title="보안" description="비밀번호 외에 본인임을 확인하는 방법을 관리합니다." />
+      <SectionHeader title={m.sectionTitle} description={m.sectionDescription} />
       <PageForm>
         {progress === undefined ? <AccountSecurityState security={security} status={status} /> : <Panel title={progress.title}>{progress.content}</Panel>}
       </PageForm>
@@ -47,50 +58,51 @@ export function AccountSecurity({ status }: MfaViewProps) {
 }
 
 function AccountSecurityState({ security, status }: MfaViewProps & { readonly security: MfaSecurityState }) {
+  const m = useMessages().publicPages.mfa;
   const styles = mfaSecurityStyles();
   const feedback = <MfaFeedback message={security.message} />;
 
   if (!status.localAccount) {
     return (
-      <Panel title="회사 계정으로 보호되고 있습니다">
-        <p className={styles.text()}>2단계 인증은 회사 로그인 서비스에서 관리합니다. 바꾸려면 회사 계정 설정을 이용하세요.</p>
+      <Panel title={m.companyManagedTitle}>
+        <p className={styles.text()}>{m.companyManagedSettings}</p>
       </Panel>
     );
   }
 
   if (!status.enrolled) {
     return (
-      <Panel title="2단계 인증이 꺼져 있습니다" actions={<Badge size="sm" tone="warning" variant="status">꺼짐</Badge>}>
-        <p className={styles.text()}>휴대폰의 인증 앱을 연결하면 앱에 표시되는 6자리 코드로 본인임을 한 번 더 확인할 수 있습니다. 설정에는 2분 정도 걸립니다.</p>
+      <Panel title={m.offTitle} actions={<Badge size="sm" tone="warning" variant="status">{m.offBadge}</Badge>}>
+        <p className={styles.text()}>{m.offDescription}</p>
         <MfaDeadline status={status} />
         {feedback}
-        <div className={styles.actions()}><Button variant="primary" disabled={security.isPending} onClick={security.begin}>{security.isPending ? "준비 중…" : "2단계 인증 켜기"}</Button></div>
+        <div className={styles.actions()}><Button variant="primary" disabled={security.isPending} onClick={security.begin}>{security.isPending ? m.preparing : m.turnOn}</Button></div>
       </Panel>
     );
   }
 
   return (
     <>
-      <Panel title="2단계 인증이 켜져 있습니다" actions={<Badge size="sm" tone="success" variant="status">켜짐</Badge>}>
-        <p className={styles.text()}>{recoveryCodeSummary(status)}</p>
+      <Panel title={m.onTitle} actions={<Badge size="sm" tone="success" variant="status">{m.onBadge}</Badge>}>
+        <p className={styles.text()}>{recoveryCodeSummary(status, m)}</p>
       </Panel>
-      <Panel title="이 브라우저에서 본인 확인" description="중요한 작업에서 다시 인증하라는 안내를 받았을 때 사용하세요.">
+      <Panel title={m.verifyHereTitle} description={m.verifyHereDescription}>
         <MfaCodeForm feedback={feedback} onSubmit={security.submitCode} pending={security.isPending} recoveryCodesRemaining={status.recoveryCodesRemaining} />
       </Panel>
       {status.required ? (
-        <Panel title="2단계 인증 끄기"><p className={styles.text()}>관리자가 2단계 인증을 필수로 정해 끌 수 없습니다.</p></Panel>
+        <Panel title={m.turnOff}><p className={styles.text()}>{m.requiredCannotTurnOff}</p></Panel>
       ) : (
-        <Panel title="2단계 인증 끄기" tone="danger">
-          <p className={styles.text()}>연결된 인증 앱과 남은 복구 코드를 더 이상 쓸 수 없고, 다른 기기에서는 모두 로그아웃됩니다. 다시 켜려면 처음부터 설정해야 합니다.</p>
-          <div className={styles.actions()}><Button disabled={security.isPending} onClick={() => security.setConfirmingDisable(true)}>2단계 인증 끄기</Button></div>
+        <Panel title={m.turnOff} tone="danger">
+          <p className={styles.text()}>{m.turnOffWarning}</p>
+          <div className={styles.actions()}><Button disabled={security.isPending} onClick={() => security.setConfirmingDisable(true)}>{m.turnOff}</Button></div>
         </Panel>
       )}
       <ConfirmationDialog
         busy={security.isPending}
-        confirmLabel={security.isPending ? "끄는 중…" : "2단계 인증 끄기"}
-        description="연결된 인증 앱과 복구 코드를 더 이상 쓸 수 없고, 다른 기기에서는 모두 로그아웃됩니다."
+        confirmLabel={security.isPending ? m.turningOff : m.turnOff}
+        description={m.turnOffConfirmDescription}
         open={security.confirmingDisable}
-        title="2단계 인증을 끌까요?"
+        title={m.turnOffConfirmTitle}
         onCancel={() => security.setConfirmingDisable(false)}
         onConfirm={() => void security.disable()}
       />
@@ -100,9 +112,10 @@ function AccountSecurityState({ security, status }: MfaViewProps & { readonly se
 
 /** Standalone enrollment. A restricted person cannot reach any other screen until this is done. */
 export function MfaSetup({ displayName, status }: MfaViewProps & { readonly displayName: string }) {
+  const m = useMessages().publicPages.mfa;
   const styles = mfaSecurityStyles();
   const security = useMfaSecurity({ finishedHref: "/workspaces" });
-  const progress = enrollmentProgress(security);
+  const progress = enrollmentProgress(security, m);
   const footer = <MfaEntryFooter security={security} status={status} />;
 
   if (progress !== undefined) {
@@ -111,21 +124,22 @@ export function MfaSetup({ displayName, status }: MfaViewProps & { readonly disp
   if (!status.localAccount) return <CompanyManagedMfa footer={footer} />;
   return (
     <ProductEntryShell
-      description={`${displayName}님의 계정에 휴대폰 인증 앱을 연결합니다. 앱에 표시되는 6자리 코드로 본인임을 확인하며, 설정에는 2분 정도 걸립니다.`}
+      description={formatMessage(m.setupDescription, { name: displayName })}
       footer={footer}
-      title="2단계 인증을 켜세요"
+      title={m.setupTitle}
       titleId="mfa-setup-title"
     >
       <div className={styles.stack()}>
         <MfaDeadline status={status} />
         <MfaFeedback message={security.message} />
-        <Button size="lg" variant="primary" disabled={security.isPending} onClick={security.begin}>{security.isPending ? "준비 중…" : "설정 시작"}</Button>
+        <Button size="lg" variant="primary" disabled={security.isPending} onClick={security.begin}>{security.isPending ? m.preparing : m.startSetup}</Button>
       </div>
     </ProductEntryShell>
   );
 }
 
 export function MfaChallenge({ status }: MfaViewProps) {
+  const m = useMessages().publicPages.mfa;
   const styles = mfaSecurityStyles();
   const security = useMfaSecurity();
   const footer = <MfaEntryFooter security={security} status={status} />;
@@ -133,52 +147,58 @@ export function MfaChallenge({ status }: MfaViewProps) {
   if (!status.localAccount) return <CompanyManagedMfa footer={footer} />;
   if (security.message?.tone === "success") {
     return (
-      <ProductEntryShell title="확인했습니다" titleId="mfa-challenge-title">
+      <ProductEntryShell title={m.verifiedTitle} titleId="mfa-challenge-title">
         <div className={styles.stack()}>
           <MfaFeedback message={security.message} />
-          <Link className={buttonVariants({ className: "no-underline", size: "lg", variant: "primary" })} href="/workspaces">워크스페이스로 가기</Link>
+          <Link className={buttonVariants({ className: "no-underline", size: "lg", variant: "primary" })} href="/workspaces">{m.goToWorkspaces}</Link>
         </div>
       </ProductEntryShell>
     );
   }
   return (
-    <ProductEntryShell footer={footer} title="인증 코드를 입력하세요" titleId="mfa-challenge-title">
+    <ProductEntryShell footer={footer} title={m.challengeTitle} titleId="mfa-challenge-title">
       <MfaCodeForm feedback={<MfaFeedback message={security.message} />} onSubmit={security.submitCode} pending={security.isPending} recoveryCodesRemaining={status.recoveryCodesRemaining} />
     </ProductEntryShell>
   );
 }
 
 function CompanyManagedMfa({ footer }: Readonly<{ footer: ReactNode }>) {
+  const m = useMessages().publicPages.mfa;
   return (
     <ProductEntryShell
-      description="2단계 인증은 회사 로그인 서비스에서 관리합니다. 여기에서 설정할 것은 없습니다."
+      description={m.companyManagedEntry}
       footer={footer}
-      title="회사 계정으로 보호되고 있습니다"
+      title={m.companyManagedTitle}
       titleId="mfa-company-title"
     />
   );
 }
 
 function MfaEntryFooter({ security, status }: MfaViewProps & { readonly security: MfaSecurityState }) {
+  const m = useMessages().publicPages.mfa;
   return (
     <>
-      {status.restricted ? null : <Link className={buttonVariants({ className: "no-underline", variant: "ghost" })} href="/workspaces">워크스페이스로 돌아가기</Link>}
-      <Button variant="ghost" disabled={security.isPending} onClick={security.signOut}>로그아웃 또는 계정 전환</Button>
+      {status.restricted ? null : <Link className={buttonVariants({ className: "no-underline", variant: "ghost" })} href="/workspaces">{m.backToWorkspaces}</Link>}
+      <Button variant="ghost" disabled={security.isPending} onClick={security.signOut}>{m.signOutOrSwitch}</Button>
     </>
   );
 }
 
 function MfaDeadline({ status }: MfaViewProps) {
+  const m = useMessages().publicPages.mfa;
+  const locale = useLocale();
   if (!status.required || status.enrolled) return null;
   if (status.restricted) {
     return (
       <SystemStateMessage tone="danger">
-        계속하려면 2단계 인증 설정이 필요합니다. 관리자가 정한 기한이 지나 다른 화면을 열 수 없습니다. 프로젝트와 파일은 그대로 있습니다.
+        {m.restricted}
       </SystemStateMessage>
     );
   }
-  const deadline = status.deadlineAt === null ? "곧" : `${new Date(status.deadlineAt).toLocaleString("ko-KR", { dateStyle: "long", timeStyle: "short" })}까지`;
-  return <SystemStateMessage tone="warning">관리자가 2단계 인증을 필수로 정했습니다. {deadline} 켜지 않으면 설정할 때까지 다른 화면을 열 수 없습니다.</SystemStateMessage>;
+  const deadline = status.deadlineAt === null
+    ? m.deadlineSoon
+    : formatMessage(m.deadlineAt, { date: new Date(status.deadlineAt).toLocaleString(locale, { dateStyle: "long", timeStyle: "short" }) });
+  return <SystemStateMessage tone="warning">{deadline}</SystemStateMessage>;
 }
 
 function MfaFeedback({ message }: Readonly<{ message: MfaSecurityState["message"] }>) {
@@ -188,25 +208,25 @@ function MfaFeedback({ message }: Readonly<{ message: MfaSecurityState["message"
 
 type MfaSecurityState = ReturnType<typeof useMfaSecurity>;
 
-function enrollmentProgress(security: MfaSecurityState): { readonly content: ReactNode; readonly title: string } | undefined {
+function enrollmentProgress(security: MfaSecurityState, m: MfaMessages): { readonly content: ReactNode; readonly title: string } | undefined {
   const feedback = <MfaFeedback message={security.message} />;
   if (security.recoveryCodes !== undefined) {
     return {
       content: <MfaRecoveryCodes codes={security.recoveryCodes} feedback={feedback} onCopy={security.copyRecoveryCodes} onFinish={security.finishRecoveryConfirmation} saved={security.copiedRecoveryCodes} setSaved={security.setCopiedRecoveryCodes} />,
-      title: "복구 코드를 저장하세요"
+      title: m.saveRecoveryCodesTitle
     };
   }
   if (security.enrollment !== undefined) {
     return {
       content: <MfaEnrollmentPanel enrollment={security.enrollment} feedback={feedback} pending={security.isPending} onSubmit={security.confirm} />,
-      title: "인증 앱을 연결하세요"
+      title: m.connectAppTitle
     };
   }
   return undefined;
 }
 
-function recoveryCodeSummary({ recoveryCodesRemaining, required }: MfaStatus): string {
-  if (recoveryCodesRemaining > 0) return `인증 앱이 연결되어 있습니다. 휴대폰을 잃어버렸을 때 쓸 복구 코드는 ${recoveryCodesRemaining}개 남았습니다.`;
-  if (required) return "인증 앱이 연결되어 있지만 남은 복구 코드가 없습니다. 휴대폰을 바꾸기 전에 관리자에게 초기화를 요청하세요.";
-  return "인증 앱이 연결되어 있지만 남은 복구 코드가 없습니다. 2단계 인증을 껐다가 다시 켜면 새 코드를 받습니다.";
+function recoveryCodeSummary({ recoveryCodesRemaining, required }: MfaStatus, m: MfaMessages): string {
+  if (recoveryCodesRemaining > 0) return formatMessage(m.recoveryCodesLeft, { count: recoveryCodesRemaining });
+  if (required) return m.noRecoveryCodesRequired;
+  return m.noRecoveryCodes;
 }

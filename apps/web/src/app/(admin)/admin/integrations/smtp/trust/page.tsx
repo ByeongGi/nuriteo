@@ -7,8 +7,11 @@ import { EntryUnavailable } from "#src/app/_components/entry-unavailable.tsx";
 import { SmtpTrustScreen } from "@/app/(admin)/admin/integrations/smtp/trust/_components/smtp-trust-screen.tsx";
 import { createServerApiClient } from "#src/lib/api/server-client.ts";
 import { safeRequestReference } from "#src/lib/api/presentation-error.ts";
+import { getMessages } from "#src/i18n/server.ts";
 
-export const metadata: Metadata = { title: "SMTP 인증서" };
+export async function generateMetadata(): Promise<Metadata> {
+  return { title: (await getMessages()).admin.pages.integrationsSmtpTrust.title };
+}
 
 export default async function SmtpTrustPage() {
   try {
@@ -18,6 +21,7 @@ export default async function SmtpTrustPage() {
     if (error instanceof ApiError && error.status === 404) {
       return <SmtpTrustScreen collection={undefined} />;
     }
-    return <EntryUnavailable title="SMTP 인증서 정보를 불러올 수 없습니다" description="기존 인증서 설정은 변경되지 않았습니다." reference={safeRequestReference(error)} retryHref="/admin/integrations/smtp/trust" />;
+    const copy = (await getMessages()).admin.pages.integrationsSmtpTrust;
+    return <EntryUnavailable title={copy.unavailableTitle} description={copy.unavailableDescription} reference={safeRequestReference(error)} retryHref="/admin/integrations/smtp/trust" />;
   }
 }

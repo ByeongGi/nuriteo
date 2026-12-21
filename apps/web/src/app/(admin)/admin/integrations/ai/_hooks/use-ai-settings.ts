@@ -5,7 +5,9 @@ import { useState } from "react";
 import type { FormEvent } from "react";
 
 import type { AreaFeedback } from "@/app/(admin)/admin/_components/admin-notice.tsx";
-import { aiSettingsSchema } from "@/app/(admin)/admin/integrations/ai/_schema/ai-settings.ts";
+import { useMessages } from "#src/i18n/i18n-provider.tsx";
+import type { Messages } from "#src/i18n/messages/index.ts";
+import { createAiSettingsSchema } from "@/app/(admin)/admin/integrations/ai/_schema/ai-settings.ts";
 import type { AiSettingsForm } from "@/app/(admin)/admin/integrations/ai/_schema/ai-settings.ts";
 import { createBrowserApiClient } from "@/lib/api/browser-client.ts";
 import { readCsrfCredential } from "@/lib/api/browser-security.ts";
@@ -16,6 +18,8 @@ import { updateAiSettings } from "@/services/ai/api.ts";
 export type AiSettingsArea = "key" | "settings";
 
 export function useAiSettings(initialSettings: AiSettings) {
+  const t = useMessages();
+  const copy = useMessages().ai.admin;
   const mutation = useExclusiveMutation();
   const [settings, setSettings] = useState(initialSettings);
   const [form, setForm] = useState<AiSettingsForm>(() => formFor(initialSettings));
@@ -27,15 +31,15 @@ export function useAiSettings(initialSettings: AiSettings) {
   }
 
   async function save(area: AiSettingsArea, extra: Pick<AiSettingsUpdate, "apiKey" | "clearApiKey">, success: string) {
-    const parsed = aiSettingsSchema.safeParse(form);
+    const parsed = createAiSettingsSchema(t).safeParse(form);
     if (!parsed.success) {
-      setFeedback({ area, error: true, text: parsed.error.issues[0]?.message ?? "입력값을 확인하세요." });
+      setFeedback({ area, error: true, text: parsed.error.issues[0]?.message ?? copy.checkInput });
       return;
     }
     const value = parsed.data;
     const willHaveKey = extra.clearApiKey === true ? false : extra.apiKey !== undefined || settings.hasApiKey;
     if (value.enabled && value.provider === "anthropic" && !willHaveKey) {
-      setFeedback({ area, error: true, text: "Anthropic을 사용하려면 API 키를 먼저 저장하세요." });
+      setFeedback({ area, error: true, text: copy.anthropicNeedsKey });
       return;
     }
     await mutation.run(async () => {
@@ -56,7 +60,7 @@ export function useAiSettings(initialSettings: AiSettings) {
         setForm(formFor(result.data));
         setFeedback({ area, error: false, text: success });
       } catch (error) {
-        setFeedback({ area, error: true, text: failure(error) });
+        setFeedback({ area, error: true, text: failure(error, copy) });
       }
       setConfirmingKeyDelete(false);
     });
@@ -73,18 +77,18 @@ export function useAiSettings(initialSettings: AiSettings) {
     openKeyDelete: () => setConfirmingKeyDelete(true),
     saveSettings: (event: FormEvent<HTMLFormElement>) => {
       event.preventDefault();
-      void save("settings", {}, "설정을 저장했습니다.");
+      void save("settings", {}, copy.settingsSaved);
     },
     saveKey: (event: FormEvent<HTMLFormElement>) => {
       event.preventDefault();
       const key = form.apiKey.trim();
       if (key.length === 0) {
-        setFeedback({ area: "key", error: true, text: "새 API 키를 입력하세요." });
+        setFeedback({ area: "key", error: true, text: copy.enterNewKey });
         return;
       }
-      void save("key", { apiKey: key }, "API 키를 암호화해 저장했습니다.");
+      void save("key", { apiKey: key }, copy.keyEncryptedSaved);
     },
-    deleteKey: () => void save("key", { clearApiKey: true }, "API 키를 삭제했습니다.")
+    deleteKey: () => void save("key", { clearApiKey: true }, copy.keyDeleted)
   };
 }
 
@@ -102,11 +106,11 @@ function formFor(settings: AiSettings): AiSettingsForm {
   };
 }
 
-function failure(error: unknown): string {
-  if (error instanceof ApiError && error.code === "COMMIT_OUTCOME_UNKNOWN") return "변경이 완료되었을 수 있습니다. 페이지를 새로고침한 뒤 다시 시도하세요.";
-  if (error instanceof ApiError && error.status === 412) return "다른 곳에서 설정이 바뀌었습니다. 페이지를 새로고침한 뒤 다시 시도하세요.";
-  if (error instanceof ApiError && error.code === "REAUTHENTICATION_REQUIRED") return "보안을 위해 다시 로그인한 뒤 API 키 변경을 다시 시도하세요.";
-  if (error instanceof ApiError && error.status === 403) return "AI 설정을 바꿀 관리자 권한이 없습니다.";
-  if (error instanceof ApiError && (error.status === 400 || error.status === 422)) return "입력값이 올바르지 않습니다. 제공자, Base URL, 모델과 한도를 확인하세요.";
-  return "저장하지 못했습니다. 잠시 후 다시 시도하세요.";
+function failure(error: unknown, copy: Messages["ai"]["admin"]): string {
+  if (error instanceof ApiError && error.code === "COMMIT_OUTCOME_UNKNOWN") return copy.outcomeUnknown;
+  if (error instanceof ApiError && error.status === 412) return copy.conflict;
+  if (error instanceof ApiError && error.code === "REAUTHENTICATION_REQUIRED") return copy.reauthenticate;
+  if (error instanceof ApiError && error.status === 403) return copy.forbidden;
+  if (error instanceof ApiError && (error.status === 400 || error.status === 422)) return copy.invalid;
+  return copy.saveFailed;
 }

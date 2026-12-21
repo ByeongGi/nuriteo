@@ -9,6 +9,9 @@ import { cancelEmailDelivery, listEmailDeliveries, retryEmailDelivery } from "@/
 import { ApiError } from "@/services/http/api.ts";
 
 import type { EmailDelivery, EmailDeliveryCollection, EmailDeliveryState } from "@nuriteo/api-client";
+import { useMessages } from "#src/i18n/i18n-provider.tsx";
+import { formatMessage } from "#src/i18n/format.ts";
+import type { Messages } from "#src/i18n/messages/index.ts";
 
 export interface EmailDeliveryAction {
   readonly delivery: EmailDelivery;
@@ -16,6 +19,7 @@ export interface EmailDeliveryAction {
 }
 
 export function useEmailDeliveryConsole(initial: EmailDeliveryCollection) {
+  const emailCopy = useMessages().admin.emailDeliveries.hook;
   const mutation = useExclusiveMutation();
   const [state, setState] = useState<EmailDeliveryState>("dead_letter");
   const [pages, setPages] = useState<readonly EmailDeliveryCollection[]>([initial]);
@@ -34,7 +38,7 @@ export function useEmailDeliveryConsole(initial: EmailDeliveryCollection) {
         setPageIndex(0);
         setFeedback(undefined);
       } catch (error) {
-        setFeedback(deliveryFailure(error));
+        setFeedback(deliveryFailure(error, emailCopy));
       }
     });
   }
@@ -52,7 +56,7 @@ export function useEmailDeliveryConsole(initial: EmailDeliveryCollection) {
         setPages((current) => [...current, result.data]);
         setPageIndex((current) => current + 1);
       } catch (error) {
-        setFeedback(deliveryFailure(error));
+        setFeedback(deliveryFailure(error, emailCopy));
       }
     });
   }
@@ -78,12 +82,12 @@ export function useEmailDeliveryConsole(initial: EmailDeliveryCollection) {
         setFeedback({
           error: false,
           text: operation === "retry"
-            ? `${delivery.recipientEmail} 주소로 다시 보내도록 요청했습니다. 진행 상황은 '보낼 예정'에서 확인하세요.`
-            : `${delivery.recipientEmail} 주소로 보낼 이메일을 취소했습니다.`
+            ? formatMessage(emailCopy.retried, { email: delivery.recipientEmail })
+            : formatMessage(emailCopy.canceled, { email: delivery.recipientEmail })
         });
       } catch (error) {
         setConfirmation(undefined);
-        setFeedback(deliveryFailure(error));
+        setFeedback(deliveryFailure(error, emailCopy));
       }
     });
   }
@@ -105,10 +109,10 @@ export function useEmailDeliveryConsole(initial: EmailDeliveryCollection) {
   };
 }
 
-function deliveryFailure(error: unknown): { readonly error: true; readonly text: string } {
-  if (error instanceof ApiError && error.code === "REAUTHENTICATION_REQUIRED") return { error: true, text: "보안을 위해 다시 로그인한 뒤 다시 시도하세요." };
-  if (error instanceof ApiError && error.status === 403) return { error: true, text: "이 이메일을 관리할 권한이 없습니다." };
-  if (error instanceof ApiError && (error.status === 412 || error.status === 428 || error.code === "COMMIT_OUTCOME_UNKNOWN")) return { error: true, text: "전송 상태가 변경되었을 수 있습니다. 페이지를 새로 고쳐 확인하세요." };
-  if (error instanceof ApiError && error.status === 409) return { error: true, text: "이미 처리된 이메일입니다. 페이지를 새로 고쳐 확인하세요." };
-  return { error: true, text: "요청을 완료하지 못했습니다. 잠시 뒤 다시 시도하세요." };
+function deliveryFailure(error: unknown, emailCopy: Messages["admin"]["emailDeliveries"]["hook"]): { readonly error: true; readonly text: string } {
+  if (error instanceof ApiError && error.code === "REAUTHENTICATION_REQUIRED") return { error: true, text: emailCopy.reauth };
+  if (error instanceof ApiError && error.status === 403) return { error: true, text: emailCopy.forbidden };
+  if (error instanceof ApiError && (error.status === 412 || error.status === 428 || error.code === "COMMIT_OUTCOME_UNKNOWN")) return { error: true, text: emailCopy.changed };
+  if (error instanceof ApiError && error.status === 409) return { error: true, text: emailCopy.handled };
+  return { error: true, text: emailCopy.failed };
 }

@@ -4,6 +4,8 @@ import { useRouter } from "next/navigation";
 import { useDeferredValue, useMemo, useState } from "react";
 
 import { notificationCopy } from "@/app/(authenticated)/notifications/_utils/notification-copy.ts";
+import { useMessages } from "@/i18n/i18n-provider.tsx";
+import type { Messages } from "@/i18n/messages/index.ts";
 import { readCsrfCredential } from "@/lib/api/browser-security.ts";
 import { createBrowserApiClient } from "@/lib/api/browser-client.ts";
 import { useExclusiveMutation } from "@/lib/use-exclusive-mutation.ts";
@@ -19,6 +21,8 @@ type ClassificationFilter = "all" | NotificationInboxItem["classification"];
 const FILTERABLE_ITEM_COUNT = 6;
 
 export function useNotificationCenter(initialActive: NotificationInbox, initialArchived: NotificationInbox) {
+  const t = useMessages();
+  const m = t.accountPages.notifications;
   const router = useRouter();
   const mutation = useExclusiveMutation();
   const [view, setView] = useState<View>("active");
@@ -32,9 +36,9 @@ export function useNotificationCenter(initialActive: NotificationInbox, initialA
   const normalizedQuery = deferredQuery.trim().toLocaleLowerCase("ko-KR");
   const visibleItems = useMemo(() => collection.items.filter((item) => {
     if (classification !== "all" && item.classification !== classification) return false;
-    const { summary, title } = notificationCopy(item);
+    const { summary, title } = notificationCopy(item, t);
     return normalizedQuery === "" || `${title} ${summary}`.toLocaleLowerCase("ko-KR").includes(normalizedQuery);
-  }), [classification, collection.items, normalizedQuery]);
+  }), [classification, collection.items, normalizedQuery, t]);
 
   function reconcileItem(item: NotificationInboxItem) {
     setActive((current) => ({
@@ -66,7 +70,7 @@ export function useNotificationCenter(initialActive: NotificationInbox, initialA
         // The unread count in the application shell is rendered on the server.
         router.refresh();
       } catch (error) {
-        setFeedback(notificationFailure(error));
+        setFeedback(notificationFailure(error, m));
       }
     });
   }
@@ -88,7 +92,7 @@ export function useNotificationCenter(initialActive: NotificationInbox, initialA
         if (view === "active") setActive(update);
         else setArchived(update);
       } catch (error) {
-        setFeedback(notificationFailure(error));
+        setFeedback(notificationFailure(error, m));
       }
     });
   }
@@ -151,12 +155,12 @@ function unreadAfter(current: NotificationInbox, item: NotificationInboxItem) {
   return Math.max(0, current.unreadCount - removedUnread + addedUnread);
 }
 
-function notificationFailure(error: unknown): { readonly error: true; readonly text: string } {
+function notificationFailure(error: unknown, m: Messages["accountPages"]["notifications"]): { readonly error: true; readonly text: string } {
   if (error instanceof ApiError && error.code === "COMMIT_OUTCOME_UNKNOWN") {
-    return { error: true, text: "변경이 저장되었을 수 있습니다. 페이지를 새로고침해 최신 상태를 확인하세요." };
+    return { error: true, text: m.errors.outcomeUnknown };
   }
   if (error instanceof ApiError && (error.status === 412 || error.status === 428)) {
-    return { error: true, text: "이 알림이 다른 곳에서 변경되었습니다. 페이지를 새로고침해 최신 상태를 확인하세요." };
+    return { error: true, text: m.errors.conflict };
   }
-  return { error: true, text: "서버 문제로 완료하지 못했습니다. 알림은 그대로 있습니다. 잠시 후 다시 시도하세요." };
+  return { error: true, text: m.errors.server };
 }

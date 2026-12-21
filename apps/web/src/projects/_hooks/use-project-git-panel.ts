@@ -2,10 +2,13 @@
 
 import { useEffect, useState } from "react";
 
+import { formatMessage } from "#src/i18n/format.ts";
+import { useMessages } from "#src/i18n/i18n-provider.tsx";
+
 import { createBrowserApiClient } from "@/lib/api/browser-client.ts";
 import { readCsrfCredential } from "@/lib/api/browser-security.ts";
 import { useExclusiveMutation } from "@/lib/use-exclusive-mutation.ts";
-import { gitCommitToBranchSchema, gitConnectSchema, gitImportSchema, gitRotateTokenSchema } from "@/projects/_schema/project-git.ts";
+import { gitSchemas } from "@/projects/_schema/project-git.ts";
 import { connectionEtag, gitFailureMessage, takeSecret } from "@/projects/_utils/project-git.ts";
 import {
   commitAndPushGitRemote,
@@ -24,6 +27,9 @@ import type { FormEvent } from "react";
 import type { GitConnection, GitProvider, GitRemote, Project } from "@nuriteo/api-client";
 
 export function useProjectGitPanel(project: Project) {
+  const t = useMessages();
+  const g = t.projectPanels.git;
+  const { gitCommitToBranchSchema, gitConnectSchema, gitImportSchema, gitRotateTokenSchema } = gitSchemas(t);
   const mutation = useExclusiveMutation();
   const [providers, setProviders] = useState<readonly GitProvider[]>([]);
   const [connections, setConnections] = useState<readonly GitConnection[]>([]);
@@ -56,7 +62,7 @@ export function useProjectGitPanel(project: Project) {
         setIsLoaded(true);
       } catch (error) {
         if (!controller.signal.aborted) {
-          setFeedback({ error: true, text: gitFailureMessage(error) });
+          setFeedback({ error: true, text: gitFailureMessage(error, t) });
         }
       } finally {
         if (!controller.signal.aborted) setLoading(false);
@@ -72,13 +78,13 @@ export function useProjectGitPanel(project: Project) {
       try {
         setFeedback({ error: false, text: await action() });
       } catch (error) {
-        setFeedback({ error: true, text: gitFailureMessage(error) });
+        setFeedback({ error: true, text: gitFailureMessage(error, t) });
       }
     });
   }
 
   function rejectForm(message: string | undefined) {
-    setFeedback({ error: true, text: message ?? "입력값을 확인하세요." });
+    setFeedback({ error: true, text: message ?? t.projectPanels.common.checkInput });
   }
 
   async function connect(event: FormEvent<HTMLFormElement>) {
@@ -103,7 +109,7 @@ export function useProjectGitPanel(project: Project) {
       );
       setConnections((items) => [...items, result.data]);
       form.reset();
-      return "Git 계정을 연결했습니다. 토큰은 다시 표시되지 않습니다.";
+      return g.connected;
     });
   }
 
@@ -125,7 +131,7 @@ export function useProjectGitPanel(project: Project) {
       );
       setConnections((items) => items.map((item) => item.id === connection.id ? result.data : item));
       form.reset();
-      return "토큰을 교체했습니다.";
+      return g.rotated;
     });
   }
 
@@ -140,7 +146,7 @@ export function useProjectGitPanel(project: Project) {
         { csrfToken: readCsrfCredential() }
       );
       setConnections((items) => items.filter((item) => item.id !== connection.id));
-      return "Git 계정 연결을 해제했습니다.";
+      return g.disconnected;
     });
   }
 
@@ -163,7 +169,7 @@ export function useProjectGitPanel(project: Project) {
       }, { csrfToken: readCsrfCredential() });
       setRemote(result.data.remote);
       setRemoteEtag(result.etag);
-      return "저장소를 가져왔습니다. Studio에서 파일을 확인하세요.";
+      return g.imported;
     });
   }
 
@@ -178,7 +184,7 @@ export function useProjectGitPanel(project: Project) {
       );
       setRemote(result.data.remote);
       setRemoteEtag(result.etag);
-      return result.data.changedObjects === 0 ? "이미 최신 상태입니다." : "저장소의 변경사항을 프로젝트에 가져왔습니다.";
+      return result.data.changedObjects === 0 ? g.upToDate : g.pulled;
     });
   }
 
@@ -208,8 +214,8 @@ export function useProjectGitPanel(project: Project) {
       form.reset();
       const sha = result.data.headSha.slice(0, 12);
       return targetBranch === undefined
-        ? `${sha} 커밋을 원격 저장소에 반영했습니다.`
-        : `${sha} 커밋을 ${targetBranch} 브랜치에 반영하고 이 프로젝트를 그 브랜치에 연결했습니다.`;
+        ? formatMessage(g.pushed, { sha })
+        : formatMessage(g.pushedToBranch, { branch: targetBranch, sha });
     });
   }
 

@@ -1,7 +1,9 @@
 "use client";
 
 import { ErrorView } from "#src/app/_components/error-view.tsx";
+import { useMessages } from "#src/i18n/i18n-provider.tsx";
 
 export default function MfaError({ reset }: { readonly reset: () => void }) {
-  return <ErrorView homeHref="/sign-in" homeLabel="로그인으로 가기" onRetry={reset} />;
+  const t = useMessages();
+  return <ErrorView homeHref="/sign-in" homeLabel={t.errors.goToSignIn} onRetry={reset} />;
 }

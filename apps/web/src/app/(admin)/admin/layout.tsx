@@ -19,10 +19,12 @@ import { AdminAccessRequired } from "#src/app/(admin)/admin/_components/admin-ac
 import { AppShell, AppShellLoading } from "#src/app/_components/app-shell.tsx";
 import { AdminNavigation } from "@/app/(admin)/admin/_components/admin-navigation.tsx";
 import { signInHref } from "@/app/(public)/sign-in/_utils/return-to.ts";
+import { getMessages } from "#src/i18n/server.ts";
 
-export default function AdminLayout({ children }: Readonly<{ children: ReactNode }>) {
+export default async function AdminLayout({ children }: Readonly<{ children: ReactNode }>) {
+  const t = await getMessages();
   return (
-    <Suspense fallback={<AppShellLoading label="관리자 영역을 불러오는 중" />}>
+    <Suspense fallback={<AppShellLoading label={t.admin.shell.loadingArea} />}>
       <AdminSessionBoundary>{children}</AdminSessionBoundary>
     </Suspense>
   );
@@ -38,10 +40,11 @@ async function AdminSessionBoundary({ children }: Readonly<{ children: ReactNode
       getCurrentWorkspaces(client).catch(() => undefined)
     ]);
 
+    const t = await getMessages();
     if (mfa.data.restricted) redirect("/mfa");
     if (!current.data.user.is_instance_admin) {
       return (
-        <AdminAccessRequired description="관리자 영역은 인스턴스 관리자 권한이 있는 계정만 사용할 수 있습니다." />
+        <AdminAccessRequired description={t.admin.shell.adminOnly} />
       );
     }
 
@@ -69,12 +72,13 @@ async function AdminSessionBoundary({ children }: Readonly<{ children: ReactNode
       redirect(signInHref(requestPath));
     }
 
+    const copy = (await getMessages()).admin.shell;
     return (
       <EntryUnavailable
-        description="서버와 연결하지 못했습니다. Core 서비스가 실행 중인지 확인한 뒤 다시 시도하세요."
+        description={copy.unavailableDescription}
         reference={safeRequestReference(error)}
         retryHref="/admin"
-        title="관리자 영역을 일시적으로 사용할 수 없습니다"
+        title={copy.unavailableTitle}
       />
     );
   }

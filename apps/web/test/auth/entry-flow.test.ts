@@ -26,6 +26,7 @@ import {
   issueOidcReturnToCookie,
   readOidcReturnTo
 } from "../../src/app/(public)/sign-in/_utils/oidc-return-to.ts";
+import { localizeSource } from "../i18n/localized-source.ts";
 
 const webRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -161,5 +162,5 @@ function testOidcReturnToCookie(): void {
 }
 
 function read(relativePath: string): string {
-  return fs.readFileSync(path.join(webRoot, relativePath), "utf8");
+  return localizeSource(fs.readFileSync(path.join(webRoot, relativePath), "utf8"));
 }

@@ -1,3 +1,4 @@
+import { getMessages } from "#src/i18n/server.ts";
 import type { Metadata } from "next";
 
 import { getProjectOrigin } from "@/services/project-sharing/api.ts";
@@ -5,7 +6,9 @@ import { projectOriginSummary } from "@/projects/_utils/project-origin.ts";
 import { loadProjectContext } from "@/app/(workspace)/workspaces/[workspaceId]/projects/[projectId]/_utils/project-context.ts";
 import { ProjectGeneralSettings } from "@/app/(workspace)/workspaces/[workspaceId]/projects/[projectId]/settings/general/_components/project-general-settings.tsx";
 
-export const metadata: Metadata = { title: "일반 설정" };
+export async function generateMetadata(): Promise<Metadata> {
+  return { title: (await getMessages()).workspacePages.project.general.title };
+}
 
 interface Props {
   readonly params: Promise<{ projectId: string; workspaceId: string }>;
@@ -22,7 +25,7 @@ export default async function GeneralSettingsPage({ params }: Props) {
     <ProjectGeneralSettings
       initialEtag={project.etag}
       initialProject={project.data}
-      origin={origin === null ? null : projectOriginSummary(origin, workspaces)}
+      origin={origin === null ? null : projectOriginSummary(origin, workspaces, await getMessages())}
       workspace={workspace}
     />
   );

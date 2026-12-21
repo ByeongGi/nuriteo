@@ -1,3 +1,5 @@
+import type { Messages } from "#src/i18n/messages/index.ts";
+
 /**
  * How the Studio arranges its panes for the device it runs on.
  * - `phone`: narrower than 48rem. One pane at a time under a bottom tab bar, view-only until the user turns editing on.
@@ -13,12 +15,13 @@ export type StudioMobilePane = "editor" | "files" | "preview" | "terminal";
 export const PHONE_MEDIA_QUERY = "(max-width: 47.99rem)";
 export const COARSE_POINTER_MEDIA_QUERY = "(pointer: coarse)";
 
+/** Each pane's label is a key of `studioFeatures.mobile`. */
 export const STUDIO_MOBILE_PANES = [
-  { icon: "files", id: "files", label: "파일" },
-  { icon: "code", id: "editor", label: "편집" },
-  { icon: "panelRight", id: "preview", label: "미리보기" },
-  { icon: "terminal", id: "terminal", label: "터미널" }
-] as const satisfies readonly { readonly icon: string; readonly id: StudioMobilePane; readonly label: string }[];
+  { icon: "files", id: "files", label: "paneFiles" },
+  { icon: "code", id: "editor", label: "paneEditor" },
+  { icon: "panelRight", id: "preview", label: "panePreview" },
+  { icon: "terminal", id: "terminal", label: "paneTerminal" }
+] as const satisfies readonly { readonly icon: string; readonly id: StudioMobilePane; readonly label: keyof Messages["studioFeatures"]["mobile"] }[];
 
 export function studioLayoutFor({ coarsePointer, narrow }: Readonly<{ coarsePointer: boolean; narrow: boolean }>): StudioLayout {
   if (narrow) return "phone";

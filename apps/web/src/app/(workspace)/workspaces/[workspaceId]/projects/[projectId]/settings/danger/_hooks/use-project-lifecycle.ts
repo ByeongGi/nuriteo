@@ -1,5 +1,6 @@
 "use client";
 
+import { useMessages } from "#src/i18n/i18n-provider.tsx";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
@@ -13,6 +14,7 @@ import type { Project } from "@nuriteo/api-client";
 
 export function useProjectLifecycle(initialProject: Project, initialEtag: string, workspaceId: string) {
   const router = useRouter();
+  const w = useMessages().workspacePages;
   const { error, isPending, mutate, needsReconciliation, reconcile } = useProjectMutation();
   const [project, setProject] = useState(initialProject);
   const [etag, setEtag] = useState(initialEtag);
@@ -35,7 +37,7 @@ export function useProjectLifecycle(initialProject: Project, initialEtag: string
       );
       setProject(result.data);
       setEtag(result.etag);
-      setStatus(action === "archive" ? "프로젝트를 보관했습니다." : "프로젝트를 복원했습니다. 다시 Studio에서 열 수 있습니다.");
+      setStatus(action === "archive" ? w.project.lifecycle.archived : w.project.lifecycle.restored);
       router.refresh();
     });
   }

@@ -3,12 +3,14 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
+import { useMessages } from "@/i18n/i18n-provider.tsx";
 import { readCsrfCredential } from "@/lib/api/browser-security.ts";
 import { createBrowserApiClient } from "@/lib/api/browser-client.ts";
 import { deleteSession } from "@/services/session/api.ts";
 
 export function useLogoutButton() {
   const router = useRouter();
+  const t = useMessages();
   const [isPending, setIsPending] = useState(false);
   const [error, setError] = useState<string>();
 
@@ -23,7 +25,7 @@ export function useLogoutButton() {
       router.replace("/sign-in");
       router.refresh();
     } catch {
-      setError("로그아웃하지 못했습니다. 연결을 확인하고 다시 시도하세요.");
+      setError(t.accountMenu.signOutFailed);
       setIsPending(false);
     }
   }

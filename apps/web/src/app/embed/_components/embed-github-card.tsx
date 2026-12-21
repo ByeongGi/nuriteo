@@ -1,5 +1,7 @@
 "use client";
 
+import { useMessages } from "#src/i18n/i18n-provider.tsx";
+
 import type { OriginAllowlist } from "@nuriteo/embed-sdk/protocol";
 
 import { EmbedMessage } from "@/app/embed/_components/embed-message.tsx";
@@ -12,12 +14,13 @@ import { useIdleEmbedHost } from "@/embed/_hooks/use-idle-embed-host.ts";
  */
 export function EmbedGithubCard({ allowlist, openHref, repository }: Readonly<{ allowlist: OriginAllowlist; openHref: string; repository: string }>) {
   useIdleEmbedHost(allowlist);
+  const f = useMessages().embed.frame;
   return (
     <EmbedMessage
       title={repository}
-      description="GitHub 저장소를 내 워크스페이스의 새 프로젝트로 열어 브라우저에서 실행합니다. 새 탭에서 열립니다."
+      description={f.githubDescription}
       actionHref={openHref}
-      actionLabel="NURITEO에서 열기"
+      actionLabel={f.openInNuriteo}
     />
   );
 }

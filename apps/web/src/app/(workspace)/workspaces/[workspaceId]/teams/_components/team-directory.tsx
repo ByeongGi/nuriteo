@@ -1,5 +1,7 @@
 "use client";
 
+import { formatMessage } from "#src/i18n/format.ts";
+import { useMessages } from "#src/i18n/i18n-provider.tsx";
 import type { Team } from "@nuriteo/api-client";
 import Link from "next/link";
 
@@ -20,28 +22,30 @@ export function TeamDirectory({ canCreateTeam, teams, workspaceId }: Readonly<{
 }>) {
   const { deferredQuery, query, setQuery, visibleTeams } = useTeamDirectory(teams);
   const base = `/workspaces/${encodeURIComponent(workspaceId)}/teams`;
-  const newTeam = canCreateTeam ? <Link className={buttonVariants({ variant: "primary" })} href={`${base}/new`}>새 팀</Link> : undefined;
+  const w = useMessages().workspacePages;
+  const d = useMessages().workspacePages.teams.directory;
+  const newTeam = canCreateTeam ? <Link className={buttonVariants({ variant: "primary" })} href={`${base}/new`}>{d.newTeam}</Link> : undefined;
 
   return (
     <Page>
-      <PageHeader actions={teams.length === 0 ? undefined : newTeam} description="여러 멤버에게 프로젝트 권한을 한 번에 줄 때 팀을 사용합니다." title="팀" />
+      <PageHeader actions={teams.length === 0 ? undefined : newTeam} description={d.description} title={w.teams.title} />
       {teams.length >= SEARCHABLE_LIST_SIZE ? (
-        <SearchField label="팀 검색" placeholder="이름 또는 주소로 검색" value={query} onChange={(event) => setQuery(event.currentTarget.value)} />
+        <SearchField label={d.searchLabel} placeholder={w.common.searchByNameOrAddress} value={query} onChange={(event) => setQuery(event.currentTarget.value)} />
       ) : null}
-      <p className="sr-only" role="status">전체 {teams.length}개 중 {visibleTeams.length}개</p>
+      <p className="sr-only" role="status">{formatMessage(d.visibleCount, { total: teams.length, visible: visibleTeams.length })}</p>
       {teams.length === 0 && (
         <Panel>
-          <EmptyState action={newTeam} title={canCreateTeam ? "첫 팀을 만들어 보세요" : "볼 수 있는 팀이 없습니다"}>
-            {canCreateTeam ? "팀에 멤버를 모으고 프로젝트를 연결하면 팀원 모두가 같은 권한을 받습니다." : "팀은 소유자가 만들 수 있습니다. 속한 팀이 생기면 여기에 표시됩니다."}
+          <EmptyState action={newTeam} title={canCreateTeam ? d.emptyCreateTitle : d.emptyViewTitle}>
+            {canCreateTeam ? d.emptyCreateDescription : d.emptyViewDescription}
           </EmptyState>
         </Panel>
       )}
       {teams.length > 0 && visibleTeams.length === 0 ? (
-        <Panel><EmptyState title="검색 결과가 없습니다">다른 이름이나 주소로 검색하세요.</EmptyState></Panel>
+        <Panel><EmptyState title={w.common.noSearchResults}>{d.noResultsDescription}</EmptyState></Panel>
       ) : null}
       {visibleTeams.length > 0 ? (
-        <Panel flush title={`팀 ${visibleTeams.length}개`}>
-          <RowList busy={query !== deferredQuery} label="워크스페이스 팀">
+        <Panel flush title={formatMessage(d.countTitle, { count: visibleTeams.length })}>
+          <RowList busy={query !== deferredQuery} label={d.listLabel}>
             {visibleTeams.map((team) => (
               <Row
                 key={team.id}

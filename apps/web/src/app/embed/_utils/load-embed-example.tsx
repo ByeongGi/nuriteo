@@ -1,3 +1,4 @@
+import { getMessages } from "#src/i18n/server.ts";
 import type { PublicPublishedExample } from "@nuriteo/api-client";
 
 import { EmbedPublicStudio } from "@/app/embed/_components/embed-public-studio.tsx";
@@ -23,9 +24,11 @@ export async function renderEmbedExample(load: () => Promise<PublicPublishedExam
       />
     );
   } catch (error) {
+    const t = await getMessages();
+    const e = t.embed.pages;
     if (error instanceof ApiError && error.status === 404) {
-      return <EmbedMessage title="예제를 찾을 수 없습니다" description="게시가 취소되었거나 주소가 바뀌었습니다." />;
+      return <EmbedMessage title={e.exampleNotFoundTitle} description={e.exampleNotFoundDescription} />;
     }
-    return <EmbedMessage title="예제를 불러오지 못했습니다" description="서버가 잠시 응답하지 않습니다. 잠시 후 페이지를 새로고침하세요." actionHref={openHref} actionLabel="NURITEO에서 열기" />;
+    return <EmbedMessage title={e.exampleFailedTitle} description={e.exampleFailedDescription} actionHref={openHref} actionLabel={t.embed.frame.openInNuriteo} />;
   }
 }

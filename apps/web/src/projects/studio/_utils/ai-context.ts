@@ -1,6 +1,10 @@
 import { AI_LIMITS } from "@nuriteo/api-client";
 import type { AiChatContext, AiChatMessage } from "@nuriteo/api-client";
 
+import { formatMessage } from "#src/i18n/format.ts";
+import { ko } from "#src/i18n/messages/ko.ts";
+import type { Messages } from "#src/i18n/messages/ko.ts";
+
 /** Leaves room for the conversation inside the 512 KiB request limit. */
 export const AI_CONTEXT_BUDGET_BYTES = 384 * 1024;
 const MAX_FILE_BYTES = 128 * 1024;
@@ -27,12 +31,13 @@ export interface AiContextInput {
 
 export interface AiContextResult {
   readonly context: AiChatContext;
-  /** Korean notices about what was left out, shown beside the input. */
+  /** Notices in the viewer's language about what was left out, shown beside the input. */
   readonly notices: readonly string[];
 }
 
 /** Builds the request context within the server's size caps, explaining every omission. */
-export function buildAiChatContext(input: AiContextInput): AiContextResult {
+export function buildAiChatContext(input: AiContextInput, t: Pick<Messages, "ai"> = ko): AiContextResult {
+  const c = t.ai.context;
   const notices: string[] = [];
   let remaining = AI_CONTEXT_BUDGET_BYTES;
   const take = (bytes: number): boolean => {
@@ -50,7 +55,7 @@ export function buildAiChatContext(input: AiContextInput): AiContextResult {
   if (input.selection !== undefined && input.selection.content.length > 0) {
     const bytes = byteLength(input.selection.content);
     if (bytes > MAX_SELECTION_BYTES || !take(bytes)) {
-      notices.push("선택 영역이 너무 커서 보내지 않았습니다.");
+      notices.push(c.selectionTooLarge);
     } else {
       context.selection = {
         path: input.selection.path,
@@ -64,7 +69,7 @@ export function buildAiChatContext(input: AiContextInput): AiContextResult {
   if (input.openFile !== undefined) {
     const bytes = byteLength(input.openFile.content);
     if (bytes > MAX_FILE_BYTES || !take(bytes)) {
-      notices.push(`${input.openFile.path}은(는) 너무 커서 보내지 않았습니다.`);
+      notices.push(formatMessage(c.openFileTooLarge, { path: input.openFile.path }));
     } else {
       context.openFile = { path: input.openFile.path, content: input.openFile.content };
     }
@@ -74,12 +79,12 @@ export function buildAiChatContext(input: AiContextInput): AiContextResult {
   for (const file of input.attachments ?? []) {
     if (file.path === context.openFile?.path) continue;
     if (attachments.length >= AI_LIMITS.maxAttachments) {
-      notices.push(`첨부 파일은 ${AI_LIMITS.maxAttachments}개까지 보낼 수 있습니다.`);
+      notices.push(formatMessage(c.tooManyAttachments, { count: AI_LIMITS.maxAttachments }));
       break;
     }
     const bytes = byteLength(file.content);
     if (bytes > MAX_FILE_BYTES || !take(bytes)) {
-      notices.push(`${file.path}은(는) 너무 커서 첨부하지 않았습니다.`);
+      notices.push(formatMessage(c.attachmentTooLarge, { path: file.path }));
       continue;
     }
     attachments.push({ path: file.path, content: file.content });
@@ -90,7 +95,7 @@ export function buildAiChatContext(input: AiContextInput): AiContextResult {
     const fileTree: string[] = [];
     for (const path of input.filePaths) {
       if (fileTree.length >= AI_LIMITS.maxFileTreePaths || !take(byteLength(path) + 4)) {
-        notices.push(`파일 트리는 처음 ${fileTree.length}개 경로만 보냈습니다.`);
+        notices.push(formatMessage(c.fileTreeTruncated, { count: fileTree.length }));
         break;
       }
       fileTree.push(path);

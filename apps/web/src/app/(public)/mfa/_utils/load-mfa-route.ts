@@ -8,6 +8,7 @@ import {
   safeRequestReference
 } from "@/lib/api/presentation-error.ts";
 import { createServerApiClient } from "@/lib/api/server-client.ts";
+import { getMessages } from "#src/i18n/server.ts";
 
 import type { MfaStatus } from "@nuriteo/api-client";
 
@@ -39,12 +40,13 @@ export async function loadMfaRoute(mode: MfaRouteMode): Promise<MfaRouteLoad> {
     ]);
   } catch (error) {
     if (isExplicitlySignedOut(error)) redirect(signInHref(routeHref));
+    const m = (await getMessages()).publicPages.mfa;
     return {
-      description: "2단계 인증 설정은 바뀌지 않았습니다. 잠시 후 다시 시도하세요.",
+      description: m.loadFailedDescription,
       kind: "unavailable",
       reference: safeRequestReference(error),
       retryHref: routeHref,
-      title: "보안 설정을 불러오지 못했습니다"
+      title: m.loadFailedTitle
     };
   }
 

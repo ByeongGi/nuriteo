@@ -3,6 +3,8 @@
 import type { AiChatMessage, AiErrorCode, AiFileEdit, AiStatus, ProjectOwner } from "@nuriteo/api-client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { useMessages } from "#src/i18n/i18n-provider.tsx";
+import type { Messages } from "#src/i18n/messages/index.ts";
 import type { InlineCompletionSource } from "@/projects/_components/project-monaco-editor.tsx";
 import { buildAiChatContext, trimAiHistory } from "@/projects/studio/_utils/ai-context.ts";
 import { aiEditWrite, previewAiEdit } from "@/projects/studio/_utils/ai-edits.ts";
@@ -63,6 +65,8 @@ export interface StudioAi {
 }
 
 export function useStudioAi(session: StudioShellSession): StudioAi {
+  const t = useMessages();
+  const errors = useMessages().ai.errors;
   const sessionRef = useRef(session);
   sessionRef.current = session;
   const { project } = session;
@@ -127,7 +131,7 @@ export function useStudioAi(session: StudioShellSession): StudioAi {
         : undefined,
       filePaths: contextOptions.fileTree ? current.explorerFiles.map((file) => file.path) : undefined,
       attachments: attachments.flatMap((path) => fileFor(path) ?? [])
-    });
+    }, t);
     const userEntry: AiTranscriptEntry = { id: crypto.randomUUID(), role: "user", text: question, proposalIds: [], ...(notices.length > 0 ? { notices } : {}) };
     const assistantId = crypto.randomUUID();
     setTranscript((entries) => [...entries, userEntry, { id: assistantId, role: "assistant", text: "", proposalIds: [], streaming: true }]);
@@ -143,13 +147,13 @@ export function useStudioAi(session: StudioShellSession): StudioAi {
           setProposals((map) => new Map(map).set(proposal.id, proposal));
           updateEntry(assistantId, (entry) => ({ ...entry, proposalIds: [...entry.proposalIds, proposal.id] }));
         } else if (event.type === "error") {
-          updateEntry(assistantId, (entry) => ({ ...entry, error: streamErrorMessage(event.code) }));
+          updateEntry(assistantId, (entry) => ({ ...entry, error: streamErrorMessage(event.code, errors) }));
         } else if (event.type === "done" && event.stopReason === "max_tokens") {
-          updateEntry(assistantId, (entry) => ({ ...entry, notices: ["응답이 길어 중간에 끊겼습니다. 범위를 좁혀 다시 요청하세요."] }));
+          updateEntry(assistantId, (entry) => ({ ...entry, notices: [errors.truncated] }));
         }
       }
     } catch (error) {
-      updateEntry(assistantId, (entry) => ({ ...entry, error: requestErrorMessage(error) }));
+      updateEntry(assistantId, (entry) => ({ ...entry, error: requestErrorMessage(error, errors) }));
     } finally {
       updateEntry(assistantId, (entry) => ({ ...entry, streaming: false }));
       abortRef.current = null;
@@ -171,13 +175,13 @@ export function useStudioAi(session: StudioShellSession): StudioAi {
     for (const id of ids) {
       const proposal = proposalsRef.current.get(id);
       if (proposal?.state !== "pending") continue;
-      const preview = previewAiEdit(proposal.edit, readCurrent);
+      const preview = previewAiEdit(proposal.edit, readCurrent, t);
       if (!preview.ok) {
         results.set(id, { state: "pending", error: preview.error });
         continue;
       }
       const failed = current.applyAiEdits([aiEditWrite(preview)]);
-      results.set(id, failed.length === 0 ? { state: "applied" } : { state: "pending", error: "로컬 초안에 쓰지 못했습니다. 경로와 중복 여부를 확인하세요." });
+      results.set(id, failed.length === 0 ? { state: "applied" } : { state: "pending", error: errors.writeFailed });
     }
     setProposals((map) => {
       const next = new Map(map);
@@ -229,7 +233,7 @@ export function useStudioAi(session: StudioShellSession): StudioAi {
     inlineCompletion: completionEnabled ? inlineCompletion : undefined,
     inlinePreference,
     isStreaming,
-    preview: (proposal) => previewAiEdit(proposal.edit, readCurrent),
+    preview: (proposal) => previewAiEdit(proposal.edit, readCurrent, t),
     proposals,
     reject,
     send,
@@ -245,6 +249,7 @@ export function useStudioAi(session: StudioShellSession): StudioAi {
   };
 }
 
+/** Conversation history sent back to the model, not shown to the viewer, so it stays in one language. */
 function historyText(entry: AiTranscriptEntry, proposals: ReadonlyMap<string, AiProposal>): string {
   if (entry.proposalIds.length === 0) return entry.text;
   const summary = entry.proposalIds
@@ -263,27 +268,27 @@ function proposalStateLabel(state: AiProposalState): string {
   }
 }
 
-function streamErrorMessage(code: AiErrorCode): string {
+function streamErrorMessage(code: AiErrorCode, errors: Messages["ai"]["errors"]): string {
   switch (code) {
-    case "AI_PROVIDER_AUTH": return "AI 제공자가 인증을 거부했습니다. 관리자에게 API 키 설정을 확인해 달라고 요청하세요.";
-    case "AI_PROVIDER_RATE_LIMITED": return "AI 제공자의 요청 한도에 걸렸습니다. 잠시 후 다시 시도하세요.";
-    case "AI_PROVIDER_REJECTED": return "AI 제공자가 요청을 받아들이지 않았습니다. 첨부한 내용을 줄여 다시 시도하세요.";
-    case "AI_PROVIDER_TIMEOUT": return "AI 응답이 제한 시간 안에 오지 않았습니다. 다시 시도하세요.";
-    case "AI_PROVIDER_UNAVAILABLE": return "AI 제공자에 연결할 수 없습니다. 잠시 후 다시 시도하세요.";
-    case "AI_REFUSED": return "AI가 이 요청에 답하지 않았습니다. 요청을 바꿔 다시 시도하세요.";
-    case "AI_RESPONSE_INVALID": return "AI 응답을 해석하지 못했습니다. 다시 시도하세요.";
-    case "AI_STREAM_INTERRUPTED": return "응답 연결이 중간에 끊겼습니다. 다시 시도하세요.";
+    case "AI_PROVIDER_AUTH": return errors.providerAuth;
+    case "AI_PROVIDER_RATE_LIMITED": return errors.providerRateLimited;
+    case "AI_PROVIDER_REJECTED": return errors.providerRejected;
+    case "AI_PROVIDER_TIMEOUT": return errors.providerTimeout;
+    case "AI_PROVIDER_UNAVAILABLE": return errors.providerUnavailable;
+    case "AI_REFUSED": return errors.refused;
+    case "AI_RESPONSE_INVALID": return errors.responseInvalid;
+    case "AI_STREAM_INTERRUPTED": return errors.streamInterrupted;
   }
 }
 
-function requestErrorMessage(error: unknown): string {
-  if (error instanceof ApiAbortError) return "응답을 중지했습니다.";
+function requestErrorMessage(error: unknown, errors: Messages["ai"]["errors"]): string {
+  if (error instanceof ApiAbortError) return errors.stopped;
   if (error instanceof ApiError) {
-    if (error.status === 409) return "관리자가 AI 어시스턴트를 꺼 두었거나 아직 설정하지 않았습니다.";
-    if (error.status === 429) return "AI 사용 한도에 도달했습니다. 한도가 초기화된 뒤 다시 시도하세요.";
-    if (error.status === 403) return "이 프로젝트를 편집할 권한이 있어야 AI 어시스턴트를 쓸 수 있습니다.";
-    if (error.status === 413) return "보낼 내용이 너무 큽니다. 첨부 파일을 줄여 다시 시도하세요.";
-    if (error.status === 401) return "로그인이 만료되었습니다. 다시 로그인하세요.";
+    if (error.status === 409) return errors.disabled;
+    if (error.status === 429) return errors.quota;
+    if (error.status === 403) return errors.forbidden;
+    if (error.status === 413) return errors.tooLarge;
+    if (error.status === 401) return errors.signedOut;
   }
-  return "AI 어시스턴트에 연결하지 못했습니다. 잠시 후 다시 시도하세요.";
+  return errors.generic;
 }

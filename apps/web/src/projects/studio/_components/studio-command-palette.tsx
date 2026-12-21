@@ -6,12 +6,14 @@ import { tv } from "tailwind-variants";
 import { Button } from "#src/components/ui/button.tsx";
 import { DialogBackdrop, DialogClose, DialogPopup, DialogPortal, DialogRoot, DialogTitle, DialogViewport } from "#src/components/ui/dialog.tsx";
 import { Input } from "#src/components/ui/input.tsx";
+import { formatMessage } from "#src/i18n/format.ts";
+import { useMessages } from "#src/i18n/i18n-provider.tsx";
 import { SegmentedControl } from "#src/components/ui/segmented-control.tsx";
 import { StudioFileIcon, StudioIcon } from "@/projects/studio/_components/studio-icon.tsx";
 import { StudioNavigationContext } from "@/projects/studio/_components/studio-navigation.ts";
 import { studioCommands, type StudioCommand } from "@/projects/studio/_hooks/studio-commands.ts";
 import { fuzzyMatch, fuzzyMatchPath, rankFuzzy, type FuzzyMatch } from "@/projects/studio/_utils/fuzzy-match.ts";
-import { EDITOR_SHORTCUTS, SHORTCUT_GROUPS, STUDIO_SHORTCUTS, detectKeyPlatform, formatChord, shortcutLabel, type KeyPlatform } from "@/projects/studio/_utils/studio-shortcuts.ts";
+import { EDITOR_SHORTCUTS, SHORTCUT_GROUPS, STUDIO_SHORTCUTS, detectKeyPlatform, formatChord, shortcutLabel, shortcutName, type KeyPlatform } from "@/projects/studio/_utils/studio-shortcuts.ts";
 import type { StudioShellSession } from "@/projects/studio/_utils/studio-shell-session.ts";
 import type { RuntimeWorkspaceFile } from "#src/runtime/runtime-adapter.ts";
 
@@ -75,12 +77,14 @@ export function StudioCommandPalette({ session }: { readonly session: StudioShel
     showMobilePane
   } = session;
   const styles = paletteStyles();
+  const t = useMessages();
+  const p = t.studioSession.palette;
   const navigation = useContext(StudioNavigationContext);
   const platform = useMemo(() => detectKeyPlatform(), []);
   const listRef = useRef<HTMLUListElement | null>(null);
   const deferredQuery = useDeferredValue(quickOpenQuery);
   const isCommandMode = quickOpenQuery.startsWith(COMMAND_PREFIX);
-  const commands = isQuickOpenOpen && isCommandMode ? studioCommands(session, navigation?.links) : [];
+  const commands = isQuickOpenOpen && isCommandMode ? studioCommands(session, navigation?.links, t) : [];
   const fileItems = useMemo(() => {
     if (!isQuickOpenOpen || deferredQuery.startsWith(COMMAND_PREFIX)) return [];
     return rankFuzzy(deferredQuery, explorerFiles, (query, file) => fuzzyMatchPath(query, file.path), FILE_RESULT_LIMIT)
@@ -97,7 +101,7 @@ export function StudioCommandPalette({ session }: { readonly session: StudioShel
   }, [activeIndex]);
 
   if (!isQuickOpenOpen) return null;
-  const label = isCommandMode ? "명령 팔레트" : "빠른 파일 열기";
+  const label = isCommandMode ? p.commandPalette : p.quickOpen;
 
   function activate(index: number): void {
     listRef.current?.querySelector<HTMLElement>(`[data-palette-index="${index}"]`)?.click();
@@ -117,7 +121,7 @@ export function StudioCommandPalette({ session }: { readonly session: StudioShel
       <div className="absolute inset-0 z-40" aria-hidden="true" onPointerDown={() => setIsQuickOpenOpen(false)} />
       <section className={css.quickOpen()} aria-label={label}>
         <label className="sr-only" htmlFor={`quick-open-${project.id}`}>{label}</label>
-        <Input className={css.quickOpenInput()} id={`quick-open-${project.id}`} autoFocus autoComplete="off" spellCheck={false} value={quickOpenQuery} placeholder={isCommandMode ? "실행할 명령을 입력하세요" : "파일 이름을 입력하세요"} onChange={(event) => { setQuickOpenQuery(event.currentTarget.value); setQuickOpenIndex(0); }} onKeyDown={(event) => {
+        <Input className={css.quickOpenInput()} id={`quick-open-${project.id}`} autoFocus autoComplete="off" spellCheck={false} value={quickOpenQuery} placeholder={isCommandMode ? p.commandPlaceholder : p.filePlaceholder} onChange={(event) => { setQuickOpenQuery(event.currentTarget.value); setQuickOpenIndex(0); }} onKeyDown={(event) => {
           if (event.key === "Escape") { event.preventDefault(); setIsQuickOpenOpen(false); }
           if (event.key === "ArrowDown" && items.length > 0) { event.preventDefault(); setQuickOpenIndex((activeIndex + 1) % items.length); }
           if (event.key === "ArrowUp" && items.length > 0) { event.preventDefault(); setQuickOpenIndex((activeIndex - 1 + items.length) % items.length); }
@@ -161,10 +165,10 @@ export function StudioCommandPalette({ session }: { readonly session: StudioShel
             })}
           </ul>
         )}
-        {items.length === 0 && <p className="m-0 p-4 text-sm text-muted-foreground">{isCommandMode ? "일치하는 명령이 없습니다." : "이름이 일치하는 파일이 없습니다."}</p>}
+        {items.length === 0 && <p className="m-0 p-4 text-sm text-muted-foreground">{isCommandMode ? p.noCommands : p.noFiles}</p>}
         <p className={styles.hint()}>
-          <span>↑↓ 고르기 · Enter 실행 · Esc 닫기</span>
-          <span>{isCommandMode ? <>‘&gt;’를 지우면 파일 찾기</> : <>‘&gt;’로 시작하면 명령 · <kbd>{shortcutLabel("commandPalette", platform)}</kbd></>}</span>
+          <span>{p.footerKeys}</span>
+          <span>{isCommandMode ? p.footerFiles : <>{p.footerCommands}<kbd>{shortcutLabel("commandPalette", platform)}</kbd></>}</span>
         </p>
       </section>
     </>
@@ -192,7 +196,11 @@ const PLATFORM_OPTIONS = [
 export function StudioShortcutSheet({ session }: { readonly session: StudioShellSession }) {
   const { isShortcutSheetOpen, setIsShortcutSheetOpen } = session;
   const styles = sheetStyles();
+  const t = useMessages();
+  const p = t.studioSession.palette;
+  const groups = t.studioSession.shortcutGroups;
   const [platform, setPlatform] = useState<KeyPlatform>(() => detectKeyPlatform());
+  const commentChord = formatChord({ key: "/", mod: true }, platform);
   const shortcuts = [...STUDIO_SHORTCUTS, ...EDITOR_SHORTCUTS];
   return (
     <DialogRoot open={isShortcutSheetOpen} onOpenChange={setIsShortcutSheetOpen}>
@@ -201,10 +209,10 @@ export function StudioShortcutSheet({ session }: { readonly session: StudioShell
         <DialogViewport>
           <DialogPopup className={styles.popup()}>
             <div className={styles.header()}>
-              <DialogTitle className="m-0">키보드 단축키</DialogTitle>
+              <DialogTitle className="m-0">{p.shortcutsTitle}</DialogTitle>
               <div className="flex items-center gap-2">
-                <SegmentedControl aria-label="키 표기" size="compact" options={PLATFORM_OPTIONS} value={platform} onValueChange={setPlatform} />
-                <DialogClose render={<Button className="size-8 min-h-8" size="icon" variant="ghost" aria-label="단축키 닫기" />}><StudioIcon name="close" /></DialogClose>
+                <SegmentedControl aria-label={p.keyNotation} size="compact" options={PLATFORM_OPTIONS} value={platform} onValueChange={setPlatform} />
+                <DialogClose render={<Button className="size-8 min-h-8" size="icon" variant="ghost" aria-label={p.closeShortcuts} />}><StudioIcon name="close" /></DialogClose>
               </div>
             </div>
             <div className={styles.body()}>
@@ -213,15 +221,15 @@ export function StudioShortcutSheet({ session }: { readonly session: StudioShell
                 if (studio.length === 0) return null;
                 return (
                   <section className={styles.section()} key={group} aria-labelledby={`shortcut-group-${group}`}>
-                    <h3 id={`shortcut-group-${group}`}>{group}</h3>
-                    {group === "편집기" ? <p>코드 편집기에 포커스가 있을 때 동작합니다. 편집기의 다른 명령은 F1로 찾을 수 있습니다.</p> : null}
+                    <h3 id={`shortcut-group-${group}`}>{groups[group]}</h3>
+                    {group === "editor" ? <p>{p.editorNote}</p> : null}
                     <dl className={styles.list()}>
                       {studio.map((shortcut) => (
                         <div className={styles.row()} key={shortcut.id}>
-                          <dt>{shortcut.label}</dt>
+                          <dt>{shortcutName(shortcut.id, t)}</dt>
                           <dd>
                             {shortcut.keys[platform].map((chord) => (
-                              <kbd className={styles.key()} key={formatChord(chord, platform)} title={chord.outsideText ? "입력 칸과 편집기 밖에서" : undefined}>{formatChord(chord, platform)}</kbd>
+                              <kbd className={styles.key()} key={formatChord(chord, platform)} title={chord.outsideText ? p.outsideText : undefined}>{formatChord(chord, platform)}</kbd>
                             ))}
                           </dd>
                         </div>
@@ -230,7 +238,7 @@ export function StudioShortcutSheet({ session }: { readonly session: StudioShell
                   </section>
                 );
               })}
-              <p className="m-0 text-xs text-muted-foreground">‘?’와 {formatChord({ key: "/", mod: true }, platform)}는 입력 칸과 편집기 밖에서 이 목록을 엽니다. 편집기 안의 {formatChord({ key: "/", mod: true }, platform)}는 줄 주석입니다.</p>
+              <p className="m-0 text-xs text-muted-foreground">{formatMessage(p.sheetNote, { chord: commentChord })}</p>
             </div>
           </DialogPopup>
         </DialogViewport>

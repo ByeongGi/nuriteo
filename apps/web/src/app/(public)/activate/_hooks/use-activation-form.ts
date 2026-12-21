@@ -4,7 +4,8 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
 
 import { activateInvitedAccount } from "@/services/activation/api.ts";
-import { activationSchema } from "@/app/(public)/activate/_schema/activation.ts";
+import { createActivationSchema } from "@/app/(public)/activate/_schema/activation.ts";
+import { useMessages } from "#src/i18n/i18n-provider.tsx";
 import { collaborationError } from "@/lib/api/browser-security.ts";
 import { createBrowserApiClient } from "@/lib/api/browser-client.ts";
 import { useExclusiveMutation } from "@/lib/use-exclusive-mutation.ts";
@@ -12,6 +13,7 @@ import { useExclusiveMutation } from "@/lib/use-exclusive-mutation.ts";
 import type { FormEvent } from "react";
 
 export function useActivationForm(activationToken: string | null | undefined) {
+  const t = useMessages();
   const router = useRouter();
   const searchParams = useSearchParams();
   const mutation = useExclusiveMutation();
@@ -23,17 +25,17 @@ export function useActivationForm(activationToken: string | null | undefined) {
     const form = event.currentTarget;
     const data = new FormData(form);
     if (token === null) {
-      setError("활성화 링크가 없거나 올바르지 않습니다.");
+      setError(t.publicPages.activate.tokenMissing);
       return;
     }
-    const parsed = activationSchema.safeParse({
+    const parsed = createActivationSchema(t).safeParse({
       token,
       email: String(data.get("email") ?? ""),
       displayName: String(data.get("displayName") ?? ""),
       password: String(data.get("password") ?? "")
     });
     if (!parsed.success) {
-      setError(parsed.error.issues[0]?.message ?? "입력값을 확인하세요.");
+      setError(parsed.error.issues[0]?.message ?? t.publicPages.activate.checkInput);
       return;
     }
     await mutation.run(async () => {
@@ -43,7 +45,7 @@ export function useActivationForm(activationToken: string | null | undefined) {
         form.reset();
         router.replace("/sign-in?activated=1");
       } catch (cause) {
-        setError(collaborationError(cause, "activation-invitation-terminal"));
+        setError(collaborationError(cause, "activation-invitation-terminal", t));
       }
     });
   }

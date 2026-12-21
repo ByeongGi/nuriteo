@@ -22,7 +22,10 @@ import { TabsIndicator, TabsList, TabsPanel, TabsRoot, TabsTab } from "#src/comp
 import { TextField } from "#src/components/ui/text-field.tsx";
 import { createBrowserApiClient } from "#src/lib/api/browser-client.ts";
 import { readCsrfCredential } from "#src/lib/api/browser-security.ts";
-import { relativeTimeLabel } from "#src/lib/relative-time.ts";
+import { formatMessage } from "#src/i18n/format.ts";
+import { useLocale, useMessages } from "#src/i18n/i18n-provider.tsx";
+import type { Messages } from "#src/i18n/messages/index.ts";
+import { dateFormatFor, relativeTimeLabel } from "#src/lib/relative-time.ts";
 import { SHELL_ENV } from "#src/runtime/kernel/studio-kernel.ts";
 import { checkDeployableFiles, deployErrorMessage, deploySite, detectOutputDirectory, failureCodeMessage, formatBytes, OUTPUT_DIRECTORY_CANDIDATES } from "@/projects/studio/_utils/site-deploy.ts";
 import type { DeployableFile, DeployProgress } from "@/projects/studio/_utils/site-deploy.ts";
@@ -32,20 +35,27 @@ import type { StudioShellSession } from "@/projects/studio/_utils/studio-shell-s
 
 type Step = "idle" | "building" | DeployProgress["phase"] | "done";
 
-const TARGET_LABELS: Record<DeploymentTarget, string> = { nuriteo: "Nuriteo 호스팅", netlify: "Netlify", vercel: "Vercel" };
-const STEP_LABELS: Record<Step, string> = {
-  idle: "",
-  building: "빌드하는 중…",
-  hashing: "파일을 확인하는 중…",
-  uploading: "파일을 올리는 중…",
-  finalizing: "배포를 마무리하는 중…",
-  publishing: "서비스에 게시하는 중…",
-  done: "배포를 마쳤습니다"
-};
-const TOKEN_HELP: Record<DeployProvider, string> = {
-  netlify: "Netlify의 User settings → Applications → Personal access tokens에서 만든 토큰을 붙여 넣으세요.",
-  vercel: "Vercel의 Account Settings → Tokens에서 만든 토큰을 붙여 넣으세요. 팀 범위 토큰은 아직 지원하지 않습니다."
-};
+type DeployCopy = Messages["studioFeatures"]["deploy"];
+
+function targetLabel(target: DeploymentTarget, d: DeployCopy): string {
+  if (target === "nuriteo") return d.targetNuriteo;
+  return target === "netlify" ? "Netlify" : "Vercel";
+}
+
+const STEP_KEYS = {
+  building: "stepBuilding",
+  hashing: "stepHashing",
+  uploading: "stepUploading",
+  finalizing: "stepFinalizing",
+  publishing: "stepPublishing",
+  done: "stepDone"
+} as const satisfies Record<Exclude<Step, "idle">, keyof DeployCopy>;
+
+function stepLabel(step: Step, d: DeployCopy): string {
+  return step === "idle" ? "" : d[STEP_KEYS[step]];
+}
+
+const TOKEN_HELP_KEYS = { netlify: "tokenHelpNetlify", vercel: "tokenHelpVercel" } as const satisfies Record<DeployProvider, keyof DeployCopy>;
 
 /** Builds the Project and deploys its output to Nuriteo hosting, Netlify or Vercel. */
 export function StudioDeployDialog({ onOpenChange, open, session }: Readonly<{
@@ -53,6 +63,8 @@ export function StudioDeployDialog({ onOpenChange, open, session }: Readonly<{
   open: boolean;
   session: StudioShellSession;
 }>) {
+  const t = useMessages();
+  const d = useMessages().studioFeatures.deploy;
   const client = useMemo(() => createBrowserApiClient(), []);
   const project = useMemo(() => ({
     owner: session.project.ownerType === "user"
@@ -91,10 +103,10 @@ export function StudioDeployDialog({ onOpenChange, open, session }: Readonly<{
       setLoadError(undefined);
       return siteResult.data;
     } catch (cause) {
-      setLoadError(deployErrorMessage(cause));
+      setLoadError(deployErrorMessage(cause, t));
       return undefined;
     }
-  }, [client, project]);
+  }, [client, project, t]);
 
   useEffect(() => {
     if (!open) return;
@@ -111,8 +123,8 @@ export function StudioDeployDialog({ onOpenChange, open, session }: Readonly<{
   const credential = provider === undefined ? undefined : credentials.find((item) => item.provider === provider);
   const targetOptions = (["nuriteo", "netlify", "vercel"] as const).map((value) => ({
     value,
-    label: TARGET_LABELS[value],
-    description: targetDescription(value, site, credentials),
+    label: targetLabel(value, d),
+    description: targetDescription(value, site, credentials, d),
     disabled: value === "nuriteo" && site?.hostingAvailable === false
   }));
 
@@ -129,13 +141,13 @@ export function StudioDeployDialog({ onOpenChange, open, session }: Readonly<{
         setStep("building");
         const build = await runKernelBuild(workbench, command, SHELL_ENV, setLog);
         if (!build.ok) {
-          setError("빌드가 실패했습니다. 아래 로그를 확인하세요.");
+          setError(d.buildFailed);
           setStep("idle");
           return;
         }
       }
       const files = await collectOutput();
-      const problem = checkDeployableFiles(files, site.limits);
+      const problem = checkDeployableFiles(files, site.limits, t);
       if (problem !== undefined) {
         setError(problem);
         setStep("idle");
@@ -156,11 +168,11 @@ export function StudioDeployDialog({ onOpenChange, open, session }: Readonly<{
       });
       setResult(deployed);
       setStep("done");
-      if (deployed.state === "failed") setError(failureCodeMessage(deployed.failureCode));
-      else session.setEditorStatus(`${TARGET_LABELS[target]}에 배포했습니다`);
+      if (deployed.state === "failed") setError(failureCodeMessage(deployed.failureCode, t));
+      else session.setEditorStatus(formatMessage(d.deployedTo, { target: targetLabel(target, d) }));
       await refresh();
     } catch (cause) {
-      setError(cause instanceof Error && cause.message === "build timed out" ? "빌드가 15분 안에 끝나지 않았습니다." : deployErrorMessage(cause));
+      setError(cause instanceof Error && cause.message === "build timed out" ? d.buildTimedOut : deployErrorMessage(cause, t));
       setStep("idle");
     }
   }
@@ -180,7 +192,7 @@ export function StudioDeployDialog({ onOpenChange, open, session }: Readonly<{
       ? await detectKernelOutputDirectory(workbench)
       : detectOutputDirectory((session.adapterRef.current?.workspace.exportBundleFiles() ?? []).map((file) => file.path.split("/")[0] ?? ""));
     if (found !== undefined) setOutputDirectory(found);
-    else setError(`${OUTPUT_DIRECTORY_CANDIDATES.join(", ")} 폴더를 찾지 못했습니다. 먼저 빌드하거나 폴더 이름을 직접 입력하세요.`);
+    else setError(formatMessage(d.outputNotFound, { candidates: OUTPUT_DIRECTORY_CANDIDATES.join(", ") }));
   }
 
   async function runAction(id: string, action: () => Promise<unknown>): Promise<void> {
@@ -190,7 +202,7 @@ export function StudioDeployDialog({ onOpenChange, open, session }: Readonly<{
       await action();
       await refresh();
     } catch (cause) {
-      setError(deployErrorMessage(cause));
+      setError(deployErrorMessage(cause, t));
     } finally {
       setBusyId(undefined);
     }
@@ -202,18 +214,18 @@ export function StudioDeployDialog({ onOpenChange, open, session }: Readonly<{
         <DialogBackdrop />
         <DialogViewport>
           <DialogPopup aria-busy={isBusy} className="max-w-2xl">
-            <DialogTitle>배포</DialogTitle>
-            <DialogDescription>빌드 결과물을 올려 누구나 볼 수 있는 주소로 공개합니다. 저장하지 않은 변경도 지금 워크스페이스 기준으로 배포됩니다.</DialogDescription>
+            <DialogTitle>{d.title}</DialogTitle>
+            <DialogDescription>{d.description}</DialogDescription>
             {loadError !== undefined ? <p className="mt-4 text-sm text-danger" role="alert">{loadError}</p> : null}
             <TabsRoot defaultValue="deploy" className="mt-4">
               <TabsList>
-                <TabsTab value="deploy">새 배포</TabsTab>
-                <TabsTab value="history">배포 기록{deployments.length > 0 ? ` ${deployments.length}` : ""}</TabsTab>
+                <TabsTab value="deploy">{d.tabNew}</TabsTab>
+                <TabsTab value="history">{deployments.length > 0 ? formatMessage(d.tabHistoryCount, { count: deployments.length }) : d.tabHistory}</TabsTab>
                 <TabsIndicator />
               </TabsList>
               <TabsPanel value="deploy">
                 <div className="grid gap-4">
-                  <RadioCardGroup disabled={isBusy} label="배포할 곳" name="deploy-target" options={targetOptions} value={target} onValueChange={(value) => setTarget(value as DeploymentTarget)} />
+                  <RadioCardGroup disabled={isBusy} label={d.targetLabel} name="deploy-target" options={targetOptions} value={target} onValueChange={(value) => setTarget(value as DeploymentTarget)} />
                   {provider !== undefined ? (
                     <ProviderCredential
                       credential={credential}
@@ -224,22 +236,22 @@ export function StudioDeployDialog({ onOpenChange, open, session }: Readonly<{
                     />
                   ) : null}
                   <TextField
-                    description={workbench === undefined ? "이 런타임에서는 빌드를 실행하지 않고 이미 있는 결과 폴더를 올립니다." : "워크스페이스 터미널과 같은 환경에서 실행합니다."}
+                    description={workbench === undefined ? d.buildCommandNoKernel : d.buildCommandKernel}
                     disabled={isBusy || skipBuild}
-                    label="빌드 명령"
+                    label={d.buildCommand}
                     value={buildCommand}
                     onChange={(event) => setBuildCommand(event.currentTarget.value)}
                   />
                   <div className="flex items-end gap-2">
-                    <TextField className="flex-1" disabled={isBusy} label="결과 폴더" description="index.html이 들어 있는 폴더입니다." value={outputDirectory} onChange={(event) => setOutputDirectory(event.currentTarget.value.trim())} />
-                    <Button type="button" size="sm" disabled={isBusy} onClick={() => void detectDirectory()}>자동으로 찾기</Button>
+                    <TextField className="flex-1" disabled={isBusy} label={d.outputDirectory} description={d.outputDirectoryDescription} value={outputDirectory} onChange={(event) => setOutputDirectory(event.currentTarget.value.trim())} />
+                    <Button type="button" size="sm" disabled={isBusy} onClick={() => void detectDirectory()}>{d.detect}</Button>
                   </div>
-                  <CheckboxField checked={skipBuild} disabled={isBusy || workbench === undefined} label="빌드 건너뛰기" description="이미 만든 결과 폴더를 그대로 올립니다." onCheckedChange={setSkipBuild} />
-                  <CheckboxField checked={spaFallback} disabled={isBusy} label="SPA 라우팅" description="없는 경로를 모두 index.html로 보냅니다. 클라이언트 라우터를 쓰는 앱이라면 켜세요." onCheckedChange={setSpaFallback} />
+                  <CheckboxField checked={skipBuild} disabled={isBusy || workbench === undefined} label={d.skipBuild} description={d.skipBuildDescription} onCheckedChange={setSkipBuild} />
+                  <CheckboxField checked={spaFallback} disabled={isBusy} label={d.spaFallback} description={d.spaFallbackDescription} onCheckedChange={setSpaFallback} />
                   {step !== "idle" ? (
-                    <p className="m-0 text-sm text-muted-foreground" role="status">{[STEP_LABELS[step], progress].filter((part) => part !== "").join(" ")}</p>
+                    <p className="m-0 text-sm text-muted-foreground" role="status">{[stepLabel(step, d), progress].filter((part) => part !== "").join(" ")}</p>
                   ) : null}
-                  {log !== "" ? <pre className="m-0 max-h-48 overflow-auto rounded-md bg-subtle p-3 text-xs" aria-label="빌드 로그">{log}</pre> : null}
+                  {log !== "" ? <pre className="m-0 max-h-48 overflow-auto rounded-md bg-subtle p-3 text-xs" aria-label={d.buildLog}>{log}</pre> : null}
                   {error !== undefined ? <p className="m-0 text-sm text-danger" role="alert">{error}</p> : null}
                   {result?.url != null && result.state === "ready" ? <DeployedLinks deploymentUrl={result.url} siteUrl={siteUrlFor(target, site)} /> : null}
                 </div>
@@ -255,7 +267,7 @@ export function StudioDeployDialog({ onOpenChange, open, session }: Readonly<{
               </TabsPanel>
             </TabsRoot>
             <DialogActions>
-              <Button type="button" size="sm" disabled={isBusy} onClick={() => onOpenChange(false)}>닫기</Button>
+              <Button type="button" size="sm" disabled={isBusy} onClick={() => onOpenChange(false)}>{d.close}</Button>
               <Button
                 type="button"
                 size="sm"
@@ -263,7 +275,7 @@ export function StudioDeployDialog({ onOpenChange, open, session }: Readonly<{
                 disabled={isBusy || site === undefined || (provider !== undefined && credential === undefined)}
                 onClick={() => void deploy()}
               >
-                {isBusy ? STEP_LABELS[step] : "배포하기"}
+                {isBusy ? stepLabel(step, d) : d.submit}
               </Button>
             </DialogActions>
           </DialogPopup>
@@ -273,11 +285,11 @@ export function StudioDeployDialog({ onOpenChange, open, session }: Readonly<{
   );
 }
 
-function targetDescription(target: DeploymentTarget, site: ProjectSite | undefined, credentials: readonly DeployCredential[]): string {
+function targetDescription(target: DeploymentTarget, site: ProjectSite | undefined, credentials: readonly DeployCredential[], d: DeployCopy): string {
   if (target === "nuriteo") {
-    return site?.hostingAvailable === false ? "이 서버에는 호스팅 도메인이 설정되어 있지 않습니다." : "이 서버가 별도 도메인에서 바로 서비스합니다.";
+    return site?.hostingAvailable === false ? d.hostingUnavailable : d.hostingAvailable;
   }
-  return credentials.some((item) => item.provider === target) ? "연결된 계정으로 배포합니다." : "개인 토큰을 연결해야 합니다.";
+  return credentials.some((item) => item.provider === target) ? d.accountConnected : d.tokenNeeded;
 }
 
 function siteUrlFor(target: DeploymentTarget, site: ProjectSite | undefined): string | null {
@@ -286,10 +298,11 @@ function siteUrlFor(target: DeploymentTarget, site: ProjectSite | undefined): st
 }
 
 function DeployedLinks({ deploymentUrl, siteUrl }: Readonly<{ deploymentUrl: string; siteUrl: string | null }>) {
+  const d = useMessages().studioFeatures.deploy;
   return (
     <p className="m-0 text-sm">
-      배포 주소: <a className="text-link underline" href={deploymentUrl} rel="noopener noreferrer" target="_blank">{deploymentUrl}</a>
-      {siteUrl === null ? null : <> · 사이트 주소: <a className="text-link underline" href={siteUrl} rel="noopener noreferrer" target="_blank">{siteUrl}</a></>}
+      {d.deploymentUrl} <a className="text-link underline" href={deploymentUrl} rel="noopener noreferrer" target="_blank">{deploymentUrl}</a>
+      {siteUrl === null ? null : <> · {d.siteUrl} <a className="text-link underline" href={siteUrl} rel="noopener noreferrer" target="_blank">{siteUrl}</a></>}
     </p>
   );
 }
@@ -301,12 +314,14 @@ function ProviderCredential({ credential, disabled, onConnect, onDisconnect, pro
   onDisconnect: () => Promise<void>;
   provider: DeployProvider;
 }>) {
+  const d = useMessages().studioFeatures.deploy;
   const [token, setToken] = useState("");
+  const target = targetLabel(provider, d);
   if (credential !== undefined) {
     return (
       <div className="flex items-center justify-between gap-3 rounded-md border border-muted-border p-3 text-sm">
-        <span>{TARGET_LABELS[provider]} 계정 <strong>{credential.accountName}</strong>에 연결되어 있습니다.</span>
-        <Button type="button" size="sm" disabled={disabled} onClick={() => void onDisconnect()}>연결 해제</Button>
+        <span>{formatMessage(d.connectedBefore, { target })}<strong>{credential.accountName}</strong>{d.connectedAfter}</span>
+        <Button type="button" size="sm" disabled={disabled} onClick={() => void onDisconnect()}>{d.disconnect}</Button>
       </div>
     );
   }
@@ -315,14 +330,14 @@ function ProviderCredential({ credential, disabled, onConnect, onDisconnect, pro
       <TextField
         autoComplete="off"
         className="flex-1"
-        description={`${TOKEN_HELP[provider]} 토큰은 암호화해 저장하며 다시 보여 주지 않습니다.`}
+        description={formatMessage(d.tokenStored, { help: d[TOKEN_HELP_KEYS[provider]] })}
         disabled={disabled}
-        label={`${TARGET_LABELS[provider]} 토큰`}
+        label={formatMessage(d.tokenLabel, { target })}
         type="password"
         value={token}
         onChange={(event) => setToken(event.currentTarget.value)}
       />
-      <Button type="button" size="sm" disabled={disabled || token.trim() === ""} onClick={() => void onConnect(token).then(() => setToken(""))}>연결</Button>
+      <Button type="button" size="sm" disabled={disabled || token.trim() === ""} onClick={() => void onConnect(token).then(() => setToken(""))}>{d.connect}</Button>
     </div>
   );
 }
@@ -334,27 +349,30 @@ function DeploymentHistory({ busyId, deployments, onDelete, onPromote, siteUrl }
   onPromote: (item: SiteDeployment) => Promise<void>;
   siteUrl: string | null;
 }>) {
+  const t = useMessages();
+  const d = useMessages().studioFeatures.deploy;
+  const locale = useLocale();
   const now = Date.now();
-  if (deployments.length === 0) return <p className="m-0 text-sm text-muted-foreground">아직 배포한 적이 없습니다.</p>;
+  if (deployments.length === 0) return <p className="m-0 text-sm text-muted-foreground">{d.historyEmpty}</p>;
   return (
     <div className="grid gap-2">
-      {siteUrl !== null ? <p className="m-0 text-sm">사이트 주소: <a className="text-link underline" href={siteUrl} rel="noopener noreferrer" target="_blank">{siteUrl}</a></p> : null}
+      {siteUrl !== null ? <p className="m-0 text-sm">{d.siteUrl} <a className="text-link underline" href={siteUrl} rel="noopener noreferrer" target="_blank">{siteUrl}</a></p> : null}
       <ul className="m-0 grid max-h-80 list-none gap-2 overflow-auto p-0">
         {deployments.map((item) => (
           <li key={item.id} className="grid gap-1 rounded-md border border-muted-border p-3 text-sm">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="font-medium">{TARGET_LABELS[item.target]}</span>
-              {item.isCurrent ? <Badge size="sm" tone="accent" variant="status">현재 배포</Badge> : null}
+              <span className="font-medium">{targetLabel(item.target, d)}</span>
+              {item.isCurrent ? <Badge size="sm" tone="accent" variant="status">{d.current}</Badge> : null}
               <DeploymentStateBadge item={item} />
-              <span className="text-muted-foreground">{relativeTimeLabel(item.createdAt, now)} · {item.createdByDisplayName ?? "알 수 없는 사용자"} · 파일 {item.fileCount}개 · {formatBytes(item.totalBytes)}</span>
+              <span className="text-muted-foreground">{relativeTimeLabel(item.createdAt, now, t, dateFormatFor(locale))} · {item.createdByDisplayName ?? d.unknownUser} · {formatMessage(d.fileCount, { count: item.fileCount })} · {formatBytes(item.totalBytes)}</span>
             </div>
             {item.url !== null && item.state === "ready" ? <a className="truncate text-link underline" href={item.url} rel="noopener noreferrer" target="_blank">{item.url}</a> : null}
             <div className="flex gap-2">
               {item.target === "nuriteo" && item.state === "ready" && !item.isCurrent ? (
-                <Button type="button" size="sm" disabled={busyId !== undefined} onClick={() => void onPromote(item)}>이 배포로 되돌리기</Button>
+                <Button type="button" size="sm" disabled={busyId !== undefined} onClick={() => void onPromote(item)}>{d.promote}</Button>
               ) : null}
               {!item.isCurrent && item.state !== "publishing" ? (
-                <Button type="button" size="sm" disabled={busyId !== undefined} onClick={() => void onDelete(item)}>삭제</Button>
+                <Button type="button" size="sm" disabled={busyId !== undefined} onClick={() => void onDelete(item)}>{d.delete}</Button>
               ) : null}
             </div>
           </li>
@@ -365,7 +383,9 @@ function DeploymentHistory({ busyId, deployments, onDelete, onPromote, siteUrl }
 }
 
 function DeploymentStateBadge({ item }: { readonly item: SiteDeployment }) {
+  const t = useMessages();
+  const d = useMessages().studioFeatures.deploy;
   if (item.state === "ready") return null;
-  if (item.state === "failed") return <Badge size="sm" tone="danger" variant="status">{failureCodeMessage(item.failureCode)}</Badge>;
-  return <Badge size="sm" tone="warning" variant="status">{item.state === "publishing" ? "게시 중" : "올리는 중"}</Badge>;
+  if (item.state === "failed") return <Badge size="sm" tone="danger" variant="status">{failureCodeMessage(item.failureCode, t)}</Badge>;
+  return <Badge size="sm" tone="warning" variant="status">{item.state === "publishing" ? d.publishing : d.uploading}</Badge>;
 }

@@ -1,12 +1,23 @@
 import type { DirectProjectRole, OrganizationRole, ProjectRole } from "@nuriteo/api-client";
 
-export const PROJECT_ROLE_OPTIONS = [
-  { value: "read", label: "읽기" },
-  { value: "write", label: "쓰기" },
-  { value: "admin", label: "관리" }
-] as const;
+import { formatMessage } from "#src/i18n/format.ts";
+import { ko } from "#src/i18n/messages/ko.ts";
+import type { Messages } from "#src/i18n/messages/ko.ts";
 
-export const PROJECT_ROLE_HELP = "읽기는 보기만, 쓰기는 편집과 저장까지, 관리는 프로젝트 설정까지 할 수 있습니다.";
+const PROJECT_ROLES = ["read", "write", "admin"] as const;
+
+export function projectRoleOptions(t: Pick<Messages, "projectPanels"> = ko): readonly { readonly value: ProjectRole; readonly label: string }[] {
+  return PROJECT_ROLES.map((value) => ({ value, label: t.projectPanels.roles[value] }));
+}
+
+export function projectRoleHelp(t: Pick<Messages, "projectPanels"> = ko): string {
+  return t.projectPanels.roles.help;
+}
+
+/** Korean defaults; screens that know the viewer's language call `projectRoleOptions(t)` and `projectRoleHelp(t)`. */
+export const PROJECT_ROLE_OPTIONS = projectRoleOptions();
+
+export const PROJECT_ROLE_HELP = projectRoleHelp();
 
 export interface OrganizationMemberOption {
   readonly userId: string;
@@ -18,13 +29,14 @@ export function roleValue(value: FormDataEntryValue | null): ProjectRole {
   return value === "admin" || value === "write" ? value : "read";
 }
 
-export function organizationMemberLabel(member: OrganizationMemberOption): string {
-  return `${member.displayName} · 조직 ${organizationRoleLabel(member.role)}`;
+export function organizationMemberLabel(member: OrganizationMemberOption, t: Pick<Messages, "projectPanels"> = ko): string {
+  return formatMessage(t.projectPanels.roles.memberLabel, { name: member.displayName, role: organizationRoleLabel(member.role, t) });
 }
 
 export function createProjectRoleDirectory(
   members: readonly OrganizationMemberOption[],
-  grants: readonly DirectProjectRole[]
+  grants: readonly DirectProjectRole[],
+  t: Pick<Messages, "projectPanels"> = ko
 ) {
   const grantedUserIds = new Set(grants.map((grant) => grant.userId));
   const memberByUserId = new Map<string, OrganizationMemberOption>();
@@ -32,12 +44,12 @@ export function createProjectRoleDirectory(
 
   for (const member of members) {
     memberByUserId.set(member.userId, member);
-    const label = organizationMemberLabel(member);
+    const label = organizationMemberLabel(member, t);
     memberLabelCounts.set(label, (memberLabelCounts.get(label) ?? 0) + 1);
   }
 
   const hasUniqueMemberLabel = (member: OrganizationMemberOption): boolean =>
-    memberLabelCounts.get(organizationMemberLabel(member)) === 1;
+    memberLabelCounts.get(organizationMemberLabel(member, t)) === 1;
   let hasAvailableMembers = false;
   let hasAmbiguousMembers = false;
 
@@ -62,13 +74,15 @@ export function directGrantMemberLabel(
   grantIndex: number,
   grants: readonly DirectProjectRole[],
   memberByUserId: ReadonlyMap<string, OrganizationMemberOption>,
-  hasUniqueMemberLabel: (member: OrganizationMemberOption) => boolean
+  hasUniqueMemberLabel: (member: OrganizationMemberOption) => boolean,
+  t: Pick<Messages, "projectPanels"> = ko
 ): string {
+  const r = t.projectPanels.roles;
   const member = memberByUserId.get(grant.userId);
-  if (member !== undefined && hasUniqueMemberLabel(member)) return organizationMemberLabel(member);
+  if (member !== undefined && hasUniqueMemberLabel(member)) return organizationMemberLabel(member, t);
   const baseLabel = member === undefined
-    ? "확인할 수 없는 조직 멤버"
-    : `${organizationMemberLabel(member)} · 이름 중복`;
+    ? r.unknownMember
+    : formatMessage(r.duplicateName, { label: organizationMemberLabel(member, t) });
   const belongsToSameGroup = (candidate: DirectProjectRole): boolean => {
     const candidateMember = memberByUserId.get(candidate.userId);
     return member === undefined
@@ -77,15 +91,13 @@ export function directGrantMemberLabel(
   };
   const ordinal = grants.slice(0, grantIndex + 1).filter(belongsToSameGroup).length;
   const total = grants.filter(belongsToSameGroup).length;
-  return `${baseLabel} · 역할 ${ordinal}/${total}`;
+  return formatMessage(r.ordinal, { label: baseLabel, ordinal, total });
 }
 
-export function organizationRoleLabel(role: OrganizationRole): string {
-  return role === "owner" ? "소유자" : "멤버";
+export function organizationRoleLabel(role: OrganizationRole, t: Pick<Messages, "projectPanels"> = ko): string {
+  return role === "owner" ? t.projectPanels.roles.owner : t.projectPanels.roles.member;
 }
 
-export function projectRoleLabel(role: ProjectRole): string {
-  if (role === "admin") return "관리";
-  if (role === "write") return "쓰기";
-  return "읽기";
+export function projectRoleLabel(role: ProjectRole, t: Pick<Messages, "projectPanels"> = ko): string {
+  return t.projectPanels.roles[role];
 }

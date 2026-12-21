@@ -118,7 +118,7 @@ function testSourceContracts() {
   const studioEnvironment = read("src/projects/studio/_utils/studio-environment.ts");
   assert.match(component, /type="password"/u, "a secret is typed into a masked field");
   assert.match(component, /autoComplete="new-password"/u);
-  assert.match(component, /variable\.kind === "secret"\) return `\$\{MASK\}/u, "a secret is always shown masked");
+  assert.match(component, /variable\.kind === "secret"\) return formatMessage\(e\.secretPreview, \{ mask: MASK \}\)/u, "a secret is always shown masked");
   assert.match(hook, /readCsrfCredential\(\)/u);
   assert.match(hook, /useExclusiveMutation\(\)/u);
   assert.doesNotMatch(`${component}\n${hook}\n${studioEnvironment}`, /localStorage|sessionStorage|console\./u);

@@ -1,3 +1,4 @@
+import { getMessages } from "#src/i18n/server.ts";
 import { redirect, unstable_rethrow } from "next/navigation";
 import type { ReactNode } from "react";
 
@@ -15,18 +16,19 @@ export default async function TeamLayout({ children, params }: Readonly<{
   const { teamId, workspaceId } = await params;
   const teamsHref = `/workspaces/${encodeURIComponent(workspaceId)}/teams`;
   const base = `${teamsHref}/${encodeURIComponent(teamId)}`;
+  const w = (await getMessages()).workspacePages;
   try {
     const { canRenameTeam, team } = await loadTeamContext(workspaceId, teamId);
     return (
       <Page>
-        <PageHeader back={{ href: teamsHref, label: "팀" }} description={team.slug} title={team.displayName} />
+        <PageHeader back={{ href: teamsHref, label: w.teams.title }} description={team.slug} title={team.displayName} />
         <PageTabs
           items={[
-            { href: `${base}/members`, label: "멤버" },
-            { href: `${base}/projects`, label: "프로젝트 접근" },
-            ...(canRenameTeam ? [{ href: `${base}/settings`, label: "팀 설정" }] : [])
+            { href: `${base}/members`, label: w.teams.layout.tabMembers },
+            { href: `${base}/projects`, label: w.teams.layout.tabProjects },
+            ...(canRenameTeam ? [{ href: `${base}/settings`, label: w.teams.layout.tabSettings }] : [])
           ]}
-          label="팀 관리 메뉴"
+          label={w.teams.layout.tabsLabel}
         />
         {children}
       </Page>
@@ -34,6 +36,6 @@ export default async function TeamLayout({ children, params }: Readonly<{
   } catch (error) {
     unstable_rethrow(error);
     if (isExplicitlySignedOut(error)) redirect("/sign-in");
-    return <EntryUnavailable title="팀을 불러올 수 없습니다" description="잠시 후 다시 시도하세요." reference={safeRequestReference(error)} retryHref={base} />;
+    return <EntryUnavailable title={w.teams.loadFailed} description={w.common.tryAgainLater} reference={safeRequestReference(error)} retryHref={base} />;
   }
 }

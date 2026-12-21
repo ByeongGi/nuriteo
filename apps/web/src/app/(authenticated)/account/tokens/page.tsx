@@ -5,9 +5,12 @@ import type { Metadata } from "next";
 import { AccessTokenConsole } from "@/app/(authenticated)/account/tokens/_components/token-console.tsx";
 import { EntryUnavailable } from "#src/app/_components/entry-unavailable.tsx";
 import { safeRequestReference } from "#src/lib/api/presentation-error.ts";
+import { getMessages } from "#src/i18n/server.ts";
 import { createServerApiClient } from "#src/lib/api/server-client.ts";
 
-export const metadata: Metadata = { title: "개인 토큰" };
+export async function generateMetadata(): Promise<Metadata> {
+  return { title: (await getMessages()).account.tokensMetadataTitle };
+}
 
 export default async function AccountTokensPage() {
   const target = { kind: "personal" as const };
@@ -15,11 +18,12 @@ export default async function AccountTokensPage() {
     const result = await listAccessTokens(await createServerApiClient(), target);
     return <AccessTokenConsole initialTokens={result.data} target={target} />;
   } catch (error) {
+    const t = await getMessages();
     return (
       <EntryUnavailable
         embedded
-        title="토큰을 불러오지 못했습니다"
-        description="만들어 둔 토큰은 그대로 작동합니다. 잠시 후 다시 시도하세요."
+        title={t.account.tokensUnavailableTitle}
+        description={t.account.tokensUnavailableDescription}
         reference={safeRequestReference(error)}
         retryHref="/account/tokens"
       />

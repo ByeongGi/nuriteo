@@ -1,5 +1,10 @@
 import type { Workspace } from "@nuriteo/api-client";
 
+import { ko } from "#src/i18n/messages/ko.ts";
+import type { Messages } from "#src/i18n/messages/ko.ts";
+
+type WorkspaceOwnerMessages = Pick<Messages, "workspaceOwner">;
+
 export function resolveWorkspaceSelection(
   workspaces: readonly Workspace[],
   requestedScope: string | readonly string[] | undefined
@@ -18,11 +23,11 @@ export function resolveWorkspaceSelection(
   )?.storageScopeId;
 }
 
-export function workspaceOwnerLabel(workspace: Workspace): string {
-  return workspace.ownerType === "user" ? "개인" : "조직";
+export function workspaceOwnerLabel(workspace: Workspace, t: WorkspaceOwnerMessages = ko): string {
+  return workspace.ownerType === "user" ? t.workspaceOwner.user : t.workspaceOwner.organization;
 }
 
-export function workspacePlaceLabel(workspace: Workspace): string {
-  if (workspace.ownerType === "user") return "개인 작업 공간";
-  return "팀과 공유하는 작업 공간";
+export function workspacePlaceLabel(workspace: Workspace, t: WorkspaceOwnerMessages = ko): string {
+  if (workspace.ownerType === "user") return t.workspaceOwner.userPlace;
+  return t.workspaceOwner.organizationPlace;
 }

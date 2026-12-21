@@ -6,14 +6,18 @@ import { EntryUnavailable } from "#src/app/_components/entry-unavailable.tsx";
 import { MfaPolicyEditor } from "#src/app/(admin)/admin/_components/mfa-policy-editor.tsx";
 import { safeRequestReference } from "#src/lib/api/presentation-error.ts";
 import { createServerApiClient } from "#src/lib/api/server-client.ts";
+import { getMessages } from "#src/i18n/server.ts";
 
-export const metadata: Metadata = { title: "접근 복구" };
+export async function generateMetadata(): Promise<Metadata> {
+  return { title: (await getMessages()).admin.pages.accessMfaReset.title };
+}
 
 export default async function AdminMfaResetPage() {
   try {
     const policy = await getMfaPolicy(await createServerApiClient());
     return <MfaPolicyEditor key={policy.data.version} initial={policy.data} view="reset" />;
   } catch (error) {
-    return <EntryUnavailable title="접근 복구를 일시적으로 사용할 수 없습니다" description="화면을 불러오지 못했습니다. 변경된 계정은 없습니다." reference={safeRequestReference(error)} retryHref="/admin/access/mfa-reset" />;
+    const copy = (await getMessages()).admin.pages.accessMfaReset;
+    return <EntryUnavailable title={copy.unavailableTitle} description={copy.unavailableDescription} reference={safeRequestReference(error)} retryHref="/admin/access/mfa-reset" />;
   }
 }

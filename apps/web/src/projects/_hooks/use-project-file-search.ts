@@ -2,6 +2,8 @@
 
 import { useDeferredValue, useMemo } from "react";
 
+import { useMessages } from "#src/i18n/i18n-provider.tsx";
+
 import type { RuntimeWorkspaceFile } from "#src/runtime/runtime-adapter.ts";
 
 interface ProjectFileSearchInput {
@@ -47,6 +49,7 @@ export function useProjectFileSearch({
   useRegularExpression = false,
   selectedPath
 }: ProjectFileSearchInput): ProjectFileSearchResult {
+  const invalidRegex = useMessages().projectPanels.editor.invalidRegex;
   const deferredQuery = useDeferredValue(query);
   const trimmedQuery = deferredQuery.trim();
 
@@ -87,7 +90,7 @@ export function useProjectFileSearch({
     hasMoreFiles: visibleFiles.length < matchingFiles.length,
     isSearchPending: query !== deferredQuery,
     matchingFiles,
-    searchError: searchExpression === null ? "올바른 정규식을 입력하세요." : undefined,
+    searchError: searchExpression === null ? invalidRegex : undefined,
     visibleFiles
   };
 }
@@ -107,6 +110,7 @@ export function useProjectContentSearch({
   readonly searchError?: string | undefined;
   readonly totalMatches: number;
 } {
+  const invalidRegex = useMessages().projectPanels.editor.invalidRegex;
   const deferredQuery = useDeferredValue(query);
   const trimmedQuery = deferredQuery.trim();
   const searchExpression = useMemo(() => {
@@ -152,7 +156,7 @@ export function useProjectContentSearch({
   return {
     isSearchPending: query !== deferredQuery,
     matches: allMatches.slice(0, limit),
-    searchError: searchExpression === null ? "올바른 정규식을 입력하세요." : undefined,
+    searchError: searchExpression === null ? invalidRegex : undefined,
     totalMatches: allMatches.length
   };
 }

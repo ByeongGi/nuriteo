@@ -21,6 +21,7 @@ import { suggestSlug } from "../src/app/(workspace)/_utils/suggest-slug.ts";
 import { projectSaveSessionPath } from "../src/lib/api/project-bff.ts";
 import { forwardSaveSessionRequest } from "../src/lib/api/save-bff.ts";
 import { readStudioShellSources } from "./studio/shell-sources.ts";
+import { localizeSource } from "./i18n/localized-source.ts";
 
 const OWNER_ID = "0199ee6c-c777-7000-8000-000000005001";
 const PROJECT_ID = "0199ee6c-c777-7000-8000-000000005002";
@@ -482,7 +483,7 @@ function testProjectSourceContracts() {
   );
   assert.match(
     projectList,
-    /aria-label=\{`\$\{project\.name\} 프로젝트 설정`\}[^>]+href=\{settingsHref\}/u,
+    /aria-label=\{formatMessage\("\{name\} 프로젝트 설정", \{ name: project\.name \}\)\}[^>]+href=\{settingsHref\}/u,
     "프로젝트 설정은 목록의 별도 보조 동작이어야 합니다."
   );
   assert.match(projectLinks, /function projectHref\([\s\S]+return `\/workspaces\/\$\{encodeURIComponent\(scope\)\}\?\$\{query\.toString\(\)\}`/u);
@@ -532,7 +533,7 @@ function testProjectSourceContracts() {
   assert.match(ideShell, /로컬 초안 저장됨 · HMR 적용됨/u);
   assert.match(ideShell, /동일 출처 미리보기는 보안을 위해 비활성화/u);
   assert.doesNotMatch(ideShell, />Save<|"Saved · HMR/u);
-  assert.match(terminalView, /aria-label=\{`\$\{props\.sessionName\} 콘솔`\}/u);
+  assert.match(terminalView, /aria-label=\{formatMessage\("\{name\} 콘솔", \{ name: props\.sessionName \}\)\}/u);
   assert.match(ideShell, /aria-label="미리보기 콘솔"/u);
   assert.match(ideShell, /미리보기 콘솔 출력이 없습니다/u);
   assert.match(studioStory, /<ProjectIdeShell/u);
@@ -560,5 +561,5 @@ function request(search: string): Request {
 }
 
 function read(relative: string): string {
-  return fs.readFileSync(path.join(webRoot, relative), "utf8");
+  return localizeSource(fs.readFileSync(path.join(webRoot, relative), "utf8"));
 }

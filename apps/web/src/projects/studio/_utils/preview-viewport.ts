@@ -1,9 +1,12 @@
+import { ko } from "#src/i18n/messages/ko.ts";
+import type { Messages } from "#src/i18n/messages/ko.ts";
+
 export const PREVIEW_DEVICE_PRESETS = [
-  { height: 667, id: "mobile", label: "모바일", width: 375 },
-  { height: 932, id: "large-mobile", label: "큰 모바일", width: 430 },
-  { height: 1024, id: "tablet", label: "태블릿", width: 768 },
-  { height: 800, id: "laptop", label: "노트북", width: 1280 },
-  { height: 900, id: "desktop", label: "데스크톱", width: 1440 }
+  { height: 667, id: "mobile", width: 375 },
+  { height: 932, id: "large-mobile", width: 430 },
+  { height: 1024, id: "tablet", width: 768 },
+  { height: 800, id: "laptop", width: 1280 },
+  { height: 900, id: "desktop", width: 1440 }
 ] as const;
 
 export type PreviewPresetId = (typeof PREVIEW_DEVICE_PRESETS)[number]["id"];
@@ -119,19 +122,17 @@ function fitScale(logical: Size, pane: Size): number {
 }
 
 /** "375×667 · 62%"; the percent is the scale actually shown. */
-export function previewSizeLabel(layout: PreviewLayout | undefined): string {
-  if (layout === undefined) return "맞춤";
+export function previewSizeLabel(layout: PreviewLayout | undefined, t: Pick<Messages, "studioSession"> = ko): string {
+  if (layout === undefined) return t.studioSession.viewport.fit;
   return `${layout.page.width}×${layout.page.height} · ${Math.round(layout.scale * 100)}%`;
 }
 
-export function previewDeviceLabel(device: PreviewDevice): string {
-  if (device === "fit") return "맞춤";
-  if (device === "custom") return "직접 입력";
-  return previewPreset(device)?.label ?? "맞춤";
+export function previewDeviceLabel(device: PreviewDevice, t: Pick<Messages, "studioSession"> = ko): string {
+  return t.studioSession.viewport[device];
 }
 
-export function previewZoomLabel(zoom: PreviewZoom): string {
-  return zoom === "fit" ? "창에 맞춤" : `${zoom}%`;
+export function previewZoomLabel(zoom: PreviewZoom, t: Pick<Messages, "studioSession"> = ko): string {
+  return zoom === "fit" ? t.studioSession.viewport.zoomFit : `${zoom}%`;
 }
 
 interface JsonRecord {

@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 
+import { useMessages } from "#src/i18n/i18n-provider.tsx";
 import { createBrowserApiClient } from "@/lib/api/browser-client.ts";
 import { changeFailureMessage } from "@/projects/_utils/project-changes.ts";
 import { compareProjectTrees, getProjectComparisonFile } from "@/services/git/api.ts";
@@ -18,6 +19,7 @@ export interface HistoryComparison {
 
 /** Compares two saved trees of a Project: versions, recovery checkpoints or the server Working Head. */
 export function useProjectHistoryCompare(projectId: string) {
+  const t = useMessages();
   const [comparison, setComparison] = useState<HistoryComparison>();
   const [comparing, setComparing] = useState(false);
   const [error, setError] = useState<string>();
@@ -30,7 +32,7 @@ export function useProjectHistoryCompare(projectId: string) {
       setComparison({ from: from.reference, fromLabel: from.label, to: to.reference, toLabel: to.label, files: result.data });
     } catch (cause) {
       setComparison(undefined);
-      setError(changeFailureMessage(cause));
+      setError(changeFailureMessage(cause, t));
     } finally {
       setComparing(false);
     }

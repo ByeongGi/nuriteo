@@ -3,15 +3,17 @@
 import { useEffect, useRef, useState } from "react";
 
 import { ConfirmationDialog } from "#src/components/ui/confirmation-dialog.tsx";
+import { useMessages } from "#src/i18n/i18n-provider.tsx";
 
 /** Shared by every guard on the page, so confirming once is enough when several forms have changes. */
 let isLeaving = false;
 
 /** Asks before a link or closing the tab throws away changes. */
-export function UnsavedChangesGuard({ description = "이 화면에서 바꾼 내용은 아직 저장되지 않았습니다. 나가면 사라집니다.", when }: Readonly<{
+export function UnsavedChangesGuard({ description, when }: Readonly<{
   description?: string;
   when: boolean;
 }>) {
+  const t = useMessages();
   const anchor = useRef<HTMLAnchorElement>(null);
   const [isAsking, setIsAsking] = useState(false);
 
@@ -69,11 +71,11 @@ export function UnsavedChangesGuard({ description = "이 화면에서 바꾼 내
 
   return (
     <ConfirmationDialog
-      cancelLabel="계속 편집"
-      confirmLabel="저장하지 않고 나가기"
-      description={description}
+      cancelLabel={t.unsavedChanges.keepEditing}
+      confirmLabel={t.unsavedChanges.leave}
+      description={description ?? t.unsavedChanges.description}
       open={isAsking}
-      title="저장하지 않고 나갈까요?"
+      title={t.unsavedChanges.title}
       onCancel={() => setIsAsking(false)}
       onConfirm={leave}
     />

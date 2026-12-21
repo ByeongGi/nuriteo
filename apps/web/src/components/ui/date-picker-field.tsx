@@ -2,7 +2,7 @@
 
 import { Field } from "@base-ui/react/field";
 import { format } from "date-fns";
-import { ko } from "date-fns/locale";
+import { enUS, ko } from "date-fns/locale";
 import { useId, useState } from "react";
 import type { ReactNode } from "react";
 import type { VariantProps } from "tailwind-variants";
@@ -10,6 +10,9 @@ import type { VariantProps } from "tailwind-variants";
 import { Calendar } from "#src/components/ui/calendar.tsx";
 import { fieldVariants } from "#src/components/ui/field.tsx";
 import { PopoverPopup, PopoverPortal, PopoverPositioner, PopoverRoot, PopoverTrigger } from "#src/components/ui/popover.tsx";
+import { useLocale, useMessages } from "#src/i18n/i18n-provider.tsx";
+
+const DATE_LOCALES = { en: enUS, ko } as const;
 
 type DatePickerFieldProps = VariantProps<typeof fieldVariants> & {
   readonly className?: string;
@@ -40,6 +43,8 @@ function DatePickerField({
   required,
   value
 }: DatePickerFieldProps) {
+  const t = useMessages();
+  const locale = useLocale();
   const generatedId = useId();
   const triggerId = `${generatedId}-trigger`;
   const labelId = `${generatedId}-label`;
@@ -76,7 +81,7 @@ function DatePickerField({
         >
           <CalendarIcon />
           <span className={value ? "min-w-0 flex-1 truncate" : "min-w-0 flex-1 truncate text-subtle-foreground"}>
-            {value ? format(value, "PPP", { locale: ko }) : "날짜 선택"}
+            {value ? format(value, "PPP", { locale: DATE_LOCALES[locale] }) : t.forms.pickDate}
           </span>
           <ChevronIcon />
         </PopoverTrigger>

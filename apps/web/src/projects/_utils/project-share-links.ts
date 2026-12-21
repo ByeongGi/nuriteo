@@ -1,14 +1,20 @@
 import type { ProjectShareLink, ProjectShareLinkState, ProjectShareScope } from "@nuriteo/api-client";
 
-export const SHARE_EXPIRY_OPTIONS = [
-  { value: "none", label: "만료 없음" },
-  { value: "1", label: "1일 뒤" },
-  { value: "7", label: "7일 뒤" },
-  { value: "30", label: "30일 뒤" },
-  { value: "90", label: "90일 뒤" }
-] as const;
+import { formatMessage } from "#src/i18n/format.ts";
+import { ko } from "#src/i18n/messages/ko.ts";
+import type { Messages } from "#src/i18n/messages/ko.ts";
 
-export type ShareExpiryChoice = (typeof SHARE_EXPIRY_OPTIONS)[number]["value"];
+export const SHARE_EXPIRY_CHOICES = ["none", "1", "7", "30", "90"] as const;
+
+export type ShareExpiryChoice = (typeof SHARE_EXPIRY_CHOICES)[number];
+
+export function shareExpiryOptions(t: Pick<Messages, "projectPanels"> = ko): readonly { readonly value: ShareExpiryChoice; readonly label: string }[] {
+  const s = t.projectPanels.shareLinks;
+  return SHARE_EXPIRY_CHOICES.map((value) => ({
+    value,
+    label: value === "none" ? s.expiryNone : formatMessage(s.expiryDays, { days: value })
+  }));
+}
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -19,21 +25,21 @@ export function shareExpiryInstant(choice: ShareExpiryChoice, now: number): stri
 }
 
 export function shareExpiryChoice(value: string): ShareExpiryChoice {
-  return SHARE_EXPIRY_OPTIONS.find((option) => option.value === value)?.value ?? "none";
+  return SHARE_EXPIRY_CHOICES.find((choice) => choice === value) ?? "none";
 }
 
 export function shareLinkUrl(origin: string, token: string): string {
   return `${origin}/share/${token}`;
 }
 
-export function shareScopeLabel(scope: ProjectShareScope): string {
-  return scope === "organization" ? "조직 멤버만" : "링크가 있는 누구나";
+export function shareScopeLabel(scope: ProjectShareScope, t: Pick<Messages, "projectPanels"> = ko): string {
+  return scope === "organization" ? t.projectPanels.shareLinks.scopeOrganization : t.projectPanels.shareLinks.scopeAnyone;
 }
 
-export function shareStateLabel(state: ProjectShareLinkState): string {
-  if (state === "active") return "사용 중";
-  if (state === "expired") return "만료됨";
-  return "폐기됨";
+const STATE_KEYS = { active: "stateActive", expired: "stateExpired", revoked: "stateRevoked" } as const;
+
+export function shareStateLabel(state: ProjectShareLinkState, t: Pick<Messages, "projectPanels"> = ko): string {
+  return t.projectPanels.shareLinks[STATE_KEYS[state]];
 }
 
 /** Active links first, then the rest in the server's newest-first order. */

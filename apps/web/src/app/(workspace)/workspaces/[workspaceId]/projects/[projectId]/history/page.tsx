@@ -1,3 +1,4 @@
+import { getMessages } from "#src/i18n/server.ts";
 import {
   listProjectVersions,
   listRecoveryCheckpoints
@@ -8,7 +9,9 @@ import type { Metadata } from "next";
 import { loadProjectContext } from "@/app/(workspace)/workspaces/[workspaceId]/projects/[projectId]/_utils/project-context.ts";
 import { ProjectHistoryScreen } from "@/app/(workspace)/workspaces/[workspaceId]/projects/[projectId]/history/_components/history-screen.tsx";
 
-export const metadata: Metadata = { title: "버전과 복구" };
+export async function generateMetadata(): Promise<Metadata> {
+  return { title: (await getMessages()).workspacePages.project.history.title };
+}
 
 export default async function ProjectHistoryPage({ params }: { readonly params: Promise<{ projectId: string; workspaceId: string }> }) {
   const { projectId, workspaceId } = await params;

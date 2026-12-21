@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
-import { gitProviderCreateSchema, gitProviderUpdateSchema } from "@/app/(admin)/admin/integrations/git/_schema/git-provider.ts";
+import { createGitProviderSchemas } from "@/app/(admin)/admin/integrations/git/_schema/git-provider.ts";
 import { createBrowserApiClient } from "@/lib/api/browser-client.ts";
 import { readCsrfCredential } from "@/lib/api/browser-security.ts";
 import { useExclusiveMutation } from "@/lib/use-exclusive-mutation.ts";
@@ -13,8 +13,9 @@ import { ApiError } from "@/services/http/api.ts";
 import type { AreaFeedback } from "@/app/(admin)/admin/_components/admin-notice.tsx";
 import type { FormEvent } from "react";
 import type { GitProviderAdmin, GitProviderKind } from "@nuriteo/api-client";
+import { useMessages } from "#src/i18n/i18n-provider.tsx";
+import type { Messages } from "#src/i18n/messages/index.ts";
 
-const validationMessage = "처리하지 못했습니다. 서버 주소, API 주소, OAuth 정보와 접근 권한을 확인한 뒤 다시 시도하세요.";
 
 export function useGitProviderForm(initialKind: GitProviderKind = "generic") {
   const [kind, setKind] = useState<GitProviderKind>(initialKind);
@@ -24,6 +25,8 @@ export function useGitProviderForm(initialKind: GitProviderKind = "generic") {
 export type GitProviderArea = "danger" | "details" | "status";
 
 export function useNewGitProvider() {
+  const t = useMessages();
+  const gitCopy = t.admin.gitProviders.hook;
   const router = useRouter();
   const mutation = useExclusiveMutation();
   const [error, setError] = useState<string>();
@@ -31,9 +34,9 @@ export function useNewGitProvider() {
   async function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = event.currentTarget;
-    const parsed = gitProviderCreateSchema.safeParse(input(new FormData(form)));
+    const parsed = createGitProviderSchemas(t).gitProviderCreateSchema.safeParse(input(new FormData(form)));
     if (!parsed.success) {
-      setError(parsed.error.issues[0]?.message ?? validationMessage);
+      setError(parsed.error.issues[0]?.message ?? gitCopy.invalid);
       return;
     }
     await mutation.run(async () => {
@@ -42,7 +45,7 @@ export function useNewGitProvider() {
         const result = await createGitProvider(createBrowserApiClient(), parsed.data, options());
         form.reset();
         router.replace(`/admin/integrations/git/${result.data.id}`);
-      } catch (cause) { setError(createFailure(cause)); }
+      } catch (cause) { setError(createFailure(cause, gitCopy)); }
     });
   }
 
@@ -50,6 +53,8 @@ export function useNewGitProvider() {
 }
 
 export function useGitProvider(initialProvider: GitProviderAdmin) {
+  const t = useMessages();
+  const gitCopy = t.admin.gitProviders.hook;
   const router = useRouter();
   const mutation = useExclusiveMutation();
   const [provider, setProvider] = useState(initialProvider);
@@ -60,7 +65,7 @@ export function useGitProvider(initialProvider: GitProviderAdmin) {
     await mutation.run(async () => {
       setFeedback(undefined);
       try { setProvider(await action()); setFeedback({ area, error: false, text: success }); }
-      catch (error) { setFeedback({ area, error: true, text: failure(error) }); }
+      catch (error) { setFeedback({ area, error: true, text: failure(error, gitCopy) }); }
       setDialog(undefined);
     });
   }
@@ -68,7 +73,7 @@ export function useGitProvider(initialProvider: GitProviderAdmin) {
   async function update(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const value = input(new FormData(event.currentTarget));
-    const parsed = gitProviderUpdateSchema.safeParse({
+    const parsed = createGitProviderSchemas(t).gitProviderUpdateSchema.safeParse({
       displayName: value.displayName,
       apiBaseUrl: value.apiBaseUrl,
       oauthAuthorizationUrl: value.oauthAuthorizationUrl,
@@ -78,10 +83,10 @@ export function useGitProvider(initialProvider: GitProviderAdmin) {
       allowsWrite: value.allowsWrite
     });
     if (!parsed.success) {
-      setFeedback({ area: "details", error: true, text: parsed.error.issues[0]?.message ?? validationMessage });
+      setFeedback({ area: "details", error: true, text: parsed.error.issues[0]?.message ?? gitCopy.invalid });
       return;
     }
-    await run("details", async () => (await updateGitProvider(createBrowserApiClient(), provider.id, provider.configVersion, parsed.data, options())).data, "연결 정보를 저장했습니다. 이제 위에서 연결을 확인하고 활성화하세요.");
+    await run("details", async () => (await updateGitProvider(createBrowserApiClient(), provider.id, provider.configVersion, parsed.data, options())).data, gitCopy.saved);
   }
 
   async function remove() {
@@ -90,17 +95,17 @@ export function useGitProvider(initialProvider: GitProviderAdmin) {
       try {
         await deleteGitProvider(createBrowserApiClient(), provider.id, provider.configVersion, options());
         router.replace("/admin/integrations/git");
-      } catch (error) { setFeedback({ area: "danger", error: true, text: failure(error) }); }
+      } catch (error) { setFeedback({ area: "danger", error: true, text: failure(error, gitCopy) }); }
       setDialog(undefined);
     });
   }
 
   return {
-    activate: () => void run("status", async () => (await activateGitProvider(createBrowserApiClient(), provider.id, provider.configVersion, options())).data, "연결을 확인했습니다. 이제 프로젝트에서 사용할 수 있습니다."),
+    activate: () => void run("status", async () => (await activateGitProvider(createBrowserApiClient(), provider.id, provider.configVersion, options())).data, gitCopy.activated),
     busy: mutation.isPending,
     closeDialog: () => setDialog(undefined),
     dialog,
-    disable: () => void run("status", async () => (await disableGitProvider(createBrowserApiClient(), provider.id, provider.configVersion, options())).data, "비활성화했습니다. 이제 연결 정보를 바꿀 수 있습니다."),
+    disable: () => void run("status", async () => (await disableGitProvider(createBrowserApiClient(), provider.id, provider.configVersion, options())).data, gitCopy.disabled),
     feedback,
     openDialog: setDialog,
     provider,
@@ -109,9 +114,9 @@ export function useGitProvider(initialProvider: GitProviderAdmin) {
   };
 }
 
-function createFailure(error: unknown): string {
-  if (error instanceof ApiError && error.status === 409) return "이미 등록된 Git 서버입니다. 목록에서 기존 항목을 확인하세요.";
-  return failure(error);
+function createFailure(error: unknown, gitCopy: Messages["admin"]["gitProviders"]["hook"]): string {
+  if (error instanceof ApiError && error.status === 409) return gitCopy.duplicate;
+  return failure(error, gitCopy);
 }
 
 function options() {
@@ -134,10 +139,10 @@ function input(data: FormData) {
   };
 }
 
-function failure(error: unknown): string {
-  if (error instanceof ApiError && error.status === 412) return "다른 곳에서 제공자가 변경되었습니다. 페이지를 새로고침한 뒤 다시 시도하세요.";
-  if (error instanceof ApiError && error.code === "REAUTHENTICATION_REQUIRED") return "보안을 위해 다시 로그인한 뒤 Git 제공자 변경을 다시 시도하세요.";
-  if (error instanceof ApiError && error.status === 403) return "이 Git 제공자를 변경할 관리자 권한이 없습니다.";
-  if (error instanceof ApiError && error.status === 409) return "편집하거나 삭제하기 전에 제공자를 비활성화하세요.";
-  return validationMessage;
+function failure(error: unknown, gitCopy: Messages["admin"]["gitProviders"]["hook"]): string {
+  if (error instanceof ApiError && error.status === 412) return gitCopy.conflict;
+  if (error instanceof ApiError && error.code === "REAUTHENTICATION_REQUIRED") return gitCopy.reauth;
+  if (error instanceof ApiError && error.status === 403) return gitCopy.forbidden;
+  if (error instanceof ApiError && error.status === 409) return gitCopy.disableFirst;
+  return gitCopy.invalid;
 }

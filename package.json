@@ -96,6 +96,7 @@
     "test:python-wasi-browser-evidence": "node tests/system/browser/python-wasi-runtime.test.ts",
     "check:native-fallback": "node tooling/checks/check-native-fallback-policy.ts",
     "inspect:vite-artifact": "node tooling/checks/inspect-vite-package-artifact.ts",
+    "report:hardcoded-korean": "node tooling/checks/report-hardcoded-korean.ts",
     "check:types": "tsc -p tsconfig.json && tsc -p tsconfig.test.json && tsc -p tsconfig.tools.json && tsc -p tsconfig.migrated.json",
     "check:test-types": "tsc -p tsconfig.test.json",
     "check:tool-types": "tsc -p tsconfig.tools.json",
