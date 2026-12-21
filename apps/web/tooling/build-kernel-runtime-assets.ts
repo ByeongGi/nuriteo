@@ -22,6 +22,7 @@ import { systemPrograms } from "../../../packages/process-runtime/src/system-pro
 import { KERNEL_RUNTIME_FILES, parseKernelRuntimeManifest } from "../src/runtime/kernel/kernel-runtime-assets.ts";
 import { RUNTIME_FRAME_PATH } from "../src/runtime/kernel/runtime-origin.ts";
 import { KERNEL_PREVIEW_FILES, KERNEL_PREVIEW_ROOT } from "../src/runtime/kernel/kernel-preview-origin.ts";
+import { PACKAGE_CACHE_PATH } from "../src/runtime/kernel/package-cache-origin.ts";
 import type { KernelRuntimeManifest } from "../src/runtime/kernel/kernel-runtime-assets.ts";
 
 const webRoot = path.resolve(import.meta.dirname, "..");
@@ -66,6 +67,25 @@ async function bundle(entry: string): Promise<Uint8Array> {
   return output.contents;
 }
 
+/** A guest program: CommonJS for the guest's Node, which runs it from PATH by its shebang. */
+async function guestProgram(entry: string): Promise<Uint8Array> {
+  const result = await build({
+    banner: { js: "#!/usr/bin/env node" },
+    bundle: true,
+    entryPoints: [path.join(repositoryRoot, entry)],
+    format: "cjs",
+    legalComments: "none",
+    logLevel: "silent",
+    platform: "node",
+    sourcemap: false,
+    target: "node22",
+    write: false
+  });
+  const output = result.outputFiles[0];
+  if (output === undefined) throw new Error(`no bundle for ${entry}`);
+  return output.contents;
+}
+
 // The Web image compiles the kernel in a Rust stage and copies the wasm in (deploy/docker/web.Dockerfile).
 if (process.env["NURITEO_KERNEL_WASM_PREBUILT"] !== "1") run("cargo", ["build", "-p", "kernel-wasm", "--release", "--target", "wasm32-unknown-unknown"]);
 run(process.execPath, ["packages/node-layer/scripts/build-lib.ts"]);
@@ -82,7 +102,9 @@ const assets = new Map<string, Uint8Array>([
   [KERNEL_RUNTIME_FILES.moduleHelper, await bundle("packages/module-loader/src/helper/helper-worker.ts")],
   [KERNEL_RUNTIME_FILES.moduleServiceWorker, await bundle("packages/module-loader/src/service-worker/module-service-worker.ts")],
   [KERNEL_RUNTIME_FILES.npmImage, read("packages/node-layer/dist/npm-image.bin")],
-  [KERNEL_RUNTIME_FILES.kernelFrame, await bundle("apps/web/src/runtime/kernel/kernel-frame-main.ts")]
+  [KERNEL_RUNTIME_FILES.installTool, await guestProgram("packages/node-layer/src/install-snapshot-main.ts")],
+  [KERNEL_RUNTIME_FILES.kernelFrame, await bundle("apps/web/src/runtime/kernel/kernel-frame-main.ts")],
+  [KERNEL_RUNTIME_FILES.packageCache, await bundle("apps/web/src/runtime/kernel/package-cache-main.ts")]
 ]);
 const previewAssets = new Map<string, Uint8Array>([
   [KERNEL_PREVIEW_FILES.serviceWorker, await bundle("apps/web/src/runtime/kernel/preview-worker-main.ts")],
@@ -101,6 +123,8 @@ const manifest: KernelRuntimeManifest = { schemaVersion: 1, revision, files, pro
 const manifestText = `${JSON.stringify(manifest, null, 2)}\n`;
 const frameDocument = `<!doctype html>\n<meta charset="utf-8">\n<title>nuriteo kernel</title>\n<script type="module" src="/kernel-runtime/${revision}/${KERNEL_RUNTIME_FILES.kernelFrame}"></script>\n`;
 const framePath = path.join(webRoot, "public", RUNTIME_FRAME_PATH);
+const cacheDocument = `<!doctype html>\n<meta charset="utf-8">\n<title>nuriteo package cache</title>\n<script type="module" src="/kernel-runtime/${revision}/${KERNEL_RUNTIME_FILES.packageCache}"></script>\n`;
+const cachePath = path.join(webRoot, "public", PACKAGE_CACHE_PATH);
 
 if (check) {
   const onDisk = fs.existsSync(path.join(outputRoot, "manifest.json")) ? parseKernelRuntimeManifest(JSON.parse(fs.readFileSync(path.join(outputRoot, "manifest.json"), "utf8"))) : null;
@@ -108,6 +132,7 @@ if (check) {
   if (onDisk === null) stale.push("manifest.json is missing or invalid");
   else if (onDisk.revision !== revision) stale.push(`manifest revision ${onDisk.revision} is not ${revision}`);
   if (!fs.existsSync(framePath) || fs.readFileSync(framePath, "utf8") !== frameDocument) stale.push(RUNTIME_FRAME_PATH);
+  if (!fs.existsSync(cachePath) || fs.readFileSync(cachePath, "utf8") !== cacheDocument) stale.push(PACKAGE_CACHE_PATH);
   for (const [file, bytes] of previewAssets) {
     const target = path.join(previewRoot, file);
     if (!fs.existsSync(target) || sha256(fs.readFileSync(target)) !== sha256(bytes)) stale.push(`${KERNEL_PREVIEW_ROOT}/${file}`);
@@ -131,6 +156,7 @@ for (const [assetPath, bytes] of assets) {
 }
 fs.writeFileSync(path.join(outputRoot, "manifest.json"), manifestText);
 fs.writeFileSync(framePath, frameDocument);
+fs.writeFileSync(cachePath, cacheDocument);
 fs.rmSync(previewRoot, { force: true, recursive: true });
 fs.mkdirSync(previewRoot, { recursive: true });
 for (const [file, bytes] of previewAssets) fs.writeFileSync(path.join(previewRoot, file), bytes);

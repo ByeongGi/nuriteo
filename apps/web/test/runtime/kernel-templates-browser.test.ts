@@ -1,7 +1,7 @@
 /**
  * Each product template, as a person starts it in the Studio on the virtual kernel: a new project
  * with no saved content opens on the template's kernel variant (kernel-starter.ts), the preview
- * pane's run button runs `npm install && npm run dev` in the Studio terminal, the template's own
+ * pane's run button runs `nuriteo-install && npm run dev` in the Studio terminal, the template's own
  * page shows in the pane and responds, and an edit in the Studio editor reaches the pane (through
  * the dev server's HMR without a reload for the Vite and Next.js templates; through `node --watch-path`
  * restarting the Express server). A Playwright route stands in for registry.npmjs.org, serving the

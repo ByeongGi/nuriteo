@@ -10,6 +10,7 @@ import type { Dropped, RelayPolicy } from "./relay-policy.ts";
 import { requestParsers } from "./request-parser.ts";
 import { TLS_BRIDGE_PREAMBLE } from "../../../node-layer/src/tls-bridge.ts";
 import type { RequestHead, RequestParser } from "./request-parser.ts";
+import type { CachedTarball } from "./package-cache.ts";
 
 const PREAMBLE_LIMIT = 512;
 const TAKE = 1 << 16;
@@ -29,6 +30,8 @@ export type RelayEvent =
       readonly totalMs: number;
       readonly bytes: number;
       readonly dropped: readonly Dropped[];
+      /** Served by the shared package cache: from its store (`hit`), or fetched and stored by it (`stored`). */
+      readonly cache?: "hit" | "stored";
     }
   | { readonly kind: "blocked"; readonly method: string; readonly url: string; readonly status: number; readonly reason: string };
 
@@ -39,6 +42,11 @@ export type FetchRelayOptions = {
   /** The origin fetches leave from, refused as a destination. */
   readonly pageOrigin?: string;
   readonly fetch?: typeof fetch;
+  /**
+   * The shared package cache (net/package-cache.ts): registry tarballs a GET asks for come from it,
+   * digest checked; undefined, or anything it does not answer, goes to `fetch`.
+   */
+  readonly packageCache?: { get(url: string): Promise<CachedTarball | undefined> };
   readonly onEvent?: (event: RelayEvent) => void;
 };
 
@@ -244,11 +252,13 @@ export class FetchRelay implements NetRelay {
       return keepAlive;
     }
     const doFetch = this.#options.fetch ?? fetch;
-    this.stats.fetches += 1;
+    const cached = planned.method === "GET" && planned.via === planned.url ? await this.#options.packageCache?.get(planned.url) : undefined;
+    if (c.gone) return false;
+    if (cached === undefined) this.stats.fetches += 1;
     const timeout = setTimeout(() => c.abort.abort(new DOMException("no response headers in time", "TimeoutError")), this.#options.policy.headersTimeoutMs);
     let response: Response;
     try {
-      response = await doFetch(planned.via, {
+      response = cached !== undefined ? new Response(cached.body, { status: 200, headers: { "content-type": "application/octet-stream" } }) : await doFetch(planned.via, {
         method: planned.method,
         headers: planned.headers.map(([name, value]): [string, string] => [name, value]),
         ...(request.body.length > 0 && planned.method !== "GET" && planned.method !== "HEAD" ? { body: concat(request.body) } : {}),
@@ -326,7 +336,8 @@ export class FetchRelay implements NetRelay {
       headersMs: headersAt - request.completedAt,
       totalMs: performance.now() - request.completedAt,
       bytes,
-      dropped: planned.dropped
+      dropped: planned.dropped,
+      ...(cached === undefined ? {} : { cache: cached.source === "cache" ? ("hit" as const) : ("stored" as const) })
     });
     return keepAlive;
   }

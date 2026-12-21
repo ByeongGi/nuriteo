@@ -9,6 +9,7 @@ import type { PortEvent, TerminalOptions, TerminalSize, TreeEntry, WaitStatus } 
 
 import { FRAME_CONNECT, FRAME_PROTOCOL_VERSION, isReady, parseEvent, ProtocolError, replies } from "#src/runtime/kernel/kernel-frame-protocol.ts";
 import type { FrameEvent, FrameRequest, FrameStats, FrameStorage, FsChange } from "#src/runtime/kernel/kernel-frame-protocol.ts";
+import type { PackageCacheFrame } from "#src/runtime/kernel/package-cache-frame.ts";
 import { RUNTIME_FRAME_PATH } from "#src/runtime/kernel/runtime-origin.ts";
 
 /** A cold frame loads its document and script before it says it is ready. */
@@ -24,6 +25,8 @@ export type FramedWorkbenchOptions = {
   readonly storage: FrameStorage;
   /** Where the hidden iframe goes; the document body by default. */
   readonly container?: HTMLElement;
+  /** The shared package cache; the kernel gets a port of its own to it. */
+  readonly packageCache?: PackageCacheFrame;
 };
 
 /** A terminal in the frame: the slice of KernelTerminal the Studio uses. */
@@ -126,7 +129,8 @@ export class FramedWorkbench {
       const channel = new MessageChannel();
       frame.contentWindow?.postMessage({ kind: FRAME_CONNECT, version: FRAME_PROTOCOL_VERSION }, runtime.origin, [channel.port2]);
       const workbench = new FramedWorkbench(frame, channel.port1);
-      await workbench.call({ op: "boot", storage: options.storage, project: options.project }, replies.none);
+      const packageCache = options.packageCache?.kernelPort();
+      await workbench.call({ op: "boot", storage: options.storage, project: options.project }, replies.none, packageCache === undefined ? [] : [packageCache]);
       return workbench;
     } catch (error) {
       frame.remove();
@@ -145,16 +149,16 @@ export class FramedWorkbench {
   }
 
   /** @internal Sends a request and parses its reply with `parse`. */
-  async call<T>(request: DistributiveOmit<Extract<FrameRequest, { id: number }>, "id">, parse: (value: unknown) => T): Promise<T> {
-    return parse((await this.#request(request)).value);
+  async call<T>(request: DistributiveOmit<Extract<FrameRequest, { id: number }>, "id">, parse: (value: unknown) => T, transfer: Transferable[] = []): Promise<T> {
+    return parse((await this.#request(request, transfer)).value);
   }
 
-  #request(request: DistributiveOmit<Extract<FrameRequest, { id: number }>, "id">): Promise<Extract<FrameEvent, { kind: "reply"; ok: true }>> {
+  #request(request: DistributiveOmit<Extract<FrameRequest, { id: number }>, "id">, transfer: Transferable[] = []): Promise<Extract<FrameEvent, { kind: "reply"; ok: true }>> {
     if (this.#closed) return Promise.reject(new Error("the kernel frame is closed"));
     const id = this.#nextId++;
     const reply = Promise.withResolvers<Extract<FrameEvent, { kind: "reply"; ok: true }>>();
     this.#pending.set(id, reply);
-    this.#port.postMessage({ ...request, id });
+    this.#port.postMessage({ ...request, id }, transfer);
     return reply.promise;
   }
 

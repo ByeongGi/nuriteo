@@ -15,6 +15,7 @@ import { runtimeDot, studioBarStyles } from "@/projects/studio/_components/studi
 import { StudioNavigationContext } from "@/projects/studio/_components/studio-navigation.ts";
 import { StudioPresence } from "@/projects/studio/_components/studio-presence.tsx";
 import { StudioDeployDialog } from "@/projects/studio/_components/studio-deploy-dialog.tsx";
+import { StudioPackageCacheDialog } from "@/projects/studio/_components/studio-package-cache.tsx";
 import { StudioProjectDownloadDialog } from "@/projects/studio/_components/studio-project-download.tsx";
 import { useStudioTour } from "@/projects/studio/_components/studio-tour.tsx";
 import { openStudioPalette, togglePreview } from "@/projects/studio/_hooks/studio-commands.ts";
@@ -111,9 +112,11 @@ function StudioMenu({ session }: { readonly session: StudioShellSession }) {
   const navigation = useContext(StudioNavigationContext);
   const [isDownloadOpen, setIsDownloadOpen] = useState(false);
   const [isDeployOpen, setIsDeployOpen] = useState(false);
+  const [isPackageCacheOpen, setIsPackageCacheOpen] = useState(false);
   const tour = useStudioTour();
   const [isEmbedDialogOpen, setIsEmbedDialogOpen] = useState(false);
   const t = useMessages();
+  const kernel = session.virtualKernel === undefined ? undefined : session.kernel;
   if (!hasWorkspace && !navigation) return null;
   return (
     <>
@@ -172,6 +175,12 @@ function StudioMenu({ session }: { readonly session: StudioShellSession }) {
               <StudioIcon name="download" />
               <span>{t.studio.menu.downloadZip}</span>
             </MenuItem>
+            {hasWorkspace && kernel !== undefined ? (
+              <MenuItem onClick={() => setIsPackageCacheOpen(true)}>
+                <StudioIcon name="clear" />
+                <span>{t.studioFeatures.packageCache.menu}</span>
+              </MenuItem>
+            ) : null}
             {hasWorkspace && navigation ? <MenuSeparator /> : null}
             {navigation?.menuLinks}
             {embed === undefined ? (
@@ -198,6 +207,7 @@ function StudioMenu({ session }: { readonly session: StudioShellSession }) {
     </MenuRoot>
     {isDownloadOpen ? <StudioProjectDownloadDialog open onOpenChange={setIsDownloadOpen} session={session} /> : null}
     {isDeployOpen ? <StudioDeployDialog open onOpenChange={setIsDeployOpen} session={session} /> : null}
+    {isPackageCacheOpen && kernel !== undefined ? <StudioPackageCacheDialog kernel={kernel} open onOpenChange={setIsPackageCacheOpen} session={session} /> : null}
     </>
   );
 }

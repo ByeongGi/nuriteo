@@ -92,6 +92,12 @@ const PROJECT = "0199ee6c-c777-7000-8000-00000000c002";
 
 {
   assert.deepEqual(parseRequest({ op: "net", id: 4, port: 5173 }), { op: "net", id: 4, port: 5173 });
+  assert.deepEqual(parseRequest({ op: "boot", id: 2, storage: "persistent", project: "p" }), { op: "boot", id: 2, storage: "persistent", project: "p" });
+  const cache = new MessageChannel();
+  const booted = parseRequest({ op: "boot", id: 2, storage: "persistent", project: "p" }, [cache.port2]);
+  assert.equal(booted.op === "boot" ? booted.packageCache : undefined, cache.port2, "boot takes the package cache's port from the message's ports");
+  cache.port1.close();
+  cache.port2.close();
   assert.throws(() => parseRequest({ op: "net", id: 4, port: 0 }), ProtocolError);
   assert.throws(() => parseRequest({ op: "read", id: 1, path: "relative" }), ProtocolError);
   assert.throws(() => parseRequest({ op: "write", id: 1, path: "/a", bytes: "text" }), ProtocolError);

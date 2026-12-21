@@ -81,14 +81,18 @@ export class KernelWorkerClient {
     wasm: KernelWasmSource,
     options: { readonly cpuCount?: number; readonly runner?: RunnerConfig; readonly storage?: StorageConfig; readonly network?: NetworkConfig } = {}
   ): Promise<void> {
-    await this.#request({
-      kind: "boot",
-      wasm,
-      ...(options.cpuCount === undefined ? {} : { cpuCount: options.cpuCount }),
-      ...(options.runner === undefined ? {} : { runner: options.runner }),
-      ...(options.storage === undefined ? {} : { storage: options.storage }),
-      ...(options.network === undefined ? {} : { network: options.network })
-    });
+    const transfer = options.network?.packageCache === undefined ? [] : [options.network.packageCache];
+    await this.#request(
+      {
+        kind: "boot",
+        wasm,
+        ...(options.cpuCount === undefined ? {} : { cpuCount: options.cpuCount }),
+        ...(options.runner === undefined ? {} : { runner: options.runner }),
+        ...(options.storage === undefined ? {} : { storage: options.storage }),
+        ...(options.network === undefined ? {} : { network: options.network })
+      },
+      transfer
+    );
   }
 
   /** Commits `/` now. */

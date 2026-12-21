@@ -62,6 +62,7 @@
     "test:kernel-preview-browser": "node --experimental-strip-types test/runtime/kernel-preview-browser.test.ts",
     "test:kernel-next-browser": "node --experimental-strip-types test/runtime/kernel-next-browser.test.ts",
     "test:kernel-templates-browser": "node --experimental-strip-types test/runtime/kernel-templates-browser.test.ts",
+    "test:kernel-install-cache-browser": "node --experimental-strip-types test/runtime/kernel-install-cache-browser.test.ts",
     "test:kernel-preview-grant-browser": "node --experimental-strip-types test/runtime/kernel-preview-grant-browser.test.ts",
     "test:kernel-preview-https-browser": "node --experimental-strip-types test/runtime/kernel-preview-https-browser.test.ts",
     "bench:kernel-preview": "node --experimental-strip-types test/runtime/kernel-preview-bench.ts",

@@ -6,7 +6,8 @@ import path from "node:path";
 import { issueSignedPreviewBinding } from "../../src/lib/preview/signed-binding.ts";
 import { virtualKernelSetup } from "../../src/runtime/kernel/runtime-config.ts";
 import { KERNEL_RUNTIME_MANIFEST, kernelRuntimeHeaders, PROCESS_WORKER_CSP } from "../../src/runtime/kernel/kernel-runtime-assets.ts";
-import { chooseRuntimeSigningKey, resolveRuntimeOriginConfiguration, RUNTIME_ISOLATION_HEADERS, RUNTIME_ORIGIN_PROBLEMS, runtimeFrameHeaders, runtimeHostLabel, verifyRuntimeHostLabel } from "../../src/runtime/kernel/runtime-origin.ts";
+import { isPackageCacheHost, PACKAGE_CACHE_LABEL, PACKAGE_CACHE_PATH, packageCacheHeaders, packageCacheOrigin } from "../../src/runtime/kernel/package-cache-origin.ts";
+import { chooseRuntimeSigningKey, parseRuntimeHost, resolveRuntimeOriginConfiguration, RUNTIME_FRAME_PATH, RUNTIME_ISOLATION_HEADERS, RUNTIME_ORIGIN_PROBLEMS, runtimeFrameHeaders, runtimeHostLabel, verifyRuntimeHostLabel } from "../../src/runtime/kernel/runtime-origin.ts";
 
 const RUNTIME_KEY = "dGVzdC1vbmx5LXJ1bnRpbWUtb3JpZ2luLWxhYmVsLWs";
 const PREVIEW_KEY = "dGVzdC1vbmx5LWtleS1mb3ItdGhlLWtlcm5lbC10ZXM";
@@ -145,6 +146,27 @@ function label(id: Uint8Array, tag: Uint8Array): string {
   assert.equal(kernelRuntimeHeaders("/"), undefined, "a runtime host serves nothing outside /kernel-runtime/");
   assert.equal(kernelRuntimeHeaders(`/kernel-runtime/${revision}/../secret`), undefined);
   console.log("  ok runtime responses carry the headers the design names");
+}
+
+{
+  // The shared package cache's origin (design 9.4): beside every project's runtime origin, never one of them.
+  assert.equal(packageCacheOrigin("https://k-abc.runtime.example.net"), "https://pkg-cache.runtime.example.net");
+  assert.equal(packageCacheOrigin("http://k-abc.runtime.localhost:3100"), "http://pkg-cache.runtime.localhost:3100");
+  assert.equal(parseRuntimeHost(`${PACKAGE_CACHE_LABEL}.runtime.example.net`, "runtime.example.net"), null, "the cache's host is no project's runtime host");
+  assert.ok(isPackageCacheHost("PKG-CACHE.runtime.example.net.", "runtime.example.net"));
+  assert.ok(!isPackageCacheHost("pkg-cache.other.example.net", "runtime.example.net"));
+  assert.ok(!isPackageCacheHost("x.pkg-cache.runtime.example.net", "runtime.example.net"));
+  assert.deepEqual(packageCacheHeaders(PACKAGE_CACHE_PATH, "https://studio.example.com"), {
+    "Cache-Control": "no-store",
+    "Content-Security-Policy": "default-src 'none'; script-src 'self'; connect-src https://registry.npmjs.org; frame-ancestors https://studio.example.com; base-uri 'none'; form-action 'none'",
+    "Referrer-Policy": "no-referrer"
+  }, "only the app frames the cache, which runs its own script and reaches the registry alone");
+  const revision = "b".repeat(64);
+  assert.deepEqual(packageCacheHeaders(`/kernel-runtime/${revision}/package-cache.js`, "https://studio.example.com"), { "Cache-Control": "public, max-age=31536000, immutable" });
+  for (const other of ["/", RUNTIME_FRAME_PATH, KERNEL_RUNTIME_MANIFEST, `/kernel-runtime/${revision}/kernel-frame.js`, `/kernel-runtime/${revision}/process-worker.js`, `/kernel-runtime/${revision}/package-cacheXjs`]) {
+    assert.equal(packageCacheHeaders(other, "https://studio.example.com"), undefined, `the cache's host does not serve ${other}`);
+  }
+  console.log("  ok the package cache's host serves its document and script only, framed by the app alone");
 }
 
 {

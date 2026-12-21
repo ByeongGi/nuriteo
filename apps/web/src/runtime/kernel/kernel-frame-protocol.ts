@@ -28,7 +28,8 @@ export type FsChange = { readonly kind: "content" | "entries"; readonly path: st
 
 /** App to frame. Requests with an `id` get one `reply`; the others get none. */
 export type FrameRequest =
-  | { readonly op: "boot"; readonly id: number; readonly storage: FrameStorage; readonly project: string }
+  /** `packageCache`: a port to the shared package cache (package-cache-main.ts), transferred with the message. */
+  | { readonly op: "boot"; readonly id: number; readonly storage: FrameStorage; readonly project: string; readonly packageCache?: MessagePort }
   | { readonly op: "read"; readonly id: number; readonly path: string }
   | { readonly op: "write"; readonly id: number; readonly path: string; readonly bytes: Uint8Array; readonly mode?: number }
   | { readonly op: "mkdir"; readonly id: number; readonly path: string }
@@ -120,7 +121,7 @@ export function ownedBytes(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
 
 const OPS_WITH_ID = new Set(["boot", "read", "write", "mkdir", "remove", "symlink", "list", "watch-tree", "watch-entries", "unwatch", "terminal-open", "terminal-close", "net", "signal", "sync", "stats", "close"]);
 
-export function parseRequest(value: unknown): FrameRequest {
+export function parseRequest(value: unknown, ports: readonly MessagePort[] = []): FrameRequest {
   const fields = record(value);
   const op = fields["op"];
   const id = typeof op === "string" && OPS_WITH_ID.has(op) ? integer(fields, "id", 1) : 0;
@@ -128,7 +129,8 @@ export function parseRequest(value: unknown): FrameRequest {
     case "boot": {
       const storage = fields["storage"];
       if (storage !== "persistent" && storage !== "memory") throw new ProtocolError("boot needs a storage kind");
-      return { op, id, storage, project: text(fields, "project", 128) };
+      const packageCache = ports[0];
+      return { op, id, storage, project: text(fields, "project", 128), ...(packageCache === undefined ? {} : { packageCache }) };
     }
     case "read":
     case "mkdir":

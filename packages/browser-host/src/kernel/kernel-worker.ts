@@ -97,10 +97,18 @@ async function openStorage(config: StorageConfig): Promise<OpenedStorage> {
 
 /** The fetch relay, loaded only by a kernel booted with a network; its events go to the page. */
 async function outboundRelay(network: NetworkConfig, post: (event: KernelEvent) => void): Promise<(net: KernelNet) => NetRelay> {
-  const [{ FetchRelay }, { DEFAULT_POLICY }] = await Promise.all([import("../net/fetch-relay.ts"), import("../net/relay-policy.ts")]);
+  const [{ FetchRelay }, { DEFAULT_POLICY }, { PackageCacheClient }] = await Promise.all([import("../net/fetch-relay.ts"), import("../net/relay-policy.ts"), import("../net/package-cache.ts")]);
   const pageOrigin = typeof location === "object" ? location.origin : undefined;
   const policy = { ...DEFAULT_POLICY, ...network.policy };
-  return (net) => new FetchRelay(net, { native: network.native, policy, ...(pageOrigin === undefined ? {} : { pageOrigin }), onEvent: (event) => post({ kind: "net", event }) });
+  const packageCache = network.packageCache === undefined ? undefined : new PackageCacheClient(network.packageCache, { timeoutMs: policy.headersTimeoutMs });
+  return (net) =>
+    new FetchRelay(net, {
+      native: network.native,
+      policy,
+      ...(pageOrigin === undefined ? {} : { pageOrigin }),
+      ...(packageCache === undefined ? {} : { packageCache }),
+      onEvent: (event) => post({ kind: "net", event })
+    });
 }
 
 const port = await workerPort();
@@ -109,6 +117,8 @@ let deviceTimings: DeviceTimings | undefined;
 const watches = new Map<number, () => void>();
 const inbound = new InboundNet();
 let lastWatch = 0;
+/** The package cache port from the first boot request; a boot retried after "held-elsewhere" comes without it, since a port transfers once. */
+let packageCachePort: MessagePort | undefined;
 
 function running(): ProcessHost {
   if (host === undefined) throw new Error("kernel is not booted");
@@ -119,12 +129,14 @@ async function execute(command: Exclude<KernelCommand, { kind: "panic" }>): Prom
   switch (command.kind) {
     case "boot": {
       if (host !== undefined) throw new Error("kernel is already booted");
+      packageCachePort = command.network?.packageCache ?? packageCachePort;
       const storage = command.storage === undefined ? undefined : await openStorage(command.storage);
       const timed = storage === undefined ? undefined : timedDevice(storage.device);
       deviceTimings = timed?.timings;
       let booted: ProcessHost;
       try {
-        const outbound = command.network === undefined ? undefined : await outboundRelay(command.network, port.post);
+        const network = command.network === undefined || packageCachePort === undefined ? command.network : { ...command.network, packageCache: packageCachePort };
+        const outbound = network === undefined ? undefined : await outboundRelay(network, port.post);
         booted = await ProcessHost.boot(command.wasm, {
           ...(command.cpuCount === undefined ? {} : { cpuCount: command.cpuCount }),
           ...(timed === undefined ? {} : { storage: timed.device }),
