@@ -17,7 +17,7 @@ import { asText, decodeBaseline, digest, encodeBaseline, isSyncedPath, reconcile
 
 export const KERNEL_WORKSPACE = "/workspace";
 const BASELINE_PATH = "/home/user/.local/state/nuriteo/studio-baseline.json";
-const SHELL_ENV = ["PATH=/home/user/.local/bin:/usr/local/bin:/usr/bin:/bin", "HOME=/home/user", "TERM=xterm-256color", "LANG=C.UTF-8"] as const;
+export const SHELL_ENV = ["PATH=/home/user/.local/bin:/usr/local/bin:/usr/bin:/bin", "HOME=/home/user", "TERM=xterm-256color", "LANG=C.UTF-8"] as const;
 /** Output kept for a terminal tab while it is not on screen. */
 const SCROLLBACK_BYTES = 1 << 20;
 const WORKSPACE_POLL_MS = 250;

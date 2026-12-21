@@ -15,7 +15,7 @@ use url::Url;
 
 use super::tests::{ANTHROPIC_STREAM, mock_provider};
 use super::*;
-use crate::app::build_router_with_ai_service;
+use crate::app::build_router_with_site_deployment_service;
 use crate::auth::{AuthPolicy, AuthService};
 use crate::config::InstanceSettingBootstrap;
 use crate::database::{
@@ -93,7 +93,7 @@ fn router(pool: &DatabasePool) -> Router {
     .unwrap();
     let ai =
         AiHttpService::production(pool.clone(), &url, keyring, SessionPolicy::default()).unwrap();
-    build_router_with_ai_service(
+    build_router_with_site_deployment_service(
         HealthService::unconfigured(),
         auth,
         crate::invitations::InvitationHttpService::unconfigured(),
@@ -112,6 +112,7 @@ fn router(pool: &DatabasePool) -> Router {
         crate::git_operations::GitHttpService::unconfigured(),
         crate::integration_ca::IntegrationCaHttpService::unconfigured(),
         ai,
+        crate::site_deployment::SiteDeploymentHttpService::unconfigured(),
     )
 }
 

@@ -91,3 +91,12 @@ Realtime collaboration (`docs/design/realtime-collaboration.md`) shares the text
 - If everyone leaves a file and someone reopens it, edits a disconnected collaborator made before it reconnects stay in that collaborator's local draft only.
 - Share-link viewers and embeds (`/embed/`) see the last saved files, not live edits; neither joins a room.
 - Up to 32 members and 64 open files per project room, 32 files per connection, 8 connections per user, 8 MiB per shared file.
+
+Static site deployments (Studio **배포**, see `docs/user/deploy.md`):
+
+- Nuriteo hosting needs `NURITEO_SITES_BASE_URL`, a wildcard DNS record and a wildcard certificate on a separate registrable domain (`deploy/compose/README.md`, "Static site hosting"). Without it only Netlify and Vercel are offered.
+- The build runs in the browser on the virtual kernel. Without the kernel the dialog uploads the output folder already in the workspace and does not build.
+- A deployment holds at most 2,000 files, 10 MiB per file and 100 MiB in total, and a Project keeps 30 deployments. Hosted deployments count against the Workspace storage quota.
+- Sites are static: no server-side code, redirects or custom headers beyond the optional SPA fallback and a `404.html`. Custom domains are not supported.
+- Vercel deploys use the token owner's personal scope; team-scoped tokens are not supported. Netlify and Vercel deploys are recorded with their URL, but rollback happens in those services, not in Nuriteo.
+- Backups hold the deployment records but not the deployed files, so after a restore hosted sites answer 404 until they are deployed again. The objects of deleted deployments are removed lazily, on the next deployment created or deleted.

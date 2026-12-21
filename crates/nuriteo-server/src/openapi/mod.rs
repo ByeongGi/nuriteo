@@ -23,6 +23,7 @@ use crate::published_example::{self, PublishedExampleHttpService};
 use crate::registry_gateway::{self, RegistryHttpService};
 use crate::save::{self, SaveHttpService};
 use crate::setup::{self, SetupStatusService};
+use crate::site_deployment::{self, SiteDeploymentHttpService};
 use crate::team::{self, TeamHttpService};
 use crate::workspace;
 
@@ -194,6 +195,7 @@ pub fn document() -> utoipa::openapi::OpenApi {
         GitHttpService::unconfigured(),
         IntegrationCaHttpService::unconfigured(),
         AiHttpService::unconfigured(),
+        SiteDeploymentHttpService::unconfigured(),
     )
     .1
 }
@@ -424,7 +426,7 @@ pub(crate) fn router_with_integration_ca(
     git: GitHttpService,
     integration_ca: IntegrationCaHttpService,
 ) -> Router {
-    router_with_ai(
+    router_with_site_deployments(
         auth,
         invitations,
         organizations,
@@ -442,11 +444,12 @@ pub(crate) fn router_with_integration_ca(
         git,
         integration_ca,
         AiHttpService::unconfigured(),
+        SiteDeploymentHttpService::unconfigured(),
     )
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn router_with_ai(
+pub(crate) fn router_with_site_deployments(
     auth: AuthService,
     invitations: InvitationHttpService,
     organizations: OrganizationHttpService,
@@ -464,6 +467,7 @@ pub(crate) fn router_with_ai(
     git: GitHttpService,
     integration_ca: IntegrationCaHttpService,
     ai: AiHttpService,
+    site_deployments: SiteDeploymentHttpService,
 ) -> Router {
     let (api_routes, document) = openapi_parts(
         auth,
@@ -483,6 +487,7 @@ pub(crate) fn router_with_ai(
         git,
         integration_ca,
         ai,
+        site_deployments,
     );
     let config = Config::new([DOCUMENT_PATH]).validator_url("none");
     let docs = SwaggerUi::new(DOCS_PATH)
@@ -514,6 +519,7 @@ fn openapi_parts(
     git: GitHttpService,
     integration_ca: IntegrationCaHttpService,
     ai: AiHttpService,
+    site_deployments: SiteDeploymentHttpService,
 ) -> (Router, utoipa::openapi::OpenApi) {
     let (auth_routes, document) =
         workspace::openapi_router(auth::openapi_router(ApiDocument::openapi()))
@@ -572,6 +578,9 @@ fn openapi_parts(
     let (ai_routes, document) = ai::openapi_router(document)
         .with_state(ai)
         .split_for_parts();
+    let (site_deployment_routes, document) = site_deployment::openapi_router(document)
+        .with_state(site_deployments)
+        .split_for_parts();
     (
         auth_routes
             .merge(invitation_routes)
@@ -589,7 +598,8 @@ fn openapi_parts(
             .merge(published_example_routes)
             .merge(git_routes)
             .merge(integration_ca_routes)
-            .merge(ai_routes),
+            .merge(ai_routes)
+            .merge(site_deployment_routes),
         document,
     )
 }

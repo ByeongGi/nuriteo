@@ -10,5 +10,6 @@ NURITEO는 브라우저에서 프로젝트를 만들고, 편집하고, 실행하
 - [저장과 버전 기록](./saving-and-versions.md): 로컬 초안, 서버에 저장, 버전과 복구
 - [Git 연결](./git.md): 저장소 가져오기, 변경사항 가져오기, 커밋하고 반영
 - [공유와 협업](./sharing.md): 공유 링크, 복제, 공개 예제, 접근 권한, 프로젝트 토큰
+- [배포](./deploy.md): Nuriteo 호스팅, Netlify, Vercel로 빌드 결과물 공개하기
 - [단축키](./shortcuts.md): Studio와 앱 전체에서 쓰는 키
 - [문제 해결과 알려진 제한](./troubleshooting.md): 자주 겪는 문제와 지원 범위

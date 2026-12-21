@@ -42,12 +42,15 @@ use crate::save::{
     SaveHttpConfig, SaveHttpPolicy, SaveHttpService, SaveUploadTransport, WorkerShutdown,
 };
 use crate::setup::{SetupStatusPolicy, SetupStatusService};
+use crate::site_deployment::{
+    HttpDeployProvider, SiteDeploymentHttpService, SiteDeploymentPolicy, SiteDeploymentService,
+};
 use crate::smtp::SmtpEmailSender;
 use crate::team::{TeamHttpPolicy, TeamHttpService};
 
 use super::{
     Supervisor, SupervisorConfig, WorkerError, apply_maintenance_gate, apply_metrics,
-    build_router_with_ai_service,
+    build_router_with_site_deployment_service,
 };
 use crate::maintenance::{MaintenanceGate, public_router as maintenance_public_router};
 
@@ -500,6 +503,32 @@ pub(crate) async fn run_server(
             return Err(ServeError::Configuration);
         }
     };
+    let site_deployments =
+        match HttpDeployProvider::production()
+            .map_err(|_| ())
+            .and_then(|providers| {
+                SiteDeploymentHttpService::production(
+                    pool.clone(),
+                    &global.public.external_url,
+                    SessionPolicy::default(),
+                    SiteDeploymentService::new(
+                        pool.clone(),
+                        store.clone(),
+                        IntegrationRepository::new(pool.clone(), keyring.clone()),
+                        providers,
+                        save_config.effective_quota(),
+                        global.public.sites.clone(),
+                        SiteDeploymentPolicy::default(),
+                    ),
+                )
+                .map_err(|_| ())
+            }) {
+            Ok(service) => service,
+            Err(()) => {
+                close_pool(pool, close_timeout).await?;
+                return Err(ServeError::Configuration);
+            }
+        };
     let integration_ca = match IntegrationCaHttpService::production(
         pool.clone(),
         &global.public.external_url,
@@ -520,7 +549,7 @@ pub(crate) async fn run_server(
     )
     .map_err(|_| ServeError::CleanupConfiguration)?;
     let cleanup = CleanupService::new(pool.clone(), store, global.cleanup.worker_policy);
-    let router = build_router_with_ai_service(
+    let router = build_router_with_site_deployment_service(
         health,
         auth,
         invitations,
@@ -539,6 +568,7 @@ pub(crate) async fn run_server(
         git,
         integration_ca,
         ai,
+        site_deployments,
     );
     let router = router.merge(maintenance_public_router(maintenance_gate.clone()));
     let router = apply_maintenance_gate(router, maintenance_gate);

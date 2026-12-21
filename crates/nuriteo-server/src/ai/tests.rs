@@ -614,7 +614,7 @@ fn chat_requires_write_access_to_an_active_project() {
 
 #[tokio::test]
 async fn unconfigured_service_routes_fail_closed() {
-    let app = crate::openapi::router_with_ai(
+    let app = crate::openapi::router_with_site_deployments(
         crate::auth::AuthService::unconfigured(),
         crate::invitations::InvitationHttpService::unconfigured(),
         crate::organization::OrganizationHttpService::unconfigured(),
@@ -632,6 +632,7 @@ async fn unconfigured_service_routes_fail_closed() {
         crate::git_operations::GitHttpService::unconfigured(),
         crate::integration_ca::IntegrationCaHttpService::unconfigured(),
         AiHttpService::unconfigured(),
+        crate::site_deployment::SiteDeploymentHttpService::unconfigured(),
     )
     .layer(axum::Extension(crate::http::RequestId::generate()));
     let project = "/api/v1/workspaces/users/0190e7a0-0000-7000-8000-000000000001/projects/0190e7a0-0000-7000-8000-000000000002/ai/chat";

@@ -20,6 +20,7 @@ use crate::published_example::PublishedExampleHttpService;
 use crate::registry_gateway::RegistryHttpService;
 use crate::save::SaveHttpService;
 use crate::setup::SetupStatusService;
+use crate::site_deployment::SiteDeploymentHttpService;
 use crate::team::TeamHttpService;
 use axum::Router;
 use axum::extract::{Extension, Request};
@@ -101,6 +102,38 @@ pub fn build_router_with_project_service(
         projects,
         SaveHttpService::unconfigured(),
         setup,
+    )
+}
+
+/// Router with sessions, MFA, Projects and site deployments configured; the
+/// other services answer as unconfigured.
+pub fn build_router_with_site_deployments(
+    health: HealthService,
+    auth: AuthService,
+    mfa: MfaHttpService,
+    projects: ProjectHttpService,
+    site_deployments: SiteDeploymentHttpService,
+) -> Router {
+    build_router_with_site_deployment_service(
+        health,
+        auth,
+        InvitationHttpService::unconfigured(),
+        OrganizationHttpService::unconfigured(),
+        projects,
+        SaveHttpService::unconfigured(),
+        SetupStatusService::unconfigured(),
+        AdminHttpService::unconfigured(),
+        TeamHttpService::unconfigured(),
+        mfa,
+        NotificationHttpService::unconfigured(),
+        AccessTokenManagementService::unconfigured(),
+        OidcHttpService::unconfigured(),
+        RegistryHttpService::unconfigured(),
+        PublishedExampleHttpService::unconfigured(),
+        GitHttpService::unconfigured(),
+        IntegrationCaHttpService::unconfigured(),
+        AiHttpService::unconfigured(),
+        site_deployments,
     )
 }
 
@@ -433,7 +466,7 @@ pub(crate) fn build_router_with_integration_ca_service(
     git: GitHttpService,
     integration_ca: IntegrationCaHttpService,
 ) -> Router {
-    build_router_with_ai_service(
+    build_router_with_site_deployment_service(
         health,
         auth,
         invitations,
@@ -452,11 +485,12 @@ pub(crate) fn build_router_with_integration_ca_service(
         git,
         integration_ca,
         AiHttpService::unconfigured(),
+        SiteDeploymentHttpService::unconfigured(),
     )
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn build_router_with_ai_service(
+pub(crate) fn build_router_with_site_deployment_service(
     health: HealthService,
     auth: AuthService,
     invitations: InvitationHttpService,
@@ -475,9 +509,10 @@ pub(crate) fn build_router_with_ai_service(
     git: GitHttpService,
     integration_ca: IntegrationCaHttpService,
     ai: AiHttpService,
+    site_deployments: SiteDeploymentHttpService,
 ) -> Router {
     let enforcement = mfa.clone();
-    let api = openapi::router_with_ai(
+    let api = openapi::router_with_site_deployments(
         auth,
         invitations,
         organizations,
@@ -495,6 +530,7 @@ pub(crate) fn build_router_with_ai_service(
         git,
         integration_ca,
         ai,
+        site_deployments,
     )
     .layer(middleware::from_fn(move |request, next| {
         enforce_mfa_deadline(enforcement.clone(), request, next)

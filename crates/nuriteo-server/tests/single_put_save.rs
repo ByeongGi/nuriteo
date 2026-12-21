@@ -285,4 +285,7 @@ mod postgres_bucket;
 pub(crate) use postgres_bucket::*;
 #[path = "single_put_save/sharing.rs"]
 mod sharing;
+
+#[path = "single_put_save/site_deployment.rs"]
+mod site_deployment;
 pub(crate) use sharing::*;

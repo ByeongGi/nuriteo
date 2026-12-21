@@ -17,6 +17,7 @@ import "./projects/project.test.ts";
 import "./projects/published-examples.test.ts";
 import "./projects/project-sharing.test.ts";
 import "./ai/assistant.test.ts";
+import "./projects/site-deployments.test.ts";
 import "./projects/save.test.ts";
 import "./auth/setup.test.ts";
 import "./access/team.test.ts";

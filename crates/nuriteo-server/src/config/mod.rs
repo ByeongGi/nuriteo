@@ -88,6 +88,8 @@ pub enum LogLevel {
 pub struct PublicConfig {
     pub external_url: Url,
     pub preview_base_domain: Option<String>,
+    /// Origin whose `<label>.` subdomains serve deployed static sites.
+    pub sites: Option<crate::site_deployment::SiteHosting>,
 }
 
 #[derive(Debug, PartialEq, Eq)]

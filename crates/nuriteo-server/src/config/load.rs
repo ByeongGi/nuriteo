@@ -107,6 +107,12 @@ pub(super) fn from_sources(
             "must be different from the application host",
         ));
     }
+    let sites = optional(&values, &file.startup, SITES_BASE_URL)?
+        .map(|value| {
+            crate::site_deployment::SiteHosting::parse(&value, &external_url)
+                .map_err(|error| ConfigError::invalid(SITES_BASE_URL, error.requirement()))
+        })
+        .transpose()?;
     let cleanup = load_cleanup(&values, &file.startup)?;
     let instance_settings = load_instance_setting_bootstrap(&values, file.instance_settings)?;
 
@@ -122,6 +128,7 @@ pub(super) fn from_sources(
             public: PublicConfig {
                 external_url,
                 preview_base_domain,
+                sites,
             },
             cleanup,
         },
@@ -438,6 +445,7 @@ impl FileConfig {
             PREVIEW_BASE_DOMAIN,
             self.public.preview_base_domain,
         );
+        insert(&mut values, SITES_BASE_URL, self.public.sites_base_url);
         insert(&mut values, CLEANUP_BATCH_SIZE, self.cleanup.batch_size);
         insert(&mut values, CLEANUP_CONCURRENCY, self.cleanup.concurrency);
         insert(&mut values, CLEANUP_MAX_ATTEMPTS, self.cleanup.max_attempts);
@@ -554,6 +562,7 @@ struct FileLoggingSection {
 struct FilePublicSection {
     external_url: Option<String>,
     preview_base_domain: Option<String>,
+    sites_base_url: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]

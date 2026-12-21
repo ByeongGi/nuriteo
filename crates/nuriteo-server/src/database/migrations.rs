@@ -95,6 +95,7 @@ const PROJECT_ENVIRONMENT_VARIABLES_SQL: &str =
 const GIT_BRANCHES_PULL_REQUESTS_SQL: &str =
     include_str!("../../migrations/0055_git_branches_pull_requests.sql");
 const AI_ASSISTANT_SQL: &str = include_str!("../../migrations/0056_ai_assistant.sql");
+const SITE_DEPLOYMENTS_SQL: &str = include_str!("../../migrations/0057_site_deployments.sql");
 
 // Two-key advisory locks use a namespace distinct from PostgreSQL's one-key
 // bigint locks. 0x4e555249 is the ASCII representation of "NURI".
@@ -544,6 +545,13 @@ pub(super) fn embedded_migrator() -> Migrator {
             Cow::Borrowed("ai assistant settings and usage"),
             MigrationType::Simple,
             AI_ASSISTANT_SQL.into_sql_str(),
+            false,
+        ),
+        Migration::new(
+            57,
+            Cow::Borrowed("static site deployments"),
+            MigrationType::Simple,
+            SITE_DEPLOYMENTS_SQL.into_sql_str(),
             false,
         ),
     ])

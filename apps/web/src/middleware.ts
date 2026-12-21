@@ -4,6 +4,7 @@ import type { NextRequest } from "next/server";
 import { frameHeaders } from "#src/embed/embed-policy.ts";
 import { realtimeProxyDecision } from "#src/lib/api/realtime-proxy.ts";
 import { previewOriginConfiguration, previewSigningKey } from "#src/lib/preview/config.ts";
+import { siteError, siteLabelForHost, siteResponse, sitesHostFromEnvironment } from "#src/lib/sites/site-host.ts";
 import { verifySignedPreviewBinding } from "#src/lib/preview/signed-binding.ts";
 import { KERNEL_RUNTIME_ROOT, kernelRuntimeHeaders } from "#src/runtime/kernel/kernel-runtime-assets.ts";
 import { KERNEL_PREVIEW_ROOT, kernelPreviewResponse } from "#src/runtime/kernel/kernel-preview-origin.ts";
@@ -13,9 +14,11 @@ import { parsePreviewHost } from "#src/runtime/preview-origin-contract.ts";
 
 const PREVIEW_ASSET_PREFIX = "/runtime-preview/";
 
-export async function middleware(request: NextRequest): Promise<NextResponse> {
-  const configuration = previewOriginConfiguration();
+export async function middleware(request: NextRequest): Promise<Response> {
   const hostname = requestHostname(request.headers.get("host"));
+  const site = await sitesHostResponse(request, hostname);
+  if (site !== undefined) return site;
+  const configuration = previewOriginConfiguration();
   const configuredDomain = process.env.NURITEO_PREVIEW_BASE_DOMAIN?.trim().toLowerCase().replace(/\.$/u, "");
   const mightBePreview = configuredDomain !== undefined && hostname.endsWith(`.${configuredDomain}`);
   const runtime = await runtimeHostResponse(request, hostname);
@@ -55,6 +58,19 @@ export async function middleware(request: NextRequest): Promise<NextResponse> {
     return kernelPreview(request, configuration.applicationOrigin);
   }
   return previewErrorResponse(null, 404);
+}
+
+/**
+ * Deployed static sites (NURITEO_SITES_BASE_URL): any host under the sites
+ * domain is answered here and never falls through to the application.
+ */
+async function sitesHostResponse(request: NextRequest, hostname: string): Promise<Response | undefined> {
+  const sites = sitesHostFromEnvironment(process.env.NURITEO_SITES_BASE_URL);
+  if (sites === null) return undefined;
+  const label = siteLabelForHost(hostname, sites);
+  if (label === undefined) return undefined;
+  if (label === null) return siteError(404, "Not Found");
+  return siteResponse(request, label);
 }
 
 /** The virtual kernel's preview on a verified preview host (kernel-preview-origin.ts). */

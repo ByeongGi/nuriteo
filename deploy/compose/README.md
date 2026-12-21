@@ -173,6 +173,48 @@ There is no previous-key ring. The runtime label is derived from the key, so a n
 
 All projects share one runtime registrable domain, so two projects' runtime origins are same-site with each other. Their storage is separate, but Chrome may put them in one renderer process, where a timing side channel could read across them. If you add the runtime base domain (for example `run.example-run.net`) to the private section of the [Public Suffix List](https://publicsuffix.org/), each `k-<label>.run.example-run.net` becomes a site of its own. The cost: inclusion takes weeks and reaches users only as browsers update their list, removal is slow, and the domain must then carry only these per-project hosts. Cookies set for the whole runtime domain are refused. Nuriteo does not use such cookies. This choice belongs to the operator. Nuriteo does not require it.
 
+## Static site hosting
+
+Studio users can deploy a Project's build output (the **배포** dialog). Netlify and Vercel deploys work without any setup here, as long as Core can reach `https://api.netlify.com` and `https://api.vercel.com`. Users connect their own personal tokens; Core stores them encrypted with the master key, like Git credentials.
+
+Nuriteo hosting serves deployed sites from this instance. It is off until `NURITEO_SITES_BASE_URL` is set on both Core and Web; without it the dialog offers Netlify and Vercel only. Each site is served on its own host under that domain:
+
+- `https://<project-slug>-<8 random characters>.sites.example-run.net` always shows the Project's current deployment.
+- `https://<20 random characters>.sites.example-run.net` shows one immutable deployment.
+
+Sites run arbitrary user HTML and JavaScript, so the sites domain must be a separate registrable domain from the application, for the reasons given in "Why the runtime domain must be a separate registrable domain" below. Core refuses a sites domain that equals, contains or sits under the application host, but cannot check registrable domains; that part is the operator's job. The runtime or Preview domain's registrable domain may be reused (for example `sites.example-run.net` beside `run.example-run.net`), but the three base domains must not be equal or nested.
+
+1. Create a wildcard DNS record for the sites domain that points to the reverse proxy:
+
+   ```text
+   *.sites.example-run.net.  300 IN A     203.0.113.10
+   *.sites.example-run.net.  300 IN AAAA  2001:db8::10
+   ```
+
+2. Obtain a wildcard certificate for `*.sites.example-run.net` (ACME DNS-01, as for the runtime domain). A wildcard covers one label, which is all site hosts use.
+3. Route `*.sites.example-run.net` to Web and preserve the `Host` header, as for the Preview hosts:
+
+   ```caddyfile
+   https://*.sites.example-run.net {
+   	tls /run/tls/fullchain.pem /run/tls/private-key.pem
+   	reverse_proxy web:3000 {
+   		header_up Host {host}
+   	}
+   }
+   ```
+
+   Do not strip `Content-Security-Policy`, `Cross-Origin-Opener-Policy`, `X-Content-Type-Options` or `X-Frame-Options`. Web adds them to every site response. A CDN in front of the sites domain may cache: site hosts send `Cache-Control: public, max-age=0, must-revalidate` with an `ETag`, deployment hosts send `immutable`, and errors send `no-store`. Requests never carry the application's cookies to Core, and site responses never set cookies.
+4. Set the variable and add `compose.sites.yaml` to every Compose command:
+
+   ```sh
+   NURITEO_SITES_BASE_URL=https://sites.example-run.net
+   docker compose -f compose.yaml -f compose.sites.yaml up --detach
+   ```
+
+   The value is an origin only: `https`, a DNS host, an optional port, no path. Plain `http` is accepted only for `.localhost` hosts in local development (for example `http://sites.localhost:3000`).
+
+Deployment files live in the same bucket as Project content, under `site-deployments/<deployment id>/`, and count against the owning Workspace's storage quota. Limits per deployment: 2,000 files, 10 MiB per file, 100 MiB in total; 30 deployments kept per Project. Deleted deployments' objects are removed the next time anyone creates or deletes a deployment.
+
 ## Startup lifecycle
 
 `compose up` enforces this order:
