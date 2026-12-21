@@ -16,6 +16,7 @@ import path from "node:path";
 import { chromium } from "@playwright/test";
 import type { BrowserContext, Frame, Page } from "@playwright/test";
 import { build } from "esbuild";
+import { monacoFilePaths } from "../studio/editor-esbuild-plugins.ts";
 
 import { kernelRuntimeHeaders } from "../../src/runtime/kernel/kernel-runtime-assets.ts";
 import { KERNEL_PREVIEW_ROOT, kernelPreviewResponse } from "../../src/runtime/kernel/kernel-preview-origin.ts";
@@ -39,6 +40,7 @@ export async function buildFixture(): Promise<string> {
   fs.mkdirSync(fixtureRoot, { recursive: true });
   await build({
     bundle: true,
+    plugins: [monacoFilePaths],
     entryPoints: [path.join(webRoot, "test/fixtures/kernel-terminal-journey.tsx")],
     format: "esm",
     jsx: "automatic",

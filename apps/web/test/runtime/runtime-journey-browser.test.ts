@@ -8,6 +8,7 @@ import { gzipSync } from "node:zlib";
 
 import { chromium } from "@playwright/test";
 import { build } from "esbuild";
+import { monacoFilePaths } from "../studio/editor-esbuild-plugins.ts";
 
 import type { RuntimeAdapter } from "../../src/runtime/runtime-adapter.ts";
 import { readProjectZip } from "../../src/projects/_utils/project-file-import.ts";
@@ -22,6 +23,7 @@ const publicRoot = path.join(webRoot, "public");
 const fixtureRoot = fs.mkdtempSync(path.join(os.tmpdir(), "nuriteo-runtime-browser-"));
 await build({
   bundle: true,
+    plugins: [monacoFilePaths],
   entryPoints: [path.join(webRoot, "test/fixtures/runtime-journey.tsx")],
   format: "esm",
   jsx: "automatic",

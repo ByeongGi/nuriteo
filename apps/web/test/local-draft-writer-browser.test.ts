@@ -7,11 +7,13 @@ import { fileURLToPath } from "node:url";
 
 import { chromium } from "@playwright/test";
 import { build } from "esbuild";
+import { monacoFilePaths } from "./studio/editor-esbuild-plugins.ts";
 
 const webRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const fixtureRoot = fs.mkdtempSync(path.join(os.tmpdir(), "nuriteo-local-draft-writer-"));
 await build({
   bundle: true,
+    plugins: [monacoFilePaths],
   entryPoints: [path.join(webRoot, "test/fixtures/local-draft-writer.ts")],
   format: "esm",
   outfile: path.join(fixtureRoot, "fixture.js"),

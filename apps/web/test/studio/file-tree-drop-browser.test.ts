@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { chromium } from "@playwright/test";
 import type { JSHandle, Page } from "@playwright/test";
 import { build } from "esbuild";
+import { monacoFilePaths } from "./editor-esbuild-plugins.ts";
 
 interface DropRecord {
   readonly target: string;
@@ -24,6 +25,7 @@ const webRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../.
 const fixtureRoot = fs.mkdtempSync(path.join(os.tmpdir(), "nuriteo-file-tree-drop-"));
 await build({
   bundle: true,
+    plugins: [monacoFilePaths],
   entryPoints: [path.join(webRoot, "test/fixtures/file-tree-drop.tsx")],
   format: "esm",
   jsx: "automatic",
