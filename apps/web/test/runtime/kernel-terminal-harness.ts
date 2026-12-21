@@ -300,6 +300,18 @@ export async function startServer(fixtureRoot: string, options: { readonly previ
       response.end(page);
       return;
     }
+    if (url.pathname === "/preview-window") {
+      // The document and policy of src/app/(studio)/preview-window/route.ts, around the shipped preview-window.js.
+      response.setHeader("Content-Security-Policy", `default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; frame-src http://*.${PREVIEW_DOMAIN}:${new URL(appOrigin).port}; base-uri 'none'; form-action 'none'`);
+      response.setHeader("Referrer-Policy", "no-referrer");
+      response.setHeader("Content-Type", TYPES[".html"] ?? "text/html");
+      response.end('<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>preview</title></head><body><main id="preview-window"><p>connecting</p></main><script src="/preview-window.js"></script></body></html>');
+      return;
+    }
+    if (url.pathname === "/preview-window.js") {
+      sendFile(response, publicRoot, url.pathname);
+      return;
+    }
     const root = url.pathname.startsWith("/runtime/") ? publicRoot : url.pathname.startsWith("/node_modules/monaco-editor/") ? webRoot : fixtureRoot;
     if (url.pathname.endsWith("preview-sw.js")) response.setHeader("Service-Worker-Allowed", "/");
     sendFile(response, root, url.pathname);

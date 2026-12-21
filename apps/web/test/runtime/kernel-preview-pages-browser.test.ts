@@ -188,6 +188,32 @@ try {
   assert.equal(sent.split(",").map((part) => part.split(";")[0]).join(), languages, `the guest hears the browser's languages in order, not ${sent}`);
   assert.equal(await frame.evaluate(async () => /<h1 id="t">(.*?)</u.exec(await (await fetch("/languages", { headers: { "accept-language": "fr" } })).text())?.[1]), "fr", "a page's own Accept-Language stays");
   check(`the guest hears the browser's languages (${sent})`);
+
+  const opened = browser.context.waitForEvent("page");
+  await page.getByRole("button", { name: "미리보기를 새 탭에서 열기" }).click();
+  const popup = await opened;
+  const popupFrame = await (await popup.waitForSelector("iframe", { timeout: 30_000 })).contentFrame();
+  assert.ok(popupFrame !== null);
+  for (const target of ["/", "/framing"]) {
+    await popupFrame.waitForSelector("#t", { timeout: 30_000 });
+    if (target !== "/") await popupFrame.evaluate((to) => location.assign(to), target);
+    await popupFrame.waitForFunction((at) => location.pathname === at && document.querySelector("#t") !== null, target, { timeout: 30_000 });
+    assert.equal(
+      await popupFrame.evaluate(
+        () =>
+          new Promise<string>((resolve) => {
+            const socket = new WebSocket(`ws://${location.host}/socket`);
+            socket.onopen = () => resolve("open");
+            socket.onerror = () => resolve("error");
+            setTimeout(() => resolve("still connecting"), 10_000);
+          })
+      ),
+      "open"
+    );
+  }
+  await popup.close();
+  await shows("/languages", sent, "#t");
+  check("the pop-out window shows the server, a page that forbids framing too, reaches its WebSocket, and leaves the pane where it was");
 } finally {
   await browser.close();
   await server.close();
