@@ -41,6 +41,8 @@ export function useKernelPreview(session: StudioShellSession): void {
   const p = useMessages().studioSession.preview;
   /** Preview origins this page minted, and the guest port each shows. */
   const origins = useRef(new Map<string, number>());
+  /** The mint for each guest port, under way or done; a failed one is dropped so the port can try again. */
+  const mints = useRef(new Map<number, Promise<string>>());
   /** Preview windows this page opened, and the guest port each shows. */
   const windows = useRef(new Map<MessageEventSource, number>());
   const { pane } = state;
@@ -58,7 +60,15 @@ export function useKernelPreview(session: StudioShellSession): void {
   useEffect(() => {
     if (connectingPort === undefined) return;
     let current = true;
-    mintPreviewUrl(previewConfiguration, project, connectingPort).then(
+    // A dev server that probes for a free port listens, closes and listens again within milliseconds, and
+    // each time the pane connects anew: those share one mint, as the binding route limits how many it issues.
+    let mint = mints.current.get(connectingPort);
+    if (mint === undefined) {
+      mint = mintPreviewUrl(previewConfiguration, project, connectingPort);
+      mints.current.set(connectingPort, mint);
+      mint.catch(() => mints.current.delete(connectingPort));
+    }
+    mint.then(
       (url) => {
         origins.current.set(new URL(url).origin, connectingPort);
         if (current) dispatch({ kind: "minted", port: connectingPort, url });
@@ -111,6 +121,8 @@ export function useKernelPreview(session: StudioShellSession): void {
     current.setBottomPanel("terminal");
     current.setIsTerminalOpen(true);
     try {
+      // The button is there while the kernel still boots.
+      await kernel.whenReady();
       await kernel.flushWorkspace();
       // nuriteo-install skips npm when node_modules still matches package.json and the lockfile, restores a
       // snapshot when it does not but one was kept for them, and otherwise runs npm install and keeps one.

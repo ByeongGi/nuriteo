@@ -170,6 +170,22 @@ export class StudioKernel {
 
   readonly getState = (): StudioKernelState => this.#state;
 
+  /** Resolves once the kernel runs commands; rejects when this start fails. */
+  whenReady(): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const settle = (): boolean => {
+        if (this.#state.status === "starting") return false;
+        if (this.#state.status === "ready") resolve();
+        else reject(new Error("the kernel did not start"));
+        return true;
+      };
+      if (settle()) return;
+      const unsubscribe = this.subscribe(() => {
+        if (settle()) unsubscribe();
+      });
+    });
+  }
+
   /** The booted workbench, for measurements and test fixtures. */
   get workbench(): FramedWorkbench | undefined {
     return this.#workbench;

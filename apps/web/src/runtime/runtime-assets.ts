@@ -1,6 +1,7 @@
 const CONTENT_HASH = /^[0-9a-f]{64}$/u;
 const MANIFEST_MAX_BYTES = 256 * 1024;
-const MANIFEST_TIMEOUT_MS = 5_000;
+/** Long enough for `next dev`, which answers nothing while it compiles the Studio's routes for the first time. */
+const MANIFEST_TIMEOUT_MS = 30_000;
 
 interface RuntimeAssetManifest {
   schemaVersion: 1;
