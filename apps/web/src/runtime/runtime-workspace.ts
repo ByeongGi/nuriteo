@@ -78,7 +78,8 @@ function decodeRuntimeBundleFiles(
   if (files.length > MAX_TEMPLATE_FILES) {
     throw new Error("Saved Project file count is outside the Runtime limit.");
   }
-  const strictDecoder = new TextDecoder("utf-8", { fatal: true });
+  // A byte order mark stays in the text as U+FEFF, so the file is written back with it.
+  const strictDecoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
   const decoded: Array<{ path: string; kind: "text" | "binary"; bytes: Uint8Array }> = [];
   const text = new Map<string, string>();
   let totalBytes = 0;
@@ -248,7 +249,8 @@ function planWorkspaceWrites(
   files: readonly RuntimeBundleFile[]
 ): { readonly writes: readonly PlannedWorkspaceWrite[]; readonly totalBytes: number } | undefined {
   if (state.status !== "ready" || files.length === 0) return undefined;
-  const strictDecoder = new TextDecoder("utf-8", { fatal: true });
+  // A byte order mark stays in the text as U+FEFF, so the file is written back with it.
+  const strictDecoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
   const existing = new Map(state.files.map((file) => [file.path, file]));
   const seen = new Set<string>();
   const writes: PlannedWorkspaceWrite[] = [];

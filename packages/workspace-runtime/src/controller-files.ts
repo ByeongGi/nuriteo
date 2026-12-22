@@ -1,3 +1,4 @@
+import { parseJsonText } from "./json-text.ts";
 
 
 
@@ -339,7 +340,7 @@ export function bindPreviewControllerFiles(scope: PreviewControllerScope): void 
     }
     for (const [path, bytes] of runtimeFiles) {
       try {
-        project.writeText(path, new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+        project.writeText(path, new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes));
       } catch {
         // ProjectWorkspaceStore currently represents editor-visible text files only.
       }
@@ -529,7 +530,7 @@ export function bindPreviewControllerFiles(scope: PreviewControllerScope): void 
       optionalDependencies?: Record<string, string>;
     } = {};
     try {
-      manifest = JSON.parse(scope.state.workflow.workspace.readText(`${scope.state.workflow.projectRoot}/package.json`)) as typeof manifest;
+      manifest = parseJsonText(scope.state.workflow.workspace.readText(`${scope.state.workflow.projectRoot}/package.json`)) as typeof manifest;
     } catch {
       manifest = {};
     }
@@ -550,7 +551,7 @@ export function bindPreviewControllerFiles(scope: PreviewControllerScope): void 
         continue;
       }
       try {
-        const installed = JSON.parse(scope.state.workflow.workspace.readText(`${scope.state.workflow.projectRoot}/node_modules/${name}/package.json`)) as { version?: string };
+        const installed = parseJsonText(scope.state.workflow.workspace.readText(`${scope.state.workflow.projectRoot}/node_modules/${name}/package.json`)) as { version?: string };
         if (installed.version === "product-fixture") fixtureRuntime.add(name);
       } catch {
         fixtureRuntime.add(name);

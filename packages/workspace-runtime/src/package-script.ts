@@ -1,3 +1,4 @@
+import { parseJsonText } from "./json-text.ts";
 import { join } from "../../node-runtime/src/builtins/path.ts";
 import { createAsyncCliModuleEvaluator } from "../../node-runtime/src/package-managers/cli-evaluator.ts";
 import { containsNativeFallback } from "../../node-runtime/src/package-managers/native-fallback.ts";
@@ -30,7 +31,7 @@ export function readWorkspacePackageScript(
   workflow: ProductWorkflow,
   name: string
 ): WorkspacePackageScript {
-  const manifest = JSON.parse(workflow.workspace.readText(join(workflow.projectRoot, "package.json"))) as {
+  const manifest = parseJsonText(workflow.workspace.readText(join(workflow.projectRoot, "package.json"))) as {
     scripts?: Record<string, string>;
   };
   const command = manifest.scripts?.[name];
@@ -103,7 +104,7 @@ export async function executeWorkspacePackageLifecycles(
 ): Promise<WorkspacePackageLifecycleResult[]> {
   const results: WorkspacePackageLifecycleResult[] = [];
   for (const packagePath of packagePaths) {
-    const manifest = JSON.parse(workflow.workspace.readText(join(packagePath, "package.json"))) as {
+    const manifest = parseJsonText(workflow.workspace.readText(join(packagePath, "package.json"))) as {
       scripts?: Record<string, string>;
     };
     for (const event of ["preinstall", "install", "postinstall"] as const) {

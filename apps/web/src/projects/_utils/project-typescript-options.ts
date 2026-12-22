@@ -177,7 +177,7 @@ function normalizeRelativePath(fromFile: string, specifier: string): string | un
 
 function parseJsonRecord(source: string): JsonRecord | undefined {
   try {
-    const parsed: unknown = JSON.parse(stripJsonComments(source).replace(/,(\s*[}\]])/gu, "$1"));
+    const parsed: unknown = JSON.parse(stripJsonComments(source.replace(/^\uFEFF/u, "")).replace(/,(\s*[}\]])/gu, "$1"));
     return isRecord(parsed) ? parsed : undefined;
   } catch {
     return undefined;
