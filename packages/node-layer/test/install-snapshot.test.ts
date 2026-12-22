@@ -9,7 +9,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { findSnapshot, INSTALLING, installKey, installUnfinished, KEEP_SNAPSHOTS, linkTree, MARKER, markedKey, npmVersion, prune, removeUnfinishedSwc, restoreSnapshot, runInstall, saveSnapshot, SNAPSHOT_FORMAT } from "../src/install-snapshot.ts";
+import { findSnapshot, INSTALLING, installKey, installUnfinished, KEEP_SNAPSHOTS, linkTree, MARKER, markedKey, npmVersion, prune, removeUnfinishedSwc, removeUnrecordedPackages, restoreSnapshot, runInstall, saveSnapshot, SNAPSHOT_FORMAT } from "../src/install-snapshot.ts";
 import type { InstallInputs } from "../src/install-snapshot.ts";
 
 const base: InstallInputs = { platform: "linux", arch: "wasm32", node: "26.15.1", npm: "11.21.3", manifest: Buffer.from("{}"), lockfile: Buffer.from("{}"), npmrc: undefined };
@@ -50,7 +50,7 @@ const write = (file: string, text: string): void => {
 /** What npm does here: lays out each dependency with a bin link, and writes the lockfile. */
 const npmRuns: string[][] = [];
 let npmStatus = 0;
-/** As npm does, a package whose directory already has the right package.json is left as it is. */
+/** As npm does, a package whose directory already has the right package.json is left as it is, and one no longer needed is pruned. */
 function fakeNpm(args: readonly string[]): number {
   npmRuns.push([...args]);
   if (npmStatus !== 0) return npmStatus;
@@ -64,6 +64,9 @@ function fakeNpm(args: readonly string[]): number {
     fs.mkdirSync(path.join(project, "node_modules/.bin"), { recursive: true });
     fs.rmSync(path.join(project, "node_modules/.bin", name), { force: true });
     fs.symlinkSync(`../${name}/${name}.js`, path.join(project, "node_modules/.bin", name));
+  }
+  for (const entry of fs.readdirSync(path.join(project, "node_modules"), { withFileTypes: true })) {
+    if (entry.isDirectory() && !entry.name.startsWith(".") && !(entry.name in manifest.dependencies)) fs.rmSync(path.join(project, "node_modules", entry.name), { recursive: true });
   }
   packages["node_modules/fsevents"] = { version: "2.3.3", optional: true };
   write(path.join(project, "package-lock.json"), `${JSON.stringify({ lockfileVersion: 3, packages }, null, 2)}\n`);
@@ -205,6 +208,30 @@ try {
   manifest({ react: "19.3.1", vite: "8.0.0" });
   assert.equal(await run(), 0);
   console.log("  ok an install that was cut short starts over instead of keeping half-unpacked packages");
+
+  // `npm install` typed in the terminal over this whole tree, cut short: zod and a newer react
+  // unpacked in part, neither yet in npm's hidden lockfile, which npm writes when it finishes.
+  assert.deepEqual(removeUnrecordedPackages(project), [], "a finished install's packages are all recorded");
+  write(path.join(project, "node_modules/zod/package.json"), JSON.stringify({ name: "zod", version: "4.1.0" }));
+  // npm unpacks into new files, never through the snapshot's hard links.
+  fs.rmSync(path.join(project, "node_modules/react"), { recursive: true });
+  write(path.join(project, "node_modules/react/package.json"), JSON.stringify({ name: "react", version: "19.4.0" }));
+  // What npm itself does not install stays: dot-directories tools write, and links.
+  write(path.join(project, "node_modules/.vite/deps/x.js"), "");
+  fs.symlinkSync("../src", path.join(project, "node_modules/local-link"));
+  assert.deepEqual(removeUnrecordedPackages(project), ["node_modules/react", "node_modules/zod"]);
+  assert.ok(fs.existsSync(path.join(project, "node_modules/.vite/deps/x.js")) && fs.lstatSync(path.join(project, "node_modules/local-link")).isSymbolicLink());
+  fs.rmSync(path.join(project, "node_modules/local-link"));
+  // The same through the program: the recorded tree comes back.
+  write(path.join(project, "node_modules/zod/package.json"), JSON.stringify({ name: "zod", version: "4.1.0" }));
+  write(path.join(project, "node_modules/react/package.json"), JSON.stringify({ name: "react", version: "19.4.0" }));
+  const npmBefore = npmRuns.length;
+  assert.equal(await run(), 0);
+  assert.match(logs.join("\n"), /끝나지 않은 npm 실행이 남긴 패키지를 지웠습니다: react, zod/u);
+  assert.equal(npmRuns.length, npmBefore, "the snapshot of the recorded tree put react back");
+  assert.ok(fs.existsSync(code) && !fs.existsSync(path.join(project, "node_modules/zod")));
+  assert.equal(JSON.parse(fs.readFileSync(path.join(project, "node_modules/react/package.json"), "utf8")).version, "19.3.1");
+  console.log("  ok packages an npm run cut short unpacked over a finished tree are removed, and the recorded tree comes back");
 
   // A snapshot missing files (its removal was cut short) is discarded, never restored in part.
   const partial = markedKey(project) ?? assert.fail("no key");

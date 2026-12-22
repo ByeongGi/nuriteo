@@ -133,6 +133,60 @@ export function installUnfinished(project: string): boolean {
   return fs.existsSync(path.join(modules, INSTALLING)) || (markedKey(project) === undefined && !fs.existsSync(path.join(modules, ".package-lock.json")));
 }
 
+/**
+ * Removes the packages in node_modules that npm's hidden lockfile does not record at the version
+ * they have. npm writes that file last, when a run finishes, and npm takes any directory with the
+ * right package.json for an installed package, so these are what a run cut short (`npm install x`,
+ * then Ctrl-C or a reload) unpacked, possibly in part. The next npm install would prune or replace
+ * them anyway; it would keep them only if the cut-short run had already saved them to package.json
+ * or the lockfile. Links (workspaces, `npm link`) and dot-directories are left alone. Returns their
+ * paths relative to the project.
+ */
+export function removeUnrecordedPackages(project: string): string[] {
+  let recorded: Record<string, { version?: unknown; link?: unknown }>;
+  try {
+    const lock = JSON.parse(fs.readFileSync(path.join(project, "node_modules/.package-lock.json"), "utf8")) as { packages?: unknown };
+    if (typeof lock.packages !== "object" || lock.packages === null) return [];
+    recorded = lock.packages as typeof recorded;
+  } catch {
+    return [];
+  }
+  const removed: string[] = [];
+  const visit = (modules: string): void => {
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(path.join(project, modules), { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (entry.name.startsWith(".")) continue;
+      const location = `${modules}/${entry.name}`;
+      if (entry.name.startsWith("@") && entry.isDirectory()) {
+        visit(location);
+        continue;
+      }
+      if (!entry.isDirectory()) continue;
+      const record = recorded[location];
+      let version: unknown;
+      try {
+        version = (JSON.parse(fs.readFileSync(path.join(project, location, "package.json"), "utf8")) as { version?: unknown }).version;
+      } catch {
+        version = undefined;
+      }
+      if (record === undefined || record.link === true || version === undefined || (typeof record.version === "string" && record.version !== version)) {
+        if (record?.link === true) continue;
+        fs.rmSync(path.join(project, location), { recursive: true, force: true });
+        removed.push(location);
+        continue;
+      }
+      visit(`${location}/node_modules`);
+    }
+  };
+  visit("node_modules");
+  return removed;
+}
+
 /** Removes the trees an interrupted restoreSnapshot left beside node_modules. */
 function removeUnfinishedRestore(project: string): void {
   for (const name of fs.readdirSync(project)) if (/^\.node_modules\.(?:restoring|replaced)-\d+$/u.test(name)) fs.rmSync(path.join(project, name), { recursive: true, force: true });
@@ -278,6 +332,8 @@ export async function runInstall(args: readonly string[], context: InstallEnviro
   if (removeUnfinishedSwc(project) > 0) context.log("nuriteo-install: 받다가 끊긴 Next.js SWC를 지웠습니다. next가 다시 내려받습니다");
   removeUnfinishedRestore(project);
   const unfinished = installUnfinished(project);
+  const unrecorded = unfinished ? [] : removeUnrecordedPackages(project);
+  if (unrecorded.length > 0) context.log(`nuriteo-install: 끝나지 않은 npm 실행이 남긴 패키지를 지웠습니다: ${unrecorded.map((location) => location.replace(/^node_modules\//u, "")).join(", ")}`);
   // Arguments name packages or change how npm installs: npm decides, and the snapshot follows.
   const before = args.length === 0 ? readInputs(project, npm) : undefined;
   if (before !== undefined) {
