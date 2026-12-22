@@ -7,7 +7,7 @@ import type { NetworkMode } from "./bindings/cares.ts";
 import type { ResourceProbe } from "./bindings/process.ts";
 import { Builtins, isCallable } from "./builtins.ts";
 import type { BuiltinSources } from "./builtins.ts";
-import { NodeCliError, parseNodeCommand } from "./cli.ts";
+import { NodeCliError, nodeMain, parseNodeCommand } from "./cli.ts";
 import { nextBundler, turbopackBindingReady } from "./next-bundler.ts";
 import { installTurbopackLoaderBridge, usesTurbopackWasi } from "./turbopack-loader-bridge.ts";
 import { NODE_RELEASE, NODE_VERSIONS, PRIVATE_SYMBOLS, PER_ISOLATE_SYMBOLS } from "./generated/node-data.ts";
@@ -189,17 +189,32 @@ export function runNode(options: RunNodeOptions): void {
 
   const role: ThreadRole = context.thread === undefined ? { kind: "main" } : { kind: "worker", payload: parseThreadPayload(context.thread) };
   const worker = role.kind === "worker" ? role.payload : undefined;
+  const stdinIsTTY = (): boolean => {
+    try {
+      sys.ioctl(0, "TCGETS");
+      return true;
+    } catch {
+      return false;
+    }
+  };
   let command;
+  let main: ReturnType<typeof nodeMain> | "worker_thread";
   try {
     // A worker thread runs what its parent's Worker sends it; its command line is only the options.
     command =
       worker === undefined
         ? parseNodeCommand(context.argv, context.env["NODE_OPTIONS"])
         : parseNodeCommand([context.argv[0] ?? "node", ...worker.execArgv, "-e", ""], worker.env instanceof SharedArrayBuffer ? undefined : worker.env["NODE_OPTIONS"]);
+    main = worker === undefined ? nodeMain(command, stdinIsTTY) : "worker_thread";
   } catch (error) {
     if (!(error instanceof NodeCliError)) throw error;
     writeStderr(`${error.message}\n`);
     return context.exit(error.exitCode);
+  }
+  if (main === "version") {
+    const line = encoder.encode(`v${NODE_VERSIONS.node}\n`);
+    for (let done = 0; done < line.byteLength; ) done += sys.write(1, line.subarray(done));
+    return context.exit(0);
   }
 
   const builtins = new Builtins(options.lib);
@@ -386,7 +401,7 @@ export function runNode(options: RunNodeOptions): void {
     const turbopackCli = bundler?.turbopackCli;
     if (turbopackCli !== undefined && !turbopackBindingReady(turbopackCli, requireBuiltin, writeStderr)) return exit(1);
     if (bundler !== undefined && usesTurbopackWasi(bundler.env)) installTurbopackLoaderBridge(requireBuiltin);
-    builtins.compile(worker === undefined ? `internal/main/${command.main}` : "internal/main/worker_thread")(process, requireBuiltin, internalBinding, primordials);
+    builtins.compile(`internal/main/${main}`)(process, requireBuiltin, internalBinding, primordials);
   });
   loop.start();
 }

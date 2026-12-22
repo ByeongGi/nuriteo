@@ -63,7 +63,7 @@ function diagnostics(types: PackageTypes | undefined, { manifest = MANIFEST, sou
   const files = new Map<string, string>([
     ["/project/src/app.tsx", source],
     ["/project/src/env.d.ts", '/// <reference types="exports-only/client" />\n'],
-    ["/project/__nuriteo__/workspace-modules.d.ts", workspaceDeclarations(manifest, types?.typed ?? new Set())],
+    ["/project/__nuriteo__/workspace-modules.d.ts", workspaceDeclarations(manifest, types?.typed)],
     ...[...(types?.files ?? [])].map(([path, text]): [string, string] => [`/project/${path}`, text])
   ]);
   const options: ts.CompilerOptions = {
@@ -209,4 +209,55 @@ const exportsDiagnostics = (types: PackageTypes | undefined): string[] => diagno
   const gone = await acquirePackageTypes(EXPORTS_MANIFEST, readFrom(new Map([["package.json", EXPORTS_MANIFEST]])));
   assert.deepEqual([gone.files.size, gone.typed.size], [0, 0], "with node_modules gone nothing is typed");
   console.log("  ok declarations follow node_modules: a removed package, or all of node_modules, leaves the editor untyped again");
+}
+
+{
+  // As next ships navigation-types/compat, which makes usePathname() nullable for projects with pages/.
+  const manifest = JSON.stringify({ dependencies: { router: "1.0.0" } });
+  const compat = "node_modules/router/compat/navigation.d.ts";
+  const tree = new Map<string, string>([
+    ["package.json", manifest],
+    ["node_modules/router/package.json", JSON.stringify({ name: "router", types: "index.d.ts", files: ["navigation.d.ts", "compat/navigation.d.ts", "client.d.ts"] })],
+    ["node_modules/router/index.d.ts", "export {};\n"],
+    ["node_modules/router/navigation.d.ts", "export declare function usePathname(): string;\n"],
+    [compat, 'import type {} from "router";\ndeclare module "router/navigation" {\n  export function usePathname(): string | null;\n}\n'],
+    ["node_modules/router/client.d.ts", 'declare module "router/virtual" {\n  export const id: number;\n}\n']
+  ]);
+  const source = 'import { usePathname } from "router/navigation";\nimport { id } from "router/virtual";\nexport const path: string = usePathname();\nexport const virtual: number = id;\n';
+  const types = await acquirePackageTypes(manifest, readFrom(tree));
+  assert.ok(!types.files.has(compat), "a file that changes the package's own modules stays out while nothing references it");
+  assert.ok(types.files.has("node_modules/router/client.d.ts"), "one that declares new modules, as vite/client does, comes along");
+  assert.deepEqual(diagnostics(types, { manifest, source }), []);
+  const mixed = await acquirePackageTypes(manifest, readFrom(new Map([...tree, ["next-env.d.ts", '/// <reference types="router/compat/navigation" />\n']])));
+  assert.ok(mixed.files.has(compat), "next-env.d.ts asks for it in a project that needs it");
+  console.log("  ok a package's optional augmentations of its own modules apply only where the project references them");
+}
+
+{
+  const manifest = JSON.stringify({ devDependencies: { "@types/node": "1.0.0" } });
+  const tree = new Map<string, string>([
+    ["package.json", manifest],
+    ["node_modules/@types/node/package.json", JSON.stringify({ name: "@types/node", types: "index.d.ts" })],
+    ["node_modules/@types/node/index.d.ts", '/// <reference path="path.d.ts" />\ndeclare var process: { cwd(): string };\n'],
+    ["node_modules/@types/node/path.d.ts", 'declare module "node:path" {\n  export function join(...parts: string[]): string;\n}\n']
+  ]);
+  const source = 'import { join } from "node:path";\nexport const at: string = join(process.cwd(), "a");\n';
+  assert.deepEqual(diagnostics(await acquirePackageTypes(manifest, readFrom(tree)), { manifest, source }), []);
+  console.log("  ok an @types package the project lists applies without anything referencing it");
+}
+
+{
+  const manifest = JSON.stringify({ devDependencies: { "@types/node": "1.0.0", "@types/react": "1.0.0" } });
+  const source = 'import { readFile } from "node:fs/promises";\nexport const text = readFile(process.cwd());\nexport type Failure = NodeJS.ErrnoException;\nexport type Children = React.ReactNode;\nexport const wrong: string = 1;\n';
+  assert.deepEqual(diagnostics(undefined, { manifest, source }), ["Type 'number' is not assignable to type 'string'."]);
+  assert.ok(diagnostics(undefined, { manifest: "{}", source }).length > 1, "only a listed @types package has a stand-in");
+  console.log("  ok before an install a listed @types/node or @types/react has a stand-in, and real errors still show");
+}
+
+{
+  const manifest = JSON.stringify({ dependencies: { next: "15.0.0" } });
+  const source = 'import { notFound, redirect, usePathname } from "next/navigation";\ndeclare const order: { id: string } | undefined;\nexport function page(): string {\n  if (order === undefined) notFound();\n  return order.id;\n}\nexport async function save(): Promise<string> {\n  redirect("/orders");\n}\nexport const path = usePathname();\nexport const wrong: string = 1;\n';
+  assert.deepEqual(diagnostics(undefined, { manifest, source }), ["Type 'number' is not assignable to type 'string'."]);
+  assert.ok(diagnostics(undefined, { manifest: JSON.stringify({ dependencies: { other: "1.0.0" } }), source }).length > 1, "only a listed next has the stand-in");
+  console.log("  ok before an install notFound() and redirect() end a branch, and real errors still show");
 }

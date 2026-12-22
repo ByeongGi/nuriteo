@@ -444,7 +444,7 @@ export function bindPreviewControllerSession(scope: PreviewControllerScope): voi
       root,
       metadata: { name }
     });
-    const decoder = new TextDecoder("utf-8", { fatal: true });
+    const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
     const projectFiles = validateImportedProjectFiles(files);
     const materializedFiles = projectFiles
       .filter((file) => file.kind === "text")

@@ -1,3 +1,4 @@
+import { parseJsonText } from "./json-text.ts";
 
 
 
@@ -244,6 +245,10 @@ export function bindPreviewControllerFiles(scope: PreviewControllerScope): void 
       .sort((left, right) => right.path.length - left.path.length);
     const movingDirectory = scope.state.directories.some((directory) => directory === source || directory.startsWith(`${source}/`));
     if (movingFiles.length === 0 && !movingDirectory) throw new Error(`No such project path: ${source}`);
+    // Checked before the first file moves, so a refused move leaves every file where it was.
+    const targets = new Set(movingFiles.map((file) => `${target}${file.path.slice(source.length)}`));
+    const taken = scope.state.projectFiles.find((file) => targets.has(file.path));
+    if (taken) throw new Error(`A file already exists: ${taken.path}`);
     for (const file of movingFiles) {
       scope.renameFile(file.path, `${target}${file.path.slice(source.length)}`);
     }
@@ -290,7 +295,15 @@ export function bindPreviewControllerFiles(scope: PreviewControllerScope): void 
     if (scope.disposed || !scope.state.editor) throw new Error("Preview editor is unavailable");
     const fromRelative = relativeProjectPath(from, scope.state.project?.root || "");
     const index = scope.state.projectFiles.findIndex((file) => file.path === fromRelative);
-    if (index < 0) throw new Error(`No such project file: ${fromRelative}`);
+    const file = scope.state.projectFiles[index];
+    if (!file) throw new Error(`No such project file: ${fromRelative}`);
+    if (file.kind === "binary") {
+      // The editor holds text files only.
+      const target = normalizeRelativeProjectPath(relativeProjectPath(to, scope.state.project?.root || ""));
+      if (scope.state.projectFiles.some((candidate) => candidate.path === target)) throw new Error(`A file already exists: ${target}`);
+      scope.deleteFile(fromRelative);
+      return scope.writeBinaryFile(target, file.bytes);
+    }
     const renamed = scope.state.editor.renameFile(from, to);
     const toRelative = relativeProjectPath(renamed.path, scope.state.project?.root || "");
     scope.state.projectFiles[index] = { path: toRelative, kind: "text", bytes: new TextEncoder().encode(renamed.data) };
@@ -300,8 +313,10 @@ export function bindPreviewControllerFiles(scope: PreviewControllerScope): void 
 
   scope.deleteFile = function deleteFile(path: string): PreviewWorkflowSnapshot {
     if (scope.disposed || !scope.state.editor) throw new Error("Preview editor is unavailable");
-    scope.state.editor.deleteFile(path);
     const relative = relativeProjectPath(path, scope.state.project?.root || "");
+    const isBinary = scope.state.projectFiles.some((file) => file.path === relative && file.kind === "binary");
+    if (isBinary) scope.state.workflow?.workspace.remove(`${scope.state.workflow.projectRoot}/${relative}`);
+    else scope.state.editor.deleteFile(path);
     scope.state.projectFiles = scope.state.projectFiles.filter((file) => file.path !== relative);
     return scope.getSnapshot();
   };
@@ -325,7 +340,7 @@ export function bindPreviewControllerFiles(scope: PreviewControllerScope): void 
     }
     for (const [path, bytes] of runtimeFiles) {
       try {
-        project.writeText(path, new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+        project.writeText(path, new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes));
       } catch {
         // ProjectWorkspaceStore currently represents editor-visible text files only.
       }
@@ -515,7 +530,7 @@ export function bindPreviewControllerFiles(scope: PreviewControllerScope): void 
       optionalDependencies?: Record<string, string>;
     } = {};
     try {
-      manifest = JSON.parse(scope.state.workflow.workspace.readText(`${scope.state.workflow.projectRoot}/package.json`)) as typeof manifest;
+      manifest = parseJsonText(scope.state.workflow.workspace.readText(`${scope.state.workflow.projectRoot}/package.json`)) as typeof manifest;
     } catch {
       manifest = {};
     }
@@ -536,7 +551,7 @@ export function bindPreviewControllerFiles(scope: PreviewControllerScope): void 
         continue;
       }
       try {
-        const installed = JSON.parse(scope.state.workflow.workspace.readText(`${scope.state.workflow.projectRoot}/node_modules/${name}/package.json`)) as { version?: string };
+        const installed = parseJsonText(scope.state.workflow.workspace.readText(`${scope.state.workflow.projectRoot}/node_modules/${name}/package.json`)) as { version?: string };
         if (installed.version === "product-fixture") fixtureRuntime.add(name);
       } catch {
         fixtureRuntime.add(name);

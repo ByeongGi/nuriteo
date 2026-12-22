@@ -143,6 +143,8 @@ export interface StudioShellData {
   readonly explorerFiles: readonly RuntimeWorkspaceFile[];
   readonly fileListLimit: number;
   readonly fileOperation: FileOperation | undefined;
+  /** The file the rename form was opened for. */
+  readonly fileOperationPath: string | undefined;
   readonly fileOperationValue: string;
   readonly fileQuery: string;
   readonly fileSearchRef: StudioMutableRef<HTMLInputElement | null>;
@@ -228,6 +230,7 @@ export interface StudioShellData {
   readonly setError: SetState<string | undefined>;
   readonly setFileListLimit: SetState<number>;
   readonly setFileOperation: SetState<FileOperation | undefined>;
+  readonly setFileOperationPath: SetState<string | undefined>;
   readonly setFileOperationValue: SetState<string>;
   readonly setFileQuery: SetState<string>;
   readonly setHasUnpublishedChanges: SetState<boolean>;

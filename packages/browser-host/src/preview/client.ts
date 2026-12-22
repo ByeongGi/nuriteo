@@ -1,6 +1,6 @@
 import { KernelNetClient } from "../net/connection.ts";
 import { installWebSocketShim } from "../net/guest-websocket.ts";
-import { isRequest, NET_GRANT, NET_REQUEST, previewPortOf, WEBSOCKET_PRELUDE } from "./protocol.ts";
+import { COOKIE_HEADER, isRequest, NET_GRANT, NET_REQUEST, previewPortOf, WEBSOCKET_PRELUDE } from "./protocol.ts";
 
 /**
  * Runs first in every preview document. It routes the page's WebSockets aimed at guest ports
@@ -47,6 +47,20 @@ async function grantWorker(worker: ServiceWorker | MessageEventSource | null): P
   (worker as ServiceWorker).postMessage({ kind: NET_GRANT }, [port]);
 }
 
+/** The cookies the worker's jar sends with a request for `path`; none on a page the worker does not control. */
+function cookieHeader(path: string): Promise<string | undefined> {
+  const worker = navigator.serviceWorker?.controller ?? null;
+  if (worker === null) return Promise.resolve(undefined);
+  const channel = new MessageChannel();
+  return new Promise((resolve) => {
+    channel.port1.onmessage = (event: MessageEvent<string | undefined>) => {
+      resolve(event.data);
+      channel.port1.close();
+    };
+    worker.postMessage({ kind: COOKIE_HEADER, path }, [channel.port2]);
+  });
+}
+
 function controlled(): Promise<ServiceWorker> {
   const container = navigator.serviceWorker;
   if (container.controller !== null) return Promise.resolve(container.controller);
@@ -58,7 +72,8 @@ const prelude = Reflect.get(window, WEBSOCKET_PRELUDE) as { readonly native: typ
 if (prelude !== undefined) window.WebSocket = prelude.native;
 const shim = installWebSocketShim(window as unknown as { WebSocket: typeof WebSocket; location: { href: string } }, {
   portOf: (url) => (url.host === location.host ? ownPort : LOOPBACK.has(url.hostname) && url.port !== "" ? Number(url.port) : undefined),
-  connect: async (port) => (await kernelNet()).connect(port)
+  connect: async (port) => (await kernelNet()).connect(port),
+  cookie: cookieHeader
 });
 prelude?.ready(window.WebSocket);
 

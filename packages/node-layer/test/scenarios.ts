@@ -795,6 +795,11 @@ out.on('finish', () => {
   fs.renameSync(file + '_', file);
   const back = zlib.gunzipSync(fs.readFileSync(file));
   console.log('wrote', back.length, back.subarray(0, 6).toString(), back.subarray(-4).toString());
+  // After the first stream: two at once finish in either order.
+  const corked = fs.createWriteStream(__dirname + '/corked.txt');
+  corked.cork();
+  for (const chunk of many) corked.write(chunk);
+  corked.end(() => console.log('corked', fs.readFileSync(__dirname + '/corked.txt', 'utf8').length, fs.readFileSync(__dirname + '/corked.txt', 'utf8').slice(0, 12)));
 });
 for (const chunk of data.slice(0, -1)) gzip.write(chunk);
 gzip.end(data.at(-1));
@@ -802,10 +807,6 @@ const many = Array.from({ length: 3000 }, (_, i) => Buffer.from(String(i % 10)))
 const fd = fs.openSync(__dirname + '/many.txt', 'w');
 console.log('writev', fs.writevSync(fd, many), fs.writevSync(fd, many, 1), fs.fstatSync(fd).size);
 fs.closeSync(fd);
-const corked = fs.createWriteStream(__dirname + '/corked.txt');
-corked.cork();
-for (const chunk of many) corked.write(chunk);
-corked.end(() => console.log('corked', fs.readFileSync(__dirname + '/corked.txt', 'utf8').length, fs.readFileSync(__dirname + '/corked.txt', 'utf8').slice(0, 12)));
 const reads = Array.from({ length: 1500 }, () => Buffer.alloc(1));
 console.log('readv', fs.readvSync(fs.openSync(__dirname + '/many.txt', 'r'), reads, 0));
 `

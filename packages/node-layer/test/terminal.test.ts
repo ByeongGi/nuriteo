@@ -160,6 +160,27 @@ try {
     check("^C reaches the whole foreground group: the child dies by SIGINT, the parent's handler runs and it reaps the child");
   }
 
+  {
+    // Once read its program from the terminal, showing nothing.
+    const pid = await job(["-v"]);
+    await screen.until(`${process.version}\r\n`, 10_000);
+    assert.deepEqual(await wait(terminal, pid), { kind: "exited", code: 0 });
+    check("node -v on a terminal prints the version and exits");
+  }
+
+  {
+    const pid = await job([]);
+    await screen.until("Welcome to Node.js", 10_000);
+    await screen.until("> ");
+    await type("const six = 6\r");
+    await screen.until("undefined");
+    await type("six * 7\r");
+    await screen.until("42");
+    await type(".exit\r");
+    assert.deepEqual(await wait(terminal, pid), { kind: "exited", code: 0 });
+    check("node with no arguments on a terminal is the REPL: it evaluates lines, keeps their bindings, and .exit ends it");
+  }
+
   await machine.client.release(terminal.pid);
   assert.deepEqual(await procPids(machine), pidsBefore, "no Node process or zombie is left in /proc");
   check("no process or zombie is left behind");

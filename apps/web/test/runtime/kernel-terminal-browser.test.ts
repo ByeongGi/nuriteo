@@ -44,6 +44,15 @@ try {
   await until(page, mark, /node v26\.15\.1 42/u);
   check("node -e runs Node v26 in the kernel");
 
+  // axios asks for WorkerGlobalScope and then reads self, and prefers XMLHttpRequest over node:http when it finds one.
+  mark = await type(page, `node -p "[typeof self, typeof WorkerGlobalScope, typeof XMLHttpRequest, typeof FileReader, typeof Response, typeof WebSocket].join()"`);
+  await until(page, mark, /\r\nundefined,undefined,undefined,undefined,function,function\r\n/u);
+  check("Node code finds none of the browser worker's own interfaces, and keeps the web APIs Node has");
+
+  mark = await type(page, "node -v");
+  await until(page, mark, /\r\nv26\.15\.1\r\n/u);
+  check("node -v prints the version and returns to the prompt");
+
   mark = await type(page, "npm --version");
   await until(page, mark, /\r\n11\.21\.3\r\n/u);
   check("npm is on the terminal's PATH: npm --version prints 11.21.3, the npm Node v26.15.1 ships");

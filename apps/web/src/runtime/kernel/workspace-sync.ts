@@ -70,7 +70,8 @@ export async function digest(bytes: Uint8Array): Promise<string> {
   return Array.from(hash, (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-const strictUtf8 = new TextDecoder("utf-8", { fatal: true });
+/** Keeps a byte order mark as U+FEFF, so the file is written back with it. */
+const strictUtf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 /** The text the workspace can hold for these bytes, or null for binary content. */
 export function asText(bytes: Uint8Array): string | null {

@@ -1,3 +1,5 @@
+import { GLOBAL_INTERFACES } from "./generated/node-data.ts";
+
 /**
  * What the worker gives the layer, captured before Node's bootstrap replaces the globals it
  * shares names with (`setTimeout`, `TextDecoder`, `MessageChannel`, `URL`, `process`).
@@ -145,9 +147,14 @@ function enginePorts(): HostPorts {
  * global does not have and guest code sniffs or writes: `Object.assign(globalThis, { self })`
  * throws on the read-only `self`, a guest `onmessage` would take the host's messages, and Node's
  * own tests count every unknown enumerable global as a leak. `postMessage` and `close` are the
- * non-enumerable exceptions. Interface objects (constructors) stay; Node defines its globals after.
+ * non-enumerable exceptions. Of the interface objects (constructors) only those Node has stay: a
+ * library that finds `WorkerGlobalScope` goes on to read `self`, and one that finds
+ * `XMLHttpRequest` sends its requests past the kernel's network.
  */
 const WORKER_SCOPE_EXTRA = ["postMessage", "close", "importScripts"] as const;
+const NODE_INTERFACES = new Set(GLOBAL_INTERFACES);
+/** An interface object of the browser's that Node has no counterpart of; the layer's own globals start in lower case. */
+const browserOnly = (name: string): boolean => /^[A-Z]/u.test(name) && !NODE_INTERFACES.has(name);
 
 /**
  * Removes the worker scope's own API from the global; call after the runner captured what it posts
@@ -162,7 +169,7 @@ export function hideWorkerScope(): void {
     for (const name of Reflect.ownKeys(owner)) {
       const descriptor = Object.getOwnPropertyDescriptor(owner, name);
       if (descriptor?.configurable !== true) continue;
-      const extra = typeof name === "string" && (WORKER_SCOPE_EXTRA as readonly string[]).includes(name);
+      const extra = typeof name === "string" && ((WORKER_SCOPE_EXTRA as readonly string[]).includes(name) || (owner === globalThis && browserOnly(name)));
       if (!shared && (descriptor.enumerable === true || extra)) Reflect.deleteProperty(owner, name);
       else if (shared && descriptor.enumerable === true) Object.defineProperty(owner, name, { enumerable: false });
     }

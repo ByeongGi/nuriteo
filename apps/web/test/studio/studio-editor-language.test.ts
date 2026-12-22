@@ -4,6 +4,7 @@ import fs from "node:fs";
 import { editorLanguageForPath, editorLanguageLabel } from "../../src/projects/_utils/project-editor-language.ts";
 import { DEFAULT_EDITOR_SETTINGS, parseEditorFontSize, parseEditorSettings } from "../../src/projects/_utils/project-editor-settings.ts";
 import { DEPENDENCY_DECLARATION_LIMIT, PROJECT_TYPESCRIPT_MODEL_LIMIT, selectTypeScriptModelPaths } from "../../src/projects/_utils/project-typescript-models.ts";
+import { jsonDeclaration, jsonDeclarationPath } from "../../src/projects/_utils/project-json-declarations.ts";
 import { packageNamesFromManifest, projectTypeScriptOptionsFromWorkspace, resolveModulePaths, stripJsonComments } from "../../src/projects/_utils/project-typescript-options.ts";
 import { localizeSource } from "../i18n/localized-source.ts";
 
@@ -104,6 +105,17 @@ const ignoredPackageExtends = projectTypeScriptOptionsFromWorkspace((path) => {
 assert.equal(ignoredPackageExtends.jsx, "react");
 assert.equal(ignoredPackageExtends.strict, false);
 
+// Vite's tsconfig.json only lists references; create-vue lists the Node config first.
+const referenced = (files: Readonly<Record<string, unknown>>) => projectTypeScriptOptionsFromWorkspace((path) => files[path] === undefined ? undefined : JSON.stringify(files[path]));
+const solution = { files: [], references: [{ path: "./tsconfig.node.json" }, { path: "./tsconfig.app.json" }] };
+const nodeConfig = { compilerOptions: { lib: ["ES2023"], strict: false }, include: ["vite.config.*"] };
+const appConfig = { compilerOptions: { jsx: "react-jsx", paths: { "@/*": ["./src/*"] }, strict: true }, include: ["env.d.ts", "src/**/*"] };
+const appOptions = referenced({ "tsconfig.json": solution, "tsconfig.node.json": nodeConfig, "tsconfig.app.json": appConfig });
+assert.deepEqual([appOptions.strict, appOptions.jsx, appOptions.lib, appOptions.paths], [true, "react-jsx", undefined, { "@/*": ["./src/*"] }]);
+const ownSources = referenced({ "tsconfig.json": { compilerOptions: { strict: false }, include: ["src"], references: [{ path: "./tsconfig.app.json" }] }, "tsconfig.app.json": appConfig });
+assert.equal(ownSources.strict, false, "a tsconfig.json with sources of its own keeps its own options");
+assert.equal(referenced({ "tsconfig.json": { files: [], references: [{ path: "./packages/app" }, { path: "./missing.json" }] } }).strict, false);
+
 assert.equal(stripJsonComments(`{ "keep": "http://example.test", /* drop */ "ok": true }`), `{ "keep": "http://example.test",  "ok": true }`);
 
 assert.equal(parseEditorFontSize("14"), 14);
@@ -144,5 +156,12 @@ const projectUrl = "file:///nuriteo/project%3A1/";
 assert.deepEqual(resolveModulePaths({ baseUrl: undefined, paths: { "@/*": ["./*"] } }, projectUrl), { baseUrl: undefined, paths: { "@/*": [`${projectUrl}*`] } });
 assert.deepEqual(resolveModulePaths({ baseUrl: "src/", paths: { "~/*": ["*"] } }, projectUrl), { baseUrl: `${projectUrl}src/`, paths: { "~/*": [`${projectUrl}src/*`] } });
 assert.deepEqual(resolveModulePaths({ baseUrl: ".", paths: undefined }, projectUrl), { baseUrl: projectUrl, paths: undefined });
+
+assert.equal(jsonDeclarationPath("src/data.json"), "src/data.d.json.ts");
+assert.equal(
+  jsonDeclaration('{ "a-b": 1, "list": [{ "id": 1 }, { "id": "x", "note": null }], "none": [] }'),
+  'declare const data: { "a-b": number; "list": ({ "id": number | string; "note"?: null })[]; "none": never[] };\nexport = data;\n'
+);
+assert.equal(jsonDeclaration("{,"), "declare const data: any;\nexport = data;\n");
 
 console.log("studio editor language ok");

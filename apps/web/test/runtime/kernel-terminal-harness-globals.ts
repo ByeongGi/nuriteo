@@ -5,6 +5,8 @@ import type { FramedWorkbench } from "../../src/runtime/kernel/kernel-frame.ts";
 declare global {
   interface Window {
     __kernelJourney: {
+      /** The editor's Monaco, for reading its models and their diagnostics. */
+      monaco: typeof import("monaco-editor");
       adapter?: RuntimeAdapter;
       kernel?: StudioKernel;
       StudioKernel: typeof StudioKernel;

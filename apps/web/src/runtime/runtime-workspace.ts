@@ -78,7 +78,8 @@ function decodeRuntimeBundleFiles(
   if (files.length > MAX_TEMPLATE_FILES) {
     throw new Error("Saved Project file count is outside the Runtime limit.");
   }
-  const strictDecoder = new TextDecoder("utf-8", { fatal: true });
+  // A byte order mark stays in the text as U+FEFF, so the file is written back with it.
+  const strictDecoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
   const decoded: Array<{ path: string; kind: "text" | "binary"; bytes: Uint8Array }> = [];
   const text = new Map<string, string>();
   let totalBytes = 0;
@@ -248,7 +249,8 @@ function planWorkspaceWrites(
   files: readonly RuntimeBundleFile[]
 ): { readonly writes: readonly PlannedWorkspaceWrite[]; readonly totalBytes: number } | undefined {
   if (state.status !== "ready" || files.length === 0) return undefined;
-  const strictDecoder = new TextDecoder("utf-8", { fatal: true });
+  // A byte order mark stays in the text as U+FEFF, so the file is written back with it.
+  const strictDecoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
   const existing = new Map(state.files.map((file) => [file.path, file]));
   const seen = new Set<string>();
   const writes: PlannedWorkspaceWrite[] = [];
@@ -496,14 +498,14 @@ export function createRuntimeWorkspace<Owner extends RuntimeWorkspaceOwner>(
       const content = workspaceText.get(from);
       if (
         workspaceState.status !== "ready"
-        || content === undefined
+        || !workspaceState.files.some((file) => file.path === from)
         || !isSafeRuntimeBundlePath(to)
         || workspaceState.files.some((file) => file.path === to)
       ) throw new RuntimeAdapterError("RUNTIME_FILE_RENAME_FAILED", "The Project file could not be renamed safely.");
       try {
         const snapshot = current.controller.renameFile(from, to);
         workspaceText.delete(from);
-        workspaceText.set(to, content);
+        if (content !== undefined) workspaceText.set(to, content);
         workspaceState = {
           ...workspaceState,
           files: workspaceState.files
@@ -520,9 +522,8 @@ export function createRuntimeWorkspace<Owner extends RuntimeWorkspaceOwner>(
     deleteText(path) {
       const current = host.requireReady();
       if (host.localDraftAccess() !== "writer") throw new RuntimeAdapterError("ELEASEHELD", "Another tab owns this Local Draft writer lease.");
-      const content = workspaceText.get(path);
       const file = workspaceState.files.find((candidate) => candidate.path === path);
-      if (workspaceState.status !== "ready" || content === undefined || file?.kind !== "text") {
+      if (workspaceState.status !== "ready" || file === undefined) {
         throw new RuntimeAdapterError("RUNTIME_FILE_DELETE_FAILED", "The Project file could not be deleted safely.");
       }
       try {

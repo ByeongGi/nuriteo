@@ -310,6 +310,15 @@ export function ProjectMonacoEditor({ collaboration, editorSettings = DEFAULT_ED
     if (model) trackToolingModel(model, projectKey, path);
   }, [mountedEditor, path, projectKey]);
 
+  // Markers are announced only when they change, and a file's may be older than its opening: the
+  // JSON, CSS and HTML services check every model, open or not.
+  const onDiagnosticsChangeRef = useRef(onDiagnosticsChange);
+  onDiagnosticsChangeRef.current = onDiagnosticsChange;
+  useEffect(() => {
+    const model = mountedEditor?.getModel();
+    if (model) onDiagnosticsChangeRef.current?.(editorDiagnostics(monaco.editor.getModelMarkers({ resource: model.uri })));
+  }, [mountedEditor, path, projectKey]);
+
   const eslintRef = useRef<ReturnType<typeof attachEslint> | null>(null);
   useEffect(() => {
     if (mountedEditor === null) return;
@@ -368,7 +377,7 @@ export function ProjectMonacoEditor({ collaboration, editorSettings = DEFAULT_ED
   // Applying it would erase them, so only values this editor did not emit replace the content.
   useEffect(() => {
     latestValueRef.current = value;
-    const caughtUp = editorRef.current?.getModel()?.getValue() === value;
+    const caughtUp = editorRef.current?.getModel()?.getValue(undefined, true) === value;
     const acknowledged = unacknowledgedValuesRef.current.indexOf(value);
     if (!caughtUp && acknowledged >= 0) {
       unacknowledgedValuesRef.current.splice(0, acknowledged + 1);
@@ -383,7 +392,8 @@ export function ProjectMonacoEditor({ collaboration, editorSettings = DEFAULT_ED
   function applyExternalValue(editor: Parameters<OnMount>[0] | null, nextValue: string) {
     const model = editor?.getModel();
     if (!editor || !model) return;
-    const replacement = textReplacement(model.getValue(), nextValue);
+    // Monaco keeps a byte order mark out of the text; `true` counts it, so it is never typed in.
+    const replacement = textReplacement(model.getValue(undefined, true), nextValue);
     if (!replacement) return;
     const range = monaco.Range.fromPositions(model.getPositionAt(replacement.index), model.getPositionAt(replacement.index + replacement.remove));
     appliesExternalValueRef.current = true;
@@ -420,15 +430,9 @@ export function ProjectMonacoEditor({ collaboration, editorSettings = DEFAULT_ED
         language={editorLanguageForPath(path)}
         loading={<div className="grid h-full place-items-center bg-surface text-sm text-muted-foreground" role="status">{editorText.loading}</div>}
         defaultValue={value}
-        onChange={(nextValue) => emitChange(nextValue ?? "")}
-        onValidate={(markers) => onDiagnosticsChange?.(markers.map((marker) => ({
-          code: typeof marker.code === "string" ? marker.code : marker.code?.value,
-          column: marker.startColumn,
-          line: marker.startLineNumber,
-          message: marker.message,
-          severity: marker.severity,
-          source: marker.source ?? marker.owner
-        })))}
+        // The value Monaco reports leaves out a byte order mark, which the file keeps.
+        onChange={(nextValue) => emitChange(editorRef.current?.getModel()?.getValue(undefined, true) ?? nextValue ?? "")}
+        onValidate={(markers) => onDiagnosticsChange?.(editorDiagnostics(markers))}
         onMount={onMount}
         options={{
           ...editorOptions(editorSettings, isCompact, layout),
@@ -454,6 +458,17 @@ export function ProjectMonacoEditor({ collaboration, editorSettings = DEFAULT_ED
       />
     </div>
   );
+}
+
+function editorDiagnostics(markers: readonly monaco.editor.IMarker[]): EditorDiagnostic[] {
+  return markers.map((marker) => ({
+    code: typeof marker.code === "string" ? marker.code : marker.code?.value,
+    column: marker.startColumn,
+    line: marker.startLineNumber,
+    message: marker.message,
+    severity: marker.severity,
+    source: marker.source ?? marker.owner
+  }));
 }
 
 function editorOptions(settings: EditorSettings, isCompact: boolean, layout: StudioLayout): monaco.editor.IStandaloneEditorConstructionOptions {
