@@ -111,7 +111,7 @@ async function installedPrettierVersion(read: ReadPackageFiles): Promise<string 
   try {
     const [manifest] = await read([PROJECT_MANIFEST]);
     if (manifest === null || manifest === undefined) return undefined;
-    const parsed: unknown = JSON.parse(manifest);
+    const parsed: unknown = JSON.parse(manifest.replace(/^\uFEFF/u, ""));
     if (typeof parsed !== "object" || parsed === null || !("version" in parsed)) return undefined;
     return typeof parsed.version === "string" ? parsed.version : undefined;
   } catch {

@@ -1,3 +1,4 @@
+import { parseJsonText } from "./json-text.ts";
 import {
   commandLineIncomplete,
   completeCommandLine,
@@ -183,7 +184,7 @@ export function createPreviewShellSession(handlers: PreviewShellHandlers): Previ
 function packageScripts(manifest: string | undefined): string[] {
   if (manifest === undefined) return [];
   try {
-    const scripts = (JSON.parse(manifest) as { scripts?: unknown }).scripts;
+    const scripts = (parseJsonText(manifest) as { scripts?: unknown }).scripts;
     return scripts !== null && typeof scripts === "object" ? Object.keys(scripts) : [];
   } catch {
     return [];

@@ -72,7 +72,7 @@ export function syncProjectMonacoWorkspace(input: SyncProjectWorkspaceInput): vo
     const model = monaco.editor.getModel(uri);
     if (model === null) {
       monaco.editor.createModel(value, editorLanguageForPath(file.path), uri);
-    } else if (model.getValue() !== value && !isModelAttachedToEditor(model)) {
+    } else if (model.getValue(undefined, true) !== value && !isModelAttachedToEditor(model)) {
       model.setValue(value);
     }
   }

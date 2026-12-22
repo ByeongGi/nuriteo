@@ -36,7 +36,7 @@ export function jsonDeclarationPath(path: string): string {
 export function jsonDeclaration(text: string): string {
   let type = "any";
   try {
-    type = typeOf([JSON.parse(text)]);
+    type = typeOf([JSON.parse(text.replace(/^\uFEFF/u, ""))]);
   } catch {
     // Its own editor reports the syntax error.
   }
