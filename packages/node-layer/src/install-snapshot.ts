@@ -168,14 +168,16 @@ export function removeUnrecordedPackages(project: string): string[] {
       }
       if (!entry.isDirectory()) continue;
       const record = recorded[location];
-      let version: unknown;
+      if (record?.link === true) continue;
+      // A package.json that is missing or cut off is damage; one without a version (a git or file
+      // dependency) is not, and npm records it without one too.
+      let manifest: { version?: unknown } | undefined;
       try {
-        version = (JSON.parse(fs.readFileSync(path.join(project, location, "package.json"), "utf8")) as { version?: unknown }).version;
+        manifest = JSON.parse(fs.readFileSync(path.join(project, location, "package.json"), "utf8")) as { version?: unknown };
       } catch {
-        version = undefined;
+        manifest = undefined;
       }
-      if (record === undefined || record.link === true || version === undefined || (typeof record.version === "string" && record.version !== version)) {
-        if (record?.link === true) continue;
+      if (record === undefined || manifest === undefined || (typeof record.version === "string" && record.version !== manifest.version)) {
         fs.rmSync(path.join(project, location), { recursive: true, force: true });
         removed.push(location);
         continue;

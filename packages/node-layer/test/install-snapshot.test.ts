@@ -222,6 +222,21 @@ try {
   assert.deepEqual(removeUnrecordedPackages(project), ["node_modules/react", "node_modules/zod"]);
   assert.ok(fs.existsSync(path.join(project, "node_modules/.vite/deps/x.js")) && fs.lstatSync(path.join(project, "node_modules/local-link")).isSymbolicLink());
   fs.rmSync(path.join(project, "node_modules/local-link"));
+  // A git or file dependency may have no version; npm records it without one, and it stays.
+  const lockPath = path.join(project, "node_modules/.package-lock.json");
+  const lockText = fs.readFileSync(lockPath, "utf8");
+  const lock = JSON.parse(lockText) as { packages: Record<string, unknown> };
+  lock.packages["node_modules/from-git"] = { resolved: "git+https://example.test/from-git.git" };
+  fs.writeFileSync(lockPath, JSON.stringify(lock));
+  write(path.join(project, "node_modules/from-git/package.json"), JSON.stringify({ name: "from-git" }));
+  // A recorded package whose package.json was cut off is damage.
+  lock.packages["node_modules/cut-off"] = { version: "1.0.0" };
+  fs.writeFileSync(lockPath, JSON.stringify(lock));
+  write(path.join(project, "node_modules/cut-off/package.json"), '{"name": "cut-');
+  assert.deepEqual(removeUnrecordedPackages(project), ["node_modules/cut-off"]);
+  assert.ok(fs.existsSync(path.join(project, "node_modules/from-git/package.json")));
+  fs.rmSync(path.join(project, "node_modules/from-git"), { recursive: true });
+  fs.writeFileSync(lockPath, lockText);
   // The same through the program: the recorded tree comes back.
   write(path.join(project, "node_modules/zod/package.json"), JSON.stringify({ name: "zod", version: "4.1.0" }));
   write(path.join(project, "node_modules/react/package.json"), JSON.stringify({ name: "react", version: "19.4.0" }));
