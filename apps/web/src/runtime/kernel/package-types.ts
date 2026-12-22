@@ -191,7 +191,7 @@ function stringField(manifest: unknown, key: string): string | undefined {
 function parseManifest(text: string | null): unknown {
   if (text === null) return undefined;
   try {
-    return JSON.parse(text);
+    return JSON.parse(text.replace(/^\uFEFF/u, ""));
   } catch {
     return undefined;
   }

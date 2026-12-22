@@ -160,7 +160,7 @@ function parsePackageJson(
     return null;
   }
   try {
-    const value = JSON.parse(text) as {
+    const value = JSON.parse(text.replace(/^\uFEFF/u, "")) as {
       scripts?: Record<string, string>;
       packageManager?: string;
     };
