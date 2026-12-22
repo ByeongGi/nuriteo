@@ -29,10 +29,11 @@ const packageTypesByProject = new Map<string, PackageTypes>();
 const jsonFilesByProject = new Map<string, ReadonlyMap<string, string>>();
 const optionsByProject = new Map<string, ProjectTypeScriptOptions>();
 /**
- * Errors only the untyped stand-ins cause: a generic call to an `any` function (2347) and a type
- * imported from an untyped module (2709). Ignored until the packages' declarations arrive.
+ * Errors only the untyped stand-ins cause: a generic call to an `any` function (2347), a type
+ * imported from an untyped module (2709), and type arguments given to one (2315, `DragEvent<T>`).
+ * Ignored until the packages' declarations arrive.
  */
-const STAND_IN_DIAGNOSTICS = [2347, 2709];
+const STAND_IN_DIAGNOSTICS = [2315, 2347, 2709];
 let typescriptDefaultsConfigured = false;
 
 export function configureMonacoTypeScript(): void {

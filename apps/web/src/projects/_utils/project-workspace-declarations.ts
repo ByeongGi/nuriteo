@@ -13,6 +13,25 @@ const NODE_STAND_INS = [
 const REACT_STAND_IN = "declare namespace React { type CSSProperties = any; type ReactElement = any; type ReactNode = any; }";
 
 /**
+ * next/navigation before Next is installed: every export as `any`, except the ones that end a
+ * render (`never`), so code after `notFound()` or `redirect()` is narrowed as it will be.
+ */
+const NEXT_NAVIGATION_STAND_IN = [
+  'declare module "next/navigation" {',
+  "  export function notFound(): never;",
+  "  export function forbidden(): never;",
+  "  export function unauthorized(): never;",
+  "  export function redirect(url: string, type?: any): never;",
+  "  export function permanentRedirect(url: string, type?: any): never;",
+  ...["useRouter", "usePathname", "useSearchParams", "useParams", "useSelectedLayoutSegment", "useSelectedLayoutSegments", "useServerInsertedHTML", "unstable_rethrow", "unstable_isUnrecognizedActionError"].map((name) => `  export const ${name}: any;`),
+  "  export const RedirectType: any;",
+  "  export const ReadonlyURLSearchParams: any;",
+  "  export type ReadonlyURLSearchParams = any;",
+  "  export const ServerInsertedHTMLContext: any;",
+  "}"
+];
+
+/**
  * Untyped stand-ins: any JSX element until React's types are there, and each dependency as `any`
  * unless its declarations are. An exact `declare module "x"` wins over the file resolution finds,
  * so a typed package keeps only `x/*`, which applies just where resolution finds nothing.
@@ -29,6 +48,7 @@ export function workspaceDeclarations(manifestText: string | undefined, installe
     ...["css", "less", "scss", "sass", "svg", "png", "jpg", "jpeg", "gif", "webp"].map((extension) => `declare module \"*.${extension}\";`)
   ];
   if (installed === undefined && moduleNames.includes("svelte")) declarations.push('declare module "*.svelte";');
+  if (installed === undefined && moduleNames.includes("next")) declarations.push(...NEXT_NAVIGATION_STAND_IN);
   for (const moduleName of moduleNames) {
     if (!typed.has(moduleName)) declarations.push(`declare module ${JSON.stringify(moduleName)};`);
     declarations.push(`declare module ${JSON.stringify(`${moduleName}/*`)};`);

@@ -253,3 +253,11 @@ const exportsDiagnostics = (types: PackageTypes | undefined): string[] => diagno
   assert.ok(diagnostics(undefined, { manifest: "{}", source }).length > 1, "only a listed @types package has a stand-in");
   console.log("  ok before an install a listed @types/node or @types/react has a stand-in, and real errors still show");
 }
+
+{
+  const manifest = JSON.stringify({ dependencies: { next: "15.0.0" } });
+  const source = 'import { notFound, redirect, usePathname } from "next/navigation";\ndeclare const order: { id: string } | undefined;\nexport function page(): string {\n  if (order === undefined) notFound();\n  return order.id;\n}\nexport async function save(): Promise<string> {\n  redirect("/orders");\n}\nexport const path = usePathname();\nexport const wrong: string = 1;\n';
+  assert.deepEqual(diagnostics(undefined, { manifest, source }), ["Type 'number' is not assignable to type 'string'."]);
+  assert.ok(diagnostics(undefined, { manifest: JSON.stringify({ dependencies: { other: "1.0.0" } }), source }).length > 1, "only a listed next has the stand-in");
+  console.log("  ok before an install notFound() and redirect() end a branch, and real errors still show");
+}
