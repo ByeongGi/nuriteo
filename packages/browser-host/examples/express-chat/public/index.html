@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>실시간 채팅</title>
+    <link rel="stylesheet" href="/styles.css" />
+    <script type="module" src="/app.js"></script>
+  </head>
+  <body>
+    <form id="enter" hidden>
+      <h1>실시간 채팅</h1>
+      <label for="name">대화에 쓸 이름</label>
+      <input id="name" name="name" maxlength="20" autocomplete="nickname" required />
+      <button type="submit">들어가기</button>
+      <p class="error" id="enter-error" role="alert"></p>
+    </form>
+
+    <div id="chat" hidden>
+      <nav aria-label="방">
+        <h1>방</h1>
+        <ul id="rooms"></ul>
+        <form id="new-room">
+          <input name="name" maxlength="30" aria-label="새 방 이름" placeholder="새 방 이름" required />
+          <button type="submit">만들기</button>
+        </form>
+        <p class="me"><span id="me"></span><button id="leave" type="button">나가기</button></p>
+      </nav>
+      <main>
+        <header>
+          <h2 id="room-name"></h2>
+          <p id="members"></p>
+          <p id="status" role="status"></p>
+        </header>
+        <ol id="messages" aria-live="polite" tabindex="0" aria-label="메시지"></ol>
+        <form id="send">
+          <textarea name="text" rows="1" maxlength="1000" aria-label="메시지" placeholder="메시지 (Enter로 보내기, Shift+Enter로 줄 바꾸기)"></textarea>
+          <button type="submit">보내기</button>
+        </form>
+        <p class="error" id="chat-error" role="alert"></p>
+      </main>
+    </div>
+  </body>
+</html>

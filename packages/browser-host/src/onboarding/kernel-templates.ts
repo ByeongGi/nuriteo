@@ -11,10 +11,14 @@
  * tarballs of tests/fixtures/<id>-kernel, whose package.json lists the same dependencies. Vite 8
  * loads lightningcss, which the kernel substitutes with lightningcss-wasm
  * (packages/module-loader/src/substitution/table.ts). npm writes the lockfile on the first install.
+ *
+ * The example apps (Next.js dashboard, React kanban, Express chat) live as ordinary projects in
+ * packages/browser-host/examples/ and install the same packages as next-app, vite-react and node-express.
  */
+import { EXAMPLE_FILES } from "./example-templates.generated.ts";
 import type { ProjectTemplate, TemplateFile } from "./templates.ts";
 
-export type KernelOnlyTemplateId = "vite-vue" | "vite-svelte" | "vite-vanilla" | "node-express";
+export type KernelOnlyTemplateId = "vite-vue" | "vite-svelte" | "vite-vanilla" | "node-express" | keyof typeof EXAMPLE_FILES;
 
 const VITE_SCRIPTS = {
   dev: "vite --host 127.0.0.1",
@@ -439,6 +443,33 @@ function createNodeExpressTemplate(): ProjectTemplate {
   };
 }
 
+const EXAMPLE_TEMPLATES: readonly ProjectTemplate[] = [
+  {
+    id: "next-dashboard",
+    name: "Next.js Orders Dashboard",
+    description: "Orders admin: server components, server actions, URL filters and CSV export",
+    packageManager: "npm",
+    framework: "next-app",
+    files: EXAMPLE_FILES["next-dashboard"]
+  },
+  {
+    id: "react-kanban",
+    name: "React Kanban Board",
+    description: "Task board: drag and drop, keyboard moves, undo and redo, local storage",
+    packageManager: "npm",
+    framework: "vite-react",
+    files: EXAMPLE_FILES["react-kanban"]
+  },
+  {
+    id: "express-chat",
+    name: "Express Realtime Chat",
+    description: "Chat server: signed tokens, server-sent events, file storage and rate limits",
+    packageManager: "npm",
+    framework: "node-express",
+    files: EXAMPLE_FILES["express-chat"]
+  }
+];
+
 export function listKernelOnlyTemplates(): ProjectTemplate[] {
-  return [createViteVueTemplate(), createViteSvelteTemplate(), createViteVanillaTemplate(), createNodeExpressTemplate()];
+  return [createViteVueTemplate(), createViteSvelteTemplate(), createViteVanillaTemplate(), createNodeExpressTemplate(), ...EXAMPLE_TEMPLATES];
 }

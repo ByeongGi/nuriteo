@@ -22,6 +22,7 @@ COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
 COPY apps/web/package.json apps/web/package.json
 COPY packages/api-client/package.json packages/api-client/package.json
 COPY packages/browser-host/package.json packages/browser-host/package.json
+COPY packages/embed-sdk/package.json packages/embed-sdk/package.json
 COPY packages/node-runtime/package.json packages/node-runtime/package.json
 COPY packages/preview/package.json packages/preview/package.json
 COPY packages/workspace-runtime/package.json packages/workspace-runtime/package.json
@@ -35,11 +36,16 @@ FROM dependencies AS builder
 COPY apps/web apps/web
 COPY packages/api-client packages/api-client
 COPY packages/browser-host packages/browser-host
+COPY packages/embed-sdk packages/embed-sdk
 COPY packages/node-runtime packages/node-runtime
 COPY packages/preview packages/preview
 COPY packages/workspace-runtime packages/workspace-runtime
 COPY packages/protocol packages/protocol
 COPY packages/workers packages/workers
+# browser-host and the Web build's asset script import these by path, with the kernel off too.
+COPY packages/node-layer packages/node-layer
+COPY packages/module-loader packages/module-loader
+COPY packages/process-runtime packages/process-runtime
 COPY packages/workspace-runtime/assets/preview-sw.js packages/workspace-runtime/assets/preview-sw.js
 COPY packages/workspace-runtime/assets/runtime packages/workspace-runtime/assets/runtime
 COPY packages/workspace-runtime/assets/vendor/next-cli-15.5.26.mjs packages/workspace-runtime/assets/vendor/next-cli-15.5.26.mjs
@@ -69,6 +75,7 @@ RUN pnpm install --frozen-lockfile --filter nuriteo --filter @nuriteo/web... --f
 COPY apps/web apps/web
 COPY packages/api-client packages/api-client
 COPY packages/browser-host packages/browser-host
+COPY packages/embed-sdk packages/embed-sdk
 COPY packages/node-runtime packages/node-runtime
 COPY packages/preview packages/preview
 COPY packages/workspace-runtime packages/workspace-runtime

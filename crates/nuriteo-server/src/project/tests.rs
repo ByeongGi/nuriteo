@@ -22,6 +22,9 @@ fn templates_round_trip_through_their_wire_names() {
         (ProjectTemplate::ViteSvelte, "vite-svelte"),
         (ProjectTemplate::ViteVanilla, "vite-vanilla"),
         (ProjectTemplate::NodeExpress, "node-express"),
+        (ProjectTemplate::NextDashboard, "next-dashboard"),
+        (ProjectTemplate::ReactKanban, "react-kanban"),
+        (ProjectTemplate::ExpressChat, "express-chat"),
     ] {
         assert_eq!(template.as_str(), wire);
         assert_eq!(ProjectTemplate::parse(wire), Ok(template));

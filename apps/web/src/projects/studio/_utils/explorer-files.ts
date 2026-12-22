@@ -11,11 +11,18 @@ export function visibleStudioExplorerFiles<T extends { readonly path: string }>(
 const INITIAL_FILE_CANDIDATES = [
   "src/App.tsx",
   "src/App.jsx",
+  "src/app.tsx",
+  "src/App.vue",
+  "src/App.svelte",
   "app/page.tsx",
   "src/app/page.tsx",
   "pages/index.tsx",
   "src/main.tsx",
-  "src/index.tsx"
+  "src/index.tsx",
+  "src/main.ts",
+  "src/index.ts",
+  "src/app.js",
+  "src/index.js"
 ];
 
 export function initialStudioFile<T extends { readonly kind: string; readonly path: string }>(files: readonly T[], requestedPath: string | null): T | undefined {

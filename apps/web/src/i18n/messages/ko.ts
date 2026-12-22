@@ -219,12 +219,16 @@ export const ko = {
       "vite-vue": "Vue 3 단일 파일 컴포넌트(.vue)로 만드는 웹 앱. HMR로 상태를 유지한 채 반영됩니다.",
       "vite-svelte": "Svelte 5 컴포넌트로 만드는 가벼운 웹 앱. 고친 내용이 미리보기에 바로 반영됩니다.",
       "node-express": "HTTP API 서버. 서버가 연 포트가 미리보기에 나오고, 저장하면 서버가 다시 시작됩니다.",
-      "vite-vanilla": "프레임워크 없이 TypeScript와 HTML, CSS로 시작합니다."
+      "vite-vanilla": "프레임워크 없이 TypeScript와 HTML, CSS로 시작합니다.",
+      "next-dashboard": "주문을 검색하고 만들고 상태를 바꾸는 관리자 화면. 서버 컴포넌트와 서버 액션을 씁니다.",
+      "react-kanban": "카드를 끌어 옮기는 할 일 보드. 되돌리기, 검색, 브라우저 저장이 있습니다.",
+      "express-chat": "방을 나눠 대화하는 채팅 서버. 새 메시지가 바로 도착하고 대화가 파일에 남습니다."
     },
     groups: {
       "framework": "프레임워크",
       "backend": "백엔드",
-      "basic": "기본"
+      "basic": "기본",
+      "example": "예제"
     },
     legend: "시작 템플릿",
     recommended: "추천",

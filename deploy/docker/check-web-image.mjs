@@ -63,6 +63,16 @@ function validateDockerfile(source) {
     "the Web image must include its workspace API client dependency"
   );
   const webPackage = JSON.parse(fs.readFileSync("apps/web/package.json", "utf8"));
+  // Every workspace package the Web build reads, by dependency or by path, in both builders.
+  const workspacePackages = Object.entries(webPackage.dependencies)
+    .filter(([, range]) => range.startsWith("workspace:"))
+    .map(([name]) => `packages/${name.replace("@nuriteo/", "")}`);
+  for (const [stage, next] of [[1, 2], [3, 4]]) {
+    const copies = instructions.slice(instructions.indexOf(fromInstructions[stage]), instructions.indexOf(fromInstructions[next]));
+    for (const directory of [...workspacePackages, "packages/node-layer", "packages/module-loader", "packages/process-runtime"]) {
+      assert(copies.includes(`COPY ${directory} ${directory}`), `${fromInstructions[stage]} must copy ${directory}`);
+    }
+  }
   assert.equal(webPackage.dependencies["qrcode-generator"], "2.0.4", "MFA QR encoding must use qrcode-generator");
 
   const runtimeStart = instructions.indexOf(fromInstructions[7]);
@@ -143,6 +153,8 @@ function validateBuildContext() {
     "!packages/api-client/src/**",
     "!packages/browser-host/",
     "!packages/browser-host/**",
+    "!packages/embed-sdk/",
+    "!packages/embed-sdk/**",
     "!packages/node-runtime/",
     "!packages/node-runtime/**",
     "!packages/preview/",
@@ -192,6 +204,8 @@ function verifyDriftDetection() {
     dockerfile.replace("@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214", ""),
     dockerfile.replace("/workspace/apps/web/.next/static", "/workspace/apps/web/.next/cache"),
     dockerfile.replace("USER 65532:65532", "USER root"),
+    dockerfile.replace("COPY packages/embed-sdk packages/embed-sdk\n", ""),
+    dockerfile.replace("COPY packages/process-runtime packages/process-runtime\n", ""),
     dockerfile.replace("ARG NURITEO_VIRTUAL_KERNEL=0", "ARG NURITEO_VIRTUAL_KERNEL=1"),
     dockerfile.replace(
       'ENTRYPOINT ["/nodejs/bin/node", "apps/web/server.js"]',

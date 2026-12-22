@@ -16,6 +16,7 @@ for (const required of [
   "ldd /usr/lib/postgresql/17/bin/pg_restore",
   'destination="$root$(dirname "$resolved")"',
   'cp -L "$library" "$destination/$(basename "$library")"',
+  "COPY release/gates/self-hosted-upgrade-compatibility-v1.json ./release/gates/self-hosted-upgrade-compatibility-v1.json",
   "COPY --from=postgres-client /runtime-root /",
   "COPY --from=builder /build/target/release/nuriteo-server /usr/local/bin/nuriteo-server",
   "USER 65532:65532",

@@ -1,0 +1,14 @@
+{
+  "name": "express-chat",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "node --watch-path=src src/index.js",
+    "start": "node src/index.js",
+    "test": "node test/chat.test.js"
+  },
+  "dependencies": {
+    "express": "5.3.0"
+  }
+}

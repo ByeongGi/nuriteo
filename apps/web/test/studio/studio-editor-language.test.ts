@@ -4,7 +4,7 @@ import fs from "node:fs";
 import { editorLanguageForPath, editorLanguageLabel } from "../../src/projects/_utils/project-editor-language.ts";
 import { DEFAULT_EDITOR_SETTINGS, parseEditorFontSize, parseEditorSettings } from "../../src/projects/_utils/project-editor-settings.ts";
 import { DEPENDENCY_DECLARATION_LIMIT, PROJECT_TYPESCRIPT_MODEL_LIMIT, selectTypeScriptModelPaths } from "../../src/projects/_utils/project-typescript-models.ts";
-import { packageNamesFromManifest, projectTypeScriptOptionsFromWorkspace, stripJsonComments } from "../../src/projects/_utils/project-typescript-options.ts";
+import { packageNamesFromManifest, projectTypeScriptOptionsFromWorkspace, resolveModulePaths, stripJsonComments } from "../../src/projects/_utils/project-typescript-options.ts";
 import { localizeSource } from "../i18n/localized-source.ts";
 
 assert.equal(editorLanguageForPath("src/App.tsx"), "typescript");
@@ -138,5 +138,11 @@ assert.match(chromeSource, /저장 시 Prettier 서식/u);
 assert.match(chromeSource, /ESLint 진단/u);
 assert.match(chromeSource, /키 바인딩/u);
 assert.match(chromeSource, /VS Code 테마 가져오기/u);
+
+// tsconfig.json's aliases point into the project's folder, where the editor's models are.
+const projectUrl = "file:///nuriteo/project%3A1/";
+assert.deepEqual(resolveModulePaths({ baseUrl: undefined, paths: { "@/*": ["./*"] } }, projectUrl), { baseUrl: undefined, paths: { "@/*": [`${projectUrl}*`] } });
+assert.deepEqual(resolveModulePaths({ baseUrl: "src/", paths: { "~/*": ["*"] } }, projectUrl), { baseUrl: `${projectUrl}src/`, paths: { "~/*": [`${projectUrl}src/*`] } });
+assert.deepEqual(resolveModulePaths({ baseUrl: ".", paths: undefined }, projectUrl), { baseUrl: projectUrl, paths: undefined });
 
 console.log("studio editor language ok");

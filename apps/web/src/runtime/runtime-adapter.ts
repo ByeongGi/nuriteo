@@ -177,7 +177,7 @@ export interface RuntimeRecoveryPort {
 }
 
 /** Every project template; the virtual kernel starts each of them (kernel/kernel-starter.ts). */
-export type RuntimeStarterTemplate = ShippedStarterTemplate | "vite-vue" | "vite-svelte" | "vite-vanilla" | "node-express";
+export type RuntimeStarterTemplate = ShippedStarterTemplate | "vite-vue" | "vite-svelte" | "vite-vanilla" | "node-express" | "next-dashboard" | "react-kanban" | "express-chat";
 /** The templates the shipped runtime materializes; the others run only on the virtual kernel. */
 export type ShippedStarterTemplate = "vite-react" | "next-app";
 

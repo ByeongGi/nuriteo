@@ -39,14 +39,16 @@ type Case = {
   readonly ready: RegExp;
   /** The template's page heading, from its own sources. */
   readonly heading: string;
-  /** How the shown page proves it runs: a counter button, an App Router link, or the server's JSON API. */
-  readonly responds: "counter" | "link" | "api";
+  /** How the shown page proves it runs: a counter button, an App Router link, the server's JSON API, or an example app doing its job. */
+  readonly responds: "counter" | "link" | "api" | "orders" | "board" | "chat";
   /**
    * An edit in the Studio editor: `from` becomes `to` on the first line holding `line`, typed as plain
    * words (the editor's auto-indent and tag and bracket closing would change typed markup), and the
    * page expression that is true once the pane shows it.
    */
   readonly edit: { readonly file: string; readonly line: string; readonly from: string; readonly to: string; readonly shown: string };
+  /** For `hmr: false`: what the page gets from the restarted server once it runs the edit. */
+  readonly restarted?: { readonly url: string; readonly includes: string };
   /** The edit applies through HMR: no reload, and (`keepsState`) the counter keeps its count. */
   readonly hmr: false | { readonly keepsState: boolean };
 };
@@ -77,7 +79,19 @@ const CASES: readonly Case[] = [
   },
   {
     template: "node-express", project: "0199ee6c-c777-7000-8000-00000000c0a6", pins: fixture("node-express-kernel"), ready: /Server listening on/u, heading: "Node.js + Express", responds: "api",
-    edit: { file: "src/routes.js", line: "Hello, ", from: "Hello", to: "Hi", shown: "" }, hmr: false
+    edit: { file: "src/routes.js", line: "Hello, ", from: "Hello", to: "Hi", shown: "" }, restarted: { url: "/api/hello", includes: "Hi, nuriteo!" }, hmr: false
+  },
+  {
+    template: "next-dashboard", project: "0199ee6c-c777-7000-8000-00000000c0a7", pins: NEXT_FIXTURE, ready: /Ready in/u, heading: "대시보드", responds: "orders",
+    edit: { file: "app/orders/new/page.tsx", line: "<h1>", from: "새 주문", to: "주문 추가", shown: headingIs("주문 추가") }, hmr: { keepsState: false }
+  },
+  {
+    template: "react-kanban", project: "0199ee6c-c777-7000-8000-00000000c0a8", pins: fixture("vite-react-kernel"), ready: /Local:\s+http:\/\/127\.0\.0\.1:\d+/u, heading: "칸반 보드", responds: "board",
+    edit: { file: "src/components/toolbar.tsx", line: "<h1>", from: "칸반 보드", to: "우리 팀 보드", shown: headingIs("우리 팀 보드") }, hmr: { keepsState: false }
+  },
+  {
+    template: "express-chat", project: "0199ee6c-c777-7000-8000-00000000c0a9", pins: fixture("node-express-kernel"), ready: /채팅 서버:/u, heading: "실시간 채팅", responds: "chat",
+    edit: { file: "src/app.js", line: "다시 들어와", from: "다시 들어와 주세요", to: "토큰이 없습니다", shown: "" }, restarted: { url: "/api/rooms", includes: "토큰이 없습니다" }, hmr: false
   }
 ];
 const only = process.argv[2];
@@ -99,7 +113,7 @@ try {
 }
 console.log(`kernel templates browser test ok (${checks} checks)`);
 
-async function runTemplate({ template, project, pins, ready, heading, responds, edit, hmr }: Case): Promise<void> {
+async function runTemplate({ template, project, pins, ready, heading, responds, edit, restarted, hmr }: Case): Promise<void> {
   const registry = await startFakeRegistry("registry.localhost", requirePins(pins));
   /** The fake registry's answer for `pathname`, with its own origin in packuments replaced by npm's. */
   const fromRegistry = (pathname: string): Promise<{ readonly status: number; readonly type: string; readonly body: Buffer }> =>
@@ -193,11 +207,47 @@ async function runTemplate({ template, project, pins, ready, heading, responds, 
     } else if (responds === "link") {
       await frame.click('a[href="/about"]');
       await frame.waitForFunction(() => document.querySelector("h1")?.textContent === "About", undefined, { polling: 200, timeout: 300_000 });
+    } else if (responds === "orders") {
+      // A new order goes through the form's server action and shows on its own page.
+      await frame.click('a[href="/orders"]');
+      await frame.locator('a[href="/orders/new"]').click({ timeout: 300_000 });
+      await frame.waitForFunction(() => document.querySelector("h1")?.textContent === "새 주문", undefined, { polling: 200, timeout: 300_000 });
+      await frame.getByLabel("고객 이름").fill("커널 고객");
+      await frame.getByLabel("이메일").fill("customer@example.test");
+      await frame.getByLabel("상품 1 이름").fill("공책");
+      await frame.getByLabel("상품 1 단가").fill("3000");
+      await frame.getByRole("button", { name: "주문 만들기" }).click();
+      await frame.waitForFunction(() => location.pathname.startsWith("/orders/") && document.body.innerText.includes("커널 고객"), undefined, { polling: 200, timeout: 300_000 });
+      await frame.evaluate(() => history.back());
+      await frame.waitForFunction(() => document.querySelector("h1")?.textContent === "새 주문", undefined, { polling: 200, timeout: 120_000 });
+    } else if (responds === "board") {
+      // Alt+ArrowRight moves the first card to the next column, a drag reorders it, and undo takes both back.
+      // The fixture page has no CSS, so the frame is 300 by 150: give it a pane's size to drag in.
+      await page.locator('section[aria-label="미리보기"] iframe').evaluate((element) => { element.style.cssText = "width:1100px;height:640px"; });
+      const inColumn = (title: string): Promise<number> => frame.locator(`section[aria-label="${title}"] [data-card-id="seed-1"]`).count();
+      await frame.locator('[data-card-id="seed-1"]').press("Alt+ArrowRight");
+      await frame.locator('section[aria-label="진행 중"] [data-card-id="seed-1"]').waitFor({ timeout: 30_000 });
+      const order = (): Promise<(string | null)[]> => frame.locator('section[aria-label="진행 중"] [data-card-id]').evaluateAll((cards) => cards.map((card) => card.getAttribute("data-card-id")));
+      const before = await order();
+      const first = before[0];
+      assert.ok(first);
+      await frame.locator(`[data-card-id="${first}"]`).dragTo(frame.locator('section[aria-label="진행 중"] li:last-child [data-card-id]'), { targetPosition: { x: 40, y: 60 } });
+      assert.notDeepEqual(await order(), before, `${template}: dragging a card changes the order`);
+      await frame.getByRole("button", { name: "되돌리기" }).click();
+      await frame.getByRole("button", { name: "되돌리기" }).click();
+      assert.equal(await inColumn("할 일"), 1, `${template}: undo brings the card back`);
+    } else if (responds === "chat") {
+      await frame.locator("#name").fill("가람");
+      await frame.getByRole("button", { name: "들어가기" }).click();
+      await frame.locator("#members").filter({ hasText: "1명: 가람" }).waitFor({ timeout: 60_000 });
+      await frame.getByPlaceholder(/^메시지/u).fill("커널에서 보냅니다");
+      await frame.getByRole("button", { name: "보내기" }).click();
+      await frame.locator("#messages .mine").filter({ hasText: "커널에서 보냅니다" }).waitFor({ timeout: 60_000 });
     } else {
       await frame.click("#hello");
       await frame.waitForFunction(() => document.querySelector("#result")?.textContent?.includes("Hello, nuriteo!"), undefined, { polling: 200, timeout: 60_000 });
     }
-    check(`${template}: the preview pane shows the template's page and it responds (${{ counter: "counter button", link: "App Router link to /about", api: "GET /api/hello from the page" }[responds]})`);
+    check(`${template}: the preview pane shows the template's page and it responds (${{ counter: "counter button", link: "App Router link to /about", api: "GET /api/hello from the page", orders: "an order made through a server action", board: "keyboard move, drag and undo", chat: "a message over the event stream" }[responds]})`);
 
     // An edit in the Studio editor, as a person makes it.
     const before = await frame.evaluate(() => {
@@ -224,8 +274,8 @@ async function runTemplate({ template, project, pins, ready, heading, responds, 
     if (hmr === false) {
       // `node --watch-path=src` restarts the server; the page asks the new one.
       for (const started = Date.now(); ; await delay(500)) {
-        const message = await (await paneFrame(page)).evaluate(() => fetch("/api/hello").then((response) => response.json()).then((body: { message?: string }) => body.message, () => null)).catch(() => null);
-        if (message === "Hi, nuriteo!") break;
+        const message = await (await paneFrame(page)).evaluate((url) => fetch(url).then((response) => response.text(), () => ""), restarted?.url ?? "").catch(() => "");
+        if (restarted !== undefined && message.includes(restarted.includes)) break;
         if (Date.now() - started > 120_000) throw new Error(`${template}: the restarted server never answered the edit (last: ${message}): ${(await output()).slice(-1500)}`);
       }
       assert.match(await output(), /Restarting/u, `${template}: watch mode restarted the server`);

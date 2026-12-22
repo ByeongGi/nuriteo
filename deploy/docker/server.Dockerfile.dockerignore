@@ -10,3 +10,6 @@
 !crates/**/src/**
 !crates/nuriteo-server/migrations/
 !crates/nuriteo-server/migrations/*.sql
+!release/
+!release/gates/
+!release/gates/self-hosted-upgrade-compatibility-v1.json

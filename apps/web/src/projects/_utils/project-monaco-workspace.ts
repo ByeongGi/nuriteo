@@ -2,7 +2,7 @@ import * as monaco from "monaco-editor";
 
 import { editorLanguageForPath } from "@/projects/_utils/project-editor-language.ts";
 import { selectTypeScriptModelPaths } from "@/projects/_utils/project-typescript-models.ts";
-import { packageNamesFromManifest, projectTypeScriptOptionsFromWorkspace } from "@/projects/_utils/project-typescript-options.ts";
+import { packageNamesFromManifest, projectTypeScriptOptionsFromWorkspace, resolveModulePaths } from "@/projects/_utils/project-typescript-options.ts";
 import { workspaceDeclarations } from "@/projects/_utils/project-workspace-declarations.ts";
 import type { ProjectTypeScriptOptions } from "@/projects/_utils/project-typescript-options.ts";
 import type { PackageTypes } from "#src/runtime/kernel/package-types.ts";
@@ -147,7 +147,7 @@ function applyProjectTypeScriptOptions(input: SyncProjectWorkspaceInput): void {
       return undefined;
     }
   });
-  const compilerOptions = monacoCompilerOptions(options);
+  const compilerOptions = monacoCompilerOptions({ ...options, ...resolveModulePaths(options, monacoModelUri(input.projectKey, "").toString()) });
   for (const defaults of [monaco.typescript.typescriptDefaults, monaco.typescript.javascriptDefaults]) {
     defaults.setCompilerOptions(compilerOptions);
   }
@@ -176,7 +176,8 @@ function monacoCompilerOptions(options: ProjectTypeScriptOptions): monaco.typesc
     target: monacoTarget(options.target)
   };
   if (options.baseUrl !== undefined) compilerOptions.baseUrl = options.baseUrl;
-  if (options.lib !== undefined) compilerOptions.lib = [...options.lib];
+  // tsconfig.json takes any case (`ES2022`, `DOM`); Monaco finds its bundled libraries by lower-case name only.
+  if (options.lib !== undefined) compilerOptions.lib = options.lib.map((name) => name.toLowerCase());
   if (options.paths !== undefined) compilerOptions.paths = copyPaths(options.paths);
   return compilerOptions;
 }

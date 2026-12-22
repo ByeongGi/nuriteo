@@ -1,0 +1,22 @@
+{
+  "name": "react-kanban",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --host 127.0.0.1",
+    "test": "node src/board/board.test.js"
+  },
+  "dependencies": {
+    "vite": "8.2.0",
+    "typescript": "6.0.3",
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "lightningcss-wasm": "1.33.0",
+    "@vitejs/plugin-react": "6.3.1",
+    "@types/react": "18.3.32",
+    "@types/react-dom": "18.3.7"
+  }
+}
