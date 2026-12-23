@@ -2,7 +2,8 @@
  * A WASI command in the Studio terminal on the virtual kernel, in Chrome: the product's bundled
  * process worker on the runtime origin, under its CSP. The probe (tests/fixtures/wasi-probe) is
  * copied to the user's home, run by path through a shell pipe, and stopped with ^C on the PTY.
- * With `NURITEO_RG_WASM` naming a ripgrep built for wasm32-wasip1, that runs too.
+ * A ripgrep built for wasm32-wasip1 runs too when `pnpm build:wasi-ripgrep` has built one or
+ * `NURITEO_RG_WASM` names one.
  */
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -10,6 +11,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { buildProbe } from "../../../../tests/fixtures/wasi-probe/build.ts";
+import { findRipgrep } from "../../../../tests/fixtures/wasi-ripgrep/build.ts";
 import {
   buildFixture,
   followTerminal,
@@ -26,7 +28,7 @@ import {
 } from "./kernel-terminal-harness.ts";
 
 const BIN = "/home/user/wasm-bin";
-const RIPGREP = process.env["NURITEO_RG_WASM"];
+const RIPGREP = process.env["NURITEO_RG_WASM"] ?? findRipgrep()?.wasm;
 let checks = 0;
 const check = (name: string): void => {
   checks += 1;

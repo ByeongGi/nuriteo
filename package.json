@@ -114,6 +114,8 @@
     "bench:kernel-storage-chrome": "node tests/system/browser/kernel-storage-bench.ts",
     "test:kernel-persistence-chrome": "node tests/system/browser/kernel-persistence.test.ts",
     "test:processes": "node packages/process-runtime/test/run.ts",
+    "build:wasi-ripgrep": "node tests/fixtures/wasi-ripgrep/build.ts",
+    "test:wasi-ripgrep": "node packages/process-runtime/test/wasm-ripgrep.test.ts",
     "test:processes-net": "node packages/process-runtime/test/net.test.ts",
     "test:processes-soak": "node packages/process-runtime/test/soak.test.ts",
     "test:spawn-soak-chrome": "node packages/module-loader/test/browser/spawn-soak.test.ts",
