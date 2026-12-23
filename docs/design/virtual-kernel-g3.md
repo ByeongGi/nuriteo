@@ -24,7 +24,7 @@ G3는 커널을 다시 만드는 일이 아니라 실행기를 하나 더 붙이
 
 | 단계 | 목표 | 완료 조건 | 상태 |
 |---|---|---|---|
-| 1 | wasm 실행기 배선. WASI 명령이 프로세스로 돈다 | ripgrep이 터미널에서 호스트와 같은 출력을 내고, 파이프와 `^C`가 동작한다 | Node 호스트와 Chrome의 실험 하네스에서 동작한다. Studio 터미널과 ripgrep의 고정 시험이 남았다(4절) |
+| 1 | wasm 실행기 배선. WASI 명령이 프로세스로 돈다 | ripgrep이 터미널에서 호스트와 같은 출력을 내고, 파이프와 `^C`가 동작한다 | Node 호스트, Chrome의 실험 하네스, Studio 터미널에서 동작한다. ripgrep의 고정 시험과 시작 비용 측정이 남았다(4절) |
 | 2 | Linux ABI와 libc. `fork` 없는 C 프로그램 | 소켓과 시그널 처리기를 쓰는 C 프로그램이 호스트 Linux와 같은 결과를 낸다 | 시작하지 않았다 |
 | 3 | 프로세스 생성과 파일 `mmap` | C 프로그램이 자식을 띄우고 파이프로 결과를 받는다 | 시작하지 않았다 |
 | 4 | git | `init`, `add`, `commit`, `log`, `diff`, 로컬 `clone`이 호스트 git과 같다 | 시작하지 않았다 |
@@ -57,13 +57,13 @@ G3는 커널을 다시 만드는 일이 아니라 실행기를 하나 더 붙이
 - `proc_exit`는 `exit_group`이다. 트랩은 메시지를 표준 오류에 쓰고 `SIGABRT`로 끝난다.
 - uvwasi 포트는 `packages/process-runtime/src/wasi/preview1.ts`로 옮겼고, Node의 `internalBinding('wasi')`(`packages/node-layer/src/bindings/wasi.ts`)는 그 위의 얇은 층이 됐다. 포트가 프로세스에 요구하는 것은 `WasiHost`(시스템 콜, 시계, 종료) 하나다.
 
-**시험.** `packages/process-runtime/test/wasm.test.ts`가 `pnpm test:processes`에서 돈다. 픽스처는 `tests/fixtures/wasi-probe/probe.rs`이고, 시험이 `rustc`로 WASI판과 호스트판을 함께 빌드해 인자, 환경, 표준 입력, 없는 파일의 출력과 종료 코드를 서로 비교한다. 상대 경로와 절대 경로의 파일 입출력, 디렉터리 목록, 종료 코드, 트랩, 시스템 콜 없이 도는 루프의 `SIGINT`, WASI 명령이 아닌 모듈의 거부도 확인한다. Chrome에서는 `pnpm test:processes-chrome`(`tests/system/browser/processes.test.ts`)이 같은 픽스처로 `echo | probe.wasm upper`의 파이프와 도는 루프의 `SIGINT`를 확인한다. 픽스처 빌드는 `tests/fixtures/wasi-probe/build.ts`가 맡는다. WASI 빌드에는 `rust-toolchain.toml`이 적은 `wasm32-wasip1` 대상이 필요하다.
+**시험.** `packages/process-runtime/test/wasm.test.ts`가 `pnpm test:processes`에서 돈다. 픽스처는 `tests/fixtures/wasi-probe/probe.rs`이고, 시험이 `rustc`로 WASI판과 호스트판을 함께 빌드해 인자, 환경, 표준 입력, 없는 파일의 출력과 종료 코드를 서로 비교한다. 상대 경로와 절대 경로의 파일 입출력, 디렉터리 목록, 종료 코드, 트랩, 시스템 콜 없이 도는 루프의 `SIGINT`, WASI 명령이 아닌 모듈의 거부도 확인한다. Chrome에서는 `pnpm test:processes-chrome`(`tests/system/browser/processes.test.ts`)이 같은 픽스처로 `echo | probe.wasm upper`의 파이프와 도는 루프의 `SIGINT`를 확인한다. Studio의 제품 경로(묶은 프로세스 워커, 런타임 출처의 CSP, PTY)는 `pnpm --filter @nuriteo/web test:kernel-wasm-browser`(`apps/web/test/runtime/kernel-wasm-browser.test.ts`, `pnpm test:kernel-terminal-chrome`에 포함)가 확인한다. 터미널에서 경로로 실행해 셸 파이프로 출력을 넘기고, 파이프에서 읽고, 상대 경로로 프로젝트 파일을 읽고, 도는 프로그램을 `^C`로 끝낸다(상태 130). 픽스처 빌드는 `tests/fixtures/wasi-probe/build.ts`가 맡는다. WASI 빌드에는 `rust-toolchain.toml`이 적은 `wasm32-wasip1` 대상이 필요하다.
 
 ripgrep 14.1.1을 `cargo install --target wasm32-wasip1`로 빌드해(21.5 MB) Node 호스트의 커널에서 돌렸다(2026-12-23, 손으로 한 번). `--version`, 작업 디렉터리와 절대 경로의 검색, `--files`, 일치 없음의 종료 코드 1이 같은 판의 호스트 ripgrep과 같았다. 저장소의 시험에는 넣지 않았다. 고정된 바이너리를 시험 입력으로 두는 방법(설계 문서 13.3절)을 정한 뒤 넣는다.
 
 **확인하지 않은 것.**
 
-- Studio 제품 경로. Chrome 시험은 실험 하네스(`tests/fixtures/runtime-lab`)의 묶지 않은 워커와 그 CSP에서 돈다. 제품의 묶은 프로세스 워커와 런타임 출처의 CSP, Studio 터미널에서의 실행, 셸의 파이프(`| head`), PTY 위의 `^C`는 돌려 보지 않았다. 시험은 파이프와 `kill`로 확인했다.
+- ripgrep의 고정 시험. Studio 시험은 `NURITEO_RG_WASM`이 가리키는 ripgrep을 받을 때만 돌린다. 2026-12-23에 14.1.1의 `wasm32-wasip1` 빌드로 한 번 통과했다.
 - 시작 시간과 주소 공간. wasm 메모리 하나가 약 8 GiB를 예약하므로(설계 문서 12.7절) 동시에 뜨는 wasm 프로세스 수에 상한이 있다. 컴파일 시간과 함께 Chrome에서 재야 한다.
 
 **알려진 제약.**
